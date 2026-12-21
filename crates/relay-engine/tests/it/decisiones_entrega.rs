@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::decisiones_entrega::decisiones;
+use relay_engine_servicio::decisiones_entrega::decisiones;
 
 const R: &str = "# Reporte\n\npreámbulo\n\n## R1 aaaaaaa1111\n\n### Decisiones fuera del ticket\n\nusé   jszip\ny otra\n\n### Bitácora\nx\n\n## R2 bbbbbbb2222\n\n### Decisiones fuera del ticket\nNinguna.\n\n## R3 ccccccc3333\nsin sección\n";
 

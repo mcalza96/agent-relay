@@ -347,10 +347,10 @@ ruta = "crates/relay-rules/src/lib.rs"
 [[regla]]
 id = "R7"
 porque = "el literal del directorio de cola duplicado permite que dos lectores apunten a colas distintas"
-arreglo = "declara la ruta en crates/relay-engine/src/proyeccion/rutas.rs y léela desde ahí"
+arreglo = "declara la ruta en crates/relay-engine-base/src/proyeccion/rutas.rs y léela desde ahí"
 dueno = "dueño"
 ticket = "LANZAR-LECTOR-CANDADO"
-ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
+ruta = "crates/relay-engine-base/src/proyeccion/rutas.rs"
 
 
 
@@ -360,7 +360,7 @@ ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
 # zones merges with the PM's `revisar ok` plus a green gate, without
 # `aprobar:tecnica`. Globs from config, never hard-coded paths.
 [firma]
-zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
+zonas = ["crates/relay-gate/**", "crates/relay-engine/**", "crates/relay-engine-*/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]
 
 # DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del
@@ -422,6 +422,9 @@ lentes = ["inverso", "comportamiento"]
 # un tercio de los tokens de lentes (13,8 M en 83 sesiones desde el 20-12) con
 # recall 54 %. Se vuelve a declarar cuando su veredicto decida.
 lentes_zona = []
+# CONFIANZA-CALIBRADA: a unanimous round approves from `medium` up; a vote
+# below it still escalates as low_confidence. Absent: `high`.
+confianza_min = "medium"
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).

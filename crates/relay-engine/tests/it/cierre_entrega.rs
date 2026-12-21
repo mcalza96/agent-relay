@@ -10,7 +10,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::CierreEntrega;
-use relay_engine::testkit::FakeWorld;
+use relay_engine_entrega::testkit::FakeWorld;
 use relay_request::recibo_escritor::{sellar_cierre, CIERRE_EN, CIERRE_HEAD};
 use serde_json::{json, Map, Value};
 

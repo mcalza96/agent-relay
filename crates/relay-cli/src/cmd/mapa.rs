@@ -54,13 +54,13 @@ pub fn run(args: &[String]) -> i32 {
 /// Run `[mapa] preparar` for `proyecto` now (MAPA-PREPARAR), printing
 /// one line per attempted entry. Shared by `relay mapa preparar`,
 /// `relay generar` (at the end) — the motor tick uses the hourly
-/// [`relay_engine::mapa::preparar_si_toca`] directly. Always settles:
+/// [`relay_engine_lanzador::mapa::preparar_si_toca`] directly. Always settles:
 /// a missing program or a failed command only narrows the line to
 /// its motive, never the exit code.
 pub(crate) fn preparar_proyecto(proyecto: &std::path::Path) {
     let cfg = config_mapa(proyecto);
     let dir = dir_estado();
-    for r in relay_engine::mapa::preparar(cfg.as_ref(), proyecto, &dir) {
+    for r in relay_engine_lanzador::mapa::preparar(cfg.as_ref(), proyecto, &dir) {
         match &r.motivo {
             None => println!(
                 "mapa-preparar listo={} proveedor={} ms={}",
@@ -97,7 +97,7 @@ fn consulta(args: &[String]) -> i32 {
         return 0;
     };
     let cfg = config_mapa(std::path::Path::new(&worktree));
-    if let Some(texto) = relay_engine::mapa::consultar(cfg.as_ref(), &q, &worktree) {
+    if let Some(texto) = relay_engine_lanzador::mapa::consultar(cfg.as_ref(), &q, &worktree) {
         println!("{texto}");
     }
     0
@@ -133,25 +133,25 @@ fn racha(args: &[String]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cfg = config_mapa(&cwd);
     let dir = dir_estado();
-    let estado = relay_engine::mapa::leer_estado(&dir, &sesion);
-    let (nuevo, dispara) = relay_engine::mapa::siguiente(
+    let estado = relay_engine_lanzador::mapa::leer_estado(&dir, &sesion);
+    let (nuevo, dispara) = relay_engine_lanzador::mapa::siguiente(
         &estado,
         &herramienta,
         &objetivo,
-        relay_engine::mapa::umbral(cfg.as_ref()),
+        relay_engine_lanzador::mapa::umbral(cfg.as_ref()),
     );
-    relay_engine::mapa::guardar_estado(&dir, &sesion, &nuevo);
+    relay_engine_lanzador::mapa::guardar_estado(&dir, &sesion, &nuevo);
     let worktree = cwd.to_string_lossy().into_owned();
     // CODEGRAPH-AL-BUSCAR: a recursive search of one identifier asks the
     // index right away (definition and callers), without waiting for the
     // streak; the streak still counts the read and fires exactly as before.
     if !simbolo.trim().is_empty() {
         let inicio = Instant::now();
-        let indice = relay_engine::mapa::indice_en(std::path::Path::new(&worktree));
-        match relay_engine::mapa::buscar_en_indice(cfg.as_ref(), &simbolo, &worktree) {
+        let indice = relay_engine_lanzador::mapa::indice_en(std::path::Path::new(&worktree));
+        match relay_engine_lanzador::mapa::buscar_en_indice(cfg.as_ref(), &simbolo, &worktree) {
             Ok(texto) => {
                 if let Some(indice) = indice {
-                    relay_engine::mapa::registrar_busqueda(
+                    relay_engine_lanzador::mapa::registrar_busqueda(
                         &dir,
                         &sesion,
                         indice,
@@ -165,7 +165,7 @@ fn racha(args: &[String]) -> i32 {
             // Fail-open with a trace: the grep is untouched, but the dev
             // sees why no map came and the measurement keeps the motive.
             Err(motivo) => {
-                relay_engine::mapa::registrar_busqueda_omitida(
+                relay_engine_lanzador::mapa::registrar_busqueda_omitida(
                     &dir,
                     &sesion,
                     indice,
@@ -182,8 +182,9 @@ fn racha(args: &[String]) -> i32 {
     if dispara {
         let inicio = Instant::now();
         if let Some(q) = nuevo.ultimo.as_deref() {
-            if let Some(texto) = relay_engine::mapa::consultar(cfg.as_ref(), q, &worktree) {
-                relay_engine::mapa::registrar_evento(
+            if let Some(texto) = relay_engine_lanzador::mapa::consultar(cfg.as_ref(), q, &worktree)
+            {
+                relay_engine_lanzador::mapa::registrar_evento(
                     &dir,
                     &sesion,
                     nuevo.lecturas,
@@ -206,7 +207,7 @@ fn uso(args: &[String]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cfg = config_mapa(&cwd).or_else(|| config_mapa(std::path::Path::new(&gestion)));
     let resumenes = resumen_uso(std::path::Path::new(&gestion), cfg.as_ref(), &desde);
-    println!("{}", relay_engine::mapa::formatear_uso(&resumenes));
+    println!("{}", relay_engine_lanzador::mapa::formatear_uso(&resumenes));
     0
 }
 
@@ -222,12 +223,12 @@ pub(crate) fn lineas_alerta_hoy(
     }
     let hoy = hoy();
     let resumenes = resumen_uso(gestion, cfg, &hoy);
-    relay_engine::mapa::lineas_alerta(cfg, &resumenes, &hoy)
+    relay_engine_lanzador::mapa::lineas_alerta(cfg, &resumenes, &hoy)
 }
 
 /// Today as `YYYY-MM-DD` in local time.
 fn hoy() -> String {
-    relay_engine::consumidor::ahora_iso()[..10].to_string()
+    relay_engine_base::consumidor::ahora_iso()[..10].to_string()
 }
 
 /// Epoch ms of local midnight of `dia` (`YYYY-MM-DD`); `0` on bad shape
@@ -251,7 +252,7 @@ fn desde_ms(dia: &str) -> i64 {
 /// Local UTC offset in seconds, from the stamp `ahora_iso` prints
 /// (`±HH:MM` suffix); `0` when it does not parse.
 fn desplazamiento_local_s() -> i64 {
-    let iso = relay_engine::consumidor::ahora_iso();
+    let iso = relay_engine_base::consumidor::ahora_iso();
     let Some(zona) = iso.get(19..).filter(|z| z.len() >= 2) else {
         return 0;
     };
@@ -348,8 +349,8 @@ fn llamadas_uso(
     db: &rusqlite::Connection,
     roles: &std::collections::BTreeMap<String, String>,
     desde: &str,
-) -> Vec<relay_engine::mapa::LlamadaUso> {
-    use relay_engine::mapa::LlamadaUso;
+) -> Vec<relay_engine_lanzador::mapa::LlamadaUso> {
+    use relay_engine_lanzador::mapa::LlamadaUso;
     let mut salida = Vec::new();
     let minimo = desde_ms(desde);
     // New tables: one `part` per tool call, with its own timestamp.
@@ -473,7 +474,7 @@ pub(crate) fn resumen_uso(
     gestion: &std::path::Path,
     cfg: Option<&relay_config::proyecto::MapaCfg>,
     desde: &str,
-) -> Vec<relay_engine::mapa::ResumenUso> {
+) -> Vec<relay_engine_lanzador::mapa::ResumenUso> {
     let raiz = relay_config::raiz_inbox(gestion);
     let mut roles = std::collections::BTreeMap::new();
     let mut llamadas = Vec::new();
@@ -502,6 +503,6 @@ pub(crate) fn resumen_uso(
     }
     let texto_log =
         std::fs::read_to_string(raiz.join(".lanzar").join("tick.log")).unwrap_or_default();
-    let inyecciones = relay_engine::mapa::inyecciones_desde_log(&texto_log, &roles);
-    relay_engine::mapa::resumir(cfg, &llamadas, &inyecciones, desde)
+    let inyecciones = relay_engine_lanzador::mapa::inyecciones_desde_log(&texto_log, &roles);
+    relay_engine_lanzador::mapa::resumir(cfg, &llamadas, &inyecciones, desde)
 }

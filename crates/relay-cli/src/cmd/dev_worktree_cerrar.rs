@@ -1,8 +1,8 @@
 //! `relay dev_worktree cerrar`: argument parsing over
-//! [`relay_engine::cierre`].
+//! [`relay_engine_motor::cierre`].
 
 use crate::args::{flag, flag_present, posicional};
-use relay_engine::cierre::cerrar;
+use relay_engine_motor::cierre::cerrar;
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
@@ -60,7 +60,7 @@ fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i
             }
             // A finished dev may free a machine slot: the projects refused
             // for quota wake at once instead of waiting for their deadline.
-            relay_engine::lanzador::reintento::despertar_rechazados(
+            relay_engine_base::lanzador::reintento::despertar_rechazados(
                 relay_core::entorno::agent_relay_dir().as_deref(),
             );
             0

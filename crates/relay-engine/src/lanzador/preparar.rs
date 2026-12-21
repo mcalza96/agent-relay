@@ -5,8 +5,8 @@
 //! the caller as `Comprobaciones`.
 
 use crate::delivery::{marker, MARKER};
-use crate::lanzamiento::ubicacion;
 use relay_core::json::texto;
+use relay_engine_base::lanzamiento::ubicacion;
 use relay_git::arbol::Git;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -58,7 +58,8 @@ pub fn preparar(
             if let Err(e) = relay_config::cache_arbol::asegurar_proyecto(project, &dir, true) {
                 eprintln!("relay: build cache not applied to {ds}: {e}");
             }
-            if let Some(reason) = crate::lanzador::mapa::sembrar_indices(project, &dir) {
+            if let Some(reason) = relay_engine_base::lanzador::mapa::sembrar_indices(project, &dir)
+            {
                 eprintln!("relay: map index seed skipped: {reason}");
             }
             return Ok(actual);
@@ -277,7 +278,7 @@ pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<
     }
     // CODEGRAPH-SIN-INDICE: the checkout's code index reaches the
     // worktree exactly like the build cache.
-    if let Some(reason) = crate::lanzador::mapa::sembrar_indices(project, dir) {
+    if let Some(reason) = relay_engine_base::lanzador::mapa::sembrar_indices(project, dir) {
         eprintln!("relay: map index seed skipped: {reason}");
     }
     Ok(())

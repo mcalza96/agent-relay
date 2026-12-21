@@ -1,7 +1,7 @@
 //! Freeze rules read from `decisiones/*.md` (`contexto::congelamientos`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::contexto::{congelado, congelamientos};
+use relay_engine_base::contexto::{congelado, congelamientos};
 use std::collections::BTreeSet;
 
 #[test]
@@ -74,36 +74,36 @@ fn a_missing_foreign_expired_or_stale_memo_means_demand() {
         .map(|c| c.to_string_lossy().into_owned())
         .unwrap_or_else(|_| gestion.to_string_lossy().into_owned());
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
         None
     );
     memo_escribe(&real, turno, ahora, false);
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
         Some(false)
     );
     memo_escribe(&real, turno, ahora, true);
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
         Some(true)
     );
     memo_escribe("/otra", turno, ahora, false);
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
         None
     );
     memo_escribe(&real, turno, ahora - 121.0, false);
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
         None
     );
     memo_escribe(&real, turno - 2, ahora, false);
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
         None
     );
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, None),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real, turno, None),
         None
     );
 }

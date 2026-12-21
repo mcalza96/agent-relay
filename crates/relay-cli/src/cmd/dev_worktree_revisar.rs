@@ -3,7 +3,7 @@
 //! `--causa` de la lista cerrada (`relay_log::REVISION_CAUSES`).
 
 use crate::args::{flag, flag_present};
-use relay_engine::revisar_aplicar::{revisar, Revision};
+use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,8 @@ pub fn run(args: &[String]) -> i32 {
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
     if veredicto == "anula" {
         let motivo = flag(args, "--motivo").unwrap_or_default();
-        return match relay_engine::revisar_aplicar::anular(&root, id, motivo, buzon.trim()) {
+        return match relay_engine_entrega::revisar_aplicar::anular(&root, id, motivo, buzon.trim())
+        {
             Ok(fila) => {
                 println!("{fila}");
                 0

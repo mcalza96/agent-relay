@@ -10,7 +10,7 @@ use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
 use relay_engine::reglas::{
     merge_del_dueno, Reanudar, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
 };
-use relay_engine::testkit::FakeWorld;
+use relay_engine_entrega::testkit::FakeWorld;
 use serde_json::{json, Value};
 
 const AHORA: f64 = 1_000_000.0;
@@ -90,7 +90,7 @@ fn correr(
         .collect();
     let entradas: BTreeMap<String, Value> = entradas.into_iter().collect();
     // Same ticket index production builds from the launch log.
-    let tickets = relay_engine::motor_real::tickets_por_id(&entradas);
+    let tickets = relay_engine_motor::motor_real::tickets_por_id(&entradas);
     let celda = RefCell::new(mundo);
     {
         let mut ctx = Contexto {
@@ -916,7 +916,7 @@ fn pr_quieta_con_excepcion_del_pm_o_espera_vigente_no_se_toca() {
 
 #[test]
 fn cuota_agotada_de_la_forja_es_espera_transitoria_sin_encargo() {
-    use relay_engine::motor_real::falla_forja;
+    use relay_engine_motor::motor_real::falla_forja;
     assert!(
         matches!(falla_forja("API rate limit exceeded for user".into()), Falla::Espera { ref tipo, .. } if tipo == "transitorio")
     );

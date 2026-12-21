@@ -65,18 +65,18 @@ const ALLOWLIST: &[&str] = &[
     "crates/relay-core/src/legacy.rs",
     "crates/relay-engine/src/efectos_motor.rs",
     "crates/relay-engine/src/lanzador/encolar.rs",
-    "crates/relay-engine/src/lanzador/reconciliar.rs",
+    "crates/relay-engine-base/src/lanzador/reconciliar.rs",
     "crates/relay-engine/src/lanzador/vivos.rs",
-    "crates/relay-engine/src/vida_lecturas.rs",
+    "crates/relay-engine-base/src/vida_lecturas.rs",
     // 3. Writer `_ruta` construction (suffix carrier, no file written).
     "crates/relay-cli/src/cmd/dev_worktree.rs",
     "crates/relay-engine/src/avanzar.rs",
     "crates/relay-engine/src/lanzador/registrar.rs",
     "crates/relay-engine/src/lanzador/reserva.rs",
-    "crates/relay-engine/src/motor_real.rs",
+    "crates/relay-engine-motor/src/motor_real.rs",
     "crates/relay-request/src/recibo_escritor.rs",
     // 4. Homonyms and descriptive labels.
-    "crates/relay-engine/src/cola_puertas.rs",
+    "crates/relay-engine-motor/src/cola_puertas.rs",
     "crates/relay-cli/src/cmd/turn_end.rs",
     "crates/relay-observe/src/metricas/medidas.rs",
 ];

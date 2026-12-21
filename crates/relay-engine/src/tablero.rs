@@ -12,7 +12,7 @@ use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_git::Git as _;
 use serde_json::Value;
 
-use crate::{vida, vida_lecturas};
+use relay_engine_base::{vida, vida_lecturas};
 
 /// `ahora` stamps: `RELAY_AHORA` (tests) or the system clock, `store.FMT` shape.
 pub fn sellos() -> (String, String) {
@@ -92,7 +92,7 @@ fn main_de(repo: &str) -> Main {
 
 fn fusion_vacia(repo: &str, sha: &str) -> bool {
     relay_rules::trailer::sha_valido(sha)
-        && crate::cierre_main::fusion_vacia(&relay_git::GitCli, Path::new(repo), sha)
+        && relay_engine_base::cierre_main::fusion_vacia(&relay_git::GitCli, Path::new(repo), sha)
 }
 
 /// Gather the board once: rows, receipts with `en_main`, launch liveness.

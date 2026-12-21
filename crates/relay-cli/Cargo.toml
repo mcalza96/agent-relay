@@ -17,6 +17,12 @@ name = "relay"
 path = "src/main.rs"
 
 [dependencies]
+relay-engine-base = { path = "../relay-engine-base" }
+relay-engine-entrega = { path = "../relay-engine-entrega" }
+relay-engine-lanzador = { path = "../relay-engine-lanzador" }
+relay-engine-merge = { path = "../relay-engine-merge" }
+relay-engine-motor = { path = "../relay-engine-motor" }
+relay-engine-servicio = { path = "../relay-engine-servicio" }
 anyhow.workspace = true
 clap.workspace = true
 crossterm.workspace = true

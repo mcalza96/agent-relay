@@ -4,8 +4,8 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FakeGitHub;
-use relay_engine::lanzamiento::ubicacion;
-use relay_engine::registro_completar::{completar, Completar};
+use relay_engine_base::lanzamiento::ubicacion;
+use relay_engine_motor::registro_completar::{completar, Completar};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};

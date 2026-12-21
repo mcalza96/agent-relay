@@ -89,7 +89,7 @@ fn send_pide(args: &Args, resolved: PathBuf) -> i32 {
                 return 2;
             }
         };
-    let con_autoriza = relay_engine::decision_dueno::roles_con_autoriza(
+    let con_autoriza = relay_engine_servicio::decision_dueno::roles_con_autoriza(
         &format!("autoriza:{}", tipo.nombre()),
         &resolved,
     );
@@ -601,9 +601,9 @@ pub fn run(args: &[String]) -> i32 {
 /// when the session repeats a state probe with no news (SONDEO).
 fn sondeo(root: &Path, sesion: &str, cmd: &str) -> i32 {
     let ahora = relay_core::entorno::epoch_now();
-    match relay_engine::sondeo::revisar(root, sesion, cmd, ahora) {
-        relay_engine::sondeo::Veredicto::Pasa => println!("ok"),
-        relay_engine::sondeo::Veredicto::Repetida { hace } => println!("sondeo {hace:.0}"),
+    match relay_engine_servicio::sondeo::revisar(root, sesion, cmd, ahora) {
+        relay_engine_servicio::sondeo::Veredicto::Pasa => println!("ok"),
+        relay_engine_servicio::sondeo::Veredicto::Repetida { hace } => println!("sondeo {hace:.0}"),
     }
     0
 }
