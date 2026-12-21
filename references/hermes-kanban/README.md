@@ -91,8 +91,8 @@ is the specification, not the dev.
 idempotent, and it wires the dependencies after creation:
 
 ```bash
-python3 adapters/hermes-kanban/create_backlog.py backlog.json --dry-run
-python3 adapters/hermes-kanban/create_backlog.py backlog.json --board <project>
+python3 references/hermes-kanban/create_backlog.py backlog.json --dry-run
+python3 references/hermes-kanban/create_backlog.py backlog.json --board <project>
 ```
 
 The input format is documented at the top of the script.
