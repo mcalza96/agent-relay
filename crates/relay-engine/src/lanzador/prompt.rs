@@ -168,8 +168,9 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
              evidencia»: cuando el commit está listo, haz un solo `{entrega}` y declara reported. \
-             No cierres el turno con un comando tuyo en segundo plano vivo: espera su resultado en el mismo \
-             turno; la ranura pesada ya serializa. \
+             No subas el timeout: lo que pase de ~2 min (`entregar`, tests, clippy) va solo al segundo plano; \
+             sigue con lo que no dependa del resultado (reporte, siguiente edición) y, si no queda nada, \
+             termina el turno: la sesión se reanuda con el resultado. La ranura pesada ya serializa. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
         )),
@@ -366,10 +367,11 @@ mod pruebas {
         assert!(!texto.contains("Criterios que debes cubrir"), "{texto}");
     }
 
-    /// DEV-NO-CIERRA-ESPERANDO: the one-shot dev is told not to end its turn
-    /// with its own command alive in the background.
+    /// DEV-LARGO-EN-BACKGROUND: the one-shot dev is told not to raise the
+    /// timeout; work past ~2 min goes only to the background and the turn
+    /// may end — the session resumes with the result.
     #[test]
-    fn the_launch_prompt_forbids_ending_with_background_work() {
+    fn the_launch_prompt_sends_long_work_to_the_background() {
         let c = Contexto {
             id: "T--PM-a--1",
             ticket: "T",
@@ -388,8 +390,10 @@ mod pruebas {
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
         assert!(
-            texto.contains("No cierres el turno con un comando tuyo en segundo plano vivo"),
+            !texto.contains("espera su resultado en el mismo turno"),
             "{texto}"
         );
+        assert!(texto.contains("No subas el timeout"), "{texto}");
+        assert!(texto.contains("va solo al segundo plano"), "{texto}");
     }
 }
