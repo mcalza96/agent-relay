@@ -401,6 +401,33 @@ pub(crate) fn rojo_de_base_con(
 ) -> Result<Option<Value>, String> {
     let project = PathBuf::from(texto(entry, "project"));
     let gestion = relay_config::gestion_declarada(&project);
+    // ROJO-DEL-FLUJO, before the base run (a book read, no tests): a red
+    // other tickets' dev runs share while main is green is not this dev's;
+    // the delivery goes on and the merge gate's full suite judges it.
+    if let Some(flujo) = relay_gate::evidencia::rojo_del_flujo(
+        &relay_log::gate::rows_resumen_for(&gestion),
+        texto(entry, "ticket"),
+        fallos,
+    ) {
+        let puerta_txt = format!(
+            "rojo del flujo (otros tickets fallan igual, main verde): {}",
+            flujo.join(", ")
+        );
+        registrar(&puerta_txt)?;
+        let mut datos = Map::new();
+        datos.insert("rojo_flujo".into(), json!({"tests": flujo}));
+        datos.insert("preexistente".into(), Value::String(puerta_txt));
+        return Ok(Some(recibo_escritor::actualizar(
+            root,
+            id,
+            &Cambio {
+                a: None,
+                datos,
+                ..Cambio::default()
+            },
+            "relay-cli",
+        )?));
+    }
     let base = {
         let b = texto(entry, "base");
         (!b.is_empty()).then_some(b)
@@ -575,21 +602,35 @@ pub(crate) fn revisar_duplicados(
         }
     }
     let pendientes = relay_engine::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
-    if pendientes.is_empty() {
-        return Ok(());
-    }
     let comando = cfg
         .as_ref()
         .and_then(|c| c.duplicados.as_deref())
         .unwrap_or("");
-    let pares: Vec<String> = pendientes.iter().map(|g| g.linea()).collect();
+    let mut motivos = Vec::new();
+    if !pendientes.is_empty() {
+        let pares: Vec<String> = pendientes.iter().map(|g| g.linea()).collect();
+        motivos.push(format!(
+            "`[mapa] duplicados` (`{comando}`) encontró {} función(es) nueva(s) con gemelo estructural: {}. \
+             Reutiliza el gemelo, o agrega al reporte la sección `{}` con una línea por par (función nueva → gemelo: porqué)",
+            pares.len(),
+            pares.join("; "),
+            relay_engine::mapa::SECCION_GEMELOS
+        ));
+    }
+    // LLAMADORES-AL-ENTREGAR: same opt-in as the twins (a project with a
+    // `[mapa] duplicados` command), same report, one refusal for both.
+    if !comando.trim().is_empty() {
+        let afectadas =
+            relay_engine::llamadores::de_entrega(&GitCli, Path::new(&worktree), &base, sha);
+        let sin = relay_engine::llamadores::sin_respuesta(&texto_reporte, &afectadas);
+        motivos.extend(relay_engine::llamadores::rechazo(&sin));
+    }
+    if motivos.is_empty() {
+        return Ok(());
+    }
     Err(format!(
-        "[regla:mapas] entrega rechazada: `[mapa] duplicados` (`{comando}`) encontró {} función(es) nueva(s) con gemelo estructural: {}. \
-         Reutiliza el gemelo, o agrega al reporte la sección `{}` con una línea por par (función nueva → gemelo: porqué); \
-         luego vuelve a entregar; no es una ronda nueva",
-        pares.len(),
-        pares.join("; "),
-        relay_engine::mapa::SECCION_GEMELOS
+        "[regla:mapas] entrega rechazada: {}; luego vuelve a entregar; no es una ronda nueva",
+        motivos.join(". Además, ")
     ))
 }
 

@@ -20,9 +20,10 @@
 //!   so a CLI map invocation counts like an MCP one.
 //! * `racha <sesion> --herramienta <read|grep|glob|shell-lectura|edit>
 //!   --objetivo "<ruta o patrón>" [--simbolo <ident>]` keeps the per-session
-//!   read streak in the core store: an edit resets it, and the read that
-//!   reaches `[mapa] racha` (default 6) without an edit prints the
-//!   `consulta` for the streak's objectives — once per streak. A
+//!   read streak in the core store: an edit resets it, and after
+//!   `[mapa] racha` (default 6) reads without an edit each new objective
+//!   prints the `consulta` for that one objective (never a joined list,
+//!   and never the same objective twice in a streak). A
 //!   `--simbolo` (a recursive search of one identifier) also prints the
 //!   answer of the worktree's code index (CodeGraph definition + callers,
 //!   else MCView orientation) right away, capped and fail-open: when the
@@ -180,16 +181,17 @@ fn racha(args: &[String]) -> i32 {
     }
     if dispara {
         let inicio = Instant::now();
-        let q = nuevo.objetivos.join(" ");
-        if let Some(texto) = relay_engine::mapa::consultar(cfg.as_ref(), &q, &worktree) {
-            relay_engine::mapa::registrar_evento(
-                &dir,
-                &sesion,
-                nuevo.lecturas,
-                texto.chars().count(),
-                inicio.elapsed().as_millis(),
-            );
-            println!("{texto}");
+        if let Some(q) = nuevo.ultimo.as_deref() {
+            if let Some(texto) = relay_engine::mapa::consultar(cfg.as_ref(), q, &worktree) {
+                relay_engine::mapa::registrar_evento(
+                    &dir,
+                    &sesion,
+                    nuevo.lecturas,
+                    texto.chars().count(),
+                    inicio.elapsed().as_millis(),
+                );
+                println!("{texto}");
+            }
         }
     }
     0

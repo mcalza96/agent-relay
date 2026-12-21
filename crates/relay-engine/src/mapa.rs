@@ -31,7 +31,7 @@
 //! The core names no tool: the command template comes from config and
 //! `{worktree}`/`{base}` become whole argv entries, never a shell string
 //! (the spawn/wait/pipe draining is `lanzador::mapa::correr`, shared with
-//! the launch map). Fail-open: a missing table or key, a missing program,
+//! the map executor). Fail-open: a missing table or key, a missing program,
 //! a failure, a timeout or an empty output all append one
 //! `Duplicados no revisados: motivo=…` line to the report instead of the
 //! section, and the delivery proceeds exactly as without this step.
@@ -55,6 +55,7 @@
 //! (`Diff no revisado: motivo=…`) and the delivery proceeds. The core names
 //! the program ([`DIFF_PROGRAMA`]): no config key and no adapter decides it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -68,23 +69,27 @@ use crate::lanzador::mapa::{correr, correr_rc, partir};
 /// `[mapa] compactacion` may be one command or a list (each stdout its
 /// own block, fail-open per command, one shared `max_chars`/`timeout_s`
 /// total, `{principal}` = the changed file with the most changed
-/// lines); the primitive lives with the launch map's spawn/wait
+/// lines); the primitive lives with the map executor's spawn/wait
 /// machinery; see [`crate::lanzador::mapa::tras_compactar`].
 pub use crate::lanzador::mapa::tras_compactar;
 /// Reads without an edit that fire the query when `[mapa] racha` is
 /// absent or zero.
 pub const RACHA_POR_DEFECTO: u64 = 6;
 
-/// One dev session's read streak: how many reads since the last edit,
-/// the distinct objectives seen in the streak (the query text), and
-/// whether the query already answered in this streak.
+/// One dev session's read streak: how many reads since the last edit and
+/// the objectives the exploration query already answered in it. One
+/// objective at a time: after the threshold, an objective not yet queried
+/// fires once and coming back to an earlier one does not fire again (the
+/// query resolves a single target, never a joined list).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Racha {
     pub lecturas: u64,
+    /// The objective of the last fire: what the CLI queries now.
     #[serde(default)]
-    pub objetivos: Vec<String>,
+    pub ultimo: Option<String>,
+    /// Every objective already queried in this streak.
     #[serde(default)]
-    pub citado: bool,
+    pub consultados: BTreeSet<String>,
 }
 
 /// The streak length that fires `consulta` for this config.
@@ -95,9 +100,10 @@ pub fn umbral(cfg: Option<&MapaCfg>) -> u64 {
 }
 
 /// Advance the streak with one tool call. An edit (`edit`/`write`)
-/// resets the count; a read increments it, records its objective once,
-/// and fires exactly when the count reaches `umbral` — the returned
-/// flag is true only for that one call of the streak.
+/// resets the count; a read increments it and, once the count reaches
+/// `umbral`, fires for an objective not yet queried in the streak (the
+/// target of this query), so no objective is queried twice in a streak,
+/// however often the dev alternates back to it, and a later one still is.
 #[must_use]
 pub fn siguiente(estado: &Racha, herramienta: &str, objetivo: &str, umbral: u64) -> (Racha, bool) {
     if herramienta == "edit" || herramienta == "write" {
@@ -106,12 +112,12 @@ pub fn siguiente(estado: &Racha, herramienta: &str, objetivo: &str, umbral: u64)
     let mut nuevo = estado.clone();
     nuevo.lecturas = nuevo.lecturas.saturating_add(1);
     let objetivo = objetivo.trim();
-    if !objetivo.is_empty() && !nuevo.objetivos.iter().any(|o| o == objetivo) {
-        nuevo.objetivos.push(objetivo.to_string());
-    }
-    let dispara = nuevo.lecturas >= umbral.max(1) && !nuevo.citado;
+    let dispara = !objetivo.is_empty()
+        && nuevo.lecturas >= umbral.max(1)
+        && !nuevo.consultados.contains(objetivo);
     if dispara {
-        nuevo.citado = true;
+        nuevo.consultados.insert(objetivo.to_string());
+        nuevo.ultimo = Some(objetivo.to_string());
     }
     (nuevo, dispara)
 }
@@ -128,7 +134,14 @@ pub fn consultar(cfg: Option<&MapaCfg>, q: &str, worktree: &str) -> Option<Strin
         .map(|p| p.replace("{q}", q).replace("{worktree}", worktree))
         .collect();
     let tope = Duration::from_secs(cfg.timeout_s.max(1));
-    let salida = mapa::correr(&programa, &args, worktree, tope).ok()?;
+    let salida = sin_ansi(&mapa::correr(&programa, &args, worktree, tope).ok()?);
+    // An objective the index does not know answers "did not resolve": an
+    // error line, not a map. Injecting it only misleads the dev, so it is
+    // dropped like an empty answer (the same rule the code-index search
+    // applies, on ANSI-free text: a tool may colour that line).
+    if sin_resolver(&salida) {
+        return None;
+    }
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
     let recorte: String = salida.chars().take(max).collect();
     if recorte.trim().is_empty() {
@@ -690,7 +703,7 @@ pub fn gemelos_sin_porque<'a>(reporte: &str, gemelos: &'a [Gemelo]) -> Vec<&'a G
 
 /// One line per run in the tick log: provider, candidates, chars and
 /// time (or why the warning was omitted). Single line: the provider is
-/// restricted to filename characters, like the launch map's event.
+/// restricted to filename characters, like the other map events.
 pub fn registrar(root: &Path, resultado: &Resultado) {
     let proveedor = proveedor_limpio(&resultado.proveedor);
     let linea = match resultado.motivo {
@@ -795,7 +808,7 @@ fn seccion_de(texto: &str) -> Option<String> {
 
 /// Trimmed body of the `encabezado` section of `texto` (up to the next
 /// `## ` heading), or `None` without a non-empty one.
-fn cuerpo_de_seccion(texto: &str, encabezado: &str) -> Option<String> {
+pub(crate) fn cuerpo_de_seccion(texto: &str, encabezado: &str) -> Option<String> {
     let mut cuerpo: Vec<&str> = Vec::new();
     let mut dentro = false;
     for linea in texto.lines() {
@@ -1342,15 +1355,31 @@ fn dia_de(ts: &str) -> Option<String> {
 
 /// Whether `herramienta` is an own map call under the config pattern:
 /// any non-blank `[mapa] herramientas` entry contained in the name,
-/// case-insensitively. The core names no tool; the pattern is config.
+/// case-insensitively, or its MCP form. The core names no tool; the
+/// pattern is config.
+///
+/// The MCP form reads `_` as a space and drops a leading `-`, so a
+/// pattern `prog --flag` also matches the harness tool `prog_flag`:
+/// `mcview --orient` credits `mcview_orient` like the CLI.
 #[must_use]
 pub fn es_propia(herramienta: &str, patrones: &[String]) -> bool {
     let nombre = herramienta.trim().to_lowercase();
+    let mcp = nombre.replace('_', " ");
     patrones
         .iter()
         .map(|p| p.trim().to_lowercase())
         .filter(|p| !p.is_empty())
-        .any(|p| nombre.contains(&p))
+        .any(|p| nombre.contains(&p) || mcp.contains(&sin_guiones(&p)))
+}
+
+/// `mcview --orient x` → `mcview orient x`: the shape an MCP tool name
+/// takes once `_` reads as a space.
+fn sin_guiones(patron: &str) -> String {
+    patron
+        .split_whitespace()
+        .map(|t| t.trim_start_matches('-'))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Whether `herramienta` is blind exploration: the generic read/search
@@ -1525,6 +1554,79 @@ pub fn inyecciones_desde_log(
 mod pruebas {
     use super::*;
 
+    #[test]
+    fn la_racha_consulta_un_objetivo_a_la_vez_y_solo_cuando_cambia() {
+        let mut estado = Racha::default();
+        let mut dispara = false;
+        for _ in 0..6 {
+            (estado, dispara) = siguiente(&estado, "read", "src/a.rs", 6);
+        }
+        assert!(dispara, "la sexta lectura dispara por el objetivo");
+        assert_eq!(estado.ultimo.as_deref(), Some("src/a.rs"));
+        (estado, dispara) = siguiente(&estado, "read", "src/a.rs", 6);
+        assert!(!dispara, "repetir el mismo objetivo no vuelve a disparar");
+        (estado, dispara) = siguiente(&estado, "read", "src/b.rs", 6);
+        assert!(dispara, "un objetivo nuevo vuelve a disparar");
+        assert_eq!(estado.ultimo.as_deref(), Some("src/b.rs"));
+        // Alternar de vuelta no re-dispara: el conjunto recuerda toda la racha.
+        (estado, dispara) = siguiente(&estado, "read", "src/a.rs", 6);
+        assert!(
+            !dispara,
+            "volver a un objetivo ya consultado en la racha no dispara"
+        );
+        (estado, dispara) = siguiente(&estado, "read", "src/b.rs", 6);
+        assert!(!dispara, "ninguno de los dos se repite");
+        (estado, dispara) = siguiente(&estado, "read", "src/c.rs", 6);
+        assert!(dispara, "uno que la racha aún no vio sí dispara");
+        assert_eq!(
+            estado
+                .consultados
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["src/a.rs", "src/b.rs", "src/c.rs"],
+            "el conjunto guarda cada objetivo consultado"
+        );
+        let (estado, dispara) = siguiente(&estado, "edit", "src/b.rs", 6);
+        assert!(
+            !dispara && estado == Racha::default(),
+            "una edición reinicia"
+        );
+    }
+
+    // The doubles are `#!/bin/sh` scripts; Windows has no `sh`
+    // (WIN-CI-BLOQUEANTE).
+    #[cfg(unix)]
+    #[test]
+    fn la_salida_que_no_resuelve_no_se_inyecta_ni_coloreada(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        let guion = d.path().join("orient.sh");
+        std::fs::write(
+            &guion,
+            "#!/bin/sh\nprintf '\\033[31mdid not resolve: nada\\033[0m\\n'\n",
+        )?;
+        relay_core::fs::make_executable(&guion)?;
+        let cfg = relay_config::proyecto::desde_texto(
+            &format!("[mapa]\nconsulta = \"{}\"\n", guion.display()),
+            std::path::Path::new("proyecto.toml"),
+        )
+        .ok()
+        .and_then(|c| c.mapa);
+        assert_eq!(
+            consultar(cfg.as_ref(), "nada", ""),
+            None,
+            "el error del índice no es un mapa, ni con ANSI"
+        );
+        std::fs::write(&guion, "#!/bin/sh\necho 'ORIENT nada'\n")?;
+        assert_eq!(
+            consultar(cfg.as_ref(), "nada", "").as_deref(),
+            Some("ORIENT nada"),
+            "una respuesta real sí se inyecta"
+        );
+        Ok(())
+    }
+
     fn resultado(cuerpo: Option<&str>, motivo: Option<&'static str>) -> Resultado {
         Resultado {
             proveedor: "doble".to_string(),
@@ -1691,7 +1793,7 @@ mod pruebas {
         // Without the key there is no alert, and without the pattern no
         // own calls are claimed.
         let sin_claves = relay_config::proyecto::desde_texto(
-            "[mapa]\ncomando = \"true\"\n",
+            "[mapa]\nconsulta = \"true\"\n",
             std::path::Path::new("proyecto.toml"),
         )
         .ok()
@@ -1702,6 +1804,25 @@ mod pruebas {
             sin_propias.iter().all(|r| r.propias == 0),
             "{sin_propias:?}"
         );
+    }
+
+    /// MAPA-COMO-HERRAMIENTA: the MCP tool credits like its CLI: `_` reads
+    /// as a space and a leading `-` is dropped, so `mcview --orient` covers
+    /// `mcview_orient`, and the bare program still covers both.
+    #[test]
+    fn la_llamada_mcp_cuenta_como_su_cli() {
+        let patron = |p: &str| vec![p.to_string()];
+        assert!(es_propia("mcview_orient", &patron("mcview --orient")));
+        assert!(es_propia(
+            "mcview --orient src/a.rs",
+            &patron("mcview --orient")
+        ));
+        assert!(es_propia("codegraph_context", &patron("codegraph context")));
+        assert!(es_propia("mcview", &patron("mcview")));
+        // Another flag or another program never matches.
+        assert!(!es_propia("mcview_diff", &patron("mcview --orient")));
+        assert!(!es_propia("codegraph_query", &patron("mcview --orient")));
+        assert!(!es_propia("read", &patron("mcview --orient")));
     }
 
     #[test]

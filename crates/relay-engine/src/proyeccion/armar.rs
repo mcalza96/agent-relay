@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::lanzables::{resolver_espera, Proyeccion};
 
@@ -13,6 +13,7 @@ use super::recibos::{estados_cola, pedido_para_ticket, prs_mergeadas, recibos_po
 use super::status::{celda, estado_escrito, tickets_de_status};
 use super::tickets::{derivacion, es_sin_entrega, siguiente_parte, Derivacion};
 use relay_core::status_table::board_rows;
+use serde_json::Value;
 
 /// What the gather needs: the gestion, the optional machine registry, the
 /// clock in local minutes, and the demand-memo directory (all resolved by the
@@ -75,6 +76,22 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
     std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs))
 }
 
+/// The launch view of `gestion` for one reader: the pass's shared gather
+/// when one is open, else a fresh one. The single reader of the closed,
+/// dropped and discarded facts (dependencies ask here, never again).
+pub(crate) fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
+    let memo = std::env::temp_dir();
+    let entrada = Entrada {
+        gestion,
+        casa: None,
+        ahora_min: None,
+        ahora_epoch: None,
+        memo_dir: &memo,
+        estados: None,
+    };
+    reunion(&entrada, &super::diffs::CacheDiffs::persistente(gestion))
+}
+
 /// The clock-free gather of one gestion: the projection before the
 /// caller's clock (`hora:` waits) and the machine quota, plus what the
 /// clock needs to resolve the waits again.
@@ -84,6 +101,9 @@ pub(crate) struct Reunion {
     conocidos: BTreeSet<String>,
     merges: BTreeSet<u64>,
     decisiones: BTreeSet<String>,
+    /// Tickets whose every receipt is terminal without a delivery: the
+    /// order was discarded (or superseded) and nothing newer runs.
+    discarded: BTreeSet<String>,
 }
 
 impl Reunion {
@@ -104,6 +124,25 @@ impl Reunion {
             }
         }
         proyeccion
+    }
+
+    /// Tickets closed for dependency filtering (see
+    /// [`Proyeccion::cerradas_para`]): the one set `lanzables` reads.
+    pub(crate) fn cerradas_para(&self) -> BTreeSet<String> {
+        self.proyeccion.cerradas_para()
+    }
+
+    /// Whether `ticket` exists for the launch view (a board row, closed or
+    /// archived): a missing dependency is a typo, not a wait.
+    pub(crate) fn conoce(&self, ticket: &str) -> bool {
+        self.conocidos.contains(ticket)
+    }
+
+    /// Whether the latest attempt of `ticket` was discarded (or superseded)
+    /// with nothing newer running: the one case a queued order waits on and
+    /// still asks the supervisor about.
+    pub(crate) fn descartado(&self, ticket: &str) -> bool {
+        self.discarded.contains(ticket)
     }
 }
 
@@ -142,14 +181,50 @@ fn reunir<D: Diffs>(
             cerrados.insert(ticket);
         }
     }
+    let discarded = discarded_tickets(&recibos);
     let cola = relay_log::queue_at(&root);
     let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
+    // A pending order behind open predecessors is neither an open request
+    // nor work in progress: the board keeps reading its dependency
+    // (DEPENDIENTE-SE-LANZA-SOLO) through the same check the launch uses.
+    let cerradas_para = {
+        let mut cerradas = cerrados.clone();
+        cerradas.extend(dropped.iter().cloned());
+        cerradas
+    };
+    let esperando: BTreeSet<String> = cola
+        .iter()
+        .filter(|e| e.suffix == ".json")
+        .filter(|e| {
+            let ticket = e.data.get("ticket").and_then(Value::as_str).unwrap_or("");
+            let exenta = por_ticket.get(ticket).is_some_and(|filas| {
+                filas
+                    .iter()
+                    .any(|c| crate::launch_check::cites_exception(&c.join(" ")))
+            });
+            !exenta
+                && !crate::launch_check::open_predecessors_in(
+                    &cerradas_para,
+                    gestion,
+                    ticket,
+                    &filas,
+                )
+                .is_empty()
+        })
+        .filter_map(|e| {
+            e.data
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| e.name.strip_suffix(&e.suffix).map(str::to_string))
+        })
+        .collect();
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
-        let d = derivacion(ticket, &recibos, diffs, gestion);
+        let d = derivacion(ticket, &recibos, diffs, gestion, &esperando);
         if d == Derivacion::Cerrada {
             cerrados.insert(ticket.clone());
         }
@@ -181,7 +256,7 @@ fn reunir<D: Diffs>(
         }
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
-        let pedido = pedido_para_ticket(&cola, &estados, ticket);
+        let pedido = pedido_para_ticket(&cola, &estados, ticket, &esperando);
         let (espera, avisar) = resolver_espera(
             &depende,
             &cerrados,
@@ -230,7 +305,31 @@ fn reunir<D: Diffs>(
         conocidos,
         merges,
         decisiones,
+        discarded,
     }
+}
+
+/// Tickets whose every receipt is terminal without a delivery: the order
+/// was discarded (or superseded) and nothing newer runs. One non-final
+/// receipt (a retry, a live attempt) keeps the ticket out.
+fn discarded_tickets(recibos: &BTreeMap<String, Value>) -> BTreeSet<String> {
+    let mut estados: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for datos in recibos.values() {
+        let Some(ticket) = datos.get("ticket").and_then(Value::as_str) else {
+            continue;
+        };
+        let estado = relay_log::consultas::normalizar(
+            datos.get("status").and_then(Value::as_str).unwrap_or(""),
+        );
+        estados.entry(ticket).or_default().push(estado);
+    }
+    estados
+        .into_iter()
+        .filter(|(_, es)| {
+            !es.is_empty() && es.iter().all(|e| matches!(*e, "discarded" | "superseded"))
+        })
+        .map(|(ticket, _)| ticket.to_string())
+        .collect()
 }
 
 /// A live request without a delivery for `ticket`: only caller-resolved
@@ -323,39 +422,6 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
         });
     }
     abiertas
-}
-
-/// Closed tickets for the launch view: every ticket whose rows all read
-/// `closed`, plus archived ones.
-#[must_use]
-pub fn cerrados_oportunidades(
-    filas: &[(String, String, Vec<String>)],
-    root: Option<&Path>,
-    gestion: Option<&Path>,
-) -> BTreeSet<String> {
-    let por_ticket = por_ticket(filas);
-    let es_cerrada = |c: &[String]| estado_escrito(celda(c, 3)).as_deref() == Some("closed");
-    let mut cerrados: BTreeSet<String> = por_ticket
-        .iter()
-        .filter(|(_, cs)| cs.iter().all(|c| es_cerrada(c)))
-        .map(|(t, _)| t.clone())
-        .collect();
-    if let Some(root) = root {
-        let gestion_archivo: Option<PathBuf> = gestion.map(Path::to_path_buf).or_else(|| {
-            (root.file_name().and_then(|n| n.to_str()) == Some("inbox"))
-                .then(|| root.parent().map(Path::to_path_buf))
-                .flatten()
-        });
-        if let Some(gestion) = gestion_archivo {
-            let (archivados, _) = tickets_de_status(&gestion);
-            cerrados.extend(
-                archivados
-                    .into_iter()
-                    .filter(|t| !por_ticket.contains_key(t)),
-            );
-        }
-    }
-    cerrados
 }
 
 /// The boards read once for every dependency question of a pass: the live

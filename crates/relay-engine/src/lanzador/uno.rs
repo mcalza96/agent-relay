@@ -5,6 +5,8 @@
 //! the launch itself runs outside the lock.
 
 use super::elegir::Candidato;
+use super::vivos::tipo_de;
+use crate::cupo::Tipo;
 use std::collections::BTreeSet;
 
 /// What the tick did.
@@ -35,12 +37,13 @@ pub trait Tick {
     fn espera_servicio(&mut self) -> Option<String> {
         None
     }
-    /// `(live here, of them unknown)`.
-    fn vivos(&mut self) -> (usize, usize);
-    fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>);
-    /// Logs the full quota (once per count).
-    fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>);
-    fn cupo_libre(&mut self);
+    /// `(live here of the lane, of them unknown)`.
+    fn vivos(&mut self, tipo: Tipo) -> (usize, usize);
+    /// Whether one more of the lane fits, with this inbox's live count.
+    fn puede(&mut self, tipo: Tipo, vivos_local: usize) -> (bool, Option<String>);
+    /// Logs the full quota of the lane (once per count).
+    fn cupo_lleno(&mut self, tipo: Tipo, vivos: usize, desconocidos: usize, razon: Option<&str>);
+    fn cupo_libre(&mut self, tipo: Tipo);
     fn cola(&mut self) -> Vec<Candidato>;
     /// `Some(owner)` while a pause is in force (`None` owner: nobody launches).
     fn pausa(&mut self) -> Option<Option<String>>;
@@ -48,6 +51,12 @@ pub trait Tick {
     fn harness(&self, c: &Candidato) -> String;
     fn cuota_agotada(&self, harness: &str) -> bool;
     fn omitir(&mut self, motivo: &str);
+    /// Whether `c` waits on a predecessor: resolved here (a closed one
+    /// releases the wait) and skipped silently while it waits. Runs before
+    /// [`Tick::rechazo`], so a wait never blocks nor notifies.
+    fn waiting(&mut self, _c: &mut Candidato) -> bool {
+        false
+    }
     /// Why `c` cannot launch (harness port, guard, live delivery, prompt,
     /// project); fills what the launch needs on success.
     fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String>;
@@ -70,19 +79,41 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
         t.soltar();
         return Resultado::Vacio;
     }
-    let (vivos, desconocidos) = t.vivos();
-    let (puede, razon) = t.puede(vivos);
-    if !puede {
-        t.cupo_lleno(vivos, desconocidos, razon.as_deref());
-        t.soltar_maquina();
-        t.soltar();
-        return Resultado::Vacio;
-    }
-    t.cupo_libre();
     let pausa = t.pausa();
+    let cola = t.cola();
+    // Each lane asks its own quota, once per tick: a full dev quota never
+    // holds a lens, nor a full review round the next dev.
+    let mut respuestas: Vec<(Tipo, bool, usize, usize, Option<String>)> = Vec::new();
+    for tipo in Tipo::TODOS {
+        if !cola.iter().any(|c| tipo_de(&c.datos) == tipo) {
+            continue;
+        }
+        let (vivos, desconocidos) = t.vivos(tipo);
+        let (puede, razon) = t.puede(tipo, vivos);
+        respuestas.push((tipo, puede, vivos, desconocidos, razon));
+    }
+    // Room first: a free lane clears the retry mark a full lane would leave.
+    for (tipo, puede, ..) in &respuestas {
+        if *puede {
+            t.cupo_libre(*tipo);
+        }
+    }
+    for (tipo, puede, vivos, desconocidos, razon) in &respuestas {
+        if !*puede {
+            t.cupo_lleno(*tipo, *vivos, *desconocidos, razon.as_deref());
+        }
+    }
+    let libre = |tipo: Tipo| {
+        respuestas
+            .iter()
+            .any(|(vista, puede, ..)| *vista == tipo && *puede)
+    };
     let mut cambios: Vec<(String, &str)> = Vec::new();
     let mut elegido = None;
-    for mut c in t.cola() {
+    for mut c in cola {
+        if !libre(tipo_de(&c.datos)) {
+            continue;
+        }
         if let Some(dueno) = &pausa {
             if c.campo("pm") != dueno.as_deref() {
                 continue;
@@ -96,6 +127,9 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
             continue;
         }
         let id = c.campo("id").unwrap_or("").to_string();
+        if t.waiting(&mut c) {
+            continue;
+        }
         if let Some(error) = t.rechazo(&mut c, &nombre) {
             if t.bloquear(&mut c, &error) {
                 cambios.push((id, "bloqueado"));

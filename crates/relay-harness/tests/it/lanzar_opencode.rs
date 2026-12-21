@@ -32,8 +32,8 @@ fn a_plain_request_runs_with_its_title_and_json_output() {
 /// override (~100k of usable conversation), never as a replacement config.
 #[test]
 fn a_plain_request_compacts_around_100k_tokens() {
-    use relay_harness::lanzar_opencode::config_compactacion;
-    let config: serde_json::Value = serde_json::from_str(&config_compactacion()).unwrap();
+    use relay_harness::lanzar_opencode::config_lanzamiento;
+    let config: serde_json::Value = serde_json::from_str(&config_lanzamiento(&[])).unwrap();
     assert_eq!(config["compaction"]["buffer"], 100000);
     let a = Arranque {
         binario: "oc",
@@ -47,10 +47,52 @@ fn a_plain_request_compacts_around_100k_tokens() {
     );
 }
 
+/// MAPA-COMO-HERRAMIENTA: every map tool the project declares reaches the
+/// dev's harness config as an MCP server, so `mcview_orient` and
+/// `codegraph_context` are first-class tools instead of CLIs to remember.
+#[test]
+fn declared_map_tools_become_mcp_servers_of_the_launch() {
+    let herramientas = vec!["mcview".to_string(), "codegraph".to_string()];
+    let a = Arranque {
+        binario: "oc",
+        titulo: "t",
+        herramientas: &herramientas,
+        ..Default::default()
+    };
+    let cmd = LanzarOpencode.comando(&a).unwrap();
+    let config: serde_json::Value =
+        serde_json::from_str(cmd[1].strip_prefix("OPENCODE_CONFIG_CONTENT=").unwrap()).unwrap();
+    assert_eq!(config["mcp"]["mcview"]["type"], "local");
+    assert_eq!(config["mcp"]["mcview"]["enabled"], true);
+    assert_eq!(
+        config["mcp"]["mcview"]["command"],
+        serde_json::json!(["mcview", "--mcp"])
+    );
+    assert_eq!(
+        config["mcp"]["codegraph"]["command"],
+        serde_json::json!(["codegraph", "serve", "--mcp"])
+    );
+    assert_eq!(config["compaction"]["buffer"], 100000);
+
+    // A name the adapter does not know is skipped, never an error.
+    let otro = vec!["otro".to_string()];
+    let sin = Arranque {
+        binario: "oc",
+        titulo: "t",
+        herramientas: &otro,
+        ..Default::default()
+    };
+    let cmd = LanzarOpencode.comando(&sin).unwrap();
+    assert_eq!(
+        cmd[1],
+        "OPENCODE_CONFIG_CONTENT={\"compaction\":{\"buffer\":100000}}"
+    );
+}
+
 #[test]
 fn the_read_only_profile_denies_all_but_its_output_and_needs_one() {
-    assert!(comando("oc", "t", Some(SOLO_LECTURA), None).is_err());
-    let cmd = comando("oc", "t", Some(SOLO_LECTURA), Some("/r/out.md")).unwrap();
+    assert!(comando("oc", "t", Some(SOLO_LECTURA), None, &[]).is_err());
+    let cmd = comando("oc", "t", Some(SOLO_LECTURA), Some("/r/out.md"), &[]).unwrap();
     assert_eq!(&cmd[2..6], ["oc", "--standalone", "run", "--agent"]);
     let config: serde_json::Value =
         serde_json::from_str(cmd[1].strip_prefix("OPENCODE_CONFIG_CONTENT=").unwrap()).unwrap();

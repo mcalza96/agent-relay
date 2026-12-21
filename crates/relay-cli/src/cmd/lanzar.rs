@@ -5,6 +5,7 @@ use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
+use relay_engine::cupo::Tipo;
 use relay_engine::lanzador::consumo::tick;
 use relay_engine::lanzador::encolar::PuertoHarness;
 use relay_engine::lanzador::tick_real::TickReal;
@@ -46,6 +47,9 @@ pub fn run(args: &[String]) -> i32 {
     let relay = relay();
     let mut lanzado: Option<String> = None;
     let trabajar = |arriendo: &mut relay_engine::lanzador::consumo::ArriendoTick| {
+        // One gather per pass for the auto launch, the wait checks and every
+        // refusal (MOTOR-PASADA-COMPARTIDA).
+        let _pasada = relay_engine::proyeccion::Pasada::abrir();
         let git = relay_git::arbol::GitCli;
         // One store snapshot for the tick and its port: two `del_entorno`
         // calls read the process table twice.
@@ -61,7 +65,7 @@ pub fn run(args: &[String]) -> i32 {
             candado_maquina: None,
         };
         let puerto = PuertoHarness::new(&root, tienda);
-        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t);
+        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t, Tipo::Dev);
         relay_engine::lanzador::auto::lanzar_auto(
             &root,
             project.as_deref(),
