@@ -133,7 +133,7 @@ fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Sa
     for var in [
         "SCRUM_GESTION",
         "GESTION",
-        "SCRUM_TEST_REPO",
+        "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_BUZON",
         "CLAUDE_CODE_SESSION_ID",
     ] {
@@ -246,7 +246,7 @@ fn build_head_answers_without_the_gate() {
     let salida = relay_core::testkit::bin::relay!()
         .arg("--build-head")
         .env_remove("SCRUM_SKILL")
-        .env_remove("SCRUM_TEST_REPO")
+        .env_remove("AGENT_RELAY_TEST_REPO")
         .env_remove("SCRUM_GESTION")
         .env_remove("GESTION")
         .output()
@@ -321,7 +321,7 @@ fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) ->
     for var in [
         "SCRUM_GESTION",
         "GESTION",
-        "SCRUM_TEST_REPO",
+        "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_BUZON",
         "CLAUDE_CODE_SESSION_ID",
         relay_core::entorno::BUILD_HEAD,

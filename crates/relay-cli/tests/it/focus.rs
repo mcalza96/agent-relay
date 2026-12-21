@@ -36,8 +36,8 @@ const ENV_TURNO: [&str; 6] = [
     "PM_LINE",
     "SCRUM_GESTION",
     "GESTION",
-    "SCRUM_TEST_REPO",
-    "SCRUM_TEST_GESTION_DIR",
+    "AGENT_RELAY_TEST_REPO",
+    "AGENT_RELAY_TEST_GESTION_DIR",
 ];
 
 fn salida(cmd: &mut std::process::Command) -> (i32, String, String) {

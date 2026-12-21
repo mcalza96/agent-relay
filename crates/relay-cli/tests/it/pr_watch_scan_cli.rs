@@ -51,7 +51,7 @@ impl Mundo {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .env("PATH", format!("{d}/bin:{path}"))
             .env("SCRUM_GESTION", format!("{d}/gestion"))
-            .env("SCRUM_TEST_REPO", "1") // no real consumer is woken
+            .env("AGENT_RELAY_TEST_REPO", "1") // no real consumer is woken
             .args(["pr_watch", &format!("{d}/app")])
             .output()
             .unwrap();

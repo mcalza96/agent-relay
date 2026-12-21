@@ -1420,7 +1420,7 @@ mod tests {
     }
 
     fn sin_despertar() {
-        std::env::set_var("SCRUM_TEST_REPO", "1");
+        std::env::set_var("AGENT_RELAY_TEST_REPO", "1");
     }
 
     fn fila(gestion: &Path, id: &str) -> Entrada {

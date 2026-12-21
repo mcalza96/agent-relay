@@ -6,7 +6,7 @@
 fn relay(args: &[&str]) -> (i32, String, String) {
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
-    cmd.env("SCRUM_TEST_REPO", "1");
+    cmd.env("AGENT_RELAY_TEST_REPO", "1");
     match cmd.output() {
         Ok(o) => (
             o.status.code().unwrap_or(-1),

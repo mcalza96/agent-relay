@@ -95,7 +95,7 @@ pub fn entorno_git() -> std::process::Command {
 /// Test-suite marker: a process running under the test suite (the nextest
 /// setup script exports it, tests pin it per command). Under the suite
 /// relay launches nothing detached and skips real waits on outside services.
-pub const SUITE: &str = "SCRUM_TEST_REPO";
+pub const SUITE: &str = "AGENT_RELAY_TEST_REPO";
 
 /// Whether this process runs under the test suite ([`SUITE`] set and not
 /// blank). The single reading every "nothing real under the suite" branch

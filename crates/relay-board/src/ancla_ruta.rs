@@ -185,8 +185,8 @@ pub fn raiz_gestion(ent: &dyn Entorno, repo: &Path) -> Result<PathBuf, Error> {
         .filter(|v| !v.trim().is_empty())
         .or_else(|| ent.var("GESTION").filter(|v| !v.trim().is_empty()));
     if crudo.is_none() {
-        let prueba = ent.var("SCRUM_TEST_REPO").unwrap_or_default();
-        let gestion = ent.var("SCRUM_TEST_GESTION_DIR").unwrap_or_default();
+        let prueba = ent.var("AGENT_RELAY_TEST_REPO").unwrap_or_default();
+        let gestion = ent.var("AGENT_RELAY_TEST_GESTION_DIR").unwrap_or_default();
         if !prueba.trim().is_empty() && !gestion.trim().is_empty() {
             let real = std::fs::canonicalize(&base).unwrap_or_else(|_| base.clone());
             let real_prueba =
