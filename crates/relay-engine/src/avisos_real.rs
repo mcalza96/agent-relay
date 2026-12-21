@@ -172,23 +172,26 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
 }
 
 /// Life of the supervisor session, as ESTADO-POR-HOOKS reports it: the
-/// latest session registered for the `po` role's mailbox (the same resolver
-/// the drain uses for its escalation recipient) is decoded by
-/// [`crate::reacciones::reportada`]. A terminal `ended` report is
-/// `Terminada`; a report whose process still runs is `Viva`; anything else
-/// proves nothing and reads `NoVerificable`.
+/// latest session registered for the `po` role (or holding the `po`
+/// mailbox) is decoded by [`crate::reacciones::reportada`]. A terminal
+/// `ended` report is `Terminada`; a report whose process still runs is
+/// `Viva`; anything else proves nothing and reads `NoVerificable`.
 #[must_use]
 pub fn vida_supervisor(raiz: &Path) -> relay_avisos::compromiso::VidaSupervisor {
     use crate::reacciones::Reporte;
     use relay_avisos::compromiso::VidaSupervisor;
-    let supervisor = buzon_de_rol_en(raiz, "po").unwrap_or_default();
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(raiz)) else {
         return VidaSupervisor::NoVerificable;
     };
+    let po = buzon_de_rol_en(raiz, "po");
     let sesiones = relay_log::consultas::sesiones(&base).unwrap_or_default();
     let sesion = sesiones
         .iter()
-        .filter(|fila| fila.get("buzon").and_then(Value::as_str) == Some(supervisor.as_str()))
+        .filter(|fila| {
+            let rol = fila.get("rol").and_then(Value::as_str);
+            let buzon = fila.get("buzon").and_then(Value::as_str);
+            rol == Some("po") || (po.is_some() && buzon == po.as_deref())
+        })
         .max_by_key(|fila| fila.get("ts").and_then(Value::as_str).unwrap_or(""))
         .and_then(|fila| fila.get("sesion").and_then(Value::as_str))
         .map(|s| Value::String(s.to_string()));
@@ -287,17 +290,50 @@ mod tests {
         let inicio = relay_core::proceso::inicio(pid).unwrap();
         relay_log::estado_agente::reportar(&base, "ses-tec", "working", Some((pid, inicio)), ts)
             .unwrap();
-        // A later live session of the `po` role in another mailbox: filtering
-        // by role instead of mailbox would read it as the supervisor's.
-        let ts2 = "2026-12-20 00:01 +0000";
-        relay_log::sesiones::registrar(&base, "po", "h", Some("PO2"), "claude", "ses-po2", ts2)
-            .unwrap();
-        relay_log::estado_agente::reportar(&base, "ses-po2", "working", Some((pid, inicio)), ts2)
-            .unwrap();
         assert_eq!(
             vida_supervisor(&inbox),
             VidaSupervisor::Terminada,
             "the po mailbox holds the escalation, not the live role that merges"
+        );
+    }
+
+    /// A `po` session registered under a mailbox other than the configured
+    /// one still counts as the supervisor's: filtering by mailbox alone
+    /// would read `NoVerificable` here instead of following its reports.
+    #[test]
+    fn la_vida_del_supervisor_se_lee_del_rol_po_aunque_el_buzon_registrado_difiera() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".agent-relay")).unwrap();
+        std::fs::write(
+            inbox.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let ts = "2026-12-20 00:00 +0000";
+        relay_log::sesiones::registrar(&base, "po", "h", Some("OTRO"), "claude", "ses-po-otro", ts)
+            .unwrap();
+        let pid = std::process::id();
+        let inicio = relay_core::proceso::inicio(pid).unwrap();
+        relay_log::estado_agente::reportar(
+            &base,
+            "ses-po-otro",
+            "working",
+            Some((pid, inicio)),
+            ts,
+        )
+        .unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Viva,
+            "the po role session in another mailbox is the supervisor's"
+        );
+        relay_log::estado_agente::reportar(&base, "ses-po-otro", "ended", None, ts).unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Terminada,
+            "its ended report is the supervisor's, whatever mailbox it registered"
         );
     }
 }
