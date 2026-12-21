@@ -11,7 +11,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::estado::Estado;
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, Evento, Instante, ReturnCause};
 use relay_core::ids::{PedidoId, Sha};
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
@@ -608,4 +608,101 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
             .count();
         assert_eq!(vivas, 1, "un solo merge vivo");
     }
+}
+
+/// Un Devuelto por revisión sin fila de merge del head: `rojo_de` no tiene
+/// fila que leer y responde `None`; antes hacía `swap_remove` sobre la lista
+/// vacía y entraba en pánico (`merge_encolar` → `dictamen` → `hechos`).
+#[test]
+fn devuelto_por_revision_sin_fila_de_merge_no_entra_en_panico() {
+    let c = caso();
+    lanzar(&c);
+    recibo(&c);
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).expect("eventos.db");
+    relay_log::registrar(
+        &mut base,
+        &Evento::Devuelto {
+            pedido: pedido_id(),
+            motivo: "revisión del PM".into(),
+            actor: actor(),
+            en: en(),
+            cause: Some(ReturnCause::Review),
+        },
+        "revision",
+        None,
+    )
+    .expect("registra la devolución de revisión");
+    let criterio = relay_engine::reencolar::Criterio {
+        root: &c.root,
+        gestion: &c.gestion,
+        pedido: "T-1",
+        head: &c.head,
+        pm: Some(ACTOR),
+        actor: None,
+    };
+    let h = relay_engine::reencolar::hechos(&criterio).expect("hechos sin fila de merge");
+    assert!(!h.origen_merge, "sin gate de merge no hay origen merge");
+    let e = relay_engine::reencolar::dictamen(&criterio).expect_err("la revisión no reencola");
+    assert!(e.contains("no vino del gate de merge"), "{e}");
+}
+
+/// Sin entrega verde no hay reencolado ni con rojo sin resultados: la base
+/// exigía la entrega verde antes de mirar el rojo.
+#[test]
+fn el_rojo_sin_resultados_sin_entrega_verde_no_reencola() {
+    let c = caso();
+    lanzar(&c);
+    recibo(&c);
+    let f = FakeGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    fila_roja_con(&c, relay_gate::delivery::NO_RESULTS_FULL);
+    let filas_antes = relay_gate::cola_io::leer(&c.gestion).unwrap().len();
+    let e = mergear(&por_pr(&c, &f)).expect_err("sin entrega verde no reencola");
+    assert!(e.contains("sin gate de entrega verde"), "{e}");
+    assert_eq!(
+        relay_gate::cola_io::leer(&c.gestion).unwrap().len(),
+        filas_antes,
+        "nada encolado sin entrega verde"
+    );
+}
+
+/// UNA-REACCION-AL-ROJO: un rojo heredado de main (`rojo-base`) llega al
+/// dictamen y reencola el mismo head, sin relanzar dev.
+#[test]
+fn la_reaccion_reencola_un_rojo_heredado_de_main() {
+    let c = caso();
+    lanzar(&c);
+    recibo(&c);
+    let f = FakeGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    entrega_verde(&c, &[TEST_ENTREGA]);
+    fila_roja(&c, FALLO_PROPIO);
+    // El gate clasifica el rojo como heredado cuando todo fallo ya falla en main.
+    let mut filas = relay_gate::cola_io::leer(&c.gestion).unwrap();
+    for fila in &mut filas {
+        if fila.tipo == "merge" && fila.head.as_deref() == Some(c.head.as_str()) {
+            fila.estado = "rojo-base".into();
+        }
+    }
+    relay_gate::cola_io::escribir(&c.gestion, &filas).unwrap();
+    cerrar_filas(&c);
+    let antes = relay_gate::cola_io::leer(&c.gestion).unwrap().len();
+    let obra = relay_engine::rework::reaccionar_al_rojo_con(
+        &c.root,
+        "T-1",
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert!(
+        matches!(obra, relay_engine::rework::Obra::Reencolado { .. }),
+        "{obra:?}"
+    );
+    assert_eq!(reintentados(&c), 0, "sin dev relaunch");
+    assert_eq!(
+        relay_gate::cola_io::leer(&c.gestion).unwrap().len(),
+        antes + 1,
+        "una fila nueva con el mismo head"
+    );
 }

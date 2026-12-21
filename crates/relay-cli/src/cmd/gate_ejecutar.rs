@@ -1044,16 +1044,17 @@ pub(crate) fn avisar_fila(
             best_effort_lanzado(&root, &id);
         }
     }
-    if estado == "rojo-base" {
+    if estado == "rojo-base" && fila.tipo != "merge" {
         return None;
     }
     if fila.tipo == "merge" && estado != "ok" {
-        // ROJO-MERGE-A-DEV: the merge red feeds the motor's rework (a
-        // one-shot dev with the red as prompt, or the mechanical retouch).
-        // A base red never gets here (it returned above as `rojo-base`).
-        // When the rework takes it, the dev prompt is the one notice and the
-        // PM/technical alarm would only repeat the same red.
-        if matches!(estado, "rojo" | "error") {
+        // ROJO-MERGE-A-DEV: the merge red feeds the motor's one reaction (a
+        // re-queue of the same head, a one-shot dev with the red as prompt,
+        // or the mechanical retouch). A base red never relaunches a dev but
+        // the reaction still decides on it (`heredado`). When the reaction
+        // takes it, the dev prompt is the one notice and the PM/technical
+        // alarm would only repeat the same red.
+        if matches!(estado, "rojo" | "error" | "rojo-base") {
             if let Some(pr) = fila.pr {
                 let mut tomado = false;
                 for id in relay_request::recibos::pedidos_de_pr(&root, pr) {
@@ -1071,6 +1072,10 @@ pub(crate) fn avisar_fila(
                     return None;
                 }
             }
+        }
+        // Main's own red gets no merge notice, taken or not.
+        if estado == "rojo-base" {
+            return None;
         }
         return match relay_request::alarmas::alarma_merge_rojo(&root, fila, estado, &causa, &mundo)
         {

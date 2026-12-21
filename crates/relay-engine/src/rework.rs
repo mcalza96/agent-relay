@@ -283,6 +283,17 @@ fn base_sha(project: &Path, recibo: Option<&Value>) -> Result<String, String> {
     ))
 }
 
+/// Whether a receipt marks the order as the PO's own: the boolean `propio`
+/// or the mailbox text written today (`"PO"`). `false`, `0`, null and empty
+/// text are not own (they used to read as own).
+fn propio_de(recibo: Option<&Value>) -> bool {
+    match recibo.and_then(|v| v.get("propio")) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        _ => false,
+    }
+}
+
 fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let entrada = relay_log::launches_at(root)
         .into_iter()
@@ -306,10 +317,7 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
         .and_then(|v| v.get("pr"))
         .and_then(Value::as_u64)
         .or_else(|| entrada.get("pr").and_then(Value::as_u64));
-    let propio = r.is_some_and(|v| {
-        v.get("propio")
-            .is_some_and(|p| !p.is_null() && p != &Value::String(String::new()))
-    });
+    let propio = propio_de(r);
     Ok(Datos {
         ticket,
         pm,
@@ -335,6 +343,8 @@ struct Rojo {
     detalle: String,
     /// Bounded tail of the gate log.
     log: String,
+    /// The red was inherited from main (`rojo-base`): not the PR's.
+    heredado: bool,
 }
 
 /// What returned the order this rework answers.
@@ -400,18 +410,16 @@ fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
 /// The last merge row of `head`, read as the red the gate left: red phases
 /// from the run log, failed tests, detail, bounded log tail and F.
 ///
-/// `None` when the row is missing or its red was inherited from main: the
-/// merge accepts a base red (an order is not sent to a dev for main's own
-/// red). The row and the book match come from the one red reader
+/// `None` only when the row is missing. An inherited red (`rojo-base`) comes
+/// with `heredado`: the reaction decides on it, the rework of a dev never
+/// takes it (an order is not sent to a dev for main's own red). The row and
+/// the book match come from the one red reader
 /// ([`crate::reencolar::rojo_de`]).
 fn rojo(root: &Path, head: &str) -> Result<Option<Rojo>, String> {
     let gestion = root.parent().unwrap_or(root);
     let Some(leido) = crate::reencolar::rojo_de(gestion, head) else {
         return Ok(None);
     };
-    if leido.heredado {
-        return Ok(None);
-    }
     let log_completo = leido
         .juez
         .as_ref()
@@ -428,6 +436,7 @@ fn rojo(root: &Path, head: &str) -> Result<Option<Rojo>, String> {
         fallos: leido.fallos,
         detalle: leido.detalle,
         log: cola_del_log(&log_completo),
+        heredado: leido.heredado,
     }))
 }
 
@@ -661,6 +670,13 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
     let Some(retorno) = retorno(root, pedido)? else {
         return Ok(Obra::Ignorado);
     };
+    // Main's own red never reaches the dev: the one reaction may re-queue
+    // it, this rework does not relaunch for it.
+    if let Retorno::MergeRed(r) = &retorno {
+        if r.heredado {
+            return Ok(Obra::Ignorado);
+        }
+    }
     let ronda = ronda(root, pedido)?;
     let fallos = actual
         .as_ref()
@@ -980,6 +996,37 @@ mod pruebas {
             }),
             Decision::Nada("rojo de base tras el tope de reencolados".into())
         );
+    }
+
+    #[test]
+    fn sin_entrega_verde_no_reencola_ni_sin_resultados_ni_con_main_nuevo() {
+        use crate::reencolar::{decidir, Decision, Hechos};
+        for h in [
+            Hechos {
+                sin_resultados: true,
+                seleccion: None,
+                ..base()
+            },
+            Hechos {
+                main_avanzo: true,
+                seleccion: None,
+                ..base()
+            },
+        ] {
+            assert_eq!(decidir(&h), Decision::Rework, "{h:?}");
+        }
+    }
+
+    #[test]
+    fn propio_solo_con_true_o_un_buzon_con_texto() {
+        let propio = |p: Value| propio_de(Some(&serde_json::json!({"propio": p})));
+        assert!(propio(Value::Bool(true)));
+        assert!(propio(serde_json::json!("PO")));
+        assert!(!propio(Value::Bool(false)));
+        assert!(!propio(serde_json::json!(0)));
+        assert!(!propio(Value::Null));
+        assert!(!propio_de(Some(&serde_json::json!({}))));
+        assert!(!propio_de(None));
     }
 
     #[test]

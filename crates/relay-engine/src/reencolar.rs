@@ -76,23 +76,28 @@ pub fn decidir(h: &Hechos) -> Decision {
             Decision::Rework
         };
     }
+    if !h.aprobada {
+        // An unsigned head cannot re-enter the queue: the dev signs again.
+        return Decision::Rework;
+    }
+    // A green delivery over the head comes before any re-queue: without it
+    // there is no selection to attribute the red to, and the base refused
+    // the re-queue too (`entrega_verde` was required up front).
+    let Some(seleccion) = &h.seleccion else {
+        return Decision::Rework;
+    };
     if h.heredado {
         // Main's own red is not the PR's: the same head goes back while the
         // tope lasts.
         return Decision::Reencolar;
     }
-    if !h.aprobada {
-        // An unsigned head cannot re-enter the queue: the dev signs again.
-        return Decision::Rework;
-    }
     if h.sin_resultados || h.main_avanzo {
         return Decision::Reencolar;
     }
-    match &h.seleccion {
-        Some(seleccion) if relay_gate::reencolable::solo_ajenos(seleccion, true, &h.fallos) => {
-            Decision::Reencolar
-        }
-        _ => Decision::Rework,
+    if relay_gate::reencolable::solo_ajenos(seleccion, true, &h.fallos) {
+        Decision::Reencolar
+    } else {
+        Decision::Rework
     }
 }
 
@@ -130,6 +135,11 @@ pub(crate) fn rojo_de(gestion: &Path, head: &str) -> Option<RojoLeido> {
         .rev()
         .filter(|f| f.tipo == "merge" && f.head.as_deref().filter(|h| !h.is_empty()) == Some(head))
         .collect();
+    // No merge row of this head: there is no red of it to read (the base
+    // `find_map` answered the same). Indexing an empty list panicked.
+    if del_head.is_empty() {
+        return None;
+    }
     // A row already re-queued for the same head carries no verdict yet: the
     // red is the newest row that has one (else the newest row).
     let pos = del_head
@@ -266,6 +276,11 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
                     "tercer rojo sobre {} (tope de {} reencolados)",
                     corto(c.head),
                     TOPE_REENCOLADOS
+                )
+            } else if h.seleccion.is_none() {
+                format!(
+                    "sin gate de entrega verde sobre {}; reencola solo un head firmado y verde en entrega",
+                    corto(c.head)
                 )
             } else if h.fallos.is_empty() {
                 "el rojo no nombra tests fallidos".to_string()
