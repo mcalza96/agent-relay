@@ -44,7 +44,7 @@ pub fn config_del_arbol(
     if let Ok(texto) = git.correr(project, &["show", &format!("{rev}:{ruta}")]) {
         let origen = format!("{rev}:{ruta}");
         let config = relay_config::proyecto::desde_texto_tolerante(&texto, Path::new(&origen))
-            .map_err(fail)?;
+            .map_err(|e| Error::Refused(e.to_string()))?;
         return Ok((config, origen));
     }
     let config = relay_config::proyecto::leer(project).map_err(fail)?;
@@ -223,6 +223,43 @@ pub enum Outcome {
     Timeout { detail: String },
     /// No results: infrastructure, never a verdict.
     NoResults { detail: String },
+}
+
+/// What a gate run means for the queue row that asked for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Green,
+    /// The tree is red: a failing test, or a phase that exits red on its own
+    /// (code that does not compile leaves no results and is still red).
+    Red {
+        failures: Vec<String>,
+        detail: String,
+    },
+    /// The tree is refused before any test ([`Error::Refused`]).
+    Refused(String),
+    /// Infrastructure cut the run: past the timeout, or no results.
+    Interrupted(String),
+    /// Infrastructure failed around the run: git, disk, the event store.
+    Error(String),
+}
+
+impl Verdict {
+    /// The one reading of a gate result, shared by the delivery lane and the
+    /// merge lane: only what the tree itself caused is `Red` or `Refused`.
+    #[must_use]
+    pub fn of(result: Result<Outcome, Error>) -> Self {
+        match result {
+            Ok(Outcome::Ok) => Verdict::Green,
+            Ok(Outcome::Red { failures, detail }) => Verdict::Red { failures, detail },
+            Ok(Outcome::Timeout { detail }) => Verdict::Interrupted(detail),
+            Ok(Outcome::NoResults { detail }) => Verdict::Interrupted(format!(
+                "{}: {detail}",
+                crate::cola_reintento::SIN_RESULTADOS
+            )),
+            Err(Error::Refused(detail)) => Verdict::Refused(detail),
+            Err(e) => Verdict::Error(e.to_string()),
+        }
+    }
 }
 
 /// Phases of a gate command: a list is one phase per element.
@@ -841,7 +878,7 @@ fn rechazo_arbol(head: &RowHead, gestion: &Path, motivo: &str) -> Result<Report,
     row.insert("tests".to_string(), Value::Null);
     row.insert("avisos".to_string(), json!([motivo]));
     save_log(gestion, &mut row, motivo);
-    record(gestion, &row)?;
+    record_judged(gestion, &row, true)?;
     Ok(Report {
         outcome: Outcome::Red {
             failures: Vec::new(),
@@ -1097,6 +1134,19 @@ pub fn record(gestion: &Path, row: &Map<String, Value>) -> Result<(), Error> {
     let light = crate::evidencia::fila_para_libro(&Value::Object(row.clone()), BOOK_WARNINGS);
     relay_log::gate::record_at(gestion, &light).map_err(|e| Error::Payload(e.to_string()))?;
     Ok(())
+}
+
+/// [`record`] for a run that already judged its tree. A red stands when the
+/// book cannot take its row: losing it would send a real red back to the
+/// queue as if the machine had failed. Any other result needs its row.
+fn record_judged(gestion: &Path, row: &Map<String, Value>, red: bool) -> Result<(), Error> {
+    match record(gestion, row) {
+        Err(e) if red => {
+            eprintln!("aviso: rojo sin fila en el libro del gate: {e}");
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 /// Names in the `fallos_conocidos` file of the tested tree: one per line, `#` comments.
@@ -1680,17 +1730,17 @@ pub fn deliver(
         });
     }
     if let Some(bare) = steps.iter().find_map(|c| bare_gate_var(c)) {
-        return Err(Error::Payload(format!("{BARE_GATE_VAR}: {bare}")));
+        return Err(Error::Refused(format!("{BARE_GATE_VAR}: {bare}")));
     }
     if config.junit.is_empty() {
-        return Err(Error::Payload(no_junit(&origen)));
+        return Err(Error::Refused(no_junit(&origen)));
     }
     for relative in &config.junit {
         if relative.is_empty()
             || relative.starts_with('/')
             || relative.split('/').any(|p| p == "..")
         {
-            return Err(Error::Payload(format!(
+            return Err(Error::Refused(format!(
                 "junit debe ser relativo dentro del árbol del gate: {relative:?}"
             )));
         }
@@ -1703,7 +1753,7 @@ pub fn deliver(
     );
     let (steps, motivo_amplia) =
         crate::seleccion::expandir_entrega(steps, &config, git, &req.project, &extra)
-            .map_err(Error::Payload)?;
+            .map_err(Error::Refused)?;
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     extra.extend(cache_env);
     if let Some(home) = req.home.as_ref() {
@@ -1843,7 +1893,8 @@ pub fn deliver(
         );
     }
     save_log(&req.gestion, &mut row, &run.output);
-    record(&req.gestion, &row)?;
+    let red = matches!(settled.outcome, Outcome::Red { .. });
+    record_judged(&req.gestion, &row, red)?;
     Ok(Report {
         outcome: settled.outcome,
         row,
@@ -2101,11 +2152,12 @@ fn first_parent_of_merge(
 /// there). With no failing test, the phase that stopped the run is re-run
 /// alone over `base`; when it fails there too it is inherited: the phases
 /// after it still run over the same tip and decide the verdict. Returns the
-/// inherited phase. A base that passes the phase, a timeout, or a phase that
-/// cannot be told keep the red (fail closed).
+/// inherited phase. A base that passes the phase, a timeout, a base run that a
+/// signal ended or that could not start, or a phase that cannot be told keep
+/// the red (fail closed).
 ///
 /// # Errors
-/// Tree setup failures of the extra runs.
+/// Tree setup failures of the run of the phases after an inherited one.
 pub fn inherit_red_phase(
     setup: &crate::tree::Setup,
     run: &mut PhasesRun,
@@ -2134,7 +2186,7 @@ pub fn inherit_red_phase(
         return Ok(None);
     };
     let phase = setup.phases[index].clone();
-    let on_base = crate::tree::run(
+    let on_base = match crate::tree::run(
         &crate::tree::Setup {
             tip: base.to_string(),
             phases: vec![phase.clone()],
@@ -2145,8 +2197,16 @@ pub fn inherit_red_phase(
         },
         git,
         true,
-    )?;
-    if on_base.run.code == 0 || on_base.run.timed_out {
+    ) {
+        Ok(ran) => ran.run,
+        Err(e) => {
+            run.output.push_str(&format!(
+                "[fase-heredada] {cut}: base not checked ({e}); the red stands\n"
+            ));
+            return Ok(None);
+        }
+    };
+    if on_base.code == 0 || on_base.timed_out || on_base.signaled {
         return Ok(None);
     }
     let short: String = base.chars().take(12).collect();
@@ -2156,6 +2216,7 @@ pub fn inherit_red_phase(
     let rest = &setup.phases[index + 1..];
     if rest.is_empty() {
         run.code = 0;
+        run.signaled = false;
         return Ok(Some(phase));
     }
     let after = crate::tree::run(
@@ -2173,6 +2234,7 @@ pub fn inherit_red_phase(
     run.timings.extend(after.run.timings);
     run.code = after.run.code;
     run.timed_out = after.run.timed_out;
+    run.signaled = after.run.signaled;
     Ok(Some(phase))
 }
 
@@ -2217,13 +2279,13 @@ pub fn full(
         _ => None,
     };
     if let Some(motivo) = rechazo {
-        return Err(Error::Payload(motivo));
+        return Err(Error::Refused(motivo));
     }
     if config.junit.is_empty() {
-        return Err(Error::Payload(no_junit(&origen)));
+        return Err(Error::Refused(no_junit(&origen)));
     }
     if let Some(bad) = config.junit.iter().find(|j| !crate::tree::relative(j)) {
-        return Err(Error::Payload(format!(
+        return Err(Error::Refused(format!(
             "junit debe ser relativo dentro del árbol del gate: {bad:?}"
         )));
     }
@@ -2322,7 +2384,7 @@ pub fn full(
     let in_place = steps.is_empty();
     if in_place {
         if !verifier.is_file() {
-            return Err(Error::Payload(NO_GATE.to_string()));
+            return Err(Error::Refused(NO_GATE.to_string()));
         }
         // The phase runs under `proceso::shell()` (see `run_phases_con_corte`);
         // its `bash` resolves inside that shell (Git Bash on Windows, whose
@@ -2397,7 +2459,7 @@ pub fn full(
         }
     }
     let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
-        .map_err(Error::Payload)?;
+        .map_err(Error::Refused)?;
     let load = load_1m();
     let setup = crate::tree::Setup {
         project: req.project.clone(),
@@ -2550,7 +2612,8 @@ pub fn full(
         );
     }
     save_log(&req.gestion, &mut row, &run.output);
-    record(&req.gestion, &row)?;
+    let red = matches!(settled.outcome, Outcome::Red { .. });
+    record_judged(&req.gestion, &row, red)?;
     // A selection proves the delta, not the whole tree: never cached green.
     if seleccion.is_none() && green(&row) {
         mark_green(git, &req.project, &req.gestion, &tree);

@@ -16,8 +16,9 @@
 //!   find the first red Fi. The PRs before it merge as a batch over the
 //!   last green Fi; the red PR is returned with its own result; the rest go
 //!   back to the queue. With n ≤ 4 this is at most 2 extra runs.
-//! - **No verdict** ([`Puerta::Tope`]) on Fn: the batch ends in an error and
-//!   the caller takes the single path. A failing test ends here when Fn sits
+//! - **No verdict** ([`Puerta::Tope`]) on Fn or on a bisect step: nothing is
+//!   pushed, no PR is returned, the batch ends in an error and the caller
+//!   takes the single path. A failing test ends here when Fn sits
 //!   on another fusion, because only a base already in main can lend its red.
 //!
 //! No second implementation: the chain reuses `fusion`, the row runner's
@@ -212,7 +213,7 @@ pub fn fusionar_lote(
                 &mut bisect,
                 m,
                 &detalle,
-            );
+            )?;
             // The PRs before it merge as a batch over the last green Fi.
             let mut salida = destinos;
             let error = fusionar_hasta(
@@ -265,6 +266,9 @@ fn base_de(base: &str, fusiones: &[String], i: usize) -> String {
 /// Bisect to the first red Fi: tests F⌈n/2⌉ and recurses. Returns the
 /// active index (into `activos`/`fusiones`) and its own gate detail. With
 /// n ≤ 4 this runs at most 2 extra suites.
+///
+/// # Errors
+/// A step without a verdict: it cannot say which PR is red.
 #[allow(clippy::too_many_arguments)]
 fn primera_roja(
     miembros: &[Miembro],
@@ -275,10 +279,10 @@ fn primera_roja(
     bisect: &mut Vec<String>,
     m: &dyn MundoLote,
     detalle_ultima: &str,
-) -> (usize, String) {
+) -> Result<(usize, String), String> {
     let n = fusiones.len();
     if n == 1 {
-        return (0, detalle_ultima.to_string());
+        return Ok((0, detalle_ultima.to_string()));
     }
     // Fn is red: lo..=hi with fusiones[hi] red.
     let mut lo = 0usize;
@@ -302,14 +306,10 @@ fn primera_roja(
                 detalle = d;
                 hi = medio;
             }
-            Puerta::Tope(d) => {
-                bisect.push(format!("F{}: tope", medio + 1));
-                detalle = d;
-                hi = medio;
-            }
+            Puerta::Tope(d) => return Err(primera_linea(&d, "rojo")),
         }
     }
-    (lo, detalle)
+    Ok((lo, detalle))
 }
 
 /// Check heads and veto, then push F1..F(`hasta`) in order under the project

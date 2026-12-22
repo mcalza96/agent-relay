@@ -16,11 +16,13 @@ use serde_json::Value;
 use std::path::Path;
 
 /// What one gate over F said.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Puerta {
     Verde,
     /// Red, attributed to this PR: first line of the detail.
     Rojo(String),
-    /// Past the timeout: infrastructure, never this PR's red.
+    /// No verdict, by infrastructure (timeout, no results, git, the event
+    /// store): F is not pushed and the PR is not returned.
     Tope(String),
 }
 
@@ -29,7 +31,7 @@ pub enum Puerta {
 pub enum Fin {
     Empujado(String),
     Rojo(String),
-    /// The gate passed its timeout: infrastructure, not a verdict.
+    /// The gate gave no verdict: infrastructure, the row is retried.
     Tope(String),
     /// Text conflict with main: back to the PM, no gate ran.
     Conflicto(String),
@@ -48,7 +50,8 @@ pub enum ChainError {
     /// by the queue with backoff (credentials are named by
     /// `cola_puertas::fetch_outcome`).
     Fetch(String),
-    /// Anything else: a plain chain failure.
+    /// Anything else that failed around the gate (git, the push, the merge
+    /// lock): infrastructure, never this PR's red.
     Other(String),
 }
 
@@ -236,8 +239,10 @@ fn arbol_de(git: &dyn Git, project: &Path, rev: &str) -> Option<String> {
 /// The gate of a merge F, shared by the queue and `dev_worktree mergear`:
 /// the selection since `desde`, else the selection over F, else the full
 /// suite, where a red the base already has is inherited and lets F pass.
+/// What the result means is [`relay_gate::delivery::Verdict`]'s, the same
+/// reading the delivery lane uses.
 pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
-    use relay_gate::delivery::{full, FullRequest, Outcome};
+    use relay_gate::delivery::{full, FullRequest, Verdict};
     let req = FullRequest {
         project: g.project.to_path_buf(),
         gestion: g.gestion.to_path_buf(),
@@ -255,8 +260,12 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
     };
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
-    match full(&req, &cli, g.tool).map(|r| (r.outcome, r.row)) {
-        Ok((Outcome::Ok, row)) => {
+    let (outcome, row) = match full(&req, &cli, g.tool) {
+        Ok(report) => (Ok(report.outcome), report.row),
+        Err(e) => (Err(e), serde_json::Map::new()),
+    };
+    match Verdict::of(outcome) {
+        Verdict::Green => {
             // A green F ends an inherited-red commitment only with this
             // run's own JUnit proof (the test run and passed, or gone from
             // a complete suite): a green selection that never ran the
@@ -266,8 +275,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
             sync_inherited_reds(g, base, &[], &[], &detalle, completa, true);
             Puerta::Verde
         }
-        Ok((Outcome::Timeout { detail }, _)) => Puerta::Tope(primera(&detail)),
-        Ok((Outcome::Red { failures, detail }, row)) => {
+        Verdict::Red { failures, detail } => {
             let detalle = detalle_junit(&row);
             let completa = suite_completa(&row, &detalle);
             // A red is inherited only from a base main already holds. A
@@ -325,8 +333,8 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                 }
             }
         }
-        Ok((Outcome::NoResults { detail }, _)) => Puerta::Rojo(primera(&detail)),
-        Err(e) => Puerta::Rojo(primera(&e.to_string())),
+        Verdict::Refused(detail) => Puerta::Rojo(primera(&detail)),
+        Verdict::Interrupted(detail) | Verdict::Error(detail) => Puerta::Tope(primera(&detail)),
     }
 }
 
@@ -398,10 +406,15 @@ fn sync_inherited_reds(
     }
 }
 
-/// Whether `base` is already in main, fetched now: only such a base can
-/// lend its reds to a fusion. A git failure answers `false` (fail closed:
-/// no red passes as inherited).
+/// Whether `base` is already in main: only such a base can lend its reds to
+/// a fusion. The main already fetched answers first (main is never
+/// rewritten), so a network failure does not leave a real red without a
+/// verdict; otherwise main is fetched now. A git failure answers `false`
+/// (fail closed: no red passes as inherited).
 fn base_en_main(git: &impl Git, project: &Path, base: &str) -> bool {
+    if relay_git::ancestro(git, project, base, relay_git::fusion::REF).unwrap_or(false) {
+        return true;
+    }
     traer_main(git, project)
         .ok()
         .and_then(|main| relay_git::ancestro(git, project, base, main.as_str()).ok())

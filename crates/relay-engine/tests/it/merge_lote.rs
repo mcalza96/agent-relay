@@ -384,3 +384,35 @@ fn lote_de_uno_gatea_y_empuja() {
         DestinoMiembro::Fusionado { .. }
     ));
 }
+
+/// Infrastructure fails on a bisect step: the red Fn cannot be charged to
+/// any PR, so nobody is returned and nothing is pushed.
+#[test]
+fn a_bisect_step_without_a_verdict_returns_nobody() {
+    struct Cut(RefCell<usize>);
+    impl MundoLote for Cut {
+        fn puerta(&self, _: u64, _: &str, _: &str, _: &str) -> Puerta {
+            *self.0.borrow_mut() += 1;
+            if *self.0.borrow() == 1 {
+                Puerta::Rojo("FAIL: b".to_string())
+            } else {
+                Puerta::Tope("database is locked".to_string())
+            }
+        }
+        fn head_actual(&self, _: u64) -> Option<String> {
+            None
+        }
+        fn veto_de(&self, _: u64, _: &str) -> Option<String> {
+            None
+        }
+        fn publicar(&self, _: &str, _: Value) {}
+    }
+    let (_t, repo, main, prs) = nuevo(&["a", "b", "c"]);
+    let vista = VistaPr::default();
+    let filas: Vec<String> = (0..3).map(|i| format!("G-{i}")).collect();
+    let miembros = miembros(&prs, &filas, &vista);
+    let mundo = Cut(RefCell::new(0));
+    let salida = fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo);
+    assert_eq!(salida.unwrap_err(), "database is locked");
+    assert_eq!(remoto(&repo), main, "main does not move");
+}
