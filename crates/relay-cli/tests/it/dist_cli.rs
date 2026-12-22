@@ -222,6 +222,53 @@ fn install_corto_con_proyecto_posicional_equivale_a_dist_install() {
 }
 
 #[test]
+fn install_check_avisa_gate_sin_gate_entrega_sin_cambiar_el_codigo() {
+    // AVISO-SIN-GATE-ENTREGA: `relay install <app> --check` avisa cuando
+    // hay `gate` sin `gate_entrega`, y el código de salida es el mismo
+    // que sin el aviso (0 cuando las entradas verifican). Con ambos o
+    // sin `gate` no sale.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let home_arg = home.to_string_lossy().to_string();
+    let env = [("HOME", home_arg.as_str())];
+    for (nombre, toml, espera_aviso) in [
+        ("repo-sin-entrega", "gate = \"true\"\n", true),
+        (
+            "repo-con-ambos",
+            "gate = \"true\"\ngate_entrega = \"true\"\n",
+            false,
+        ),
+        ("repo-sin-gate", "gate_entrega = \"true\"\n", false),
+    ] {
+        let repo = tmp.path().join(nombre);
+        std::fs::create_dir_all(repo.join(".agent-relay")).expect("repo");
+        std::fs::write(repo.join(".agent-relay/proyecto.toml"), toml).expect("proyecto.toml");
+        let arg = repo.to_string_lossy().to_string();
+        let adapters = tmp
+            .path()
+            .join(format!("adapters-{nombre}"))
+            .to_string_lossy()
+            .to_string();
+        let (code, out, err) = relay(&["install", &arg, "--adapters-dir", &adapters], &env);
+        assert_eq!(code, 0, "{nombre}: {out}{err}");
+        let (code, out, err) = relay(
+            &["install", &arg, "--check", "--adapters-dir", &adapters],
+            &env,
+        );
+        assert_eq!(code, 0, "{nombre}: {out}{err}");
+        let todo = format!("{out}{err}");
+        if espera_aviso {
+            assert!(todo.contains("falta gate_entrega"), "{nombre}: {todo}");
+            assert!(todo.contains("suite completa"), "{nombre}: {todo}");
+            assert!(todo.contains("templates/gate/"), "{nombre}: {todo}");
+        } else {
+            assert!(!todo.contains("falta gate_entrega"), "{nombre}: {todo}");
+        }
+    }
+}
+
+#[test]
 fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
     // Un equipo nuevo: `relay install` desde una skill instalada deja el
     // plugin buzon-relay en `.claude/settings.local.json` (rutas de esta

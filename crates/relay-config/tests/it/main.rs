@@ -4,6 +4,7 @@
 //! `sh scripts/consolidate-tests.sh relay-config`; re-run it after
 //! adding a file instead of hand-editing).
 
+mod aviso_sin_gate_entrega;
 mod dev_limits;
 mod entorno_dev;
 mod esquema;

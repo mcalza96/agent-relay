@@ -10,9 +10,7 @@ use std::path::Path;
 const USO: &str = "uso: relay init <gestion>";
 
 /// Mailbox names to create: every declared role mailbox, PO and technical included.
-fn buzones(gestion: &Path) -> Vec<String> {
-    let config =
-        relay_config::leer(gestion).unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
+fn buzones(config: &relay_config::ProyectoConfig) -> Vec<String> {
     let roles = config.roles_vigentes();
     let mut nombres: Vec<String> = ["po", "tecnica"]
         .iter()
@@ -34,7 +32,17 @@ pub fn ejecutar(args: &[String]) -> i32 {
     let gestion = Path::new(destino);
     let inbox = gestion.join("inbox");
     let db = relay_log::ruta_db(&inbox);
+    // Una sola lectura de la config: los buzones y el aviso de
+    // AVISO-SIN-GATE-ENTREGA salen de ella. El aviso va a stderr y no
+    // cambia el código de salida.
+    let config =
+        relay_config::leer(gestion).unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
+    let nombres = buzones(&config);
+    let aviso = relay_config::aviso_sin_gate_entrega(&config);
     if db.exists() {
+        if let Some(aviso) = &aviso {
+            eprintln!("{aviso}");
+        }
         println!(
             "relay init: {} already initialised; nothing touched",
             gestion.display()
@@ -50,7 +58,6 @@ pub fn ejecutar(args: &[String]) -> i32 {
     if let Err(e) = relay_log::conectar(&db) {
         return crate::salida::falla("relay init", &format!("cannot create the event store: {e}"));
     }
-    let nombres = buzones(gestion);
     for nombre in &nombres {
         let dir = inbox.join(nombre);
         if dir.exists() {
@@ -62,6 +69,9 @@ pub fn ejecutar(args: &[String]) -> i32 {
                 &format!("cannot create mailbox {nombre}: {e}"),
             );
         }
+    }
+    if let Some(aviso) = &aviso {
+        eprintln!("{aviso}");
     }
     println!(
         "relay init: created {} (event store + mailboxes: {})",
