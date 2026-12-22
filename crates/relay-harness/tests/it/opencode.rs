@@ -126,7 +126,8 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
 #[test]
 fn el_contrato_pasa_con_opencode_y_servicio_falso() {
     let (_dir, db) = tienda();
-    let mut h = OpencodeHarness::en(&db)
+    let mut servicio = ServicioFalso::nuevo();
+    let mut h = OpencodeHarness::en(&db, &mut servicio)
         .con_registro("buzon-1", "ses-1")
         .con_creando("buzon-viejo", "ses-vieja")
         .con_no_despertable("ses-quieta");
@@ -140,24 +141,22 @@ fn el_contrato_pasa_con_opencode_y_servicio_falso() {
     assert_eq!(h.encontrar_sesion("buzon-nadie"), None);
 
     // Deliveries went out through `session.prompt`; the busy one never sent.
-    assert!(h
-        .llamadas()
-        .contains(&("session.prompt".to_string(), Some("ses-1".to_string()))));
-    assert!(!h
-        .llamadas()
-        .iter()
-        .any(|(_, s)| s.as_deref() == Some("ses-ocupada")));
-
-    // Quota and service errors read as unsent; a busy session never sends.
-    let mut cuota = OpencodeHarness::en(db.clone()).con_api(ServicioFalso::nuevo().con_error(
-        "session.prompt",
-        "API error: usage limit reached, retry later",
-    ));
-    assert!(!cuota.entregar("ses-libre", "hola"));
-    let mut caido = OpencodeHarness::en(db.clone())
-        .con_api(ServicioFalso::nuevo().con_error("session.prompt", "connection refused"));
-    assert!(!caido.entregar("ses-libre", "hola"));
     assert!(!h.entregar("ses-ocupada", "hola"));
+    assert_eq!(
+        servicio.llamadas(),
+        &[("session.prompt".to_string(), Some("ses-1".to_string()))]
+    );
+
+    // Quota and service errors read as unsent.
+    let falla = |error: &str| {
+        OpencodeHarness::en(
+            &db,
+            ServicioFalso::nuevo().con_error("session.prompt", error),
+        )
+    };
+    let mut h = falla("API error: usage limit reached, retry later");
+    assert!(!h.entregar("ses-libre", "hola"));
+    assert!(!falla("connection refused").entregar("ses-libre", "hola"));
 
     // Old-mirror detail: one turn, one `read` tool, row totals.
     let viejo = h.detalle("ses-1").unwrap();

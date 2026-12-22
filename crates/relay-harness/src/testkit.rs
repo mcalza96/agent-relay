@@ -64,6 +64,19 @@ impl ApiOpencode for ServicioFalso {
     }
 }
 
+/// Lent to an adapter, so the test reads the calls afterwards.
+impl ApiOpencode for &mut ServicioFalso {
+    fn api(
+        &mut self,
+        operacion: &str,
+        sid: Option<&str>,
+        datos: Option<&str>,
+        params: &[(&str, &str)],
+    ) -> Result<Option<String>, String> {
+        (**self).api(operacion, sid, datos, params)
+    }
+}
+
 /// Adapter under contract, preloaded as the contract requires.
 #[must_use]
 pub fn ficticio_para_contrato() -> Ficticio {

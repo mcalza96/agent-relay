@@ -110,7 +110,7 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
         }
         "" | "opencode" => {
             let tienda = Opencode::del_entorno(&relay_core::entorno::Sistema)?;
-            let mut base = OpencodeHarness::en(tienda.ruta()).con_api(CliApi::del_sistema());
+            let mut base = OpencodeHarness::en(tienda.ruta(), CliApi::del_sistema());
             base = if ctx.creando {
                 base.con_creando(&ctx.buzon, &ctx.sid)
             } else {
