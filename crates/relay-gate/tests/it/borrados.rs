@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_gate::borrados::{revisar, Salida};
-use relay_git::arbol::GitCli;
+use relay_git::arbol::{FalsoGit, GitCli};
 use std::path::Path;
 use std::process::Command;
 
@@ -122,4 +122,17 @@ fn an_added_assertion_or_an_unknown_head_never_asks_for_a_reason() {
         Salida::Pasa(None)
     );
     assert!(revisar(&GitCli, repo, "deadbeef", None, GLOBS).is_err());
+}
+
+// PREFIRMA-DIFF-NETO: a net diff git could not print is an error, never
+// "nothing deleted".
+#[test]
+fn a_failed_diff_is_an_error() {
+    let git = FalsoGit::default()
+        .con("rev-parse refs/remotes/origin/main", Ok("m"))
+        .con("rev-parse h^{commit}", Ok("h"))
+        .con("merge-base m h", Ok("b"))
+        .con("diff --unified=3 b h --", Err("transient"));
+    let error = revisar(&git, Path::new("/r"), "h", None, GLOBS).unwrap_err();
+    assert!(error.contains("transient"), "{error}");
 }

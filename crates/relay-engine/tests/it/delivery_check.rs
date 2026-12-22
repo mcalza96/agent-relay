@@ -293,6 +293,10 @@ fn rules_timeout_is_a_timeout_not_a_red_and_red_names_its_tests() {
         .unwrap();
     };
     toml("exit 0", "30");
+    // PREFIRMA-DIFF-NETO: a commit git cannot read is not verified, not a pass.
+    let falso = "0123456789abcdef0123456789abcdef01234567";
+    let error = reglas(&app, &head, falso, Some(&app)).unwrap_err();
+    assert!(error.contains("not verified"), "{error}");
     assert!(matches!(
         reglas(&app, &head, &head, Some(&app)).unwrap(),
         Reglas::Pasa { .. }

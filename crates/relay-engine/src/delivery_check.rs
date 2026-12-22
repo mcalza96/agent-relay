@@ -990,7 +990,9 @@ pub enum Reglas {
 
 /// The delivery content rules over `project`: presign first, then the
 /// configured `gate_reglas` command in `directory` (the project by
-/// default). A presign red, a runner error or a red command refuses.
+/// default). A presign red, a runner error or a red command refuses. A
+/// presign git could not verify is an `Err`: nothing is recorded against the
+/// commit and the dev repeats the delivery.
 pub fn reglas(
     project: &Path,
     base: &str,
@@ -1007,7 +1009,9 @@ pub fn reglas(
     let base = need(base, "base")?;
     let sha = need(sha, "sha")?;
     let dir = directory.unwrap_or(project);
-    let firma = crate::prefirma::chequear(&GitCli, project, base, sha, &[sha.to_string()]);
+    let firma = crate::prefirma::chequear(&GitCli, project, base, sha).map_err(|e| {
+        format!("[regla:prefirma] delivery not verified: {e}; repeat the same command")
+    })?;
     if !firma.devoluciones.is_empty() {
         let detalle = firma.devoluciones.join("; ");
         let detalle = detalle.split("; ").take(5).collect::<Vec<_>>().join("; ");
