@@ -6,7 +6,7 @@
 use relay_core::testkit::repo::{git, quoted_path, Repo};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 struct Mundo {
     _repo: Repo,
@@ -58,7 +58,7 @@ fn mundo() -> Mundo {
 }
 
 fn quien(desde: &Path, env: &[(&str, &Path)]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_relay"));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("quien")
         .arg(desde)
         .env_remove("AGENT_RELAY_GESTION")
