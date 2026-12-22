@@ -79,12 +79,7 @@ fn mundo(gh_authed: bool) -> Mundo {
     for dir in [&home, &bin, &estado, &repo] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
-    let salida = Command::new("git")
-        .args(["init", "-q", "-b", "main"])
-        .current_dir(&repo)
-        .output()
-        .expect("git init");
-    assert!(salida.status.success(), "git init failed");
+    relay_core::testkit::repo::init(&repo).expect("git init");
     std::os::unix::fs::symlink(git_real(), bin.join("git")).expect("git symlink");
     let gh_script = if gh_authed {
         "#!/bin/sh\n\
@@ -122,7 +117,7 @@ fn bin_path(bin: &Path) -> &Path {
 /// Hermetic binary run: blank environment, PATH is only the doubles
 /// dir, HOME and the relay casa inside the temp world.
 fn relay(mundo: &Mundo, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_relay"));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.env_clear();
     cmd.args(args).current_dir(&mundo.repo);
     cmd.env("HOME", &mundo.home);
@@ -242,9 +237,8 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
         t.contains(".agent-relay/proyecto.toml"),
         "to-commit list: {t}"
     );
-    let head = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(&mundo.repo)
+    let head = relay_core::entorno::entorno_git()
+        .args(["-C", mundo.repo.to_str().unwrap(), "rev-parse", "HEAD"])
         .output()
         .expect("git rev-parse");
     assert!(!head.status.success(), "setup must not commit");

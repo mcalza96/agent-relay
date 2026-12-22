@@ -184,7 +184,7 @@ fn estado_gh(sistema: &impl Entorno) -> EstadoGh {
 
 /// Whether `proyecto` answers inside a git work tree.
 fn es_repositorio(proyecto: &Path) -> bool {
-    let Ok(salida) = std::process::Command::new("git")
+    let Ok(salida) = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(proyecto)
         .args(["rev-parse", "--is-inside-work-tree"])
@@ -647,7 +647,7 @@ fn completar_config_minima(
 
 /// `git status --porcelain --untracked-files=all` lines of `proyecto`.
 fn estado_git(proyecto: &Path) -> Vec<String> {
-    let Ok(salida) = std::process::Command::new("git")
+    let Ok(salida) = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(proyecto)
         .args(["status", "--porcelain", "--untracked-files=all"])

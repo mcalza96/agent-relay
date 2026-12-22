@@ -136,7 +136,7 @@ fn cleanup_legacy_shortcuts(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(),
 ///
 /// Install already wrote `relay.js` and the new stubs, so nobody
 /// imports the old file any more — except a hand-edited stub the
-/// install kept: it still imports `../lib/scrum.js`, so deleting the
+/// install kept: it still imports the old loader, so deleting the
 /// old loader would break its plugin. A byte-generated old loader is
 /// install-owned and is deleted (reported in `escritos`); `check`
 /// only reports it. When a kept stub of the same family still imports
