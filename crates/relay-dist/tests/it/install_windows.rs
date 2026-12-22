@@ -55,8 +55,7 @@ fn install_ps1_never_calls_exit_and_invokes_its_function_last() {
     let last_line = text
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .last()
+        .rfind(|line| !line.is_empty())
         .expect("last line");
     assert_eq!(last_line, "Install-AgentRelay");
 }
