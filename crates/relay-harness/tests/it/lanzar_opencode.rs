@@ -197,41 +197,6 @@ fn only_a_ses_id_in_a_json_line_is_a_session() {
 }
 
 #[test]
-fn claude_runs_in_background_with_the_guard_hook_and_its_mailbox() {
-    use relay_harness::lanzar_claude::LanzarClaude;
-    let c = LanzarClaude {
-        hook_js: "/s/adapters/claude/hook.js".into(),
-        agente: Box::new(|corto| (corto == "ab12").then(|| "ses-full".to_string())),
-    };
-    let a = Arranque {
-        binario: "claude",
-        titulo: "dev T",
-        buzon: "PM-x",
-        modelo: Some("opus"),
-        ..Default::default()
-    };
-    let cmd = c.comando(&a).unwrap();
-    assert_eq!(&cmd[..5], ["claude", "--bg", "-n", "dev T", "--settings"]);
-    assert_eq!(&cmd[6..], ["--autocompact", "100k", "--model", "opus"]);
-    let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
-    assert_eq!(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-x");
-    assert!(ajustes["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap()
-        .contains("file:///s/adapters/claude/hook.js"));
-    assert_eq!(
-        c.sesion_de_linea(r#"{"session_id":"s1"}"#).as_deref(),
-        Some("s1")
-    );
-    assert_eq!(
-        c.sesion_de_linea("run: claude logs ab12 to follow")
-            .as_deref(),
-        Some("ses-full")
-    );
-    assert_eq!(c.sesion_de_linea("claude logs zz99"), None);
-}
-
-#[test]
 fn only_the_opencode_usage_limit_text_is_an_exhausted_quota() {
     use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
     assert!(LanzarOpencode.cuota_agotada("Error: Usage limit reached for today"));

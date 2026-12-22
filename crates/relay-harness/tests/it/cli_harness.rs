@@ -5,16 +5,12 @@
 //! the claude instance and the grok instance, each with a fake binary.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_harness::cli_harness::CliHarness;
+use relay_harness::cli_harness::{sesion_claude, CliHarness};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::testkit::{ficticio_para_contrato, verificar_contrato};
 
 fn claude_falso() -> CliHarness {
-    CliHarness::claude(
-        "/fake/claude",
-        "/s/adapters/claude/hook.js".into(),
-        Box::new(|corto| (corto == "ab12").then(|| "ses-full".to_string())),
-    )
+    CliHarness::claude("/fake/claude", "/s/adapters/claude/hook.js".into())
 }
 
 #[test]
@@ -50,11 +46,7 @@ fn lanzar_claude_lleva_el_guard_y_el_buzon_en_settings() {
         &cmd[..5],
         ["/fake/claude", "--bg", "-n", "dev T [P-1]", "--settings"]
     );
-    assert_eq!(&cmd[cmd.len() - 2..], ["--model", "opus"]);
-    assert!(
-        cmd.windows(2).any(|w| w == ["--autocompact", "100k"]),
-        "dev sessions compact around 100k: {cmd:?}"
-    );
+    assert_eq!(&cmd[6..], ["--autocompact", "100k", "--model", "opus"]);
     let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
     assert_eq!(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-x");
     let gancho = &ajustes["hooks"]["PreToolUse"][0];
@@ -76,12 +68,12 @@ fn cada_sabor_lee_el_id_de_sesion_de_su_cli() {
         claude.sesion_de_linea(r#"{"sessionId": "s2"}"#).as_deref(),
         Some("s2")
     );
+    let agente = |corto: &str| (corto == "ab12").then(|| "ses-full".to_string());
     assert_eq!(
-        claude
-            .sesion_de_linea("Starting: claude logs ab12")
-            .as_deref(),
+        sesion_claude("run: claude logs ab12 to follow", &agente).as_deref(),
         Some("ses-full")
     );
+    assert_eq!(sesion_claude("claude logs zz99", &agente), None);
     assert_eq!(claude.sesion_de_linea("ruido"), None);
 }
 
@@ -250,4 +242,57 @@ fn lanzar_claude_lleva_los_hooks_de_estado() {
         );
         assert!(comando.contains("g.default.reporte()"), "{comando}");
     }
+}
+
+/// The launcher the engine builds resolves the short id `claude --bg` prints
+/// through `claude agents --json`.
+// The double is a `#!/bin/sh` script (WIN-CI-BLOQUEANTE).
+#[cfg(unix)]
+#[test]
+fn the_claude_launcher_resolves_the_short_id_through_the_agent_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n[ \"$*\" = \"agents --json\" ] || exit 1\n\
+         echo '[{\"pid\":1},{\"id\":\"ab12\",\"sessionId\":\"ses-full\"}]'\n",
+    )
+    .unwrap();
+    relay_core::fs::make_executable(&bin).unwrap();
+    let claude = relay_harness::fabrica::lanzar_con(
+        "claude",
+        &bin.to_string_lossy(),
+        std::path::Path::new("/s"),
+    );
+    assert_eq!(
+        claude.sesion_de_linea("claude logs ab12").as_deref(),
+        Some("ses-full")
+    );
+    assert_eq!(claude.sesion_de_linea("claude logs zz99"), None);
+}
+
+/// An API 5xx or the daemon down is the service failing, not the dev: the
+/// attempt is not spent.
+#[test]
+fn claude_reads_an_api_5xx_and_its_daemon_down_as_the_service() {
+    use relay_core::evento::CausaCaida;
+    use relay_harness::arrancar::SinSesion;
+    let claude = relay_harness::fabrica::lanzar_con("claude", "claude", std::path::Path::new("/s"));
+    let causa = |salida: &str| {
+        claude.causa(&SinSesion {
+            salida: salida.to_string(),
+            codigo: Some(1),
+            agotado: false,
+            sesion: None,
+        })
+    };
+    assert_eq!(
+        causa("API Error: 529 overloaded"),
+        CausaCaida::ServicioCaido
+    );
+    assert_eq!(
+        causa("the daemon is not running"),
+        CausaCaida::ServicioCaido
+    );
+    assert_eq!(causa("panic: no such file"), CausaCaida::ProcesoTerminado);
 }

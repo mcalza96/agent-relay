@@ -34,7 +34,10 @@ pub fn binario_de(harness: &str) -> String {
 #[must_use]
 pub fn lanzar_con(harness: &str, binario: &str, skill: &Path) -> Box<dyn Lanzar> {
     match harness {
-        "claude" => Box::new(crate::lanzar_claude::LanzarClaude::real(skill, binario)),
+        "claude" => Box::new(CliHarness::claude(
+            binario,
+            skill.join("adapters/claude/hook.js"),
+        )),
         "grok" => Box::new(CliHarness::grok(
             binario,
             skill.join("adapters/grok/hook.js"),
@@ -137,9 +140,7 @@ pub fn detener_con(
             .map_or_else(Detencion::SinPrueba, |()| {
                 Detencion::Probada(Fuente::SalidaObservada)
             }),
-        "claude" => {
-            CliHarness::claude(binario_claude, PathBuf::new(), Box::new(|_| None)).detener(sesion)
-        }
+        "claude" => CliHarness::claude(binario_claude, PathBuf::new()).detener(sesion),
         "grok" => CliHarness::grok("grok", PathBuf::new())
             .con_proceso(proceso)
             .detener(sesion),

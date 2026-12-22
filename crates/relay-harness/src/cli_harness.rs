@@ -42,15 +42,11 @@ pub const MATCHER_GROK: &str = "Bash|Read|Edit|Write";
 /// the only gate (deny rules and hooks still apply, 22-permissions-and-safety).
 pub const PERMISO_GROK: &str = "bypassPermissions";
 
-/// Resolves a short agent id to its full session id.
-pub type BuscarAgente = Box<dyn Fn(&str) -> Option<String>>;
-
 /// One parametrized CLI harness: binary plus flags, one instance per adapter.
 pub struct CliHarness {
     sabor: Sabor,
     binario: String,
-    hook_js: Option<PathBuf>,
-    agente: Option<BuscarAgente>,
+    hook_js: PathBuf,
     sesiones: Ficticio,
     /// The dev process the receipt recorded (`dev: {pid, inicio}`), when it
     /// has one: what a harness without a session interrupt can stop.
@@ -61,14 +57,13 @@ pub struct CliHarness {
 }
 
 impl CliHarness {
-    /// The claude instance: `hook.js` of the installed skill plus the
-    /// `claude agents --json` lookup for `claude logs <short id>` lines.
-    pub fn claude(binario: &str, hook_js: PathBuf, agente: BuscarAgente) -> Self {
+    /// The claude instance: `claude --bg` with `hook.js` of the installed
+    /// skill in its settings.
+    pub fn claude(binario: &str, hook_js: PathBuf) -> Self {
         Self {
             sabor: Sabor::Claude,
             binario: binario.to_string(),
-            hook_js: Some(hook_js),
-            agente: Some(agente),
+            hook_js,
             sesiones: Ficticio::nuevo(),
             proceso: None,
             hooks_grok: None,
@@ -81,8 +76,7 @@ impl CliHarness {
         Self {
             sabor: Sabor::Grok,
             binario: binario.to_string(),
-            hook_js: Some(hook_js),
-            agente: None,
+            hook_js,
             sesiones: Ficticio::nuevo(),
             proceso: None,
             hooks_grok: None,
@@ -115,14 +109,6 @@ impl CliHarness {
     /// tests preload the contract fixture here, production wires the store.
     pub fn nucleo_mut(&mut self) -> &mut Ficticio {
         &mut self.sesiones
-    }
-
-    /// The `node` command running the adapter hook entry on stdin payload.
-    fn hook(&self) -> String {
-        match self.sabor {
-            Sabor::Grok => hook_grok(self.hook_js.as_deref().unwrap_or(Path::new(""))),
-            _ => hook_claude(self.hook_js.as_deref().unwrap_or(Path::new(""))),
-        }
     }
 }
 
@@ -179,9 +165,9 @@ pub fn sesion_json(linea: &str) -> Option<String> {
 }
 
 /// The session id of a claude stdout line: JSON first, then
-/// `claude logs <short id>` resolved through `agente`.
+/// `claude logs <short id>` resolved to the full session id through `agente`.
 #[must_use]
-pub fn sesion_claude(linea: &str, agente: &BuscarAgente) -> Option<String> {
+pub fn sesion_claude(linea: &str, agente: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     sesion_json(linea).or_else(|| {
         let corto = linea
             .split("claude logs ")
@@ -368,8 +354,8 @@ impl Lanzar for CliHarness {
                 a.titulo,
                 a.buzon,
                 a.modelo,
-                &self.hook(),
-                &hook_claude_reporte(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+                &hook_claude(&self.hook_js),
+                &hook_claude_reporte(&self.hook_js),
             )),
             Sabor::Grok => {
                 let dir = self
@@ -377,7 +363,7 @@ impl Lanzar for CliHarness {
                     .clone()
                     .or_else(dir_hooks_grok)
                     .ok_or("sin HOME para el guard de grok")?;
-                instalar_guard_grok(&dir, &self.hook())?;
+                instalar_guard_grok(&dir, &hook_grok(&self.hook_js))?;
                 Ok(comando_grok(
                     &self.binario,
                     &uuid_sesion(),
@@ -391,10 +377,13 @@ impl Lanzar for CliHarness {
 
     fn sesion_de_linea(&self, linea: &str) -> Option<String> {
         match self.sabor {
-            Sabor::Claude => self
-                .agente
-                .as_ref()
-                .and_then(|agente| sesion_claude(linea, agente)),
+            Sabor::Claude => sesion_claude(linea, &|corto| {
+                agentes(&self.binario)?.iter().find_map(|a| {
+                    (a.get("id")?.as_str()? == corto)
+                        .then(|| a.get("sessionId")?.as_str().map(str::to_string))
+                        .flatten()
+                })
+            }),
             Sabor::Grok => sesion_json(linea),
         }
     }
@@ -490,13 +479,18 @@ impl Harness for CliHarness {
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
+        // Short and full ids: either one still listed means it runs.
+        let sigue = |a: &Value| {
+            ["id", "sessionId"]
+                .iter()
+                .filter_map(|clave| a.get(*clave)?.as_str())
+                .any(|id| id == sesion || id.starts_with(&corto))
+        };
         match agentes(&self.binario) {
-            Some(ids) if ids.iter().any(|id| id == sesion || id.starts_with(&corto)) => {
-                Detencion::SinPrueba(format!(
-                    "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
-                    self.binario
-                ))
-            }
+            Some(lista) if lista.iter().any(sigue) => Detencion::SinPrueba(format!(
+                "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
+                self.binario
+            )),
             Some(_) => Detencion::Probada(Fuente::Ausente),
             None => Detencion::SinPrueba(format!(
                 "no se pudo verificar la ausencia de {corto}: `{} agents --json` no respondió",
@@ -506,22 +500,13 @@ impl Harness for CliHarness {
     }
 }
 
-/// Short and full session ids `claude agents --json` reports; `None` when
-/// the binary cannot be run or its answer is not the expected list.
-fn agentes(binario: &str) -> Option<Vec<String>> {
+/// The agents `claude agents --json` lists; `None` when the binary cannot be
+/// run or its answer is not the expected list.
+fn agentes(binario: &str) -> Option<Vec<Value>> {
     let out = std::process::Command::new(binario)
         .args(["agents", "--json"])
         .stdin(std::process::Stdio::null())
         .output()
         .ok()?;
-    let lista: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let mut ids = Vec::new();
-    for agente in lista.as_array()? {
-        for clave in ["id", "sessionId"] {
-            if let Some(id) = agente.get(clave).and_then(Value::as_str) {
-                ids.push(id.to_string());
-            }
-        }
-    }
-    Some(ids)
+    serde_json::from_slice(&out.stdout).ok()
 }
