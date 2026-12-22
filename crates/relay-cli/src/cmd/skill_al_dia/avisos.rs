@@ -33,7 +33,7 @@ fn send_con_clase(raiz: &str, to: &str, texto: &str, clase: &str) -> Option<Stri
     let resolved = relay_core::inbox::resolve_inbox(base);
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: resolved.clone(),
-        relay: std::env::current_exe().ok(),
+        relay: relay_core::entorno::exe_actual(),
     };
     relay_avisos::envio::enviar(
         &resolved,

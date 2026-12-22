@@ -444,7 +444,7 @@ impl Mundo for MundoReal {
         candados: Option<&str>,
     ) -> Result<String, String> {
         let gestion = relay_config::gestion_de_args(None, proyecto);
-        let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+        let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
         let po = self.po_mailbox(proyecto);
         // CANDADOS-OK-PERDIDO: the authorization is a fact of the head, sealed
         // on the PR's receipts by the one writer before the row exists.

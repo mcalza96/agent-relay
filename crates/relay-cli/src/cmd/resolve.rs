@@ -31,7 +31,8 @@ pub fn run(args: &[String]) -> i32 {
     };
     // The motive may be several words: everything after the action is one.
     let motivo = (posiciones.len() > 3).then(|| posiciones[3..].join(" "));
-    let relay = std::env::current_exe().unwrap_or_else(|_| Path::new("relay").to_path_buf());
+    let relay =
+        relay_core::entorno::exe_actual().unwrap_or_else(|| Path::new("relay").to_path_buf());
     match relay_engine_entrega::resolve::resolver(
         Path::new(inbox),
         pedido,

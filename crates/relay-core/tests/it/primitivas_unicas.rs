@@ -46,6 +46,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("civil_desde_dias", &["relay-core/src/tiempo.rs"]),
     ("casa", &["relay-core/src/entorno.rs"]),
     ("exe_real", &["relay-core/src/entorno.rs"]),
+    ("exe_actual", &["relay-core/src/entorno.rs"]),
     ("es_palabra", &["relay-core/src/texto.rs"]),
     ("ancestro", &["relay-git/src/ancestro.rs"]),
     ("en_main", &["relay-git/src/ancestro.rs"]),

@@ -62,7 +62,7 @@ fn barrer(repo: &Path, root: &Path) -> Result<Vec<String>, String> {
     let po = relay_config::po_de_en(root);
     let entorno = EntornoReal {
         root: root.to_path_buf(),
-        relay: std::env::current_exe().ok(),
+        relay: relay_core::entorno::exe_actual(),
     };
     let mut done = Vec::new();
     for pr in pulls {

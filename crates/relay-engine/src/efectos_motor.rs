@@ -258,7 +258,7 @@ impl Ejecutor for EfectosMotor<'_> {
             .collect()
     }
     fn despertar(&self, buzon: &str) {
-        if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe) = relay_core::entorno::exe_actual() {
             crate::avisos_real::despertar_buzon(&exe, self.raiz, buzon);
         }
     }

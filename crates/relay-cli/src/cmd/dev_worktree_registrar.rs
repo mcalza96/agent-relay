@@ -126,7 +126,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
         sistema: &SistemaReal,
     };
     let firma = sesion_registrada(&firmante, buzon)?;
-    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     let entorno = EntornoReal {
         root: root.to_path_buf(),
         relay: Some(relay.clone()),

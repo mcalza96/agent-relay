@@ -190,17 +190,51 @@ pub fn agent_relay_dir() -> Option<std::path::PathBuf> {
         .map(|h| h.join(".agent-relay"))
 }
 
-/// The real executable path: `current_exe()` canonicalized, so a binary
+/// The path of the running binary, as the operating system reports it,
+/// made live again when an install replaced the file underneath a
+/// running process: on Linux `current_exe()` then ends in
+/// ` (deleted)` and names a path that no longer exists, so every child
+/// spawned with it failed with `No such file or directory`. The single
+/// `current_exe` owner: production code that needs its own binary goes
+/// through here, never through `std::env::current_exe()` directly.
+#[must_use]
+pub fn exe_actual() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok().map(|exe| live_exe_path(&exe))
+}
+
+/// The live path for a path the operating system reported for the
+/// running binary: unchanged when it exists (a binary whose real name
+/// ends in ` (deleted)` included); when it does not exist and ends in
+/// ` (deleted)` but the suffix-free path is a file, that path — the
+/// binary an install left there after replacing the running one.
+#[must_use]
+pub fn live_exe_path(reported: &std::path::Path) -> std::path::PathBuf {
+    if reported.exists() {
+        return reported.to_path_buf();
+    }
+    let Some(text) = reported.to_str() else {
+        return reported.to_path_buf();
+    };
+    let Some(base) = text.strip_suffix(" (deleted)") else {
+        return reported.to_path_buf();
+    };
+    let candidate = std::path::PathBuf::from(base);
+    if candidate.is_file() {
+        candidate
+    } else {
+        reported.to_path_buf()
+    }
+}
+
+/// The real executable path: [`exe_actual`] canonicalized, so a binary
 /// invoked through a symlink resolves to the file it lives in (on macOS
 /// `current_exe()` returns the symlink path itself, which made every
 /// ancestor walk from it miss the checkout root). `None` when the path
-/// cannot be known or canonicalized. The single `current_exe` owner:
-/// callers that deduce routes from the binary start here.
+/// cannot be known or canonicalized. Callers that deduce routes from
+/// the binary start here.
 #[must_use]
 pub fn exe_real() -> Option<std::path::PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| crate::fs::canonical(&exe).ok())
+    exe_actual().and_then(|exe| crate::fs::canonical(&exe).ok())
 }
 
 /// Current epoch seconds (the wall clock as `f64`, `0.0` when the system
@@ -480,8 +514,8 @@ pub use crate::testkit;
 #[cfg(test)]
 mod tests {
     use super::{
-        dias_desde_civil, entorno_git, epoch_now, local_offset_at, pin_no_editor, stamp_local,
-        GIT_ENV, SESSION_NO_EDITOR,
+        dias_desde_civil, entorno_git, epoch_now, exe_actual, live_exe_path, local_offset_at,
+        pin_no_editor, stamp_local, GIT_ENV, SESSION_NO_EDITOR,
     };
     use std::collections::HashMap;
 
@@ -660,6 +694,66 @@ mod tests {
             args.windows(2)
                 .any(|w| w[0] == "-c" && w[1] == "protocol.file.allow=always"),
             "every git spawn carries the file allowlist, got {args:?}"
+        );
+    }
+
+    fn exe_test_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("relay-live-exe-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create exe test dir");
+        dir
+    }
+
+    #[test]
+    fn deleted_suffix_is_stripped_when_the_base_is_a_file() {
+        let dir = exe_test_dir("stripped");
+        let base = dir.join("relay");
+        std::fs::write(&base, b"bin").expect("write base binary");
+        let reported = dir.join("relay (deleted)");
+        assert!(!reported.exists());
+        assert_eq!(live_exe_path(&reported), base);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleted_suffix_is_kept_when_the_reported_path_itself_exists() {
+        let dir = exe_test_dir("kept");
+        let reported = dir.join("relay (deleted)");
+        std::fs::write(&reported, b"bin").expect("write deleted-named binary");
+        assert_eq!(live_exe_path(&reported), reported);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleted_suffix_is_kept_when_the_base_is_not_a_file() {
+        let dir = exe_test_dir("missing-base");
+        let reported = dir.join("relay (deleted)");
+        assert_eq!(live_exe_path(&reported), reported);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ordinary_reported_path_is_returned_unchanged() {
+        let dir = exe_test_dir("ordinary");
+        let reported = dir.join("relay");
+        std::fs::write(&reported, b"bin").expect("write binary");
+        assert_eq!(live_exe_path(&reported), reported);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exe_actual_names_a_live_file_for_this_process() {
+        let exe = exe_actual().expect("this process knows its binary");
+        assert!(
+            exe.is_file(),
+            "exe_actual must name a live file, got {}",
+            exe.display()
+        );
+        assert!(
+            !exe.to_string_lossy().ends_with(" (deleted)"),
+            "exe_actual must not keep the deleted suffix, got {}",
+            exe.display()
         );
     }
 }

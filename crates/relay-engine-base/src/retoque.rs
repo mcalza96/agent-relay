@@ -178,7 +178,7 @@ pub fn aplicar(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
 /// Delivers the retouched head again through the request's own command:
 /// `relay dev_worktree entregar <root> --pedido <id> --commit <head>`,
 /// run with the worktree as cwd. `exe` is the current binary; the caller
-/// passes `std::env::current_exe`. Returns the delivery exit code.
+/// passes `relay_core::entorno::exe_actual()`. Returns the delivery exit code.
 pub fn entregar_con(exe: &Path, root: &Path, id: &str, head: &str, dir: &Path) -> i32 {
     match std::process::Command::new(exe)
         .args([

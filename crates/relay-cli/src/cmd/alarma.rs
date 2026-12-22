@@ -25,7 +25,7 @@ pub(crate) fn relay_para_despertar() -> Option<std::path::PathBuf> {
     if relay_core::entorno::en_suite() {
         return None;
     }
-    std::env::current_exe().ok()
+    relay_core::entorno::exe_actual()
 }
 
 /// The queue row the alarm reads: only the fields
