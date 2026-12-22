@@ -382,6 +382,49 @@ fn recibo_entregado(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usi
     }
 }
 
+/// One delivery of `pedido` landed as an open PR: pending, launched,
+/// in-gate, verified, then registered with its PR number, so the
+/// projection stands `PrAbierta` — the state that waits on the PO's
+/// signature (EMPUJE-ESPERA-PO).
+fn recibo_pr_abierta(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usize) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str, commit: &str, pr: Option<u64>| {
+        let mut v = serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses_1",
+            "status": status, "commit": commit, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        });
+        if let Some(pr) = pr {
+            v["pr"] = serde_json::json!(pr);
+        }
+        v
+    };
+    for (i, (status, commit, pr)) in [
+        ("pending", BASE, None),
+        ("lanzado", BASE, None),
+        ("en_gate", head, None),
+        ("verified", head, None),
+        ("registrado", head, Some(7)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status, commit, pr),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("p-{n}-{i}"),
+        )
+        .expect("receipt write");
+    }
+}
+
 /// One launched attempt with no delivery event yet: pending then launched.
 /// The delivery lane enqueues the gate without writing a receipt, so this is
 /// what the store shows while the gate holds the delivery
@@ -688,6 +731,37 @@ fn scoped_pass_looks_at_and_rearms_a_dev_asked_ticket() {
             .is_empty(),
         "the delivered ticket's dev-asked commitment closed on the scoped pass"
     );
+}
+
+/// VENCIMIENTO-ACOTADO point 4 (round 6): the scoped pass over a row that
+/// is not due yet syncs its PO-wait fact but sends nothing to the PO; the
+/// same row, once due, escalates exactly once. When the PO is told does
+/// not move — only the due row escalates.
+#[test]
+fn scoped_pass_syncs_a_po_wait_without_escalating_until_due() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_pr_abierta(inbox, "T--PM-x--1", "T", HEAD, 0);
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    // Not due yet: the scoped sync records the wait fact, sends nothing.
+    pasa_acotada_t(inbox, t0 + 300, &["T"]);
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "the PO was told before the term ran out"
+    );
+    assert!(
+        hechos_de(&abierto_t(inbox)).waiting_po.is_some(),
+        "the wait fact synced on the scoped pass"
+    );
+
+    // Due: exactly one message to the PO.
+    let debido = vence_ts(inbox, "PM-x", "M-9").expect("due stamp");
+    pasa_acotada_t(inbox, debido, &["T"]);
+    let po = textos(inbox, "claude");
+    assert_eq!(po.len(), 1, "one PO notice at the term: {po:?}");
+    assert!(po[0].contains("[encargo]"), "{po:?}");
 }
 
 #[test]

@@ -957,12 +957,12 @@ impl Espera {
 fn pasar_esperas(
     base: &Connection,
     raiz: &Path,
-    _ahora: i64,
     cuando: &str,
     po: &str,
     e: &relay_log::compromiso::Encargo,
     plazo: i64,
     reporte: &mut Reporte,
+    escalar_po: bool,
 ) -> Result<bool, Error> {
     for espera in Espera::TODAS {
         let Some(vivo) = espera.vivo(base, raiz, e, po) else {
@@ -991,7 +991,7 @@ fn pasar_esperas(
             }
             continue;
         };
-        if espera == Espera::Po {
+        if espera == Espera::Po && escalar_po {
             if let Some(id) =
                 crate::siguiente::escalar_espera_po(base, raiz, po, e, cuando, detalle)?
             {
@@ -1111,7 +1111,7 @@ fn pasar_compromisos(
         // commitment synced from its source; setting or clearing it is
         // progress (the quiet clock restarts), and while it stands the row
         // neither reminds its holder nor climbs the ladder.
-        if pasar_esperas(base, raiz, ahora, cuando, &po, &e, plazo, reporte)? {
+        if pasar_esperas(base, raiz, cuando, &po, &e, plazo, reporte, true)? {
             continue;
         }
         // COMPROMISO-C2 criterion 5: a ticket waiting on an open
@@ -1349,12 +1349,14 @@ fn pasar_compromisos(
     // tickets' open rows that are not due yet, so the expected event
     // (signature, gate verdict, release) changes the commitment on this
     // pass instead of at the next term expiry. Rows of other tickets are
-    // not walked.
+    // not walked. This sync never escalates a PO wait (`escalar_po` false):
+    // only the due row escalates, at its term — when the PO is told does
+    // not change (point 4).
     if let Some(tickets) = solo {
         for ticket in tickets {
             let objeto = format!("ticket:{ticket}");
             for e in relay_log::compromiso::abiertas_objeto(base, &objeto)? {
-                pasar_esperas(base, raiz, ahora, cuando, &po, &e, plazo, reporte)?;
+                pasar_esperas(base, raiz, cuando, &po, &e, plazo, reporte, false)?;
             }
         }
     }
