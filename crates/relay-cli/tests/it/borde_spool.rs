@@ -43,14 +43,18 @@ fn a_report_with_the_store_down_waits_in_the_spool_and_replays_in_order() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    // The store comes back; the motor pass replays what was kept, in order.
+    // The store comes back; the next successful report replays what was
+    // kept, in order. The trigger is a report of another session: its own
+    // report lands after the drain, so it cannot mask a wrong replay
+    // order for ses-1. (A full `avisos pasar` replays too, but on a
+    // low-disk gate its pass sizes the machine's disk with `du` for up to
+    // ~30 s; the spool drain this test owns needs none of that.)
     std::fs::remove_dir_all(inbox.join(".relay").join("eventos.db")).expect("unblock");
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
-    let root = inbox.to_string_lossy().into_owned();
-    let pasar = relay(&inbox, &["avisos", "pasar", "--inbox", root.as_str()]);
+    let pasar = borde(&inbox, "ses-2", "working");
     assert!(
         pasar.status.success(),
-        "avisos pasar: {:?}",
+        "replaying call: {:?}",
         String::from_utf8_lossy(&pasar.stderr)
     );
     let estado = relay_log::estado_agente::todos(&base)
@@ -61,9 +65,10 @@ fn a_report_with_the_store_down_waits_in_the_spool_and_replays_in_order() {
         Some("working"),
         "the spool was not replayed, or not in order (idle after working)"
     );
-    // Once: a second pass finds nothing to replay and changes nothing.
-    let otra = relay(&inbox, &["avisos", "pasar", "--inbox", root.as_str()]);
-    assert!(otra.status.success(), "second pass");
+    // Once: a second successful report finds nothing to replay and
+    // changes nothing.
+    let otra = borde(&inbox, "ses-2", "working");
+    assert!(otra.status.success(), "second call");
     let estado = relay_log::estado_agente::todos(&base)
         .get("ses-1")
         .map(|r| r.estado.clone());
