@@ -6,12 +6,14 @@
 
 use relay_config::proyecto::MapaCfg;
 use relay_core::testkit::repo::git::run;
-use relay_engine_base::lanzador::mapa;
+use relay_engine_base::lanzador::mapa::{self, MapEnvironment};
 use relay_engine_servicio::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, debe_traer_mapa, filas_ancla,
     huella, mapas_entregados,
 };
+use std::cell::RefCell;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 fn config(compactacion: Option<&str>) -> MapaCfg {
     // Built from TOML like `config_toml` below (a single string is the
@@ -54,6 +56,66 @@ fn repo(d: &Path) -> (std::path::PathBuf, String) {
     run(&wt, &["commit", "-qm", "a"]);
     std::fs::write(wt.join("b.rs"), "b1\n").unwrap();
     (wt, base)
+}
+
+/// Fake clock plus spawn for the shared-budget rules, shaped like
+/// `RelojTopeAgotado` in `status_alta_mapa.rs` (the `generar_alta_con`
+/// fake): no processes, no waiting. Each run advances the clock by its
+/// scripted amount and records the program and the budget it received,
+/// so «the second command never runs» and «each command gets only the
+/// remaining time» are asserted on the recording, not on wall time.
+enum SalidaFalsa {
+    /// Like `echo`: the arguments joined with spaces.
+    Eco,
+    Timeout,
+    SinPrograma,
+}
+
+struct CorridaFalsa {
+    avance: Duration,
+    salida: SalidaFalsa,
+}
+
+struct RelojFalso {
+    ahora: RefCell<Instant>,
+    guion: Vec<CorridaFalsa>,
+    corridos: RefCell<Vec<(String, Duration)>>,
+}
+
+impl RelojFalso {
+    fn nuevo(guion: Vec<CorridaFalsa>) -> Self {
+        Self {
+            ahora: RefCell::new(Instant::now()),
+            guion,
+            corridos: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl MapEnvironment for RelojFalso {
+    fn current_instant(&self) -> Instant {
+        *self.ahora.borrow()
+    }
+
+    fn correr(
+        &self,
+        programa: &str,
+        args: &[String],
+        _dir: &str,
+        tope: Duration,
+    ) -> Result<String, &'static str> {
+        let indice = self.corridos.borrow().len();
+        self.corridos
+            .borrow_mut()
+            .push((programa.to_string(), tope));
+        let corrida = &self.guion[indice];
+        *self.ahora.borrow_mut() += corrida.avance;
+        match corrida.salida {
+            SalidaFalsa::Eco => Ok(args.join(" ")),
+            SalidaFalsa::Timeout => Err("timeout"),
+            SalidaFalsa::SinPrograma => Err("sin-programa"),
+        }
+    }
 }
 
 #[test]
@@ -106,10 +168,18 @@ fn without_compactacion_or_program_nothing_is_added_and_anchor_stands() {
     assert_eq!(medicion.motivo, Some("sin-config"));
 
     let roto = config(Some("relay-no-existe-xyz {files}"));
-    let (seccion, medicion) = mapa::tras_compactar(Some(&roto), &wt, &wt, &base);
+    // Fake spawn: the missing program must not depend on how long the
+    // real git work before it took on a loaded machine.
+    let entorno = RelojFalso::nuevo(vec![CorridaFalsa {
+        avance: Duration::ZERO,
+        salida: SalidaFalsa::SinPrograma,
+    }]);
+    let (seccion, medicion) = mapa::tras_compactar_con(Some(&roto), &wt, &wt, &base, &entorno);
     assert_eq!(seccion, None, "un comando inexistente omite el mapa");
+    // Replacement: crates/relay-engine/tests/it/mapa_compactacion.rs::without_compactacion_or_program_nothing_is_added_and_anchor_stands
     assert_eq!(medicion.motivo, Some("sin-programa"));
     assert_eq!(medicion.archivos.len(), 2);
+    assert_eq!(entorno.corridos.borrow().len(), 1);
 
     // The anchor reinjection is untouched: compacted sessions still get
     // the anchor exactly once (existing ANCLA-UNA-VEZ behavior).
@@ -214,21 +284,46 @@ fn principal_elige_mas_lineas_cambiadas_y_desempata_alfabetico() {
 fn timeout_es_total_un_comando_sin_tiempo_se_omite_con_motivo() {
     let d = tempfile::tempdir().unwrap();
     let (wt, base) = repo(d.path());
-    // El primero consume todo el presupuesto (1 s): el segundo nunca
-    // corre, sin pasar el tope total.
-    let cfg = config_toml("[\"sleep 3\", \"echo SEGUNDO {files}\"]", 4000, 1);
-    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    // El primero consume todo el presupuesto (1 s en el reloj falso):
+    // el segundo nunca corre, sin pasar el tope total.
+    let cfg = config_toml(
+        "[\"lento-a {files}\", \"lento-b SEGUNDO {files}\"]",
+        4000,
+        1,
+    );
+    let entorno = RelojFalso::nuevo(vec![CorridaFalsa {
+        avance: Duration::from_secs(1),
+        salida: SalidaFalsa::Timeout,
+    }]);
+    let (seccion, medicion) = mapa::tras_compactar_con(cfg.as_ref(), &wt, &wt, &base, &entorno);
     assert_eq!(seccion, None, "sin presupuesto el segundo se omite");
     assert_eq!(medicion.motivo, Some("timeout"));
-    assert!(
-        medicion.ms < 2500,
-        "el tope es total, no por comando: {} ms",
-        medicion.ms
+    // Replacement: crates/relay-engine/tests/it/mapa_compactacion.rs::timeout_es_total_un_comando_sin_tiempo_se_omite_con_motivo
+    assert_eq!(
+        *entorno.corridos.borrow(),
+        vec![("lento-a".to_string(), Duration::from_secs(1))],
+        "el primero agota el tope y el segundo nunca corre"
     );
-    // El primero termina al tiro y el segundo no cabe en el resto: su
-    // bloque se omite con motivo timeout y el primero igual aparece.
-    let cfg = config_toml("[\"echo PRIMERO {files}\", \"sleep 3\"]", 4000, 1);
-    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert_eq!(medicion.ms, 1000, "el tope es total, no por comando");
+    // El primero termina a los 400 ms y el segundo recibe solo el
+    // resto (600 ms): su bloque se omite con motivo timeout y el
+    // primero igual aparece.
+    let cfg = config_toml(
+        "[\"rapido-a PRIMERO {files}\", \"lento-b SEGUNDO {files}\"]",
+        4000,
+        1,
+    );
+    let entorno = RelojFalso::nuevo(vec![
+        CorridaFalsa {
+            avance: Duration::from_millis(400),
+            salida: SalidaFalsa::Eco,
+        },
+        CorridaFalsa {
+            avance: Duration::from_millis(600),
+            salida: SalidaFalsa::Timeout,
+        },
+    ]);
+    let (seccion, medicion) = mapa::tras_compactar_con(cfg.as_ref(), &wt, &wt, &base, &entorno);
     assert!(
         seccion
             .as_deref()
@@ -236,11 +331,16 @@ fn timeout_es_total_un_comando_sin_tiempo_se_omite_con_motivo() {
         "el primer bloque aparece: {seccion:?}"
     );
     assert_eq!(medicion.motivo, Some("timeout"));
-    assert!(
-        medicion.ms < 2500,
-        "el segundo comando no pasa el tope total: {} ms",
-        medicion.ms
+    // Replacement: crates/relay-engine/tests/it/mapa_compactacion.rs::timeout_es_total_un_comando_sin_tiempo_se_omite_con_motivo
+    assert_eq!(
+        *entorno.corridos.borrow(),
+        vec![
+            ("rapido-a".to_string(), Duration::from_secs(1)),
+            ("lento-b".to_string(), Duration::from_millis(600)),
+        ],
+        "cada comando recibe solo el tiempo restante"
     );
+    assert_eq!(medicion.ms, 1000, "el segundo no pasa el tope total");
 }
 
 #[test]
