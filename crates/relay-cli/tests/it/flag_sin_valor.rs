@@ -4,6 +4,7 @@
 //! nothing signed or registered. Absent optional flags stay absent: they
 //! reach the downstream checks instead of being rejected here.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::Path;
 
 fn relay(root: &Path, args: &[&str]) -> (i32, String, String) {

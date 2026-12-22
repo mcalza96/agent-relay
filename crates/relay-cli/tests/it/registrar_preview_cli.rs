@@ -2,6 +2,7 @@
 //! engine half (observing the PR, never overwriting a real preview) is in
 //! `relay-engine/tests/registro_preview.rs`; here only the CLI contract.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 
 fn relay(args: &[&str]) -> (i32, String, String) {

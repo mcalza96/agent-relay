@@ -1,6 +1,7 @@
 //! RUST-ANCLA criterion 4: `relay ancla` composes the project and the epic; a
 //! legacy `focus/lines/` is ignored with one warning. The pending block stays.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 

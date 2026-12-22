@@ -5,6 +5,7 @@
 //! the text at 80/120 columns in plain mode; the unit tests below pin every
 //! behavior of the single remaining view.
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_observe::panel::format::{celda_sesiones, datum, format_num, nivel};
 use relay_observe::panel::views::render_global;

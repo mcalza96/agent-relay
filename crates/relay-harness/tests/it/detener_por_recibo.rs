@@ -4,6 +4,7 @@
 // The double is a `#!/bin/sh` script; Windows has no `sh` (WIN-CI-BLOQUEANTE).
 // The stop primitive itself is covered on Windows by relay-core's cfg tests.
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::proceso::{Detencion, Fuente};
 use relay_harness::fabrica::detener_con;

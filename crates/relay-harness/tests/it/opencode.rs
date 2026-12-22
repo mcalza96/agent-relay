@@ -4,6 +4,7 @@
 //! fake service, quota/service errors read as unsent, registry bindings,
 //! old-mirror and new-table detail, `contexto`, and the unknown session.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_harness::detalle::{contexto_tokens, Totales};
 use relay_harness::harness_opencode::OpencodeHarness;
 use relay_harness::testkit::{verificar_contrato, ServicioFalso};

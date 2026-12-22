@@ -138,46 +138,47 @@ fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome
     if !next.is_object() {
         next = serde_json::json!({});
     }
-    let corrected = {
-        let root = next.as_object_mut().expect("object just ensured");
+    let corrected = if let Some(root) = next.as_object_mut() {
         let marketplace = root
             .entry("extraKnownMarketplaces")
             .or_insert_with(|| serde_json::json!({}));
         if !marketplace.is_object() {
             *marketplace = serde_json::json!({});
         }
-        marketplace
-            .as_object_mut()
-            .expect("object just ensured")
-            .insert(
+        if let Some(marketplace) = marketplace.as_object_mut() {
+            marketplace.insert(
                 MARKETPLACE.to_string(),
                 serde_json::json!({
                     "source": {"source": "directory", "path": skill.to_string_lossy()},
                 }),
             );
+        }
         let enabled = root
             .entry("enabledPlugins")
             .or_insert_with(|| serde_json::json!({}));
         if !enabled.is_object() {
             *enabled = serde_json::json!({});
         }
-        enabled
-            .as_object_mut()
-            .expect("object just ensured")
-            .insert(PLUGIN_KEY.to_string(), Value::Bool(true));
+        if let Some(enabled) = enabled.as_object_mut() {
+            enabled.insert(PLUGIN_KEY.to_string(), Value::Bool(true));
+        }
         let env = root.entry("env").or_insert_with(|| serde_json::json!({}));
         if !env.is_object() {
             *env = serde_json::json!({});
         }
-        let env = env.as_object_mut().expect("object just ensured");
-        match env.get(RELAY_ENV) {
-            Some(current) if !relay_points_at_missing_file(current, project) => None,
-            current => {
-                let corrected = current.map(describe);
-                env.insert(RELAY_ENV.to_string(), native_value(skill));
-                corrected
-            }
+        match env.as_object_mut() {
+            Some(env) => match env.get(RELAY_ENV) {
+                Some(current) if !relay_points_at_missing_file(current, project) => None,
+                current => {
+                    let corrected = current.map(describe);
+                    env.insert(RELAY_ENV.to_string(), native_value(skill));
+                    corrected
+                }
+            },
+            None => None,
         }
+    } else {
+        None
     };
     let outcome = Outcome {
         changed: next != *settings,

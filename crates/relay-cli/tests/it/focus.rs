@@ -1,6 +1,7 @@
 //! FOCO-SIN-LINEAS: the focus stays at two levels, project and epic; the
 //! legacy `focus/lines/` is ignored with one warning and never checked.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 

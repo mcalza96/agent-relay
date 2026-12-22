@@ -58,7 +58,10 @@ pub(crate) fn estados(repo: &Path, gestion: &Path, seco: bool) -> Vec<String> {
             continue;
         }
         let lineas: Vec<&str> = texto.lines().collect();
-        let archivo = ruta.parent().unwrap().join("STATUS-archivo.md");
+        let Some(parent) = ruta.parent() else {
+            continue;
+        };
+        let archivo = parent.join("STATUS-archivo.md");
         let cabecera = {
             let epica = ruta
                 .parent()
@@ -194,4 +197,41 @@ fn glob_focus(foco: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estados_moves_closed_rows_beyond_the_newest_five_to_the_archive() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let gestion = base.path().join("gestion");
+        let epic = gestion.join("epic-ejemplo");
+        std::fs::create_dir_all(&epic).expect("mkdir");
+        let mut texto =
+            String::from("# Tablero de ejemplo\n\n| ID | State | Updated |\n| --- | --- | --- |\n");
+        for n in 1..=7 {
+            texto.push_str(&format!("| T-{n} | closed | 2026-01-0{n} |\n"));
+        }
+        let status = epic.join("STATUS.md");
+        std::fs::write(&status, &texto).expect("write STATUS");
+
+        let hechos = estados(base.path(), &gestion, false);
+
+        assert_eq!(hechos.len(), 1, "{hechos:?}");
+        assert!(
+            hechos[0].contains("filas closed a STATUS-archivo.md"),
+            "{hechos:?}"
+        );
+        let archivo = std::fs::read_to_string(epic.join("STATUS-archivo.md")).expect("archive");
+        assert!(
+            archivo.contains("T-1") && archivo.contains("T-2"),
+            "{archivo}"
+        );
+        assert!(!archivo.contains("T-7"), "{archivo}");
+        let vivo = std::fs::read_to_string(&status).expect("live STATUS");
+        assert!(!vivo.contains("T-1"), "{vivo}");
+        assert!(vivo.contains("T-7"), "{vivo}");
+    }
 }

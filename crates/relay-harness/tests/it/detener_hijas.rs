@@ -6,6 +6,7 @@
 //! `detener_arbol` drives an injected interrupt (the service double), so no
 //! process table is involved at all.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_harness::sesion::{
     arbol_sesiones, detener_arbol, detener_opencode_con, hijas, raices_bajo, ObservarSesion,
     Opencode,

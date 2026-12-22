@@ -4,6 +4,7 @@
 //! and `wakeup/wake.py` before the port (registry bytes, migrate merge,
 //! resolver, validation messages, configure plan).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_harness::sesiones::{
     current_id, entry_id, is_home, merge_legacy, resolve, session, truthy, valid_harness,
     LegacyRow, Resolved, SessionEvent,

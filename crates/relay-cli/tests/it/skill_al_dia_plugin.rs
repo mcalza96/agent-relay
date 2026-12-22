@@ -8,6 +8,7 @@
 // The installed-skill doubles are `#!/bin/sh` scripts; Windows has no `sh`
 // (WIN-CI-BLOQUEANTE).
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -8,6 +8,7 @@
 //! rows. Liveness is not this module's question: `reacciones::viveza_de`
 //! owns it.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_harness::sesion::Opencode;
 use relay_harness::tienda;
 use rusqlite::Connection;

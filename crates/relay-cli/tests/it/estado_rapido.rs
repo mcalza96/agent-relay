@@ -10,6 +10,7 @@
 //! freshness gate, whose `git` calls target the skill checkout and vary
 //! with its state — counting those made this test flaky (G-3593).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

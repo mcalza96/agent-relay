@@ -2,6 +2,7 @@
 //! Expectations equal the deleted fixture's Python outputs; the 4 divergent
 //! cases are production-shape drops listed in the R6 report.
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_observe::firmas::{ejecutar, normalizar_comando, REGLAS};
 use serde_json::{json, Value};
 fn corre(op: &str, p: Value) -> Value {

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Metrics tests (RUST-82): the parity snapshot of the Python report plus the
 //! per-measure cases of the deleted `test_metricas.py`.

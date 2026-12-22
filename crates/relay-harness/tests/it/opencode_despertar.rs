@@ -5,6 +5,7 @@
 //! report), the static no-timers lock from the 2026-12-08 re-spec, and the
 //! role model the wake puts the session on (DESPERTAR-MODELO).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_core::evento::Instante;
 use relay_core::testkit::FakeClock;
 use relay_harness::despertar_opencode;

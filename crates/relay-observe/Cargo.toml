@@ -12,6 +12,9 @@ autotests = false
 name = "it"
 path = "tests/it/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 regex.workspace = true
 relay-config = { path = "../relay-config" }

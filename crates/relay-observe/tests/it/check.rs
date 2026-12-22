@@ -4,6 +4,7 @@
 //! (captured before deleting `scripts/observe/check_report.py`); the unit
 //! tests port `scripts/tests/integration/observe/test_check_report.py`.
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_observe::check::{
     normalize, parse, run_report, static_flags, Mask, Options, RunFail, Runner,

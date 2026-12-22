@@ -7,6 +7,7 @@
 //! (checkout detection now lives here) plus the `en_proceso` owner-gate
 //! cases of `test_publicar.py` (the dev/inconsistent rejections).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 
 fn relay(args: &[&str], env_extra: &[(&str, &str)]) -> (i32, String, String) {

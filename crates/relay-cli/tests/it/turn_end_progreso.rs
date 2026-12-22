@@ -3,6 +3,7 @@
 //! turn while the holder's open commitment has no running work — on
 //! every new turn, with no nudge cap and no systemMessage.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

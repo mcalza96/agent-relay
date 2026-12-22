@@ -16,6 +16,9 @@ path = "tests/it/main.rs"
 name = "relay"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 relay-engine-base = { path = "../relay-engine-base" }
 relay-engine-entrega = { path = "../relay-engine-entrega" }
