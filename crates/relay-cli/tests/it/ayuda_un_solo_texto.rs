@@ -15,10 +15,19 @@ fn corre(args: &[&str], tmp: &Path) -> (i32, String, String) {
     cmd.args(args);
     cmd.current_dir(tmp);
     cmd.env_clear();
-    cmd.env("PATH", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string()));
+    cmd.env(
+        "PATH",
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string()),
+    );
     cmd.env("HOME", tmp.to_string_lossy().into_owned());
-    cmd.env("AGENT_RELAY_DIR", tmp.join("relay-dir").to_string_lossy().into_owned());
-    cmd.env("AGENT_RELAY_SKILL", tmp.join("skill").to_string_lossy().into_owned());
+    cmd.env(
+        "AGENT_RELAY_DIR",
+        tmp.join("relay-dir").to_string_lossy().into_owned(),
+    );
+    cmd.env(
+        "AGENT_RELAY_SKILL",
+        tmp.join("skill").to_string_lossy().into_owned(),
+    );
     cmd.env("RELAY_REPO", "/inexistente");
     let salida = cmd.output().expect("el binario relay corre");
     (
