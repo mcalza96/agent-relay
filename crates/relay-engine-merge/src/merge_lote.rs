@@ -258,6 +258,7 @@ fn base_de(base: &str, fusiones: &[String], i: usize) -> String {
 /// Bisect to the first red Fi: tests F⌈n/2⌉ and recurses. Returns the
 /// active index (into `activos`/`fusiones`) and its own gate detail. With
 /// n ≤ 4 this runs at most 2 extra suites.
+#[allow(clippy::too_many_arguments)]
 fn primera_roja(
     miembros: &[Miembro],
     activos: &[usize],
