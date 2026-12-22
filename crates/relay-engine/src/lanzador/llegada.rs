@@ -18,10 +18,28 @@ struct Esperando {
 /// The dev requests of `gestion` that would launch with a free slot. One the
 /// launcher would skip or refuse (a paused project, a blocked request, an
 /// open dependency, an exhausted harness) never holds the line for others.
+///
+/// TURNO-NO-RETENIDO: a project whose launcher tried and could not launch
+/// (an open quiet-queue episode, `COLA-QUIETA-CON-MOTIVO`) holds the line
+/// only for the episode's first minutes. Once the episode crosses
+/// [`relay_engine_base::lanzador::tick::COLA_QUIETA_TOPE_S`] — judged here,
+/// in the pass that asks, with no clock of its own — its requests stop
+/// counting and its supervisor hears once. A launch closes the episode
+/// (`cola_activa`), and the requests count again by their original
+/// arrival time, untouched below.
 fn esperando(gestion: &Path) -> Vec<Esperando> {
     let inbox = gestion.join("inbox");
     if pausado(gestion) {
         return Vec::new();
+    }
+    if let Some(ep) = relay_engine_base::lanzador::tick::episodio_quieto(&inbox) {
+        if relay_engine_base::lanzador::tick::cola_quieta_vencida(
+            &ep,
+            relay_core::entorno::epoch_now(),
+        ) {
+            avisar_cola_quieta_vencida(gestion, &inbox, &ep);
+            return Vec::new();
+        }
     }
     let pausa = relay_engine_base::despertar_cuota::pausa(&inbox);
     let marcas = relay_engine_base::despertar_cuota::marcas(&inbox);
@@ -84,6 +102,46 @@ pub fn turno(yo: &Path, gestiones: &[PathBuf], libres: usize) -> Option<String> 
             nombre.strip_suffix("-gestion").unwrap_or(&nombre)
         )
     })
+}
+
+/// One notice to the supervisor of `gestion` when its quiet episode
+/// crosses the tope, with the recorded motivo (the episode signature in
+/// `tick.log`). The class decides the mailbox: `decision` lands on the
+/// supervisor (the role that merges, per `[hechos] supervisor` in
+/// `proyecto.toml`), and the `(objeto, head)` key — the episode start —
+/// dedups the send itself; the episode mark is flipped only once the
+/// send landed, so a failed send retries on the next pass.
+fn avisar_cola_quieta_vencida(
+    gestion: &Path,
+    inbox: &Path,
+    ep: &relay_engine_base::lanzador::tick::EpisodioQuieto,
+) {
+    if ep.avisado {
+        return;
+    }
+    let nombre = gestion.file_name().unwrap_or_default().to_string_lossy();
+    let nombre = nombre.strip_suffix("-gestion").unwrap_or(&nombre);
+    let texto = format!(
+        "[decisión] cola quieta de {nombre} hace más de 5 minutos: {}; sus pedidos \
+         dejan de retener el turno hasta que el proyecto lance algo.",
+        ep.firma
+    );
+    let desde = (ep.desde as i64).to_string();
+    let envio = relay_avisos::envio::Envio {
+        clase: "decision",
+        remitente: "lanzador",
+        texto: &texto,
+        objeto: Some("cola-quieta"),
+        head: Some(&desde),
+        ..relay_avisos::envio::Envio::default()
+    };
+    let entorno = crate::avisos_real::EntornoReal {
+        root: inbox.to_path_buf(),
+        relay: None,
+    };
+    if relay_avisos::envio::enviar(inbox, &envio, &entorno).is_ok() {
+        relay_engine_base::lanzador::tick::marcar_cola_quieta_avisada(inbox);
+    }
 }
 
 /// A paused project (`[[pausado]]` in `proyectos.toml`) launches nothing.

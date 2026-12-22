@@ -185,6 +185,98 @@ fn a_request_that_cannot_launch_does_not_hold_the_line() {
     assert!(pausada, "a paused project launches nothing: {motivo:?}");
 }
 
+/// Opens a quiet-queue episode in `gestion` that began `hace_s` seconds
+/// ago, with the recorded firma (`pedido: motivo`).
+fn episodio_quieto(gestion: &Path, hace_s: f64, firma: &str) {
+    let desde = relay_core::entorno::epoch_now() - hace_s;
+    std::fs::write(
+        gestion.join("inbox/.lanzar/.cola-quieta"),
+        format!("{desde}\t0\t{firma}"),
+    )
+    .unwrap();
+}
+
+/// TURNO-NO-RETENIDO punto 1: with a young quiet episode the older
+/// request still holds the line; past 5 minutes it stops counting in
+/// `esperando()` and the other project launches.
+#[test]
+fn a_quiet_project_stops_holding_the_line_after_five_minutes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    let firma = "A-1--20261221000000-1: predecesor abierto";
+    episodio_quieto(&a, 60.0, firma);
+    let (espera, motivo) = puede(&b, 5);
+    assert!(!espera, "before 5 minutes b waits: {motivo:?}");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-1 de a"));
+    episodio_quieto(&a, 301.0, firma);
+    let (pasa, motivo) = puede(&b, 5);
+    assert!(pasa, "after 5 minutes b launches: {motivo:?}");
+}
+
+/// TURNO-NO-RETENIDO punto 2: a launch closes the episode (`cola_activa`,
+/// what the tick calls when something launches) and the request counts
+/// again by its original arrival time.
+#[test]
+fn on_launch_the_quiet_episode_closes_and_the_oldest_counts_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    episodio_quieto(&a, 301.0, "A-1--20261221000000-1: predecesor abierto");
+    assert!(puede(&b, 5).0, "the stale episode lets b through");
+    relay_engine_base::lanzador::tick::cola_activa(&a.join("inbox"));
+    let (espera, motivo) = puede(&b, 5);
+    assert!(!espera, "after launching, a is back in line: {motivo:?}");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-1 de a"));
+}
+
+/// TURNO-NO-RETENIDO punto 3: crossing the 5 minutes sends one notice
+/// to the supervisor (the PO mailbox by default) with the recorded
+/// motivo, and later passes of the same episode send nothing more.
+#[test]
+fn one_notice_per_quiet_episode_at_the_five_minute_crossing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    let avisos = |gestion: &Path| {
+        relay_notify::mailbox::Mailbox::new(&gestion.join("inbox"), "PO")
+            .unwrap()
+            .messages()
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.text.contains("cola quieta"))
+            .collect::<Vec<_>>()
+    };
+    episodio_quieto(&a, 60.0, "A-1--20261221000000-1: predecesor abierto");
+    assert!(!puede(&b, 5).0, "before the crossing b waits");
+    assert!(avisos(&a).is_empty(), "no notice before 5 minutes");
+    episodio_quieto(&a, 301.0, "A-1--20261221000000-1: predecesor abierto");
+    assert!(puede(&b, 5).0, "at the crossing b launches");
+    assert!(puede(&b, 5).0, "later passes still let b through");
+    assert!(puede(&a, 5).0, "a's own pass does not renotify either");
+    let avisos = avisos(&a);
+    assert_eq!(
+        avisos.len(),
+        1,
+        "one notice per episode: {:?}",
+        avisos.iter().map(|m| &m.text).collect::<Vec<_>>()
+    );
+    assert!(
+        avisos[0].text.contains("predecesor abierto"),
+        "the notice carries the recorded motivo: {}",
+        avisos[0].text
+    );
+}
+
 /// A returned request keeps its place: requeued last, it still goes before
 /// the requests made after it, in its own queue and against other projects.
 #[test]
