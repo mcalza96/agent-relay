@@ -43,7 +43,10 @@ struct Opciones {
 fn valor_opcion(args: &[String], flag: &str) -> Result<Option<String>, ()> {
     if args.iter().any(|a| a == flag) {
         return match tomar_o_igual(args, flag) {
-            Some(v) if !v.starts_with('-') => Ok(Some(v)),
+            Some(v) if !v.starts_with('-') && !v.is_empty() => Ok(Some(v)),
+            // `--modelo ""` declares "no model": `None` here, with
+            // `modelo_declarado` set by `parsear` from the flag's presence.
+            Some(v) if v.is_empty() && flag == "--modelo" => Ok(None),
             _ => Err(()),
         };
     }
@@ -51,7 +54,11 @@ fn valor_opcion(args: &[String], flag: &str) -> Result<Option<String>, ()> {
         a.strip_prefix(&format!("{flag}="))
             .is_some_and(|v| v.is_empty())
     }) {
-        return Err(());
+        return if flag == "--modelo" {
+            Ok(None)
+        } else {
+            Err(())
+        };
     }
     Ok(tomar_o_igual(args, flag).filter(|v| !v.is_empty()))
 }
@@ -710,7 +717,17 @@ fn completar_config_minima(
             }
             salida_lineas.extend(bloque);
         }
-        // Declared some other way (inline table, `[project]`): preserved.
+        // Declared some other way (inline table, `[project]`): preserved,
+        // but a still-missing key cannot be inserted without its header:
+        // name it for manual addition and write nothing (not even raices).
+        None if !nuevas_rol.is_empty() => {
+            return Err(format!(
+                "{} declares part of the dev role without a [roles.dev] header; \
+                 nothing was written — add manually: {}",
+                ruta.display(),
+                nuevas_rol.join("; ")
+            ));
+        }
         None => {}
     }
     let mut resultado = salida_lineas.join("\n");
@@ -1372,6 +1389,69 @@ mod pruebas {
             .expect_err("el resultado duplicaria la tabla");
         assert!(motivo.contains("add manually"), "{motivo}");
         assert!(motivo.contains("harness"), "{motivo}");
+        let texto =
+            std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee");
+        assert_eq!(texto, original, "nada se escribio");
+    }
+
+    #[test]
+    fn modelo_vacio_declara_sin_modelo_y_no_escribe_la_clave() {
+        let v = |xs: &[&str]| xs.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        for args in [v(&["--modelo", ""]), v(&["--modelo="])] {
+            let opciones = parsear(&args).expect("modelo vacio declara sin modelo");
+            assert_eq!(opciones.modelo, None, "{args:?}");
+            assert!(opciones.modelo_declarado, "{args:?}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let proyecto = dir.path();
+            completar_config_minima(
+                proyecto,
+                &Respuestas {
+                    gate: "cargo test".to_string(),
+                    harness: "opencode".to_string(),
+                    modelo: opciones.modelo.clone(),
+                },
+                None,
+                &Existente::default(),
+            )
+            .expect("crea sin modelo");
+            let texto =
+                std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("lee");
+            assert!(!texto.contains("modelo ="), "{texto}");
+        }
+        for args in [
+            v(&["--gate", ""]),
+            v(&["--harness", ""]),
+            v(&["--gestion", ""]),
+            v(&["--casa", ""]),
+            v(&["--adapters-dir", ""]),
+            v(&["--gate="]),
+        ] {
+            assert!(
+                parsear(&args).is_err(),
+                "vacio debe ser error de uso: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_con_solo_modelo_errora_por_harness_sin_escribir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        let original = "roles = { dev = { modelo = \"m\" } }\ngate = \"make check\"\n";
+        std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), original).expect("escribe");
+        let existente = leer_existente(proyecto).expect("lee");
+        assert_eq!(existente.harness_dev, None);
+        assert_eq!(existente.modelo_dev.as_deref(), Some("m"));
+        let respuestas = Respuestas {
+            gate: "cargo test".to_string(),
+            harness: "opencode".to_string(),
+            modelo: Some("m1".to_string()),
+        };
+        let motivo = completar_config_minima(proyecto, &respuestas, None, &existente)
+            .expect_err("sin cabecera la clave que falta no se puede insertar");
+        assert!(motivo.contains("harness"), "{motivo}");
+        assert!(motivo.contains("add manually"), "{motivo}");
         let texto =
             std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee");
         assert_eq!(texto, original, "nada se escribio");
