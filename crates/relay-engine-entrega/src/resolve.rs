@@ -116,12 +116,86 @@ pub fn resolver(
                 cause: Some(ReturnCause::Supervisor),
             };
             registrar(&mut base, &evento)?;
-            // REWORK-POR-MOTOR: the supervisor's return is the input of the
-            // motor's rework (round 1–2 relaunches, the third escalates).
             drop(base);
-            if let Err(e) = relay_engine::rework::tras_devuelto(&inbox, id.as_str()) {
-                eprintln!("relay resolve: rework no encolado: {e}");
-            }
+            // The supervisor's return is the motor rework's input. The row
+            // reports what it did under `rework`; when no new work is under
+            // way the caller gets an Err carrying the same row (the CLI
+            // prints it as JSON and exits nonzero), except for an own PR,
+            // which has no dev to relaunch and is not an error.
+            let siguiente = siguiente_comando(&inbox, &actual, &id);
+            let propio = pedido_propio(&inbox, &id);
+            let (rework, sin_trabajo) = match relay_engine::rework::tras_devuelto(
+                &inbox,
+                id.as_str(),
+            ) {
+                Ok(relay_engine::rework::Obra::Relanzado {
+                    intento,
+                    prompt,
+                    request,
+                }) => (
+                    json!({
+                        "resultado": "relanzado",
+                        "intento": intento,
+                        "prompt": prompt.display().to_string(),
+                        "request": request,
+                    }),
+                    None,
+                ),
+                Ok(relay_engine::rework::Obra::Retocado { commit, entregado }) => {
+                    let sin = (entregado != 0).then(|| {
+                            format!(
+                                "el retoque no se entregó (código {entregado}); sin trabajo nuevo en marcha"
+                            )
+                        });
+                    (
+                        json!({
+                            "resultado": "retocado",
+                            "commit": commit,
+                            "entregado": entregado,
+                        }),
+                        sin,
+                    )
+                }
+                Ok(relay_engine::rework::Obra::Reencolado { gate }) => {
+                    (json!({"resultado": "reencolado", "gate": gate}), None)
+                }
+                Ok(relay_engine::rework::Obra::Escalado) => (
+                    json!({"resultado": "escalado"}),
+                    Some(motivo_sin_relanche(&actual)),
+                ),
+                Ok(relay_engine::rework::Obra::Ignorado) => {
+                    let texto = if propio {
+                        "pedido propio (PR del PO): sin dev que relanzar"
+                    } else {
+                        "la devolución fue ignorada por el motor; sin trabajo nuevo en marcha"
+                    };
+                    (
+                        json!({"resultado": "ignorado", "motivo": texto, "propio": propio}),
+                        (!propio).then(|| texto.to_string()),
+                    )
+                }
+                Err(e) => (json!({"resultado": "error", "motivo": e.clone()}), Some(e)),
+            };
+            let mut fila = json!({
+                "pedido": id.as_str(),
+                "accion": accion,
+                "estado": estado_actual(&inbox, &id),
+                "rework": rework,
+            });
+            return match sin_trabajo {
+                None => Ok(fila),
+                Some(motivo) => {
+                    fila["motivo"] = json!(motivo);
+                    fila["accion_siguiente"] = json!(siguiente);
+                    fila["comando_siguiente"] = json!(siguiente);
+                    if let Some(r) = fila.get_mut("rework") {
+                        r["motivo"] = json!(motivo);
+                        r["accion_siguiente"] = json!(siguiente);
+                        r["comando_siguiente"] = json!(siguiente);
+                    }
+                    Err(fila.to_string())
+                }
+            };
         }
         "discard" => {
             let motivo = motivo_unico(motivo, "discard")?;
@@ -154,6 +228,37 @@ fn estado_actual(inbox: &Path, id: &PedidoId) -> String {
             || "desconocido".to_string(),
             |p| p.estado().nombre().to_string(),
         )
+}
+
+/// Why a return left no new work under way, in the words the row reports.
+fn motivo_sin_relanche(actual: &Pedido) -> String {
+    if actual.fallos() >= relay_core::transicion::TOPE_FALLOS {
+        format!(
+            "cortacircuito: {} intentos fallidos; no se relanza solo",
+            actual.fallos()
+        )
+    } else {
+        "sin convergencia: el pedido volvió a escalar sin un trabajo nuevo en marcha".to_string()
+    }
+}
+
+/// The manual relaunch that follows a return without new work: the parked
+/// order's head over `--retry`.
+fn siguiente_comando(inbox: &Path, actual: &Pedido, id: &PedidoId) -> String {
+    let sha = head_del_pedido(actual, id, inbox)
+        .map_or_else(|_| "<sha>".to_string(), |h| h.as_str().to_string());
+    format!(
+        "relay inbox lanzar {} --ticket {} --retry {}",
+        inbox.display(),
+        actual.ticket().as_str(),
+        sha
+    )
+}
+
+/// Whether the receipt marks the order as the PO's own (no dev behind it):
+/// the boolean `propio` or the mailbox text written today (`"PO"`).
+fn pedido_propio(inbox: &Path, id: &PedidoId) -> bool {
+    relay_engine::rework::propio_de(relay_log::receipt_at(inbox, id.as_str()).as_ref())
 }
 
 fn motivo_unico(motivo: Option<&str>, accion: &str) -> Result<String, String> {

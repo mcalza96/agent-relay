@@ -71,16 +71,20 @@ fn pid() -> relay_core::ids::PedidoId {
     relay_core::ids::PedidoId::nuevo("T-1").unwrap()
 }
 
-/// Drives `T-1` to `Escalated` through the single writer: the receipt
-/// registers the open PR, then the supervisor's park.
-fn escalado(c: &Caso) {
-    use relay_core::estado::EscalationClass;
-    use relay_core::evento::{Actor, Evento, Instante};
-    let doc = json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": COMMIT,
+fn escribir_recibo(c: &Caso, propio: bool) {
+    let mut doc = json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": COMMIT,
                      "intento": "I-1", "session": "ses-1", "status": "delivered",
                      "commit": COMMIT, "por": "dev-x", "pr": 7,
                      "pr_head": c.head, "project": c.project});
+    if propio {
+        doc["propio"] = json!(true);
+    }
     crate::recibo_tipado::escribir(&c.root, &doc);
+}
+
+fn estacionar(c: &Caso) {
+    use relay_core::estado::EscalationClass;
+    use relay_core::evento::{Actor, Evento, Instante};
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
     relay_log::registrar(
         &mut base,
@@ -95,6 +99,111 @@ fn escalado(c: &Caso) {
         None,
     )
     .unwrap();
+}
+
+/// Drives `T-1` to `Escalated` through the single writer: the receipt
+/// registers the open PR, then the supervisor's park.
+fn escalado(c: &Caso) {
+    escribir_recibo(c, false);
+    estacionar(c);
+}
+
+/// The PO's own order parked at `Escalated`: a PR with no dev behind it.
+fn escalado_propio(c: &Caso) {
+    escribir_recibo(c, true);
+    estacionar(c);
+}
+
+fn registrar(c: &Caso, evento: &relay_core::evento::Evento) {
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::registrar(&mut base, evento, relay_log::Origen::numerado("test"), None).unwrap();
+}
+
+/// `T-1` parked at `Escalated` after three attempts fell without delivering
+/// (each `merge_red` return from `Trabajando` liquidates its attempt Fallo).
+fn escalado_con_tres_fallos(c: &Caso) {
+    use relay_core::estado::EscalationClass;
+    use relay_core::evento::{Actor, Evento, Instante, ReturnCause};
+    use relay_core::ids::{IntentoId, SesionId, Sha};
+    escribir_recibo(c, false);
+    let actor = || Actor::nuevo("po").unwrap();
+    let en = || Instante::nuevo("2026-12-20T00:00:01Z").unwrap();
+    registrar(
+        c,
+        &Evento::Devuelto {
+            pedido: pid(),
+            motivo: "rev".to_string(),
+            actor: actor(),
+            en: en(),
+            cause: Some(ReturnCause::Review),
+        },
+    );
+    for intento in ["I-2", "I-3", "I-4"] {
+        registrar(
+            c,
+            &Evento::Reintentado {
+                pedido: pid(),
+                intento: IntentoId::nuevo(intento).unwrap(),
+                base: Sha::nuevo(COMMIT).unwrap(),
+                actor: actor(),
+                en: en(),
+            },
+        );
+        registrar(
+            c,
+            &Evento::Arrancado {
+                pedido: pid(),
+                intento: IntentoId::nuevo(intento).unwrap(),
+                sesion: SesionId::nuevo(format!("ses-{intento}")).unwrap(),
+                actor: actor(),
+                en: en(),
+            },
+        );
+        registrar(
+            c,
+            &Evento::Devuelto {
+                pedido: pid(),
+                motivo: "rojo del gate de entrega".to_string(),
+                actor: actor(),
+                en: en(),
+                cause: Some(ReturnCause::MergeRed),
+            },
+        );
+    }
+    registrar(
+        c,
+        &Evento::Escalated {
+            pedido: pid(),
+            class: EscalationClass::ReworkNotConverging,
+            detail: "tres fallos".to_string(),
+            actor: actor(),
+            en: en(),
+        },
+    );
+}
+
+fn tipos_eventos(c: &Caso) -> Vec<String> {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let mut consulta = base
+        .prepare("SELECT tipo FROM eventos WHERE pedido = 'T-1' ORDER BY id")
+        .unwrap();
+    consulta
+        .query_map([], |f| f.get::<_, String>(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+}
+
+fn devolver(c: &Caso, motivo: &str) -> Result<Value, String> {
+    resolver(
+        &c.root,
+        "T-1",
+        "return",
+        Some(motivo),
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
 }
 
 fn estado(c: &Caso) -> String {
@@ -186,4 +295,81 @@ fn un_resolve_previo_no_bloquea_el_siguiente() {
         )
         .unwrap();
     assert_eq!(cierres, 1);
+}
+
+/// `resolve return` reports the rework it launched: `rework.relanzado` with
+/// the new attempt, the order queued and the supervisor's motive in the
+/// prompt.
+#[test]
+fn resolve_return_relanzado_reporta_el_rework_y_deja_el_lanzamiento_encolado() {
+    let c = caso();
+    escalado(&c);
+    let salida = devolver(&c, "corrige la invariante I1").unwrap();
+    assert_eq!(salida["accion"], "return", "{salida}");
+    assert_eq!(salida["estado"], "Encolado", "{salida}");
+    assert_eq!(salida["rework"]["resultado"], "relanzado", "{salida}");
+    assert_eq!(salida["rework"]["intento"], "I-2", "{salida}");
+    assert_eq!(estado(&c), "Encolado");
+    assert!(tipos_eventos(&c).contains(&"Reintentado".to_string()));
+    let prompt = salida["rework"]["prompt"].as_str().expect("prompt");
+    let texto = std::fs::read_to_string(prompt).unwrap();
+    assert!(texto.contains("corrige la invariante I1"), "{texto}");
+}
+
+/// With three failed attempts a `resolve return` does not relaunch: the
+/// result is an error carrying the row (the CLI prints it and exits
+/// nonzero), with the reason and the manual relaunch command over `--retry`.
+#[test]
+fn resolve_return_con_tres_fallos_no_relanza_y_reporta_el_siguiente_comando() {
+    let c = caso();
+    escalado_con_tres_fallos(&c);
+    assert_eq!(estado(&c), "Escalated");
+    let err = devolver(&c, "una vez más").unwrap_err();
+    let fila: Value = serde_json::from_str(&err).unwrap();
+    assert_eq!(fila["pedido"], "T-1", "{err}");
+    assert_eq!(fila["estado"], "Escalated", "{err}");
+    assert_eq!(fila["rework"]["resultado"], "escalado", "{err}");
+    assert!(
+        fila["motivo"].as_str().unwrap().contains("cortacircuito"),
+        "{err}"
+    );
+    let siguiente = fila["accion_siguiente"].as_str().unwrap();
+    assert!(siguiente.contains("relay inbox lanzar"), "{siguiente}");
+    assert!(siguiente.contains("--retry"), "{siguiente}");
+    assert!(siguiente.contains(&c.head), "{siguiente}");
+    assert_eq!(
+        fila["rework"]["accion_siguiente"],
+        json!(siguiente),
+        "{err}"
+    );
+    // No launch beyond the three failed attempts' retries (I-2, I-3, I-4).
+    assert_eq!(
+        tipos_eventos(&c)
+            .iter()
+            .filter(|t| *t == "Reintentado")
+            .count(),
+        3
+    );
+    assert_eq!(estado(&c), "Escalated");
+}
+
+/// An own PR has no dev to relaunch: recording the return is not an error,
+/// the row says so (`ignorado`/`propio`) and the exit stays 0.
+#[test]
+fn resolve_return_de_pedido_propio_no_relanza_y_sale_ok() {
+    let c = caso();
+    escalado_propio(&c);
+    let salida = devolver(&c, "revisa tu propia PR").unwrap();
+    assert_eq!(salida["rework"]["resultado"], "ignorado", "{salida}");
+    assert_eq!(salida["rework"]["propio"], true, "{salida}");
+    assert!(
+        salida["rework"]["motivo"]
+            .as_str()
+            .unwrap()
+            .contains("propio"),
+        "{salida}"
+    );
+    assert_eq!(salida["estado"], "Devuelto", "{salida}");
+    assert_eq!(estado(&c), "Devuelto");
+    assert!(!tipos_eventos(&c).contains(&"Reintentado".to_string()));
 }
