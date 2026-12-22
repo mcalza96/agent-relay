@@ -600,6 +600,27 @@ fn gate_phases_script_skips_only_what_the_diff_cannot_change() {
     assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
     assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
 
+    // A large marked `.rs` whose marker sits on line 1 must still run
+    // windows: `git grep` without a pipe cannot die of SIGPIPE there.
+    let prev = head;
+    let mut grande = String::from("#[cfg(unix)]\npub fn g() {}\n");
+    grande.push_str(&"// padding\n".repeat(20_000));
+    assert!(grande.len() > 200 * 1024);
+    r.write("crates/demo/lib.rs", &grande).unwrap();
+    let head = r.commit("large marked rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write(
+        "crates/demo/lib.rs",
+        "#[cfg(not(windows))]\npub fn n() {}\n",
+    )
+    .unwrap();
+    let head = r.commit("cfg not windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
     let prev = head;
     r.write("Cargo.lock", "version = 4\n").unwrap();
     let head = r.commit("lockfile").unwrap();
