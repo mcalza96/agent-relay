@@ -236,6 +236,181 @@ fn install_sh_second_run_points_at_relay_update() {
 
 #[cfg(unix)]
 #[test]
+fn install_sh_second_run_recreates_a_missing_entry_link() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    fake_package(&base.join("latest/download"), false);
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(code, 0, "{err}");
+    let skill = home.join(".agents/skills/agent-relay");
+    let entry = home.join(".local/bin/relay");
+    std::fs::remove_file(&entry).expect("entry removed as after a cut first run");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(code, 0, "second run repairs the link: {err}");
+    assert!(err.contains("missing entry link"), "{err}");
+    assert!(err.contains("relay update"), "{err}");
+    assert_eq!(
+        std::fs::read_link(&entry).expect("entry link recreated"),
+        skill.join("bin/relay")
+    );
+    let version = Command::new(&entry)
+        .arg("--version")
+        .output()
+        .expect("relay --version");
+    assert!(version.status.success());
+    assert!(
+        String::from_utf8_lossy(&version.stdout).contains("0.0.0-test"),
+        "recreated link answers"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_second_run_replaces_a_broken_entry_link() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    fake_package(&base.join("latest/download"), false);
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(code, 0, "{err}");
+    let skill = home.join(".agents/skills/agent-relay");
+    let entry = home.join(".local/bin/relay");
+    std::fs::remove_file(&entry).expect("entry removed");
+    std::os::unix::fs::symlink(home.join("no-existe"), &entry).expect("broken entry link");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(code, 0, "second run repairs a broken link: {err}");
+    assert!(err.contains("broken entry link"), "{err}");
+    assert!(err.contains("relay update"), "{err}");
+    assert_eq!(
+        std::fs::read_link(&entry).expect("entry link replaced"),
+        skill.join("bin/relay")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_second_run_leaves_an_entry_pointing_elsewhere_untouched() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    fake_package(&base.join("latest/download"), false);
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(code, 0, "{err}");
+    let entry = home.join(".local/bin/relay");
+    let otro = home.join("otro-relay");
+    std::fs::write(&otro, "#!/bin/sh\necho otro\n").expect("other relay");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&otro, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod other relay");
+    }
+    std::fs::remove_file(&entry).expect("entry removed");
+    std::os::unix::fs::symlink(&otro, &entry).expect("entry to elsewhere");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("leaving it untouched"), "{err}");
+    assert!(err.contains("relay update"), "{err}");
+    assert_eq!(
+        std::fs::read_link(&entry).expect("entry link kept"),
+        otro,
+        "an entry pointing elsewhere is never replaced"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_signal_cleans_up_and_exits_nonzero() {
+    use std::os::unix::process::CommandExt;
+
+    for (sig, expected) in [("INT", 130), ("TERM", 143), ("HUP", 129)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (home, base) = layout(tmp.path());
+        fake_package(&base.join("latest/download"), false);
+        let bin = fakebin(tmp.path(), "Linux", "x86_64");
+        let marker = tmp.path().join("curl-started");
+        let curl = bin.join("curl");
+        std::fs::write(
+            &curl,
+            format!("#!/bin/sh\ntouch '{}'\nexec sleep 30\n", marker.display()),
+        )
+        .expect("curl stub");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod curl stub");
+        }
+        std::fs::create_dir_all(tmp.path().join("tmpdir")).expect("tmpdir");
+        let err_path = tmp.path().join("stderr.txt");
+        let err_file = std::fs::File::create(&err_path).expect("stderr file");
+        let out_file = std::fs::File::create(tmp.path().join("stdout.txt")).expect("stdout file");
+        let real_path = std::env::var("PATH").unwrap_or_default();
+        let mut cmd = Command::new("sh");
+        cmd.arg(script())
+            .env("HOME", &home)
+            .env("PATH", format!("{}:{real_path}", bin.display()))
+            .env("RELAY_RELEASE_BASE", format!("file://{}", base.display()))
+            .env("TMPDIR", tmp.path().join("tmpdir"))
+            .stdout(out_file)
+            .stderr(err_file)
+            .process_group(0);
+        let mut child = cmd.spawn().expect("spawn install.sh");
+
+        let matar_grupo = |child: &std::process::Child, cual: &str| {
+            let _ = Command::new("kill")
+                .arg(cual)
+                .arg(format!("-{}", child.id()))
+                .status();
+        };
+        for _ in 0..500 {
+            if marker.exists() {
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("poll child") {
+                let err = std::fs::read_to_string(&err_path).unwrap_or_default();
+                panic!("install.sh exited early ({status}) before {sig}: {err}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(marker.exists(), "curl stub started for {sig}");
+        matar_grupo(&child, &format!("-{sig}"));
+
+        let mut status = None;
+        for _ in 0..500 {
+            if let Some(s) = child.try_wait().expect("poll child") {
+                status = Some(s);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let Some(status) = status else {
+            matar_grupo(&child, "-9");
+            panic!("install.sh did not end after {sig}");
+        };
+        let err = std::fs::read_to_string(&err_path).unwrap_or_default();
+        assert_eq!(
+            status.code(),
+            Some(expected),
+            "{sig} must exit nonzero: {err}"
+        );
+        assert!(err.contains("cleaning up"), "{sig} cleanup in output: {err}");
+        assert!(
+            std::fs::read_dir(tmp.path().join("tmpdir"))
+                .expect("tmpdir listing")
+                .next()
+                .is_none(),
+            "{sig}: temporary download dir cleaned up"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn install_sh_prints_the_missing_path_line_and_the_next_step() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let (home, base) = layout(tmp.path());

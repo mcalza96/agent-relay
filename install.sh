@@ -24,7 +24,17 @@ main() {
             rm -rf "$stage"
         fi
     }
-    trap cleanup 0 INT TERM HUP
+    # A signal must end the install (nonzero), not merely clean up
+    # around a script that keeps going.
+    on_signal() {
+        printf 'install.sh: interrupted (%s); cleaning up temporary files\n' "$1" >&2
+        cleanup
+        exit "$2"
+    }
+    trap cleanup 0
+    trap 'on_signal HUP 129' HUP
+    trap 'on_signal INT 130' INT
+    trap 'on_signal TERM 143' TERM
 
     die() {
         printf 'install.sh: %s\n' "$1" >&2
@@ -62,6 +72,24 @@ main() {
         die "$skill_dir is a git checkout; leaving it untouched (update it with git pull)"
     fi
     if [ -e "$skill_dir/bin/relay" ]; then
+        # A first run can stop between moving the skill in and linking
+        # it; a rerun must repair a missing or broken entry instead of
+        # reporting a healthy install that `relay update` cannot fix.
+        entry="$HOME/.local/bin/relay"
+        target="$skill_dir/bin/relay"
+        if [ -L "$entry" ] && [ ! -e "$entry" ]; then
+            mkdir -p "$HOME/.local/bin"
+            ln -sfn "$target" "$entry"
+            printf 'install.sh: replaced the broken entry link %s -> %s\n' "$entry" "$target" >&2
+        elif [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+            mkdir -p "$HOME/.local/bin"
+            ln -s "$target" "$entry"
+            printf 'install.sh: recreated the missing entry link %s -> %s\n' "$entry" "$target" >&2
+        elif [ -L "$entry" ] && [ "$(readlink "$entry")" = "$target" ]; then
+            :
+        else
+            printf 'install.sh: %s already exists and does not point to %s; leaving it untouched\n' "$entry" "$target" >&2
+        fi
         printf 'install.sh: agent-relay is already installed from a package at %s\n' "$skill_dir" >&2
         printf 'install.sh: run `relay update` to upgrade it.\n' >&2
         exit 0
