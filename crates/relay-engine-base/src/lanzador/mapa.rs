@@ -584,7 +584,24 @@ pub fn tras_compactar(
     proyecto: &Path,
     base: &str,
 ) -> (Option<String>, Medicion) {
-    let inicio = Instant::now();
+    tras_compactar_con(cfg, worktree, proyecto, base, &RealMapEnvironment)
+}
+
+/// [`tras_compactar`] on an injected environment: `entorno` is
+/// [`RealMapEnvironment`] in production (wall clock, [`correr`]); tests
+/// inject a fake clock and a fake spawn so the shared budget does not
+/// depend on the machine load. The previous git work
+/// ([`archivos_cambiados`], [`archivo_principal`]) still runs for real;
+/// only the budget clock and the map commands go through the seam.
+#[must_use]
+pub fn tras_compactar_con(
+    cfg: Option<&MapaCfg>,
+    worktree: &Path,
+    proyecto: &Path,
+    base: &str,
+    entorno: &dyn MapEnvironment,
+) -> (Option<String>, Medicion) {
+    let inicio = entorno.current_instant();
     let wt = worktree.to_string_lossy().to_string();
     let fin = |proveedor: &str,
                chars: usize,
@@ -596,7 +613,10 @@ pub fn tras_compactar(
             chars,
             motivo,
             truncado,
-            ms: inicio.elapsed().as_millis(),
+            ms: entorno
+                .current_instant()
+                .saturating_duration_since(inicio)
+                .as_millis(),
             archivos,
         }
     };
@@ -627,7 +647,8 @@ pub fn tras_compactar(
     let mut motivo_omision: Option<&'static str> = None;
     let mut exitos = 0_usize;
     for comando in &comandos {
-        let restante = tope_total.checked_sub(inicio.elapsed());
+        let restante =
+            tope_total.checked_sub(entorno.current_instant().saturating_duration_since(inicio));
         let Some(restante) = restante.filter(|d| !d.is_zero()) else {
             if motivo_omision.is_none() {
                 motivo_omision = Some("timeout");
@@ -643,7 +664,7 @@ pub fn tras_compactar(
             continue;
         };
         proveedores.push(programa.clone());
-        match correr(&programa, &args, &wt, restante) {
+        match entorno.correr(&programa, &args, &wt, restante) {
             Ok(salida) => {
                 let bloque = salida.trim();
                 if bloque.is_empty() {
@@ -764,9 +785,9 @@ fn argv_alta(
 /// Clock plus spawn behind one seam so tests inject fakes: the
 /// production path keeps the wall clock ([`Instant::now`]) and the
 /// single executor ([`correr`]), like [`generar_area_con`] injects its
-/// program. `generar_alta` is the production entry; `generar_alta_con`
-/// takes the seam.
-pub trait EntornoAlta {
+/// program. `generar_alta` and [`tras_compactar`] are the production
+/// entries; `generar_alta_con` and [`tras_compactar_con`] take the seam.
+pub trait MapEnvironment {
     /// Current time; production is [`Instant::now`].
     fn current_instant(&self) -> Instant;
     /// Run one map command capped at `tope`, like [`correr`]: the
@@ -781,9 +802,9 @@ pub trait EntornoAlta {
 }
 
 /// Production seam: wall clock plus the single executor [`correr`].
-pub struct EntornoReal;
+pub struct RealMapEnvironment;
 
-impl EntornoAlta for EntornoReal {
+impl MapEnvironment for RealMapEnvironment {
     fn current_instant(&self) -> Instant {
         Instant::now()
     }
@@ -814,14 +835,14 @@ impl EntornoAlta for EntornoReal {
 /// always describes the attempt. Children run in `proyecto`, where the
 /// `{proyecto}` checkout also is.
 ///
-/// `entorno` is [`EntornoReal`] in production (wall clock, [`correr`]);
-/// tests inject a fake clock and a fake spawn.
+/// `entorno` is [`RealMapEnvironment`] in production (wall clock,
+/// [`correr`]); tests inject a fake clock and a fake spawn.
 #[must_use]
 pub fn generar_alta_con(
     cfg: Option<&MapaCfg>,
     titulo: &str,
     proyecto: &str,
-    entorno: &dyn EntornoAlta,
+    entorno: &dyn MapEnvironment,
 ) -> (Option<String>, MedicionAlta) {
     let inicio = entorno.current_instant();
     let fin = |proveedor: &str,
@@ -963,7 +984,7 @@ pub fn generar_alta(
     titulo: &str,
     proyecto: &str,
 ) -> (Option<String>, MedicionAlta) {
-    generar_alta_con(cfg, titulo, proyecto, &EntornoReal)
+    generar_alta_con(cfg, titulo, proyecto, &RealMapEnvironment)
 }
 
 /// One line the launch log keeps per registration attempt: provider,
