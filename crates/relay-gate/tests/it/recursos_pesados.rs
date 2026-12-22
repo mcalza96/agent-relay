@@ -38,11 +38,12 @@ fn deliver_report(project: &Path, gestion: &Path, head: &str) -> relay_gate::del
 /// ambient Windows PATH never appears verbatim in the output.
 fn normalized(entry: &str) -> String {
     let e = entry.trim().replace('\\', "/");
+    let e = e.trim_end_matches('/');
     let b = e.as_bytes();
     if b.len() > 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
         format!("{}:{}", &e[1..2], &e[2..])
     } else {
-        e.trim_end_matches('/').to_string()
+        e.to_string()
     }
 }
 
@@ -116,6 +117,18 @@ fn gate_phases_without_heavy_have_no_shim_path() {
     let ambient: Vec<String> = ambient_entries().iter().map(|e| key(e)).collect();
     let report = deliver_report(p.app(), g.path(), &head);
     assert_eq!(report.outcome, Outcome::Ok);
+    // Git Bash respells the PATH; everywhere else it arrives verbatim.
+    #[cfg(not(windows))]
+    {
+        let before = std::env::var_os("PATH").unwrap_or_default();
+        assert!(
+            report
+                .output
+                .contains(&format!("PATH={}", before.to_string_lossy())),
+            "no heavy section means the PATH is untouched: {}",
+            report.output
+        );
+    }
     let seen: Vec<String> = seen_entries(&report.output)
         .iter()
         .map(|e| key(e))

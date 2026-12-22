@@ -58,24 +58,19 @@ pub fn relay_in(base: &Path, path: impl AsRef<Path>) -> Command {
 /// executable there — `Command::new(name)` answers `sin-programa` — so
 /// every double a test puts on `PATH` (or spawns by path) goes through
 /// here with both spellings of the same behaviour.
-pub fn write_double(dir: &Path, name: &str, sh: &str, _cmd: &str) -> PathBuf {
-    #[cfg(windows)]
-    {
-        let ruta = dir.join(format!("{name}.cmd"));
-        let text = cmd.replace("\r\n", "\n").replace('\n', "\r\n");
-        std::fs::write(&ruta, text)
-            .unwrap_or_else(|e| panic!("could not write the double {}: {e}", ruta.display()));
-        ruta
-    }
-    #[cfg(not(windows))]
-    {
-        let ruta = dir.join(name);
-        std::fs::write(&ruta, sh)
-            .unwrap_or_else(|e| panic!("could not write the double {}: {e}", ruta.display()));
-        crate::fs::make_executable(&ruta)
-            .unwrap_or_else(|e| panic!("could not chmod the double {}: {e}", ruta.display()));
-        ruta
-    }
+pub fn write_double(dir: &Path, name: &str, sh: &str, cmd: &str) -> PathBuf {
+    let (file, text) = if cfg!(windows) {
+        let crlf = cmd.replace("\r\n", "\n").replace('\n', "\r\n");
+        (format!("{name}.cmd"), crlf)
+    } else {
+        (name.to_string(), sh.to_string())
+    };
+    let ruta = dir.join(file);
+    std::fs::write(&ruta, text)
+        .unwrap_or_else(|e| panic!("could not write the double {}: {e}", ruta.display()));
+    crate::fs::make_executable(&ruta)
+        .unwrap_or_else(|e| panic!("could not chmod the double {}: {e}", ruta.display()));
+    ruta
 }
 
 /// `PATH` with `dir` first, spelled with the platform separator
