@@ -741,38 +741,67 @@ pub fn is_executable(path: &Path) -> bool {
     }
 }
 
+/// File names a bare `name` can resolve to: the name itself plus, on
+/// Windows, each `PATHEXT` extension (`sh` is `sh.exe` there, and a
+/// `mcview.cmd` shim is a program too).
+fn program_candidates(name: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut nombres = vec![name.to_string()];
+        let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        nombres.extend(
+            exts.split(';')
+                .filter(|ext| !ext.is_empty())
+                .map(|ext| format!("{name}{ext}")),
+        );
+        nombres
+    }
+    #[cfg(not(windows))]
+    {
+        vec![name.to_string()]
+    }
+}
+
+/// The executable `name` resolves to among `dirs`, searched directory
+/// by directory (the first directory holding any candidate wins, like
+/// a shell). A `name` with a path separator is only itself, never a
+/// PATH hit. `None` when nothing resolves.
+#[must_use]
+pub fn resolve_program_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    if Path::new(name).components().count() > 1 {
+        let ruta = PathBuf::from(name);
+        return is_executable(&ruta).then_some(ruta);
+    }
+    let nombres = program_candidates(name);
+    dirs.iter()
+        .flat_map(|dir| nombres.iter().map(move |nombre| dir.join(nombre)))
+        .find(|candidato| is_executable(candidato))
+}
+
+/// [`resolve_program_in_dirs`] over the directories of a `PATH` value.
+#[must_use]
+pub fn resolve_program_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let dirs: Vec<PathBuf> = std::env::split_paths(path).collect();
+    resolve_program_in_dirs(name, &dirs)
+}
+
+/// The executable `name` resolves to on this process's `PATH` (see
+/// [`resolve_program_in_dirs`]). Spawning the resolved path is what
+/// finds a `.cmd` double or shim on Windows: `Command::new(name)`
+/// alone only ever finds the `.exe` spellings.
+#[must_use]
+pub fn resolve_program(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    resolve_program_in(name, &path)
+}
+
 /// True when `programa` is an executable on PATH. Windows resolves it
-/// like `Command` does, trying each `PATHEXT` extension (`sh` is
+/// like a shell does, trying each `PATHEXT` extension (`sh` is
 /// `sh.exe` there), so a probe agrees with a spawn; Unix uses the bare
 /// name and the executable bit.
 #[must_use]
 pub fn programa_en_path(programa: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    let nombres: Vec<String> = {
-        #[cfg(windows)]
-        {
-            let mut nombres = vec![programa.to_string()];
-            let exts =
-                std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-            nombres.extend(
-                exts.split(';')
-                    .filter(|ext| !ext.is_empty())
-                    .map(|ext| format!("{programa}{ext}")),
-            );
-            nombres
-        }
-        #[cfg(not(windows))]
-        {
-            vec![programa.to_string()]
-        }
-    };
-    std::env::split_paths(&path).any(|dir| {
-        nombres
-            .iter()
-            .any(|nombre| is_executable(&dir.join(nombre)))
-    })
+    resolve_program(programa).is_some()
 }
 
 /// Portable home directory, owned by [`crate::entorno::casa`]:
@@ -1066,6 +1095,24 @@ mod pruebas {
             "a directory is not replaced"
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn resolve_program_picks_the_first_directory_holding_the_tool() {
+        let primero = tempfile::tempdir().unwrap();
+        let segundo = tempfile::tempdir().unwrap();
+        for dir in [primero.path(), segundo.path()] {
+            let ruta = dir.join("herramienta-sintetica");
+            std::fs::write(&ruta, "x").unwrap();
+            make_executable(&ruta).unwrap();
+        }
+        let dirs = vec![primero.path().to_path_buf(), segundo.path().to_path_buf()];
+        assert_eq!(
+            resolve_program_in_dirs("herramienta-sintetica", &dirs),
+            Some(primero.path().join("herramienta-sintetica")),
+            "the first PATH directory wins, whatever a later one holds"
+        );
+        assert_eq!(resolve_program_in_dirs("ausente-sintetica", &dirs), None);
     }
 
     #[test]

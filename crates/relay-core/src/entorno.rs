@@ -89,7 +89,15 @@ pub const GIT_ENV: [(&str, &str); 4] = [
 /// credential dance, and command-line `-c` wins over repo config.
 #[must_use]
 pub fn entorno_git() -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
+    // On Windows the resolved path, so a `git.cmd` first on PATH (a
+    // wrapper or a test double) wins over a later `git.exe`:
+    // `Command::new("git")` alone never finds the batch spelling.
+    #[cfg(windows)]
+    let programa =
+        crate::fs::resolve_program("git").unwrap_or_else(|| std::path::PathBuf::from("git"));
+    #[cfg(not(windows))]
+    let programa = std::path::PathBuf::from("git");
+    let mut cmd = std::process::Command::new(programa);
     cmd.envs(GIT_ENV);
     cmd.args(["-c", "protocol.file.allow=always"]);
     cmd

@@ -28,6 +28,14 @@ fn entorno(tmp: &Path) -> Vec<(String, String)> {
     vec![
         ("PATH".to_string(), path),
         ("HOME".to_string(), tmp.to_string_lossy().into_owned()),
+        // The pass sweeps the system temp roots for orphan build
+        // dirs (a full process snapshot per candidate): with the
+        // env cleared those roots are the runner's own temp, and
+        // the sweep alone outlives the wait below. Pin them here,
+        // like HOME, so the pass only ever scans this test's tmp.
+        ("TEMP".to_string(), tmp.to_string_lossy().into_owned()),
+        ("TMP".to_string(), tmp.to_string_lossy().into_owned()),
+        ("TMPDIR".to_string(), tmp.to_string_lossy().into_owned()),
         (
             "AGENT_RELAY_SKILL".to_string(),
             tmp.join("skill").to_string_lossy().into_owned(),

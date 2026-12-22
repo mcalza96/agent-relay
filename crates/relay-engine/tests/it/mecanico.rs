@@ -10,7 +10,6 @@ use relay_core::testkit::repo::git::run as git;
 use relay_engine_base::retoque;
 use relay_git::arbol::GitCli;
 use serde_json::json;
-use std::process::Command;
 
 // Goal 3: `retocar` runs `[retoque] comandos`, commits with the trailer and
 // delivers the new head again; without the section it refuses naming it.
@@ -67,22 +66,38 @@ fn retocar_corre_fija_y_entrega_de_nuevo() {
     let err = retoque::aplicar(&root, id, &GitCli).unwrap_err();
     assert!(err.contains("[retoque]"), "{err}");
     // The redelivery goes through the request's own command with the new head.
-    let chivato = d.path().join("relay-falso.sh");
+    // The double goes through testkit: a `.sh` by path is not spawnable
+    // on Windows; there it is `relay-falso.cmd`, with one batch echo
+    // per argv word plus the cwd.
     let registro = d.path().join("argv.txt");
-    std::fs::write(
-        &chivato,
-        format!(
+    let chivato = relay_core::testkit::bin::write_double(
+        d.path(),
+        "relay-falso",
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\npwd >> {}\n",
             registro.display(),
             registro.display()
         ),
-    )
-    .unwrap();
-    Command::new("chmod")
-        .arg("+x")
-        .arg(&chivato)
-        .output()
-        .unwrap();
+        &format!(
+            "@echo off\n\
+             > \"{}\" echo %1\n\
+             >> \"{}\" echo %2\n\
+             >> \"{}\" echo %3\n\
+             >> \"{}\" echo %4\n\
+             >> \"{}\" echo %5\n\
+             >> \"{}\" echo %6\n\
+             >> \"{}\" echo %7\n\
+             >> \"{}\" echo %CD%\n",
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display()
+        ),
+    );
     let rc = retoque::entregar_con(&chivato, &root, id, &head, &dir);
     assert_eq!(rc, 0);
     let lineas: Vec<String> = std::fs::read_to_string(&registro)

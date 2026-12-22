@@ -68,11 +68,10 @@ pub fn heavy_env_con(
     let mut warnings = Vec::new();
     let mut escritos = 0;
     for (programa, prefijos) in &por_programa {
-        let Some(real) = limpio
-            .iter()
-            .map(|d| d.join(programa))
-            .find(|c| c.is_file())
-        else {
+        // The real program behind the shim: resolved with its
+        // extensions too (`cargo` is `cargo.exe` on Windows), or no
+        // shim is written and the heavy PATH never lands.
+        let Some(real) = relay_core::fs::resolve_program_in_dirs(programa, &limpio) else {
             warnings.push(format!(
                 "resources.heavy: {programa:?} not on PATH: runs without a slot"
             ));

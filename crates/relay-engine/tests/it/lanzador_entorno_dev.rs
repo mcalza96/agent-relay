@@ -53,15 +53,9 @@ fn the_spawned_child_env_lacks_credentials_even_when_the_parent_has_them() {
 /// Absolute `git` resolved against the launcher `PATH` (the child env is
 /// clean, so the lookup cannot use it).
 fn git() -> std::path::PathBuf {
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            let f = dir.join("git");
-            if f.is_file() {
-                return f;
-            }
-        }
-    }
-    std::path::PathBuf::from("git")
+    // Resolved with its extensions too: on Windows the program is
+    // `git.exe`, never the bare name.
+    relay_core::fs::resolve_program("git").unwrap_or_else(|| std::path::PathBuf::from("git"))
 }
 
 /// Runs `git credential fill` with a clean environment plus `extra`, feeding
@@ -101,10 +95,13 @@ fn fill(extra: &[(String, String)], home: &std::path::Path) -> (String, Option<i
 #[test]
 fn the_dev_env_empties_the_credential_helper_at_use_time() {
     let home = tempfile::tempdir().expect("tempdir");
+    // The store path in external spelling: gitconfig treats a
+    // backslash as an escape, so a Windows `display()` path would
+    // name a different (missing) file and the helper stays silent.
     std::fs::write(
         home.path().join(".gitconfig"),
         "[credential]\n\thelper = store --file=".to_string()
-            + &home.path().join(".cred").display().to_string()
+            + &relay_core::fs::ruta_externa(&home.path().join(".cred"))
             + "\n",
     )
     .expect("gitconfig");

@@ -24,5 +24,7 @@ pub fn hash_de(camino: &Path) -> Option<String> {
 /// this process took of itself at start. Unreadable → keep going.
 #[must_use]
 pub fn debe_autoexec(exe: &Path, propio: &str) -> bool {
-    hash_de(exe).is_some_and(|sha| sha != propio)
+    // An empty `propio` means the start-of-process hash could not be
+    // read: unreadable keeps going, never reads as "changed".
+    !propio.is_empty() && hash_de(exe).is_some_and(|sha| sha != propio)
 }

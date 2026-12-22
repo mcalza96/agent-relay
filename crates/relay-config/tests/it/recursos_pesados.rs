@@ -37,6 +37,8 @@ fn heavy_programs_get_a_shim_first_on_path_and_missing_ones_warn() {
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     std::fs::write(bin.path().join("cargo"), "").unwrap();
+    // A program on PATH is executable; the resolver asks for the bit.
+    relay_core::fs::make_executable(&bin.path().join("cargo")).unwrap();
     let path = std::env::join_paths([bin.path()]).unwrap();
     let config = con_pesados(&["cargo build", "cargo nextest run", "nopresente x"]);
     let (env, avisos) = heavy_env_con(&config, Path::new("/r/relay"), home.path(), &path);

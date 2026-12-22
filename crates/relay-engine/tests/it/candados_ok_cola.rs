@@ -605,10 +605,12 @@ fn aprobar_sin_motivo_no_firma_el_pr_que_borra_asserts() {
     assert!(e.contains("tests/test_x.py: assert uno"), "{e}");
     assert!(e.contains("tests/test_x.py: assert dos"), "{e}");
     assert!(e.contains("tests/test_x.py: assert tres"), "{e}");
+    // The retry command quotes the root shell-style: a backslash in
+    // it (every Windows path) comes out doubled.
+    let root_citado = c.root.display().to_string().replace('\\', "\\\\");
     assert!(
         e.contains(&format!(
-            "relay dev_worktree aprobar \"{}\" --pr 7 --sha {} --candados-ok \"<motivo>\"",
-            c.root.display(),
+            "relay dev_worktree aprobar \"{root_citado}\" --pr 7 --sha {} --candados-ok \"<motivo>\"",
             c.head
         )),
         "{e}"
