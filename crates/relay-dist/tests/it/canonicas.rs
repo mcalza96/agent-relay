@@ -111,10 +111,17 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
             builder = builder.file(rel, contenido.replace("../lib/relay.js", &import_viejo));
         }
     }
+    builder = builder.file("SKILL.md", "skill\n");
+    let skill = tempfile::tempdir().expect("tempdir");
+    std::fs::write(skill.path().join("SKILL.md"), "skill\n").expect("skill");
     let mut repo = builder.build().expect("repo");
     assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
     assert_eq!(
         canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+        Ok(())
+    );
+    assert_eq!(
+        canonicas::validar_auto_hospedada(repo.app(), "HEAD", "HEAD", d.path(), skill.path(),),
         Ok(())
     );
     // Any other difference in the old set is still refused.
@@ -123,4 +130,8 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
     repo.commit("edit").expect("commit");
     assert_eq!(faltan(repo.app()), [loader]);
     assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
+    assert!(
+        canonicas::validar_auto_hospedada(repo.app(), "HEAD", "HEAD", d.path(), skill.path(),)
+            .is_err()
+    );
 }

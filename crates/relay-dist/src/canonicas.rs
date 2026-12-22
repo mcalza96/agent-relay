@@ -30,22 +30,34 @@ pub struct Instalacion<'a> {
     pub gestion: &'a Path,
 }
 
+/// Whether a canonical entry is current wherever it is read from: the new
+/// path holding the new content, or the old loader path holding the old
+/// content, counts. `leer` supplies the text for a relative path (the
+/// filesystem on disk, or a commit).
+fn esta_vigente<F>(rel: &str, contenido: &str, leer: &F) -> bool
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let es_proyecto = DEL_PROYECTO.contains(&rel);
+    let mut rutas = vec![rel.to_string()];
+    if let Some(vieja) = ruta_loader_vieja(rel) {
+        rutas.push(vieja);
+    }
+    rutas.iter().any(|ruta| {
+        leer(ruta).is_some_and(|texto| {
+            entrada_vigente(Some(&texto), contenido, es_proyecto, PUNTERO)
+                || entrada_vigente_loader_viejo(&texto, contenido, es_proyecto, PUNTERO)
+        })
+    })
+}
+
 /// `install(project, check=True)`: the stale entries, empty when canonical.
 #[must_use]
 pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
     let mut errores = Vec::new();
     for (rel, contenido) in entradas(i.adapters) {
-        let es_proyecto = DEL_PROYECTO.contains(&rel.as_str());
-        let mut rutas = vec![project.join(&rel)];
-        if let Some(vieja) = ruta_loader_vieja(&rel) {
-            rutas.push(project.join(vieja));
-        }
-        let vigente = rutas.iter().any(|ruta| {
-            let Ok(texto) = std::fs::read_to_string(ruta) else {
-                return false;
-            };
-            entrada_vigente(Some(&texto), &contenido, es_proyecto, PUNTERO)
-                || entrada_vigente_loader_viejo(&texto, &contenido, es_proyecto, PUNTERO)
+        let vigente = esta_vigente(&rel, &contenido, &|ruta: &str| {
+            std::fs::read_to_string(project.join(ruta)).ok()
         });
         if vigente {
             continue;
@@ -102,19 +114,9 @@ fn commiteada(rel: &str) -> String {
 /// `_validar_base_consumidor`: every canonical entry committed in `main`.
 pub fn validar_consumidor(project: &Path, main: &str, adapters: &Path) -> Result<(), String> {
     for (rel, contenido) in entradas(adapters) {
-        let es_proyecto = DEL_PROYECTO.contains(&rel.as_str());
-        let mut rutas = vec![rel.clone()];
-        if let Some(vieja) = ruta_loader_vieja(&rel) {
-            rutas.push(vieja);
-        }
-        let vigente = rutas.iter().any(|ruta| {
-            let Some(texto) = en_commit(project, main, ruta) else {
-                return false;
-            };
-            entrada_vigente(Some(&texto), &contenido, es_proyecto, PUNTERO)
-                || entrada_vigente_loader_viejo(&texto, &contenido, es_proyecto, PUNTERO)
-        });
-        if !vigente {
+        if !esta_vigente(&rel, &contenido, &|ruta: &str| {
+            en_commit(project, main, ruta)
+        }) {
             return Err(commiteada(&rel));
         }
     }
@@ -132,13 +134,9 @@ pub fn validar_auto_hospedada(
     skill: &Path,
 ) -> Result<(), String> {
     for (rel, contenido) in entradas(adapters) {
-        let texto = en_commit(project, base, &rel);
-        if !entrada_vigente(
-            texto.as_deref(),
-            &contenido,
-            DEL_PROYECTO.contains(&rel.as_str()),
-            PUNTERO,
-        ) {
+        if !esta_vigente(&rel, &contenido, &|ruta: &str| {
+            en_commit(project, base, ruta)
+        }) {
             return Err(commiteada(&rel));
         }
     }
