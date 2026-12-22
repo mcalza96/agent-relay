@@ -79,6 +79,30 @@ fn thresholds_de(repo: Option<&Path>) -> (Thresholds, Option<String>) {
     }
 }
 
+/// Test an open `gate-test:<project>:<test>` object stands for: the
+/// evidence the aviso itself recorded first, then the object's own suffix
+/// (legacy rows carry no evidence).
+fn prueba_del_objeto(
+    objeto: &str,
+    filas: &[relay_log::compromiso::Encargo],
+    evidencia: Option<&gate_tests::AvisoAbierto>,
+) -> Option<String> {
+    if let Some(prueba) = evidencia.and_then(|a| a.prueba.clone()) {
+        return Some(prueba);
+    }
+    for fila in filas {
+        let aviso = gate_tests::AvisoAbierto::de_hechos(objeto, fila.hechos.as_deref());
+        if let Some(prueba) = aviso.prueba {
+            return Some(prueba);
+        }
+    }
+    let resto = objeto.strip_prefix(gate_tests::OBJECT_PREFIX)?;
+    resto
+        .split_once(':')
+        .map(|(_, prueba)| prueba.to_string())
+        .filter(|prueba| !prueba.is_empty())
+}
+
 /// Runs the notice pass over `gestion`; returns the process exit code.
 /// `casa` overrides the registry dir (tests). `callado` keeps the per-run
 /// chatter down for the automatic pass after each gate close: notes and
@@ -118,18 +142,24 @@ pub(crate) fn pasar(
         .as_deref()
         .and_then(|r| git.correr(r, &["rev-parse", "HEAD"]).ok())
         .map_or_else(String::new, |s| s.trim().to_string());
-    let mut memoria = gate_tests::MemoriaToques::de_texto(
+    let mut memoria_toques = gate_tests::MemoriaToques::de_texto(
         &relay_log::estado::leer(gestion, gate_tests::CLAVE_MEMORIA).unwrap_or_default(),
     );
-    memoria.ubicar(&punta);
+    memoria_toques.ubicar(&punta);
     if let Some(repo) = repo.as_deref() {
         let desde = relay_log::ts_utc(&ventana.inicio.iso());
-        let nuevas = relay_log::gate::rows_resumen_tras(gestion, &desde, memoria.ultimo_id());
-        memoria.adelantar(git, repo, &nuevas);
+        let nuevas =
+            relay_log::gate::rows_resumen_tras(gestion, &desde, memoria_toques.ultimo_id());
+        memoria_toques.adelantar(git, repo, &nuevas);
     }
-    let reports = gate_tests::analyze_con(&gates, &ventana, git, repo.as_deref(), &mut memoria);
-    if memoria.sucia() {
-        let _ = relay_log::estado::guardar(gestion, gate_tests::CLAVE_MEMORIA, &memoria.a_texto());
+    let reports =
+        gate_tests::analyze_con(&gates, &ventana, git, repo.as_deref(), &mut memoria_toques);
+    if memoria_toques.sucia() {
+        let _ = relay_log::estado::guardar(
+            gestion,
+            gate_tests::CLAVE_MEMORIA,
+            &memoria_toques.a_texto(),
+        );
     }
     let mut thresholds_map: BTreeMap<String, Thresholds> = BTreeMap::new();
     for report in &reports {
@@ -223,6 +253,59 @@ pub(crate) fn pasar(
         verdes.insert(objeto.clone());
         if !callado {
             println!("closed {objeto}");
+        }
+    }
+    // A test that no longer exists can never turn green, so the sweep
+    // above never closes it: close its open rows here, on the same
+    // criterion the analysis discounts it by (`ya_no_existe` — a git
+    // error answers false and closes nothing). Runs before the sends and
+    // the stale sweep below, which re-read the open rows and so find
+    // these already closed, with this motive kept.
+    let mut borrados: BTreeSet<String> = BTreeSet::new();
+    if let Some(repo) = repo.as_deref() {
+        // Objects this pass's reports still earn are not swept: a flaky
+        // one was just counted under today's git answer (a definitively
+        // deleted test's failures no longer count, so it cannot be
+        // current), and asking after the rest would put slow-only tests —
+        // which the analysis never resolves — on git every pass.
+        let mut actuales: BTreeSet<String> = BTreeSet::new();
+        for report in &reports {
+            let thresholds = thresholds_map
+                .get(&report.project)
+                .copied()
+                .unwrap_or_default();
+            for notice in gate_tests::plan(report, &thresholds, &BTreeMap::new()) {
+                actuales.insert(notice.object());
+            }
+        }
+        for (objeto, filas) in &abiertas {
+            if verdes.contains(objeto) || actuales.contains(objeto) {
+                continue;
+            }
+            let Some(prueba) = prueba_del_objeto(objeto, filas, memoria.get(objeto)) else {
+                continue;
+            };
+            if !memoria_toques.ya_no_existe(git, repo, &prueba) {
+                continue;
+            }
+            for e in filas {
+                if relay_log::compromiso::cerrar(&base, &e.para, &e.id, "test ya no existe", &ts)
+                    .unwrap_or(false)
+                {
+                    closed += 1;
+                }
+            }
+            borrados.insert(objeto.clone());
+            if !callado {
+                println!("closed {objeto}");
+            }
+        }
+        if memoria_toques.sucia() {
+            let _ = relay_log::estado::guardar(
+                gestion,
+                gate_tests::CLAVE_MEMORIA,
+                &memoria_toques.a_texto(),
+            );
         }
     }
     let open: BTreeSet<String> = abiertas.keys().cloned().collect();
@@ -337,7 +420,11 @@ pub(crate) fn pasar(
     // row (with the merged evidence) and close the rest, so the state always
     // ends with one per object.
     for (objeto, filas) in &abiertas {
-        if enviados.contains(objeto) || verdes.contains(objeto) || filas.len() < 2 {
+        if enviados.contains(objeto)
+            || verdes.contains(objeto)
+            || borrados.contains(objeto)
+            || filas.len() < 2
+        {
             continue;
         }
         let mut orden = filas.clone();
@@ -653,6 +740,90 @@ mod tests {
             "git calls of the pass: first {}, second {}",
             primera,
             git.llamadas.get() - primera
+        );
+    }
+
+    /// Open one legacy commitment (no recorded evidence) on `objeto`.
+    fn abrir_sin_evidencia(gestion: &Path, id: &str, objeto: &str) {
+        let inbox = relay_core::inbox::resolve_inbox(gestion);
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        relay_log::compromiso::abrir(
+            &base,
+            "PO-merge",
+            id,
+            "gate-cola",
+            "2026-12-10T10:00:00Z",
+            Some(objeto),
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn deleted_test_compromiso_closes_vigente_stays_open() {
+        // A deleted test can never pass a gate, so its open commitment
+        // closes in this pass with its own motive; the vigente one's
+        // (still flaky over the seeded runs) stays open.
+        let (_dir, gestion, casa) =
+            registered("[roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"mergear\"]\n");
+        seed_flaky_and_slow(&gestion);
+        abrir_sin_evidencia(&gestion, "M-fantasma", "gate-test:demo:m::fantasma");
+        abrir_sin_evidencia(&gestion, "M-wobbly", "gate-test:demo:m::wobbly");
+        // `git grep` exit 1, empty detail: the test is gone. The double
+        // answers like real git.
+        let git = relay_git::arbol::FalsoGit::default()
+            .con("rev-parse HEAD", Ok("tip-1\n"))
+            .con("grep -l -- fantasma", Err(""))
+            .con("grep -l -- wobbly", Ok("tests/test_wobbly.py\n"))
+            .con(
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            )
+            .con("merge-base --is-ancestor touch-commit tree-a", Ok(""));
+        assert_eq!(pasar(&gestion, 3650, Some(&casa), true, &git), 0);
+        let open = open_objects(&gestion);
+        assert!(
+            !open.contains(&"gate-test:demo:m::fantasma".to_string()),
+            "the deleted test's compromiso closed: {open:?}"
+        );
+        assert!(
+            open.contains(&"gate-test:demo:m::wobbly".to_string()),
+            "the vigente test's compromiso stays open: {open:?}"
+        );
+        let inbox = relay_core::inbox::resolve_inbox(&gestion);
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let cierre: String = base
+            .query_row(
+                "SELECT cierre FROM compromiso WHERE para = 'PO-merge' AND id = 'M-fantasma'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cierre, "test ya no existe");
+    }
+
+    #[test]
+    fn git_error_closes_no_compromiso() {
+        // Same shape, real git error: the failures still count (the test
+        // is flaky-current) and nothing closes — a git doubt is not a
+        // deletion.
+        let (_dir, gestion, casa) =
+            registered("[roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"mergear\"]\n");
+        let failing =
+            json!([{"id": "m::fantasma", "seconds": 1.0, "status": "failed", "flaky": false}]);
+        let passing =
+            json!([{"id": "m::fantasma", "seconds": 1.0, "status": "passed", "flaky": false}]);
+        relay_log::gate::record_at(&gestion, &gate_row("tree-a", failing)).unwrap();
+        relay_log::gate::record_at(&gestion, &gate_row("tree-a", passing)).unwrap();
+        abrir_sin_evidencia(&gestion, "M-fantasma", "gate-test:demo:m::fantasma");
+        let git = relay_git::arbol::FalsoGit::default()
+            .con("rev-parse HEAD", Ok("tip-1\n"))
+            .con("grep -l -- fantasma", Err("fatal: not a git repository"));
+        assert_eq!(pasar(&gestion, 3650, Some(&casa), true, &git), 0);
+        let open = open_objects(&gestion);
+        assert!(
+            open.contains(&"gate-test:demo:m::fantasma".to_string()),
+            "a git error closes nothing: {open:?}"
         );
     }
 }
