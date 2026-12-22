@@ -315,6 +315,55 @@ fn el_install_reemplaza_el_juego_del_loader_viejo_y_borra_el_generado() {
     );
 }
 
+/// SETUP-GUIADO point 7: a hand-edited stub install kept (no generated
+/// mark, so it is an error entry and stays) still imports the old
+/// loader; deleting that loader would break its plugin, so both stay
+/// and the report names both files.
+#[test]
+fn stub_editado_que_importa_el_loader_viejo_lo_conserva() {
+    let tmp = proyecto();
+    let adapters = adapters_vacios();
+    let escribir = |rel: &str, texto: &str| {
+        let ruta = tmp.path().join(rel);
+        std::fs::create_dir_all(ruta.parent().expect("padre")).expect("mkdir");
+        std::fs::write(&ruta, texto).expect("escribe");
+    };
+    let loader_viejo = entradas::ruta_loader_vieja(".opencode/lib/relay.js").expect("loader");
+    let import_viejo = format!("../lib/{}", entradas::LOADER_VIEJO);
+    let skill_vieja = format!("skills/{}", relay_dist::skill::SKILL_NAME_VIEJA);
+    let carga_vieja = entradas::JS_LOADER.replace("skills/agent-relay", &skill_vieja);
+    escribir(&loader_viejo, &carga_vieja);
+    let stub_mio = format!("// mío\nimport {{ load }} from \"{import_viejo}\";\nload(\"x\");\n");
+    escribir(".opencode/plugin/guard.js", &stub_mio);
+    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let hecho = instalar::instalar(&p).expect("instala");
+    assert!(
+        tmp.path().join(&loader_viejo).is_file(),
+        "loader kept: {hecho:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join(".opencode/plugin/guard.js")).expect("stub"),
+        stub_mio
+    );
+    assert!(
+        !hecho.escritos.contains(&loader_viejo),
+        "loader not written/deleted: {hecho:?}"
+    );
+    assert!(
+        hecho
+            .warnings
+            .iter()
+            .any(|w| w.contains(&loader_viejo) && w.contains("guard.js")),
+        "warning names both files: {hecho:?}"
+    );
+    let informe = instalar::informe(&hecho, false);
+    assert!(informe.contains(&loader_viejo), "{informe}");
+    assert!(informe.contains("guard.js"), "{informe}");
+    assert!(hecho
+        .errores
+        .contains(&".opencode/plugin/guard.js".to_string()));
+}
+
 #[test]
 fn replicas_en_la_gestion_son_error() {
     let tmp = proyecto();

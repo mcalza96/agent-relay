@@ -135,10 +135,13 @@ fn cleanup_legacy_shortcuts(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(),
 /// Removes the generated loader under its old filename.
 ///
 /// Install already wrote `relay.js` and the new stubs, so nobody
-/// imports the old file any more. A byte-generated old loader is
+/// imports the old file any more — except a hand-edited stub the
+/// install kept: it still imports `../lib/scrum.js`, so deleting the
+/// old loader would break its plugin. A byte-generated old loader is
 /// install-owned and is deleted (reported in `escritos`); `check`
-/// only reports it. Any other content is the user's own file: it is
-/// left untouched and warns once.
+/// only reports it. When a kept stub of the same family still imports
+/// it, the loader stays and the warning names both files. Any other
+/// content is the user's own file: it is left untouched and warns once.
 fn cleanup_legacy_loader(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(), Error> {
     let vieja_skill = format!(
         "{}/{}",
@@ -149,8 +152,9 @@ fn cleanup_legacy_loader(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(), Er
         super::entradas::JS_LOADER.to_string(),
         super::entradas::JS_LOADER.replace(super::skill::SKILL_DIR_REL, &vieja_skill),
     ];
-    for (rel, _) in super::entradas::entries(p.adapters_dir, p.adapters_base) {
-        let Some(vieja) = super::entradas::ruta_loader_vieja(&rel) else {
+    let entradas = super::entradas::entries(p.adapters_dir, p.adapters_base);
+    for rel in entradas.keys() {
+        let Some(vieja) = super::entradas::ruta_loader_vieja(rel) else {
             continue;
         };
         let path = p.project.join(&vieja);
@@ -158,7 +162,29 @@ fn cleanup_legacy_loader(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(), Er
             continue;
         };
         if generados.iter().any(|g| g.trim() == texto.trim()) {
-            if p.check {
+            let familia = vieja
+                .strip_suffix(&format!("/lib/{}", super::entradas::LOADER_VIEJO))
+                .unwrap_or_default()
+                .to_string();
+            let import_viejo = format!("../lib/{}", super::entradas::LOADER_VIEJO);
+            let mut referenciadores: Vec<String> = Vec::new();
+            for otra in entradas.keys() {
+                if otra == rel || !otra.starts_with(&format!("{familia}/")) {
+                    continue;
+                }
+                if let Some(contenido) = leer_viejo(&p.project.join(otra))? {
+                    if contenido.contains(&import_viejo) {
+                        referenciadores.push(otra.clone());
+                    }
+                }
+            }
+            if !referenciadores.is_empty() {
+                hecho.warnings.push(format!(
+                    "{vieja} se conservó porque {} todavía importa {import_viejo}; \
+                     actualízalo a ../lib/relay.js para poder borrarlo",
+                    referenciadores.join(", ")
+                ));
+            } else if p.check {
                 hecho.errores.push(vieja);
             } else {
                 std::fs::remove_file(&path).map_err(|e| Error::Falla {

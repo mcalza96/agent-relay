@@ -173,7 +173,7 @@ const MARCA_INI: &str = "# >>> generado por `relay generar` desde [fuentes] \
 const MARCA_FIN: &str = "# <<< generado desde [fuentes] (HECHOS-REGISTRO)";
 
 /// A TOML basic string for `valor` (quotes and backslashes escaped).
-fn toml_texto(valor: &str) -> String {
+pub(crate) fn toml_texto(valor: &str) -> String {
     let mut salida = String::from("\"");
     for c in valor.chars() {
         match c {

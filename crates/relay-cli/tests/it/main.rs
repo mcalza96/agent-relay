@@ -81,6 +81,7 @@ mod retirar_ticket_cli;
 mod reubicar_cli;
 mod ruta_no_es_buzon;
 mod scan_cli;
+mod setup_guiado;
 mod single_binary_layout;
 mod skill_al_dia_plugin;
 mod skill_tras_merge_cli;
