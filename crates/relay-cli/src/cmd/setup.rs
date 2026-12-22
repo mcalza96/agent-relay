@@ -249,15 +249,6 @@ fn dir_adapters(opciones: &Opciones, proyecto: &Path) -> PathBuf {
     proyecto.join("adapters")
 }
 
-/// Supported harnesses with at least one executable declared: an adapter
-/// declaring none (a fixture double) supports no real launch.
-fn harnesses_soportados(dir: &Path) -> Vec<relay_engine_base::firmante::Adapter> {
-    relay_engine_base::firmante::adapters(dir)
-        .into_iter()
-        .filter(|a| !a.ejecutables.is_empty())
-        .collect()
-}
-
 /// Names of the supported harnesses with an executable on `PATH`.
 fn harness_instalados(
     sistema: &impl Entorno,
@@ -1834,7 +1825,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     }
 
     let dir_adapters = dir_adapters(&opciones, &proyecto);
-    let soportados = harnesses_soportados(&dir_adapters);
+    let soportados = relay_engine_base::firmante::harnesses(&dir_adapters);
     let lectura = LecturaRequisitos {
         hay_git: en_path(sistema, "git"),
         es_repositorio: es_repositorio(&proyecto),

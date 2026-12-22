@@ -122,8 +122,8 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
 /// [`detener_de_recibo`] with the claude binary injected (test doubles).
 /// The one door: every caller stops a dev through here, never by harness
 /// name in its own code. `proceso` is the receipt's recorded dev process
-/// (`dev: {pid, inicio}`), which codex and grok stop when their session has
-/// no interrupt.
+/// (`dev: {pid, inicio}`), which grok stops because its session has no
+/// interrupt.
 pub fn detener_con(
     harness: &str,
     binario_claude: &str,
@@ -140,9 +140,6 @@ pub fn detener_con(
         "claude" => {
             CliHarness::claude(binario_claude, PathBuf::new(), Box::new(|_| None)).detener(sesion)
         }
-        "codex" => CliHarness::codex("codex")
-            .con_proceso(proceso)
-            .detener(sesion),
         "grok" => CliHarness::grok("grok", PathBuf::new())
             .con_proceso(proceso)
             .detener(sesion),

@@ -1,24 +1,9 @@
-//! One CLI harness for the claude, codex and grok adapters (RUST-91C-CLAUDE-CODEX).
+//! One CLI harness for the claude and grok adapters.
 //!
-//! Ports the launch paths of `adapters/claude/{harness,wake}.py`,
-//! `adapters/codex/{harness,wake}.py` and the grok CLI shape of the ticket:
-//! a single [`CliHarness`] parametrized by binary and flags, with one
-//! instance per adapter ([`CliHarness::claude`], [`CliHarness::codex`] and
-//! [`CliHarness::grok`]). The hooks stay in JS; only argv shapes port.
-//!
-//! The two Python harnesses share nothing but their wake entry point, and
-//! the launch argv is where they differ (claude `--bg` with a guard hook vs
-//! codex `exec` with sandbox flags). Everything harness-specific arrives
-//! injected: the binary, the hook path and the agent lookup on construction,
-//! the session registry through [`CliHarness::nucleo_mut`]. No `std::env`,
-//! no clock, no processes here: spawning lives in [`crate::arrancar`].
-//!
-//! Intentional diffs against the Python (see the ticket report):
-//! - codex launch drops `-C <dir>`: the launcher already runs the CLI with
-//!   its working directory on the project, so the flag repeats the cwd.
-//! - `cuota_agotada` answers yes or no; the resume time the Python computed
-//!   from the message stays with the engine (`CUOTA_REANUDAR_MIN`).
-//! - waking and reading the store live with the launcher, not the adapter.
+//! A single [`CliHarness`] parametrized by binary and flags, with one
+//! instance per adapter ([`CliHarness::claude`] and [`CliHarness::grok`]):
+//! the launch argv, the session id the CLI prints and how its dev stops.
+//! The hooks stay in JS; spawning the dev lives in [`crate::arrancar`].
 
 #![forbid(unsafe_code)]
 
@@ -37,27 +22,14 @@ use crate::trait_harness::Harness;
 pub enum Sabor {
     /// `claude --bg` with the shared guard as a `PreToolUse` hook.
     Claude,
-    /// `codex exec` with the sandbox bypass flags.
-    Codex,
     /// `grok -p` headless with the shared guard in grok's hooks directory.
     Grok,
 }
-
-/// Default codex model (`MODELO_POR_DEFECTO`).
-pub const MODELO_CODEX: &str = "gpt-6-luna";
 
 /// Auto-compact window of a claude dev session (TURNOS-AGRUPADOS): the
 /// conversation compacts automatically at this size (the least the
 /// `--autocompact` flag accepts), so a dev session stays usable around 100k.
 pub const AUTOCOMPACT_CLAUDE: &str = "100k";
-
-/// Token threshold of automatic history compaction of a codex dev session
-/// (TURNOS-AGRUPADOS): codex takes the lower of this and 90 % of the window,
-/// so it only ever brings compaction earlier, around 100k.
-pub const LIMITE_AUTOCOMPACT_CODEX: u32 = 100_000;
-
-/// Sandbox flags shared by codex launch and wake (`_sandbox_flags`).
-pub const SANDBOX_CODEX: &[&str] = &["--dangerously-bypass-approvals-and-sandbox"];
 
 /// Tools the claude guard hook watches (`_MATCHER`).
 pub const MATCHER_CLAUDE: &str = "Edit|Write|MultiEdit|Bash";
@@ -97,20 +69,6 @@ impl CliHarness {
             binario: binario.to_string(),
             hook_js: Some(hook_js),
             agente: Some(agente),
-            sesiones: Ficticio::nuevo(),
-            proceso: None,
-            hooks_grok: None,
-        }
-    }
-
-    /// The codex instance: no hook (guard is `no-soporta`, M-1825) and no
-    /// agent lookup (`thread.started` lines carry the thread id).
-    pub fn codex(binario: &str) -> Self {
-        Self {
-            sabor: Sabor::Codex,
-            binario: binario.to_string(),
-            hook_js: None,
-            agente: None,
             sesiones: Ficticio::nuevo(),
             proceso: None,
             hooks_grok: None,
@@ -220,17 +178,6 @@ pub fn sesion_json(linea: &str) -> Option<String> {
         })
 }
 
-/// The thread id of a `thread.started` rollout line (`codex::_session_id`).
-#[must_use]
-pub fn sesion_hilo(linea: &str) -> Option<String> {
-    let evento: Value = serde_json::from_str(linea).ok()?;
-    (evento.get("type")?.as_str()? == "thread.started")
-        .then(|| evento.get("thread_id")?.as_str())
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 /// The session id of a claude stdout line: JSON first, then
 /// `claude logs <short id>` resolved through `agente`.
 #[must_use]
@@ -301,25 +248,6 @@ pub fn comando_claude(
     if let Some(m) = modelo.filter(|m| !m.is_empty()) {
         cmd.extend(["--model".to_string(), m.to_string()]);
     }
-    cmd
-}
-
-/// The argv (without the prompt) starting the codex dev on `modelo`.
-pub fn comando_codex(binario: &str, modelo: Option<&str>) -> Vec<String> {
-    let mut cmd = [
-        binario,
-        "exec",
-        "--json",
-        "-m",
-        modelo.filter(|m| !m.is_empty()).unwrap_or(MODELO_CODEX),
-    ]
-    .map(str::to_string)
-    .to_vec();
-    cmd.extend(SANDBOX_CODEX.iter().map(|f| (*f).to_string()));
-    cmd.extend([
-        "-c".to_string(),
-        format!("model_auto_compact_token_limit={LIMITE_AUTOCOMPACT_CODEX}"),
-    ]);
     cmd
 }
 
@@ -443,7 +371,6 @@ impl Lanzar for CliHarness {
                 &self.hook(),
                 &hook_claude_reporte(self.hook_js.as_deref().unwrap_or(Path::new(""))),
             )),
-            Sabor::Codex => Ok(comando_codex(&self.binario, a.modelo)),
             Sabor::Grok => {
                 let dir = self
                     .hooks_grok
@@ -468,7 +395,6 @@ impl Lanzar for CliHarness {
                 .agente
                 .as_ref()
                 .and_then(|agente| sesion_claude(linea, agente)),
-            Sabor::Codex => sesion_hilo(linea),
             Sabor::Grok => sesion_json(linea),
         }
     }
@@ -484,12 +410,10 @@ impl Lanzar for CliHarness {
             .map(|par| par[1].clone())
     }
 
-    /// codex and grok name their quota in the output (`usage limit`; grok:
-    /// «You've hit your usage limit», GROK-ENSAYO); claude has no quota probe
-    /// in the Python harness, so it never reports one.
+    /// grok names its quota in the output («You've hit your usage limit»,
+    /// GROK-ENSAYO); claude has no quota probe, so it never reports one.
     fn cuota_agotada(&self, salida: &str) -> bool {
-        matches!(self.sabor, Sabor::Codex | Sabor::Grok)
-            && salida.to_lowercase().contains("usage limit")
+        self.sabor == Sabor::Grok && salida.to_lowercase().contains("usage limit")
     }
 
     /// Why no usable session came out (LANZAMIENTO-SIN-DEV): each CLI names
@@ -498,7 +422,6 @@ impl Lanzar for CliHarness {
     fn causa(&self, falla: &crate::arrancar::SinSesion) -> relay_core::evento::CausaCaida {
         let marcas: &[&str] = match self.sabor {
             Sabor::Claude => &["daemon", "api error: 5"],
-            Sabor::Codex => &["stream error", "502"],
             Sabor::Grok => &["model_not_found", "503"],
         };
         crate::arrancar::causa_de_lanzamiento(falla, marcas)
@@ -533,8 +456,8 @@ impl Harness for CliHarness {
     /// Claude stops with `claude stop <short id>`: the short id is the first
     /// eight characters of the session id the receipt keeps. The stop is a
     /// request, not proof: `claude agents --json` must no longer list the
-    /// session. Codex and grok expose no session interrupt: they stop the dev
-    /// process the receipt recorded, when it has one.
+    /// session. Grok exposes no session interrupt: it stops the dev process
+    /// the receipt recorded, when it has one.
     fn detener(&self, sesion: &str) -> Detencion {
         if self.sabor != Sabor::Claude {
             return match self.proceso {

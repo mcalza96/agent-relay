@@ -278,6 +278,23 @@ fn refuses_a_harness_without_its_mark() {
     assert!(cola(&m.root, ".json").is_empty());
 }
 
+/// The shipped adapters decide: a retired harness is refused at enqueue and
+/// the message names the ones available (surfaces and doubles are not).
+#[test]
+fn refuses_a_retired_harness_naming_the_available_ones() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("AGENT_RELAY_SKILL", &repo);
+    let m = mundo();
+    let mut q = pedido(&m, m.prompt.to_str().unwrap(), false, None);
+    q.harness = Some("codex");
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(
+        err.contains("harness invalido 'codex': available: claude, grok, opencode;"),
+        "{err}"
+    );
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
 /// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
 /// the retry accepts the review list).
 const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --ticket T --prompt P [--pm PM (obsoleto)] [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";

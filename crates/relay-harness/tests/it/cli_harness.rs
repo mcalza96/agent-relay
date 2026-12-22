@@ -1,13 +1,11 @@
-//! Contract and parity for both [`CliHarness`] instances (RUST-91C-CLAUDE-CODEX).
+//! Contract and launch shapes of both [`CliHarness`] instances.
 //!
 //! The contract is the one every `Harness` implementation passes
 //! ([`verificar_contrato`], reused verbatim, not copied): it runs here over
-//! the claude instance and the codex instance, each with a fake binary.
-//! The argv shapes reproduce the Python captured before deletion
-//! (`paridad_91c.py` output in the ticket report).
+//! the claude instance and the grok instance, each with a fake binary.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_harness::cli_harness::{CliHarness, MODELO_CODEX};
+use relay_harness::cli_harness::CliHarness;
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::testkit::{ficticio_para_contrato, verificar_contrato};
 
@@ -20,10 +18,9 @@ fn claude_falso() -> CliHarness {
 }
 
 #[test]
-fn el_contrato_pasa_para_claude_y_codex_con_un_binario_falso() {
+fn el_contrato_pasa_para_claude_y_grok_con_un_binario_falso() {
     for (nombre, mut h) in [
         ("claude", claude_falso()),
-        ("codex", CliHarness::codex("/fake/codex")),
         (
             "grok",
             CliHarness::grok("/fake/grok", "/s/adapters/grok/hook.js".into()),
@@ -69,47 +66,8 @@ fn lanzar_claude_lleva_el_guard_y_el_buzon_en_settings() {
 }
 
 #[test]
-fn lanzar_codex_es_exec_con_sandbox_y_modelo_por_defecto() {
-    let h = CliHarness::codex("/fake/codex");
-    let a = Arranque {
-        binario: "/fake/codex",
-        titulo: "dev T",
-        ..Default::default()
-    };
-    assert_eq!(
-        h.comando(&a).unwrap(),
-        vec![
-            "/fake/codex".to_string(),
-            "exec".to_string(),
-            "--json".to_string(),
-            "-m".to_string(),
-            MODELO_CODEX.to_string(),
-            "--dangerously-bypass-approvals-and-sandbox".to_string(),
-            // TURNOS-AGRUPADOS: automatic compaction around 100k (only ever
-            // earlier than the model default, never later).
-            "-c".to_string(),
-            "model_auto_compact_token_limit=100000".to_string(),
-        ]
-    );
-    let con_modelo = Arranque {
-        binario: "/fake/codex",
-        titulo: "dev T",
-        modelo: Some("gpt-5"),
-        ..Default::default()
-    };
-    let cmd = h.comando(&con_modelo).unwrap();
-    assert_eq!(&cmd[3..5], ["-m", "gpt-5"]);
-    assert!(
-        cmd.windows(2)
-            .any(|w| w == ["-c", "model_auto_compact_token_limit=100000"]),
-        "dev sessions compact around 100k: {cmd:?}"
-    );
-}
-
-#[test]
 fn cada_sabor_lee_el_id_de_sesion_de_su_cli() {
     let claude = claude_falso();
-    let codex = CliHarness::codex("/fake/codex");
     assert_eq!(
         claude.sesion_de_linea(r#"{"session_id": "s1"}"#).as_deref(),
         Some("s1")
@@ -125,22 +83,12 @@ fn cada_sabor_lee_el_id_de_sesion_de_su_cli() {
         Some("ses-full")
     );
     assert_eq!(claude.sesion_de_linea("ruido"), None);
-    assert_eq!(
-        codex
-            .sesion_de_linea(r#"{"type": "thread.started", "thread_id": "thr-1"}"#)
-            .as_deref(),
-        Some("thr-1")
-    );
-    assert_eq!(codex.sesion_de_linea(r#"{"type": "otro"}"#), None);
 }
 
 #[test]
-fn codex_y_grok_detectan_su_cuota_en_la_salida() {
+fn solo_grok_detecta_su_cuota_en_la_salida() {
     let claude = claude_falso();
-    let codex = CliHarness::codex("/fake/codex");
     assert!(!claude.cuota_agotada("usage limit reached, try again at Dec 9, 2026 3:30 PM"));
-    assert!(!codex.cuota_agotada("todo bien"));
-    assert!(codex.cuota_agotada("usage limit reached, try again at Dec 9, 2026 3:30 PM"));
     // Literal grok 2.0.21 output when the account runs out (GROK-ENSAYO).
     let grok = grok_falso();
     assert!(grok.cuota_agotada(
