@@ -1,14 +1,14 @@
-//! The git side of the PR presign (RUST-66 B): ports `prefirma.chequear`
-//! and `lock_scan.borrados_por_shas`. The three checks themselves are
-//! `relay_rules::presign::chequear`.
+//! The git side of the PR presign (RUST-66 B). The three checks themselves
+//! are `relay_rules::presign::chequear`; the deleted assertions are read by
+//! `relay_gate::borrados`, the reader the merge uses.
 
 use crate::merge_previo::previa_fusion;
+use relay_gate::borrados::{self, Lectura, MAIN};
 use relay_git::arbol::Git;
 use relay_rules::presign::{self, Entrada, Salida};
-use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Nothing to measure (no repo, unknown commits): passes with no details.
+/// Nothing to measure (no repo, no head yet): passes with no details.
 fn vacio() -> Salida {
     Salida {
         ok: true,
@@ -26,82 +26,55 @@ pub fn globs_de(project: &Path) -> String {
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string())
 }
 
-/// `(sha, path, line)` of every assertion line the commits remove.
-pub fn borrados_por_shas(
-    git: &dyn Git,
-    project: &Path,
-    shas: &[String],
-    globs: &str,
-) -> Vec<relay_gate::candados::Hallazgo> {
-    let mut out = Vec::new();
-    for sha in shas {
-        let Ok(diff) = git.correr(project, &["show", "--format=", "--unified=3", sha]) else {
-            continue;
-        };
-        let pruebas: BTreeSet<String> = relay_rules::red::pruebas_en_diff(&diff, globs)
-            .into_iter()
-            .collect();
-        if !pruebas.is_empty() {
-            out.extend(relay_gate::candados::borrados_en_diff(&diff, sha, &pruebas));
-        }
+/// What the locks are measured against, as the merge does: `origin/main`,
+/// or `respaldo` in a repo without that ref. A git failure is never "no ref".
+fn main_de(git: &dyn Git, project: &Path, respaldo: &str) -> Result<String, String> {
+    let main = git
+        .correr(project, &["for-each-ref", "--format=%(objectname)", MAIN])
+        .map_err(|e| e.to_string())?;
+    let main = if main.is_empty() { respaldo } else { &main };
+    if main.is_empty() {
+        return Err("no origin/main and no recorded base to compare with".to_string());
     }
-    out
+    Ok(main.to_string())
 }
 
-/// The three presign checks over `base...head`; `commits` defaults to head.
-pub fn chequear(
+/// The three presign checks: the merge of `head` onto `base`, and the
+/// assertions its net work deletes or changes. `Err` is "not verified": git
+/// could not answer. It is never a pass, nor a finding against the PR.
+pub fn chequear(git: &dyn Git, project: &Path, base: &str, head: &str) -> Result<Salida, String> {
+    if !project.join(".git").exists() {
+        return Ok(vacio());
+    }
+    let main = main_de(git, project, base)?;
+    medir(git, project, base, &main, head)
+}
+
+fn medir(
     git: &dyn Git,
     project: &Path,
     base: &str,
+    main: &str,
     head: &str,
-    commits: &[String],
-) -> Salida {
-    if !project.join(".git").exists() {
-        return vacio();
-    }
-    for r in [base, head] {
-        if git
-            .correr(
-                project,
-                &["rev-parse", "--verify", &format!("{r}^{{commit}}")],
-            )
-            .is_err()
-        {
-            return vacio();
-        }
-    }
-    let bruto = git
-        .correr(
-            project,
-            &["diff", "--unified=3", &format!("{base}...{head}"), "--"],
-        )
-        .unwrap_or_default();
-    let archivos = relay_rules::diff::parse_diff(&bruto);
+) -> Result<Salida, String> {
     let globs = globs_de(project);
-    let commits: Vec<String> = if commits.is_empty() {
-        vec![head.to_string()]
-    } else {
-        commits.to_vec()
-    };
-    let borrados = borrados_por_shas(git, project, &commits, &globs);
-    let conflictos = match previa_fusion(git, project, base, head) {
-        Ok((_, archivos)) => archivos,
-        Err(_) => vec!["no se pudo pre-chequear la fusión".to_string()],
-    };
+    let Lectura { diff, hallados } = borrados::leer(git, project, main, head, &globs)?;
+    let (_, conflictos) = previa_fusion(git, project, base, head)?;
+    let archivos = relay_rules::diff::parse_diff(&diff);
     let entrada = Entrada {
         es_test: archivos
             .keys()
             .map(|r| (r.clone(), relay_rules::red::es_test(r, &globs)))
             .collect(),
         conflictos,
-        borrados_resumen: relay_gate::candados::resumen(&borrados, 3),
-        borrados: borrados
+        borrados_resumen: relay_gate::candados::resumen(&hallados, 3),
+        borrados: hallados
             .into_iter()
             .map(|h| (h.referencia, h.ruta, h.linea))
             .collect(),
         archivos,
     };
-    presign::chequear(&entrada)
+    Ok(presign::chequear(&entrada))
 }
 
 fn campo<'a>(v: &'a serde_json::Value, k: &str) -> Option<&'a str> {
@@ -110,61 +83,35 @@ fn campo<'a>(v: &'a serde_json::Value, k: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// `approvals.prefirma_de_pr`: what the PR does to main (`origin/main`, else
-/// the receipt base) over the registered head; the delivery commit is the
-/// one scanned for removed assertions. Without a real repo it passes empty.
+/// What the PR does to main (`origin/main`, else the receipt base) over the
+/// registered head. Without a real repo or a head there is nothing to
+/// measure and it passes empty; `Err` is "not verified", as in [`chequear`].
 pub fn prefirma_de_pr(
     git: &dyn Git,
     entry: &serde_json::Value,
     data: &serde_json::Value,
-) -> Salida {
-    let Some(project) = campo(entry, "project").or_else(|| campo(data, "project")) else {
-        return vacio();
-    };
-    let project = Path::new(project);
+) -> Result<Salida, String> {
+    let project = campo(entry, "project").or_else(|| campo(data, "project"));
     let head = campo(data, "pr_head").or_else(|| campo(data, "commit"));
-    let base = git
-        .correr(project, &["rev-parse", "--verify", "origin/main^{commit}"])
-        .ok()
-        .filter(|_| project.join(".git").exists())
-        .or_else(|| {
-            campo(data, "base")
-                .or_else(|| campo(entry, "base"))
-                .map(str::to_string)
-        });
-    let (Some(head), Some(base)) = (head, base) else {
-        return vacio();
+    let (Some(project), Some(head)) = (project.map(Path::new), head) else {
+        return Ok(vacio());
     };
-    let commits = vec![campo(data, "commit").unwrap_or(head).to_string()];
-    chequear(git, project, &base, head, &commits)
+    if !project.join(".git").exists() {
+        return Ok(vacio());
+    }
+    let base = campo(data, "base").or_else(|| campo(entry, "base"));
+    let main = main_de(git, project, base.unwrap_or_default())?;
+    medir(git, project, &main, &main, head)
 }
 
-/// `lock_scan.borrados_de_pr`: assertions the net diff against `origin/main`
-/// (else `base_recibo`) removes. Fail-closed: no git, no refs, no finding.
+/// The assertions the net work of `head` deletes, as the merge reads them
+/// ([`borrados::leer`]). `Err` is a git failure: the caller must not approve.
 pub fn borrados_de_pr(
     git: &dyn Git,
     project: &Path,
     base_recibo: &str,
     head: &str,
-    globs: &str,
-) -> Vec<relay_gate::candados::Hallazgo> {
-    let base = git
-        .correr(project, &["rev-parse", "--verify", "origin/main^{commit}"])
-        .unwrap_or_else(|_| base_recibo.to_string());
-    if base.is_empty() {
-        return Vec::new();
-    }
-    let Some(neto) = relay_git::base_de_trabajo(git, project, base.trim(), head) else {
-        return Vec::new();
-    };
-    let Ok(diff) = git.correr(project, &["diff", "--unified=3", &neto, head, "--"]) else {
-        return Vec::new();
-    };
-    let pruebas: BTreeSet<String> = relay_rules::red::pruebas_en_diff(&diff, globs)
-        .into_iter()
-        .collect();
-    if pruebas.is_empty() {
-        return Vec::new();
-    }
-    relay_gate::candados::borrados_en_diff(&diff, head, &pruebas)
+) -> Result<Vec<relay_gate::candados::Hallazgo>, String> {
+    let main = main_de(git, project, base_recibo)?;
+    borrados::leer(git, project, &main, head, &globs_de(project)).map(|l| l.hallados)
 }
