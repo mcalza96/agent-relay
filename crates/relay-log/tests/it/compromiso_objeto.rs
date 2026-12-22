@@ -37,8 +37,9 @@ fn doc(ticket: &str, pedido: &str, status: &str) -> Value {
 }
 
 /// One live receipt write through the single writer, like the central
-/// writer: the document carries its route (`_ruta`), so no stub merge pulls
-/// stale fields in and the target derives from the document alone.
+/// writer: the document carries its route (`_ruta`, a suffix carrier) and
+/// each step is a complete document, so the keys a previous step carried
+/// and this one does not name leave through the explicit removal.
 fn escribir(base: &mut Connection, raiz: &Path, pedido: &str, datos: &Value) {
     let id = PedidoId::nuevo(pedido).expect("pedido id");
     let n: i64 = base
@@ -51,11 +52,24 @@ fn escribir(base: &mut Connection, raiz: &Path, pedido: &str, datos: &Value) {
             json!(raiz.join(format!("{pedido}.delivery")).to_string_lossy()),
         );
     }
-    relay_log::registrar_recibo(
+    let guardado = relay_log::mostrar_recibo(base, raiz, &id).expect("stored row");
+    let quitar: Vec<&str> = guardado
+        .as_ref()
+        .and_then(Value::as_object)
+        .map(|previo| {
+            previo
+                .keys()
+                .filter(|c| datos.get(*c).is_none() && !c.starts_with('_'))
+                .map(String::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    relay_log::registrar_recibo_con_quitar(
         base,
         raiz,
         &id,
         &datos,
+        &quitar,
         "2026-12-12T00:00:00Z",
         "test",
         &format!("t-{n}"),

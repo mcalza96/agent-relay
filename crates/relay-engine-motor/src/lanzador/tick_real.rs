@@ -524,10 +524,11 @@ impl<G: Git> Tick for TickReal<'_, G> {
                     if let Some(m) = c.datos.as_object_mut() {
                         m.remove(relay_engine::lanzador::waiting::NOTICED);
                     }
-                    let _ = relay_engine::lanzador::reserva::escribir(
+                    let _ = relay_engine::lanzador::reserva::escribir_quitando(
                         self.root,
                         &c.ruta,
                         &c.datos,
+                        &[relay_engine::lanzador::waiting::NOTICED],
                         &ahora_iso(),
                     );
                 }

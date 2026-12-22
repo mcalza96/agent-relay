@@ -824,9 +824,12 @@ fn one_event(
 
 /// Writes a receipt as ONE typed domain event plus its `recibos` projection,
 /// in one transaction (CONS-MAQUINA R2, live path). The receipt document is
-/// merged over the stored row when it carries no `_ruta` (stub gate: a
-/// partial payload never wipes the launch identity) and the target state is
-/// derived; the write then lands exactly one transition from the stored
+/// merged over the stored row (stub gate: a partial payload never wipes
+/// the launch identity); keys it does not name are kept, and only the
+/// explicit removals of [`registrar_recibo_con_quitar`] drop a stored key.
+/// A `_ruta` in the payload only carries the stored suffix, never a merge
+/// signal. The target state is derived; the write then lands exactly one
+/// transition from the stored
 /// state, or none when only the payload changes. A target that needs more
 /// than one step, a missing required field, or a table rejection fails the
 /// whole write with the order, the stored state and the requested state —
@@ -846,7 +849,25 @@ pub fn registrar_recibo(
     actor: &str,
     origen: impl Into<Origen>,
 ) -> Result<Value, Error> {
-    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, false)
+    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, &[], false)
+}
+
+/// Like [`registrar_recibo`], but the stored keys in `quitar` are removed
+/// after the payload merges over the stored row. This is the one way a
+/// live write drops a key: a key the payload does not name is always kept,
+/// and a named removal never comes back from the merge.
+#[allow(clippy::too_many_arguments)]
+pub fn registrar_recibo_con_quitar(
+    base: &mut Connection,
+    raiz: &Path,
+    id: &PedidoId,
+    datos: &Value,
+    quitar: &[&str],
+    ts: &str,
+    actor: &str,
+    origen: impl Into<Origen>,
+) -> Result<Value, Error> {
+    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, quitar, false)
 }
 
 /// History-only receipt write (CONS-MAQUINA R2): seeds a legacy order from
@@ -863,7 +884,7 @@ pub(crate) fn registrar_recibo_historial(
     actor: &str,
     origen: impl Into<Origen>,
 ) -> Result<Value, Error> {
-    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, true)
+    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, &[], true)
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -875,32 +896,56 @@ fn registrar_recibo_modo(
     ts: &str,
     actor: &str,
     origen: impl Into<Origen>,
+    quitar: &[&str],
     historial: bool,
 ) -> Result<Value, Error> {
     let origen = origen.into();
-    let previa = if datos.get("_ruta").is_none() {
-        fila_cruda(base, id)?
-    } else {
+    // Live path: always read the stored row to merge over it; `_ruta` is
+    // only a suffix carrier, never a reason to skip the merge. History
+    // reconstruction keeps its snapshot semantics (a `_ruta` writes the
+    // legacy document whole).
+    let previa = if historial && datos.get("_ruta").is_some() {
         None
+    } else {
+        fila_cruda(base, id)?
     };
+    let mut guardada: Option<(Value, String)> = None;
     let (efectivo, ruta_previa) = match (&previa, datos.as_object()) {
         (Some((texto_previo, sufijo_previo)), Some(campos)) => {
             let guardado: Value = serde_json::from_str(texto_previo).map_err(|e| Error::Json {
                 motivo: e.to_string(),
             })?;
+            guardada = Some((guardado.clone(), sufijo_previo.clone()));
             let mut fusion = guardado.as_object().cloned().unwrap_or_default();
             for (clave, valor) in campos {
                 fusion.insert(clave.clone(), valor.clone());
             }
+            if !historial {
+                for clave in quitar {
+                    fusion.remove(*clave);
+                }
+            }
             let fusion = Value::Object(fusion);
-            let ruta = if SUFIJOS.contains(&sufijo_previo.as_str()) {
-                ruta_recibo(raiz, id.as_str(), sufijo_previo)
-            } else {
-                ruta_recibo(raiz, id.as_str(), sufijo(&destino_refinado(&fusion)?))
+            let ruta = match datos.get("_ruta").and_then(Value::as_str) {
+                Some(r) => PathBuf::from(r),
+                None if SUFIJOS.contains(&sufijo_previo.as_str()) => {
+                    ruta_recibo(raiz, id.as_str(), sufijo_previo)
+                }
+                None => ruta_recibo(raiz, id.as_str(), sufijo(&destino_refinado(&fusion)?)),
             };
             (fusion, Some(ruta))
         }
-        _ => (datos.clone(), None),
+        _ => {
+            let mut efectivo = datos.clone();
+            if !historial {
+                if let Some(mapa) = efectivo.as_object_mut() {
+                    for clave in quitar {
+                        mapa.remove(*clave);
+                    }
+                }
+            }
+            (efectivo, None)
+        }
     };
     let datos = &efectivo;
     let destino = destino_refinado(datos)?;
@@ -930,6 +975,13 @@ fn registrar_recibo_modo(
         motivo: e.to_string(),
     })?;
     let huella_actual = huella(texto.as_bytes());
+    // An identical rewrite is no write at all: the row (ts included) and
+    // the event log stay as stored, so a repeated pass counts no advance.
+    if let Some((guardado, sufijo_previo)) = &guardada {
+        if Value::Object(recibo.clone()) == *guardado && extension == sufijo_previo.as_str() {
+            return Ok(Value::Object(recibo));
+        }
+    }
     let actor_t = match Actor::nuevo(actor.to_string()) {
         Ok(a) => a,
         Err(_) => crate::importar::actor_de(datos)?,

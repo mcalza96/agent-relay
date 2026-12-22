@@ -103,6 +103,18 @@ impl<G: Git> Real<'_, G> {
         PathBuf::from(texto(entry, "_path"))
     }
 
+    fn escribir_quitando(&mut self, entry: &Value, quitar: &[&str]) -> Result<(), String> {
+        let _candado = relay_request::candado::candado_lanzar(self.root)?;
+        crate::lanzador::reserva::escribir_quitando(
+            self.root,
+            &Self::ruta(entry),
+            entry,
+            quitar,
+            &ahora_iso(),
+        )
+        .map(|_| ())
+    }
+
     /// Returns a failed launch to the queue for the normal relaunch. With
     /// `cuenta` the attempt counter grows and, past the bound, the claim is
     /// held `uncertain` with one notice (a broken CLI never spins); a
@@ -127,7 +139,10 @@ impl<G: Git> Real<'_, G> {
                 m.insert("error".into(), Value::Null);
             }
         }
-        let _ = self.escribir(entry);
+        // The removals travel explicitly so the merge cannot resurrect the
+        // claim keys; the `mover` write below then merges over the row
+        // this write just cleaned (the trait's `mover` takes no removals).
+        let _ = self.escribir_quitando(entry, &["launcher_pid", "fase", "cli_desde"]);
         if retener {
             self.avisar(
                 entry,

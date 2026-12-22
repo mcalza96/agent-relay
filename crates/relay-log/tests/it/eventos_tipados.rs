@@ -3,7 +3,9 @@
 //! whole write and leaves nothing.
 
 use relay_core::ids::PedidoId;
-use relay_log::{conectar, proyeccion, registrar, registrar_recibo, ruta_db};
+use relay_log::{
+    conectar, proyeccion, registrar, registrar_recibo, registrar_recibo_con_quitar, ruta_db,
+};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::fmt::Debug;
@@ -347,11 +349,22 @@ fn missing_session_on_the_start_transition_fails_without_writing() {
     let mut base = valor(conectar(&ruta_db(raiz)));
     valor(escribir(&mut base, raiz, &recibo("pending")));
     let mut arranque = recibo("lanzado");
-    // `_ruta` skips the stub merge over the stored row, so the document
-    // itself must carry the session — and this one does not.
+    // The session leaves the stored row through the explicit removal, so
+    // the start document itself carries none — and must not invent one.
     arranque["_ruta"] = json!(raiz.join("x.delivery").to_string_lossy());
     arranque.as_object_mut().map(|m| m.remove("session"));
-    let error = match escribir(&mut base, raiz, &arranque) {
+    let id_quita = valor(PedidoId::nuevo(ID));
+    let n_quita: i64 = valor(base.query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0)));
+    let error = match registrar_recibo_con_quitar(
+        &mut base,
+        raiz,
+        &id_quita,
+        &arranque,
+        &["session"],
+        "2026-12-08T00:00:00Z",
+        "dev-test",
+        &format!("test#{n_quita}"),
+    ) {
         Ok(_) => panic!("the start without a session must fail"),
         Err(e) => e,
     };

@@ -20,6 +20,19 @@ const SUFIJOS: [&str; 5] = [
 
 /// Writes `datos` as the queue file `ruta` of `inbox` through `relay-log`.
 pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Result<Value, String> {
+    escribir_quitando(inbox, ruta, datos, &[], cuando)
+}
+
+/// Like [`escribir`], but the stored keys in `quitar` are removed after the
+/// payload merges over the stored row: the explicit way a queue write
+/// drops a key (a key it does not name is kept).
+pub fn escribir_quitando(
+    inbox: &Path,
+    ruta: &Path,
+    datos: &Value,
+    quitar: &[&str],
+    cuando: &str,
+) -> Result<Value, String> {
     let texto = ruta.display().to_string();
     let nombre = ruta
         .file_name()
@@ -51,11 +64,12 @@ pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Resul
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro de
     // su transacción; aquí solo va el prefijo.
-    relay_log::registrar_recibo(
+    relay_log::registrar_recibo_con_quitar(
         &mut base,
         inbox,
         &pid,
         &Value::Object(carga),
+        quitar,
         cuando,
         "lanzador",
         relay_log::Origen::numerado(format!("lanzador/{id}")),
@@ -80,7 +94,7 @@ pub fn bloquear(
         // looking claimed and `abierto()` refused its relaunch (84 zombies).
         m.remove("fase");
     }
-    escribir(inbox, &c.ruta, &c.datos, cuando)?;
+    escribir_quitando(inbox, &c.ruta, &c.datos, &["fase"], cuando)?;
     Ok(true)
 }
 
