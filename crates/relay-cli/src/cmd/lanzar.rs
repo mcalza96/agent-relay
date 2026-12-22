@@ -144,6 +144,12 @@ impl Ojos for OjosReales {
         {
             return Vec::new();
         }
+        // VIGIA-IGNORA-AUXILIARES point 2: a lens whose verdict is already
+        // written is done; whatever still lives under the worktree never
+        // resumes it.
+        if relay_engine::revisores::veredicto_escrito(&self.root, &self.pedido) {
+            return Vec::new();
+        }
         let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
         // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
         // background work; its shells were stopped with the session.
@@ -160,13 +166,20 @@ impl Ojos for OjosReales {
         {
             return Vec::new();
         }
-        relay_engine::recursos::trabajo_suelto(&self.directorio, self.desde)
-            .into_iter()
-            .map(|(pid, inicio, comando)| Fondo {
-                clave: format!("{pid}:{inicio}"),
-                comando,
-            })
-            .collect()
+        // VIGIA-IGNORA-AUXILIARES point 1: only work the turn launched
+        // counts; the harness's auxiliaries (declared by its adapter) and
+        // the CLI itself never resume a finished turn.
+        relay_engine::recursos::trabajo_suelto_con(
+            &self.directorio,
+            self.desde,
+            &relay_harness::auxiliares::es_auxiliar,
+        )
+        .into_iter()
+        .map(|(pid, inicio, comando)| Fondo {
+            clave: format!("{pid}:{inicio}"),
+            comando,
+        })
+        .collect()
     }
     fn reanudar(&mut self, mensaje: &str) -> bool {
         let Some(tienda) = self.opencode.as_ref() else {
@@ -381,6 +394,46 @@ mod fondo_guard {
                 .fondo(0)
                 .is_empty(),
             "verified is the same delivered state"
+        );
+    }
+
+    /// VIGIA-IGNORA-AUXILIARES point 2: a lens whose verdict is already
+    /// written never resumes, whatever process is still alive under the
+    /// worktree; without the verdict the same live work is listed.
+    #[test]
+    fn una_lente_con_veredicto_escrito_no_se_reanuda() {
+        let root = tempfile::tempdir().unwrap();
+        let directorio = tempfile::tempdir().unwrap();
+        let pedido = "REV-DEV-PRUEBA--20260101000000-1--0123456789ab--inverso";
+        let _hijo = Hijo(
+            Command::new("sh")
+                .args(["-c", "sleep 30"])
+                .current_dir(directorio.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        dejar_recibo(root.path(), pedido, "launched");
+        assert!(
+            !ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "without a written verdict the live work is still listed"
+        );
+        let dir = relay_engine::revisores::dir(root.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{pedido}.json")),
+            r#"{"pedido":"DEV-PRUEBA--20260101000000-1","head_revisado":"abc1234","lente":"inverso","veredicto":"ok","hallazgos":[]}"#,
+        )
+        .unwrap();
+        assert!(
+            ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "a lens with its verdict written never resumes"
         );
     }
 

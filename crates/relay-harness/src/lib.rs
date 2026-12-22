@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod arrancar;
+pub mod auxiliares;
 pub mod cli_harness;
 pub mod despertar_grok;
 pub mod despertar_opencode;

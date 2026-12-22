@@ -53,3 +53,47 @@ fn the_launcher_check_demands_exactly_what_install_writes() {
     );
     assert_eq!(mapa, relay_dist::entradas::entries(d.path(), d.path()));
 }
+
+#[test]
+fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
+    // 2026-12-22: renaming the installed skill changed the loader template,
+    // and every project that had not reinstalled its entries was refused.
+    let d = adapters();
+    let project = tempfile::tempdir().expect("tempdir");
+    let mut builder = relay_core::testkit::repo::Builder::new();
+    let loader = ".opencode/lib/scrum.js";
+    for (rel, contenido) in canonicas::entradas(d.path()) {
+        let texto = if rel == loader {
+            contenido.replace("skills/agent-relay", "skills/scrum-kanban-agents")
+        } else {
+            contenido
+        };
+        builder = builder.file(rel, texto);
+    }
+    let mut repo = builder.build().expect("repo");
+    let faltan = |raiz: &std::path::Path| {
+        canonicas::errores(
+            raiz,
+            &canonicas::Instalacion {
+                adapters: d.path(),
+                pyz: None,
+                binario: false,
+                gestion: project.path(),
+            },
+        )
+    };
+    assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+    assert_eq!(
+        canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+        Ok(())
+    );
+    // Any other difference is still refused.
+    repo.write(
+        loader,
+        "// edited by hand\n\".agents/skills/scrum-kanban-agents\"\n",
+    )
+    .expect("write");
+    repo.commit("edit").expect("commit");
+    assert_eq!(faltan(repo.app()), [loader]);
+    assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
+}

@@ -24,8 +24,8 @@ pub const EXPECTED_BRANCH: &str = "main";
 /// Name of the skill, in its frontmatter and its installed folder.
 pub const SKILL_NAME: &str = "agent-relay";
 
-/// Name before the rename to [`SKILL_NAME`]. Only the migration below
-/// knows it; no reader resolves the old name.
+/// Name before the rename to [`SKILL_NAME`]. The migration below
+/// moves it away; the entry check still accepts a stub that names it.
 pub const SKILL_NAME_VIEJA: &str = "scrum-kanban-agents";
 
 /// Installed skill dir under the home dir, for agents that read
@@ -36,7 +36,7 @@ pub const SKILL_DIR_REL: &str = ".agents/skills/agent-relay";
 pub const SKILL_CLAUDE_DIR_REL: &str = ".claude/skills/agent-relay";
 
 /// Home-relative bases holding one installed skill dir each.
-const SKILL_BASES: [&str; 2] = [".agents/skills", ".claude/skills"];
+pub(crate) const SKILL_BASES: [&str; 2] = [".agents/skills", ".claude/skills"];
 
 /// Git state gathered by the bridge (one `rev-parse` batch, no decisions).
 #[derive(Debug, Clone, Default)]

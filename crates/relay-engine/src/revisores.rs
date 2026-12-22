@@ -99,6 +99,21 @@ pub fn dir(root: &Path) -> PathBuf {
     qdir(root).join("revisiones")
 }
 
+/// Whether the lens of request `pedido` already wrote its verdict
+/// (VIGIA-IGNORA-AUXILIARES): its output file exists and parses as a
+/// verdict by the one reader ([`leer_veredicto`]). A retry reads the same
+/// output path as its first attempt. A request that is not a review
+/// never has a lens verdict, whatever files sit in the directory.
+#[must_use]
+pub fn veredicto_escrito(root: &Path, pedido: &str) -> bool {
+    let base = pedido.strip_suffix(REINTENTO).unwrap_or(pedido);
+    if !es_id_revision(base) {
+        return false;
+    }
+    std::fs::read_to_string(dir(root).join(format!("{base}.json")))
+        .is_ok_and(|texto| leer_veredicto(&texto).is_ok())
+}
+
 /// Everything one review round needs, resolved by the caller.
 pub struct Encargo<'a> {
     pub root: &'a Path,
@@ -2588,6 +2603,33 @@ mod pruebas {
             leer_veredicto(con).unwrap().hallazgos[0].location(),
             "a.rs:3"
         );
+    }
+
+    #[test]
+    fn veredicto_escrito_solo_cuando_el_archivo_parsea() {
+        let root = tempfile::tempdir().unwrap();
+        let pedido = id("P-1", &head('a'), "inverso");
+        assert!(!veredicto_escrito(root.path(), &pedido));
+        let ruta = dir(root.path()).join(format!("{pedido}.json"));
+        std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+        std::fs::write(&ruta, "no json").unwrap();
+        assert!(
+            !veredicto_escrito(root.path(), &pedido),
+            "un archivo ilegible no es un veredicto escrito"
+        );
+        std::fs::write(
+            &ruta,
+            r#"{"pedido":"P-1","head_revisado":"abc1234","lente":"inverso","veredicto":"ok","hallazgos":[]}"#,
+        )
+        .unwrap();
+        assert!(veredicto_escrito(root.path(), &pedido));
+        // The one retry reads the same output path as its first attempt.
+        assert!(veredicto_escrito(
+            root.path(),
+            &format!("{pedido}{REINTENTO}")
+        ));
+        // A request that is not a review never has a lens verdict.
+        assert!(!veredicto_escrito(root.path(), "P-1"));
     }
 
     // (a) registrar un head encola n peticiones, una por lente.

@@ -127,7 +127,11 @@ pub fn entradas_enganches(adapters_dir: &Path, base: &Path) -> BTreeMap<String, 
 /// Whether an entry matches its canonical content.
 ///
 /// Project entries (`AGENTS.md`, `CLAUDE.md`) only carry the pointer line;
-/// every other entry compares whole-trimmed.
+/// every other entry compares whole-trimmed. An entry written before the
+/// skill was renamed still counts: the migration leaves the old
+/// `.agents/skills` name as a link to the new folder, so its path resolves,
+/// and refusing it would stop every launch of a project until someone
+/// reinstalls its entries.
 #[must_use]
 pub fn entrada_vigente(
     texto: Option<&str>,
@@ -139,7 +143,13 @@ pub fn entrada_vigente(
     if es_proyecto {
         return texto.lines().any(|l| l.trim() == puntero.trim());
     }
+    let vieja = format!(
+        "{}/{}",
+        super::skill::SKILL_BASES[0],
+        super::skill::SKILL_NAME_VIEJA
+    );
     texto.trim() == contenido.trim()
+        || texto.replace(&vieja, super::skill::SKILL_DIR_REL).trim() == contenido.trim()
 }
 
 /// Serves the `skill.vigentes` bridge call; `Err` is a usage error.

@@ -84,7 +84,8 @@ fn el_extracto_es_una_fraccion_de_la_skill() {
 #[test]
 fn un_encabezado_renombrado_falla_nombrando_la_fuente() {
     let d = tempfile::tempdir().expect("tempdir");
-    std::fs::write(d.path().join("SKILL.md"), "# nada\n").expect("skill");
+    std::fs::create_dir_all(d.path().join("references")).expect("mkdir");
+    std::fs::write(d.path().join("references/rules.md"), "# nada\n").expect("rules");
     let e = extracto::dev(d.path()).expect_err("sin reglas no hay extracto");
     assert!(
         e.contains("The thirteen rules") || e.contains("regla 8"),
