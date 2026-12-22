@@ -767,7 +767,7 @@ fn recursos_reads_base_rows() {
     )
     .unwrap();
     let id = "T-1--PM-a--001";
-    let dir = base.join(".scrum-worktrees/app").join(id);
+    let dir = relay_core::fs::worktrees_root(&project).join(id);
     std::fs::create_dir_all(dir.join("target")).unwrap();
     std::fs::write(dir.join("target/blob.o"), b"output").unwrap();
     std::fs::write(dir.join("kept.rs"), b"tracked").unwrap();

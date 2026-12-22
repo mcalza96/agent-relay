@@ -126,7 +126,7 @@ impl Mundo {
     ) -> Result<(PathBuf, String), String> {
         correr(&self.app, "git", &["fetch", "-q", "origin"])?;
         let base_sha = correr(&self.app, "git", &["rev-parse", "origin/main"])?;
-        let dir = self.base.join(".scrum-worktrees").join("app").join(id);
+        let dir = relay_core::fs::worktrees_root(&self.app).join(id);
         let rama = format!("dev/{id}");
         let dir_s = dir.to_string_lossy().to_string();
         // From `origin/main`, not local `main`: an integrated push lands
