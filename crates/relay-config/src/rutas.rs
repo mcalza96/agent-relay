@@ -39,8 +39,67 @@ pub fn gestion_hasta(repo: &Path) -> PathBuf {
     repo.to_path_buf()
 }
 
+/// Checkout that owns a linked worktree's common dir: the `.git` file
+/// names its gitdir and that gitdir's `commondir` names the common dir
+/// (usually `<main>/.git`), whose parent is the main checkout. `None`
+/// for a plain checkout (`.git` is a directory) or a pointer without a
+/// reachable common dir.
+fn checkout_dueno(project: &Path) -> Option<PathBuf> {
+    let texto = std::fs::read_to_string(project.join(".git")).ok()?;
+    let resto = texto.trim().strip_prefix("gitdir:")?.trim();
+    if resto.is_empty() {
+        return None;
+    }
+    let relativo = Path::new(resto);
+    let gitdir = if relativo.is_absolute() {
+        relativo.to_path_buf()
+    } else {
+        project.join(relativo)
+    };
+    let comun_txt = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    let comun_txt = comun_txt.trim();
+    if comun_txt.is_empty() {
+        return None;
+    }
+    let comun_rel = Path::new(comun_txt);
+    let comun = if comun_rel.is_absolute() {
+        comun_rel.to_path_buf()
+    } else {
+        gitdir.join(comun_rel)
+    };
+    let dueno = real(&comun).parent()?.to_path_buf();
+    (real(&dueno) != real(project)).then_some(dueno)
+}
+
+/// Gestion a linked worktree inherits from its main checkout when it
+/// carries no `local.toml` of its own (`local.toml` is gitignored, so a
+/// fresh worktree never has one): the main checkout's own resolution,
+/// relative `gestion` included, so `quien` from the worktree answers
+/// the same gestion as from the checkout. `None` when the worktree has
+/// its own `local.toml`, is not a linked worktree, or the main checkout
+/// declares no gestion either. Environment variables are the caller's
+/// business and are checked before this fallback.
+#[must_use]
+pub fn gestion_del_checkout_principal(project: &Path) -> Option<PathBuf> {
+    if project.join(RUTA_LOCAL).is_file() {
+        return None;
+    }
+    let principal = checkout_dueno(project)?;
+    if !principal.join(RUTA_LOCAL).is_file() {
+        return None;
+    }
+    let declarada = proyecto::leer(&principal).ok()?.gestion?;
+    Some(match declarada.as_str() {
+        "" | "." | "./" => principal,
+        g if Path::new(g).is_absolute() => PathBuf::from(g),
+        g => principal.join(g),
+    })
+}
+
 /// The management folder of `project`: the declared one (`AGENT_RELAY_GESTION`,
-/// `GESTION` or the config's `gestion`), or itself.
+/// `GESTION` or the config's `gestion`), or itself. A linked worktree
+/// without its own `local.toml` and without a declared `gestion`
+/// inherits the main checkout's (see [`gestion_del_checkout_principal`]).
 #[must_use]
 pub fn gestion_declarada(project: &Path) -> PathBuf {
     let sistema = Sistema;
@@ -49,6 +108,11 @@ pub fn gestion_declarada(project: &Path) -> PathBuf {
         .or_else(|| sistema.var("GESTION"))
         .filter(|g| !g.trim().is_empty())
         .or_else(|| proyecto::leer(project).ok().and_then(|c| c.gestion));
+    if declarada.is_none() {
+        if let Some(gestion) = gestion_del_checkout_principal(project) {
+            return gestion;
+        }
+    }
     match declarada.as_deref() {
         None | Some("" | "." | "./") => project.to_path_buf(),
         Some(g) if Path::new(g).is_absolute() => PathBuf::from(g),
@@ -88,7 +152,9 @@ pub fn gestion_raiz(raiz: &Path) -> PathBuf {
 /// Gestion resolution behind a `--gestion` flag already extracted by the
 /// caller: the flag, else the launcher variables (`AGENT_RELAY_GESTION`,
 /// `GESTION`, trimmed and returned as-is), else the config's declared
-/// gestion (absolute, or joined onto `repo`), else `repo` itself.
+/// gestion (absolute, or joined onto `repo`), else the main checkout's
+/// gestion for a linked worktree without its own `local.toml` (see
+/// [`gestion_del_checkout_principal`]), else `repo` itself.
 #[must_use]
 pub fn gestion_de_args(flag: Option<String>, repo: &Path) -> PathBuf {
     if let Some(gestion) = flag {
@@ -101,17 +167,22 @@ pub fn gestion_de_args(flag: Option<String>, repo: &Path) -> PathBuf {
             return PathBuf::from(crudo.trim());
         }
     }
-    if let Some(gestion) = proyecto::leer(repo)
-        .ok()
-        .and_then(|c| c.gestion)
-        .map(|g| g.trim().to_string())
-        .filter(|g| !g.is_empty() && g != "." && g != "./")
+    let propia = proyecto::leer(repo).ok().and_then(|c| c.gestion);
+    if let Some(gestion) = propia
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| !g.is_empty() && *g != "." && *g != "./")
     {
-        let ruta = PathBuf::from(&gestion);
+        let ruta = PathBuf::from(gestion);
         if ruta.is_absolute() {
             return ruta;
         }
         return repo.join(ruta);
+    }
+    if propia.is_none() {
+        if let Some(gestion) = gestion_del_checkout_principal(repo) {
+            return gestion;
+        }
     }
     repo.to_path_buf()
 }

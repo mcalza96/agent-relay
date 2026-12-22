@@ -30,3 +30,21 @@ test("the nearest marker wins: a worktree pointer is a root of its own", () => {
   writeFileSync(join(wt, ".git"), "gitdir: /nowhere\n");
   assert.equal(raizProyecto(wt), wt);
 });
+
+test("a linked worktree without its own local.toml inherits the main checkout's gestion", () => {
+  const raiz = proyecto();
+  const gestion = join(raiz, "..", "g");
+  writeFileSync(join(raiz, ".agent-relay", "local.toml"), `gestion = "${gestion}"\n`);
+  const wt = join(raiz, "wt");
+  mkdirSync(wt, { recursive: true });
+  const gitdir = join(raiz, ".git", "worktrees", "wt");
+  mkdirSync(gitdir, { recursive: true });
+  writeFileSync(join(gitdir, "commondir"), "../..\n");
+  writeFileSync(join(wt, ".git"), `gitdir: ${gitdir}\n`);
+  assert.equal(inboxRoot(wt), join(gestion, "inbox"));
+  // El local propio del worktree sigue mandando.
+  const otra = join(raiz, "..", "otra");
+  mkdirSync(join(wt, ".agent-relay"), { recursive: true });
+  writeFileSync(join(wt, ".agent-relay", "local.toml"), `gestion = "${otra}"\n`);
+  assert.equal(inboxRoot(wt), join(otra, "inbox"));
+});

@@ -113,11 +113,41 @@ export function raizProyecto(dir) {
   }
 }
 
+// Checkout principal de un worktree enlazado: el `.git` nombra su gitdir y
+// el `commondir` de ese gitdir nombra el common dir (<principal>/.git).
+function checkoutPrincipal(base) {
+  try {
+    const pointer = readFileSync(join(base, ".git"), "utf8").trim();
+    if (!pointer.startsWith("gitdir:")) return null;
+    const gitdir = resolve(base, pointer.slice(7).trim());
+    const comun = resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim());
+    const dueno = dirname(comun);
+    return normalize(dueno) === normalize(base) ? null : dueno;
+  } catch { return null; }
+}
+
+// Sin `local.toml` propio (gitignored: un worktree nuevo no lo trae), la
+// gestión se hereda del checkout principal, resuelta contra él.
+function gestionDelCheckoutPrincipal(base) {
+  if (existsSync(join(base, ".agent-relay/local.toml"))) return null;
+  const dueno = checkoutPrincipal(base);
+  if (dueno == null) return null;
+  if (!existsSync(join(dueno, ".agent-relay/local.toml"))) return null;
+  const raw = fromFile(dueno);
+  if (raw == null) return null;
+  if (raw === "." || raw === "./" || raw === "") return dueno;
+  return isAbsolute(raw) ? normalize(raw) : normalize(join(dueno, raw));
+}
+
 export function raizGestion(repo) {
   const base = raizProyecto(repo);
   let raw = fromEnv();
   if (raw == null) raw = managedGestion(base);
   if (raw == null) raw = fromFile(base);
+  if (raw == null) {
+    const heredada = gestionDelCheckoutPrincipal(base);
+    if (heredada != null) return heredada;
+  }
   if (raw == null || raw === "." || raw === "./" || raw === "") return base;
   if (isAbsolute(raw)) return normalize(raw);
   return normalize(join(base, raw));
