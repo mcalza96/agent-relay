@@ -97,7 +97,7 @@ fn los_alias_de_dist_muestran_su_sintaxis() {
             "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]",
         ),
         ("install", "usage: relay install [PROJECT]"),
-        ("build", "usage: relay build [--repo DIR] [--salida DIR]"),
+        ("build", "usage: relay build [--repo DIR] [--salida DIR] [--binario BIN] [--plataforma NAME]"),
         (
             "trinquete",
             "relay trinquete suite --junit <report> <list>",

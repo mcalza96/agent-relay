@@ -23,6 +23,9 @@ pub mod forge;
 pub mod forge_cli;
 /// Native `dist install` (RUST-92B-INSTALL): project entries, binary mode.
 pub mod instalar;
+/// Release tarball of the installed skill (RELEASE-PAQUETE-COMPLETO):
+/// `bin/relay` plus the runtime tree, deterministic tar.gz.
+pub mod paquete;
 /// Native `dist publish` (RUST-92-DIST, part A): owner-gated releases.
 pub mod publish;
 /// Adapter fallback for `dist build` (RUST-92-DIST, R2): closed pyz anyway.

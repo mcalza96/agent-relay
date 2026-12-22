@@ -12,7 +12,7 @@ pub fn sha256_hex(datos: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn crc32(datos: &[u8]) -> u32 {
+pub(crate) fn crc32(datos: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &b in datos {
         crc ^= u32::from(b);

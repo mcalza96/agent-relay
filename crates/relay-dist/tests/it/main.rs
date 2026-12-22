@@ -7,6 +7,7 @@
 mod canonicas;
 mod comandos;
 mod dist_build;
+mod dist_paquete;
 mod dist_publish;
 mod dist_respaldo;
 mod dist_update;
