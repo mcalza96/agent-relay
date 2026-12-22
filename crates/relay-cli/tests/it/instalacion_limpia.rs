@@ -583,7 +583,7 @@ fn readme_updating_and_troubleshooting_start_with_real_commands() {
         assert!(updating.contains(esperado), "updating missing: {esperado}");
     }
     let fallas = seccion_entre(&readme, "## If something fails", "## Current results");
-    let cmds = comandos_relay_en_orden(&fallas);
+    let cmds = comandos_relay_en_orden(fallas);
     assert!(
         matches!(cmds.first(), Some(r) if r.len() == 1 && r[0] == "verificar"),
         "if-something-fails must start at relay verificar: {cmds:?}"
