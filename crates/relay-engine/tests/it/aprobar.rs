@@ -166,6 +166,25 @@ fn the_mailbox_must_point_at_one_project() {
     );
 }
 
+/// A checkout reached through a symlink is one project, not two: a machine
+/// that moved its repo records both spellings in the same log.
+#[cfg(unix)]
+#[test]
+fn two_spellings_of_one_directory_are_one_project() {
+    let c = caso();
+    let log = std::fs::read_to_string(c.root.join(".lanzar/log")).unwrap();
+    let primero: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    let enlace = c._d.path().join("enlace");
+    let real = std::path::Path::new(primero["project"].as_str().unwrap());
+    relay_core::fs::enlazar_dir(real, &enlace).unwrap();
+    let otro = json!({"id": "T-2", "project": enlace});
+    std::fs::write(c.root.join(".lanzar/log"), format!("{log}{otro}\n")).unwrap();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    firmar(&c, "claude", None, false).unwrap();
+    assert_eq!(filas(&c).len(), 1);
+}
+
 #[test]
 fn sin_preview_needs_requests_of_the_pr_and_never_overwrites_a_real_preview() {
     let c = caso();
