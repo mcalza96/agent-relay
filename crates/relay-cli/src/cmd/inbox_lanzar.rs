@@ -61,6 +61,104 @@ pub fn evento_lanzar(root: &Path) {
     let _ = asegurar(&e, relay_core::entorno::epoch_now(), &mut criador);
 }
 
+/// Whitespace-insensitive shape of a text: every run of whitespace
+/// (spaces, tabs, newlines) collapses to a single space.
+fn normalizar(texto: &str) -> String {
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The declared `gate` commands that are not also declared in
+/// `gate_entrega`: those are the ones the dev may run, so asking for them
+/// is never the full suite (AVISO-PROMPT-SUITE-COMPLETA, point 4).
+fn comandos_gate_solo(config: &relay_config::ProyectoConfig) -> Vec<String> {
+    let declarados: Vec<String> = match &config.gate {
+        None => Vec::new(),
+        Some(relay_config::StrOLista::Texto(texto)) => vec![texto.clone()],
+        Some(relay_config::StrOLista::Lista(lista)) => lista.clone(),
+    };
+    let de_entrega: Vec<String> = config.gate_entrega.as_ref().map_or_else(Vec::new, |fases| {
+        fases
+            .fases()
+            .into_iter()
+            .map(|(cmd, _quick)| normalizar(&cmd))
+            .collect()
+    });
+    declarados
+        .into_iter()
+        .filter(|cmd| !cmd.trim().is_empty() && !de_entrega.contains(&normalizar(cmd)))
+        .collect()
+}
+
+/// The declared `gate` command (not in `gate_entrega`) that `texto` names
+/// complete, ignoring whitespace differences, or `None`.
+///
+/// Only declared commands are compared: a phrase like «suite completa»
+/// never counts, because it also appears in instructions not to run it
+/// (point 3). A project without `gate` declares nothing, so it never
+/// warns.
+pub fn comando_gate_en_el_prompt(
+    texto: &str,
+    config: &relay_config::ProyectoConfig,
+) -> Option<String> {
+    let buscado = normalizar(texto);
+    if buscado.is_empty() {
+        return None;
+    }
+    comandos_gate_solo(config)
+        .into_iter()
+        .find(|cmd| buscado.contains(&normalizar(cmd)))
+}
+
+/// A leading `~` expands: `~` alone or `~/…` (mirrors the prompt path
+/// `encolar` validates).
+fn ruta_del_prompt(prompt: &str) -> PathBuf {
+    let casa = relay_core::entorno::casa().unwrap_or_default();
+    if prompt == "~" {
+        casa
+    } else if let Some(resto) = prompt
+        .strip_prefix("~/")
+        .or_else(|| prompt.strip_prefix("~\\"))
+    {
+        casa.join(resto)
+    } else {
+        PathBuf::from(prompt)
+    }
+}
+
+/// The `gate` command the prompt file at `prompt` asks the dev to run, or
+/// `None`. The project is `--repo` when given, else the cwd's git
+/// toplevel (the same resolution `encolar` validates). Best-effort: an
+/// unreadable prompt or config warns about nothing.
+fn comando_de_gate_en_prompt(prompt: &str, project: Option<&str>) -> Option<String> {
+    let texto = std::fs::read_to_string(ruta_del_prompt(prompt)).ok()?;
+    let raiz = match project {
+        Some(p) => PathBuf::from(p),
+        None => PathBuf::from(
+            relay_git::arbol::Git::correr(
+                &relay_git::arbol::GitCli,
+                Path::new("."),
+                &["rev-parse", "--show-toplevel"],
+            )
+            .ok()
+            .filter(|s| !s.trim().is_empty())?,
+        ),
+    };
+    let config = relay_config::proyecto::leer(&relay_config::resolver_base(&raiz)).ok()?;
+    comando_gate_en_el_prompt(&texto, &config)
+}
+
+/// Warns on stderr when the prompt asks the dev for a declared `gate`
+/// command (point 2). It is only a warning: the request is enqueued the
+/// same and the exit code does not change (point 5).
+pub fn avisar_si_el_prompt_pide_la_suite(prompt: &str, project: Option<&str>) {
+    let Some(cmd) = comando_de_gate_en_prompt(prompt, project) else {
+        return;
+    };
+    eprintln!(
+        "aviso: el prompt pide correr `{cmd}`, un comando de `gate` del proyecto; el dev debe correr solo lo afectado, porque la suite completa la corre el gate al mergear"
+    );
+}
+
 pub fn run(args: &[String]) -> i32 {
     let parsed = crate::args::parsear(args, &VALORES, &[], None, &["--retry"]);
     let (pos, flags) = (&parsed.pos, &parsed.flags);
@@ -113,6 +211,10 @@ pub fn run(args: &[String]) -> i32 {
         modelo: flags.get("--modelo").map(String::as_str),
         rework: None,
     };
+    // AVISO-PROMPT-SUITE-COMPLETA: warn (never refuse) when the prompt
+    // hands the dev a declared `gate` command; the queueing below is
+    // unchanged either way.
+    avisar_si_el_prompt_pide_la_suite(prompt, flags.get("--repo").map(String::as_str));
     let puerto = PuertoHarness::new(&real, Opencode::del_entorno(&Sistema));
     match encolar(&q, &puerto) {
         Ok(id) => {
@@ -134,7 +236,62 @@ pub fn run(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::relay_instalado;
+    use super::{comando_gate_en_el_prompt, relay_instalado};
+    use relay_config::proyecto::{ListaFases, ProyectoConfig, StrOLista};
+
+    const GATE: &str = "cargo nextest run --workspace --profile ci";
+
+    fn config_con_gate() -> ProyectoConfig {
+        let mut config = ProyectoConfig::vacia();
+        config.gate = Some(StrOLista::Texto(GATE.to_string()));
+        config
+    }
+
+    /// Point 1: the declared `gate` command, named complete in the prompt
+    /// modulo whitespace (extra spaces, a line break), is found.
+    #[test]
+    fn el_comando_de_gate_en_el_prompt_se_detecta_ignorando_espacios() {
+        let texto = "corre esto:\ncargo   nextest run\n  --workspace --profile ci   y listo";
+        assert_eq!(
+            comando_gate_en_el_prompt(texto, &config_con_gate()).as_deref(),
+            Some(GATE)
+        );
+    }
+
+    /// Point 3: only declared commands count; the phrase «suite completa»
+    /// in an instruction not to run it names no command.
+    #[test]
+    fn una_frase_de_suite_sin_el_comando_no_dispara_el_aviso() {
+        let texto = "no corras la suite completa; solo lo afectado";
+        assert_eq!(comando_gate_en_el_prompt(texto, &config_con_gate()), None);
+    }
+
+    /// Point 4: a `gate` command also declared in `gate_entrega` does not
+    /// count, but another `gate`-only command in the same prompt does.
+    #[test]
+    fn un_comando_tambien_en_gate_entrega_no_cuenta() {
+        let otro = "cargo deny check";
+        let mut config = ProyectoConfig::vacia();
+        config.gate = Some(StrOLista::Lista(vec![GATE.to_string(), otro.to_string()]));
+        config.gate_entrega = Some(ListaFases::Uno(GATE.to_string()));
+        assert_eq!(
+            comando_gate_en_el_prompt(&format!("corre {GATE}"), &config),
+            None
+        );
+        assert_eq!(
+            comando_gate_en_el_prompt(otro, &config).as_deref(),
+            Some(otro)
+        );
+    }
+
+    /// A project without `gate` declares no command to find.
+    #[test]
+    fn sin_gate_no_hay_comando_que_detectar() {
+        assert_eq!(
+            comando_gate_en_el_prompt(&format!("corre {GATE}"), &ProyectoConfig::vacia()),
+            None
+        );
+    }
 
     #[test]
     fn a_skill_without_binary_fires_no_consumer() {
