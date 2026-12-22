@@ -37,6 +37,8 @@ struct Mundo {
     gestion: PathBuf,
     machine: PathBuf,
     home: PathBuf,
+    /// Holds the `gh` double: no run of this file reaches the network.
+    bin: PathBuf,
 }
 
 impl Mundo {
@@ -46,9 +48,18 @@ impl Mundo {
         let gestion = base.join("gestion");
         let machine = base.join("machine");
         let home = base.join("home");
+        let bin = base.join("bin");
         std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
         std::fs::create_dir_all(&machine).expect("machine");
         std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(&bin).expect("bin");
+        relay_core::testkit::bin::write_double(
+            &bin,
+            "gh",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/gh.log\"\n\
+             echo '[{\"tagName\":\"v9.9.9\",\"publishedAt\":\"2026-12-19T12:00:00Z\"}]'\n",
+            "@echo off\r\necho []\r\n",
+        );
         // Window: now minus a minute; one line outside it, one test probe.
         let ts = ahora_epoch() - 60;
         let fuera = ts - 8 * 86_400;
@@ -68,6 +79,7 @@ impl Mundo {
             gestion,
             machine,
             home,
+            bin,
         }
     }
 
@@ -76,6 +88,7 @@ impl Mundo {
             .args(args)
             .env("AGENT_RELAY_DIR", &self.machine)
             .env("HOME", &self.home)
+            .env("PATH", relay_core::testkit::bin::path_prepending(&self.bin))
             .output()
             .expect("relay runs");
         (
@@ -140,6 +153,48 @@ fn metricas_json_lleva_la_misma_linea() {
         j.get("perdidas").and_then(|p| p.get("etapas")).is_some(),
         "perdidas.etapas en --json"
     );
+}
+
+/// The deployment measure reads the releases `relay update` installs from:
+/// `update::RELEASES`, or the `releases` key of the measured project.
+#[cfg(unix)]
+#[test]
+fn deployment_reads_the_same_releases_as_update() {
+    let releases_read = |config: Option<&str>| {
+        let m = Mundo::nuevo();
+        let project = m.gestion.with_file_name("agent-relay");
+        std::fs::create_dir_all(project.join(".git")).expect("project");
+        if let Some(text) = config {
+            std::fs::create_dir_all(project.join(".agent-relay")).expect("config dir");
+            std::fs::write(project.join(".agent-relay/proyecto.toml"), text).expect("config");
+        }
+        let (code, out) = m.correr(&[
+            "metricas",
+            &m.gestion_s(),
+            "--ahora",
+            "2026-12-20T12:00:00Z",
+        ]);
+        assert_eq!(code, 0, "{out}");
+        let row = out
+            .lines()
+            .find(|l| l.contains("5b."))
+            .expect("measure 5b")
+            .to_string();
+        let calls = std::fs::read_to_string(m.bin.join("gh.log")).expect("gh was asked");
+        (row, calls)
+    };
+    for (config, repo) in [
+        (None, relay_dist::update::RELEASES),
+        (Some("releases = \"acme/app\"\n"), "acme/app"),
+    ] {
+        let (row, calls) = releases_read(config);
+        assert!(
+            calls.contains(&format!("release list -R {repo} ")),
+            "{calls}"
+        );
+        assert!(row.contains(&format!("-R {repo} ")), "{row}");
+        assert!(row.contains("1 releases en la ventana"), "{row}");
+    }
 }
 
 #[test]

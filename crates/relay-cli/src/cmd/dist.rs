@@ -221,24 +221,25 @@ fn publish_cli(args: &[String]) -> i32 {
     }
 }
 
-/// Release repo for `dist update`: `--releases`, else `releases` in the
-/// checkout's `proyecto.toml`, else [`update::RELEASES`]: never hard-coded
-/// at the call site (RELEASE-V02).
+/// Release repo for `dist update`: `--releases`, else the checkout's
+/// [`project_releases`] (RELEASE-V02).
 pub(crate) fn releases_de(args: &[String]) -> String {
     if let Some(releases) = valor(args, "--releases") {
         return releases;
     }
-    if let Some(repo) = repo_arg(args) {
-        if let Ok(cfg) = relay_config::leer(&repo) {
-            if let Some(releases) = cfg.releases {
-                let releases = releases.trim().to_string();
-                if !releases.is_empty() {
-                    return releases;
-                }
-            }
-        }
-    }
-    update::RELEASES.to_string()
+    project_releases(repo_arg(args).as_deref())
+}
+
+/// Repo that publishes the releases of `project`: `releases` in its
+/// `proyecto.toml`, else [`update::RELEASES`]. `relay update` and
+/// `relay metricas` both ask here.
+pub(crate) fn project_releases(project: Option<&Path>) -> String {
+    project
+        .and_then(|p| relay_config::leer(p).ok())
+        .and_then(|cfg| cfg.releases)
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| update::RELEASES.to_string())
 }
 
 /// Raw `relay` config value of the project (`--modo` wins over it).

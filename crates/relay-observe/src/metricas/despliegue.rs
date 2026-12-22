@@ -10,8 +10,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const RELEASES_REPO: &str = "mcalza96/agent-relay-releases";
-
 /// Token reader behind the harness adapter (METRICAS-POR-PR): the core only
 /// sums and attributes, never names harnesses. `opencode` reads its store
 /// read-only; a session of another harness without a reader answers
@@ -329,7 +327,10 @@ pub fn m5_despliegue(f: &Fuentes, v: &Ventana, skill_root: Option<&Path>) -> Vec
     let externo = Medida::nueva(
         "5b. Despliegue a usuarios externos",
         valor,
-        format!("gh release list -R {RELEASES_REPO} (solo lectura) + logs de rollback"),
+        format!(
+            "gh release list -R {} (solo lectura) + logs de rollback",
+            f.releases_repo
+        ),
         format!(
             "releases publicadas en la ventana (n={} de {})",
             f.releases.as_ref().map_or(0, Vec::len),

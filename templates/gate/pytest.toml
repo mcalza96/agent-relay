@@ -1,4 +1,5 @@
 # GATE-PRESETS · contrato del gate para Python con pytest (JUnit nativo).
+# Also for `unittest` suites: pytest collects `unittest.TestCase` classes as they are.
 # Humo: pendiente (ticket GATE-PRESETS-HUMO-PYTEST) — ver install.HUMO.
 # STOP: pytest ya debe estar en el entorno del proyecto; este preset no instala nada.
 gate = "python3 -m pytest --junitxml=reports/junit.xml -q"
