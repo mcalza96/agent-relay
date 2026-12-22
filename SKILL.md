@@ -22,7 +22,39 @@ This skill is tool-agnostic. It works with any coding agent (Claude Code, openco
 
 ## Comandos de `relay`
 
-- `relay panel <gestion> [--cada S] [--json] [--una-vez] [--refrescos N]` — pulso del enjambre en vivo en la terminal.
+<!-- >>> generado por `relay generar` desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS); no editar entre marcas. -->
+- `relay resolve` — supervisor exit from an escalated order (native): <inbox> <pedido> approve | return "<motivo>" | discard "<motivo>"
+- `relay inbox` — buzones (native): send|leer|ack|check
+- `relay control` — auditor's check of the last N minutes, read-only (native): <repo> [minutes]
+- `relay panel` — panel: live global view (native)
+- `relay medir` — mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]
+- `relay rendimiento` — read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]
+- `relay presupuesto` — tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]
+- `relay metricas` — honest metrics of a management (native): <gestion> [--dias N] [--json]
+- `relay check_report` — report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]
+- `relay dist` — distribution (native): build|publish|update
+- `relay db` — read-only event database (native): pedido|ticket|pr|pendientes|esquema
+- `relay wake` — manual wake (native): <inbox> <buzon> | --pm
+- `relay stale_worktrees` — stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]
+- `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
+- `relay away` — away mode (native)
+- `relay build` — dist alias (native)
+- `relay config` — project config (native): show|env-cache|cache-arbol
+- `relay dev_worktree` — native actions plus the native help
+- `relay estado` — board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]
+- `relay focus` — focus (native)
+- `relay publicar` — dist alias (native)
+- `relay install` — dist alias (native): [PROJECT]
+- `relay status` — board (native)
+- `relay trinquete` — ratchet (native)
+- `relay update` — dist alias (native)
+- `relay generar` — generated tree (native): [proyecto]
+- `relay quien` — session mailbox (native): [cwd] [--sesion SID]
+- `relay init` — create a management directory (native, idempotent): <gestion>
+- `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
+<!-- <<< generado desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS) -->
+
+La lista completa, diarios e internos, con su grupo, está en `references/commands.md`.
 
 ## Equipo nuevo
 
@@ -174,9 +206,10 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
    - a before/after measurement on a **hidden** evaluation set the dev never sees.
 
    Cases used to iterate and cases used to validate are kept separate. A test assertion is a gate:
-   `relay candados` lists every assertion a ticket's commits removed; la lente inverso clasifica
-   cada uno (mantiene lo que el test bloquea o propone reemplazo) y el motor sella o escala
-   (`CANDADOS-POR-LENTE`). Read `references/gates.md`.
+   la prefirma de `entregar` lista cada assert que los commits del ticket quitaron; la lente inverso
+   clasifica cada uno (mantiene lo que el test bloquea o propone reemplazo) y el sello
+   `mergear --candados-ok` lo cierra o escala (`CANDADOS-POR-LENTE`); sin ese sello el merge no pasa.
+   Read `references/gates.md`.
 5. **Prompts have an addressee and stand alone.** Every prompt starts with `TO: <agent>` and
    assumes a brand-new session, with no memory of this one.
 6. **Fast, single-run tests.** The dev runs only the affected modules (`-p`/`-k` or the
@@ -338,8 +371,10 @@ A ticket is not closed without all of these. The supervisor checks them one by o
    failures fail (`relay trinquete`, references/gates.md «A red trunk»). «The failures are
    someone else's» is never a close. The exact command is in the report, and the supervisor re-ran it.
 3. Every pasted output matches the supervisor's re-run (rule 2).
-4. The gates pass, and none of them changed without rule 4: `relay candados <repo> <shas>`
-   over the ticket's commits lists no removed assertion, or each one is justified in the report.
+4. The gates pass, and none of them changed without rule 4: la prefirma de `entregar` y la lente
+   inverso sobre los commits del ticket no dejan ningún assert borrado sin clasificar; si
+   `mergear` lo frena, solo el sello `mergear --candados-ok` (o la autorización del dueño) lo
+   levanta, y cada assert queda justificado en el reporte.
 5. No test of the form «the real output of case X passes».
 6. The report is a pointer plus a short summary. The payload stays in the repo.
 7. A verifier other than the dev approved the work. If the criterion is fully mechanical, a
@@ -408,6 +443,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `references/board-mode.md` | Running with a kanban tool that spawns agents |
 | `references/evidence.md` | Report format and the supervisor's verification procedure |
 | `references/gates.md` | Changing gates without overfitting, hidden sets, evaluators |
+| `references/commands.md` | Lista generada de todos los comandos de `relay`, con su grupo (uso diario e internos) |
 | `references/prompts.md` | Prompts for dev sessions and for returns |
 | `references/test-speed.md` | Fast suites and single-run output |
 | `references/test-health.md` | What a test is worth; suite review recipe |
@@ -420,7 +456,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `references/lessons.md` | Field lessons, grouped by topic |
 | `templates/` | `STATUS.md`, `TICKET.md`, `REVIEW.md`, `CLOSING-PLAN.md`, `PROMPT.md`, `FOCUS.md` |
 | `relay check_report` | Extracts the `$ command` blocks of a report, flags edits, re-runs them |
-| `relay candados` | Lists the assertions a set of commits removed from test files (rule 4) |
 | `relay trinquete` | Ratchet for a red trunk: only the known failures may fail, and their list only shrinks (DoD 2) |
 | `scripts/hooks/pre-push` | Refuses a push whose commit does not build in a clean worktree |
 | `relay control` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
@@ -429,7 +464,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `relay inbox` | Sends, reads, acks and checks the role mailboxes; `pending --titulo/--sesion` for a per-turn hook (own mailbox only) |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
 | `relay dev_worktree` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
-| `relay auditoria` | Read-only audit epics: `fase0` runs the epic's `git grep` on freshly fetched origin/main and prints the floor by folder (lines and files) plus the skeleton table; `validar` checks every `archivo:línea`, its fragment and the `**Criticidad:**` line against the base SHA (exit 1 on mismatch); `muestrear N` shows N random rows next to the real line. The epic's command must search `origin/main` (e.g. `` `git grep -nE '…' origin/main -- . ':(exclude)node_modules'` ``) and may only use `-n -E -P -i -w -c -l -I -e --` plus pathspecs; anything else (`-O`, `--open-files-in-pager`, …) is rejected |
 | `relay stale_worktrees` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |
 | `adapters/opencode/inbox.js` | Plugin: own unread mail in every session turn; wakes idle sessions on new mail; it launches no processes |
 | `adapters/opencode/estado.js` | Plugin: reports the agent's own state (`working`/`idle`) through `relay borde` on the session events, only inside a relay launch |
