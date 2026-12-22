@@ -428,13 +428,20 @@ fn arbol(tabla: &[relay_core::proceso::ProcesoInfo], raiz: u32) -> Vec<u32> {
 /// the harness's own long-lived helpers (MCP servers born with the session)
 /// do not hold it forever. Best-effort snapshot scan, like
 /// `delivery_in_flight`: a missed process only fails to add this
-/// protection, it never cuts by itself.
+/// protection, it never cuts by itself. "Trabajo vivo" is the same rule
+/// here as for the finished CLI ([`trabajo_suelto_con`]): the caller's
+/// declared auxiliaries never count, per process — their own children
+/// (a build inside one of their terminals) still do.
 #[must_use]
-pub fn trabajo_in_flight(vigilado: u32, desde: u64) -> bool {
+pub fn trabajo_in_flight(
+    vigilado: u32,
+    desde: u64,
+    es_auxiliar: &dyn Fn(&relay_core::proceso::ProcesoInfo) -> bool,
+) -> bool {
     let Some(tabla) = relay_core::proceso::listar() else {
         return false;
     };
-    trabajo_en_curso(&tabla, vigilado, std::process::id(), desde)
+    trabajo_en_curso(&tabla, vigilado, std::process::id(), desde, es_auxiliar)
 }
 
 /// Pure over one process snapshot: a live process outside `vigilado`'s tree
@@ -449,6 +456,7 @@ pub fn trabajo_en_curso(
     vigilado: u32,
     propio: u32,
     desde: u64,
+    es_auxiliar: &dyn Fn(&relay_core::proceso::ProcesoInfo) -> bool,
 ) -> bool {
     let Some(top) = tabla
         .iter()
@@ -461,7 +469,9 @@ pub fn trabajo_en_curso(
     let top = relay_core::fs::canonical(top).unwrap_or_else(|_| top.clone());
     let mut fuera = relay_core::proceso::ancestros(tabla, propio);
     fuera.extend(arbol(tabla, vigilado));
-    tabla.iter().any(|p| es_trabajo(p, &top, &fuera, desde))
+    tabla
+        .iter()
+        .any(|p| es_trabajo(p, &top, &fuera, desde) && !es_auxiliar(p))
 }
 
 /// One row of the dev's own work: live, not excluded, born after `desde`,
@@ -476,21 +486,15 @@ fn es_trabajo(
 }
 
 /// The dev's own work still alive under `dir` after its CLI ended
-/// (DEV-NO-CIERRA-ESPERANDO): the same filter [`trabajo_en_curso`] applies,
+/// (DEV-NO-CIERRA-ESPERANDO), minus the caller's auxiliaries
+/// (VIGIA-IGNORA-AUXILIARES): the same filter [`trabajo_en_curso`] applies,
 /// without a watched pid (its row is gone once it died), as
-/// `(pid, start, command line)` ordered by pid. Empty when the process
+/// `(pid, start, command line)` ordered by pid. `es_auxiliar` is the
+/// harness adapter's own declaration of which processes are its helpers,
+/// never the turn's work; the core names no harness. The filter is per
+/// process: a child of an auxiliary (a build started inside one of its
+/// terminals) is the turn's work and still counts. Empty when the process
 /// table cannot be read: best effort, like `trabajo_in_flight`.
-#[must_use]
-pub fn trabajo_suelto(dir: &Path, desde: u64) -> Vec<(u32, u64, String)> {
-    trabajo_suelto_con(dir, desde, &|_| false)
-}
-
-/// [`trabajo_suelto`] minus the caller's auxiliaries
-/// (VIGIA-IGNORA-AUXILIARES): `es_auxiliar` is the harness adapter's own
-/// declaration of which processes are its helpers, never the turn's work;
-/// the core names no harness. The filter is per process: a child of an
-/// auxiliary (a build started inside one of its terminals) is the turn's
-/// work and still counts.
 #[must_use]
 pub fn trabajo_suelto_con(
     dir: &Path,
@@ -501,17 +505,6 @@ pub fn trabajo_suelto_con(
         return Vec::new();
     };
     trabajo_suelto_en_con(&tabla, dir, std::process::id(), desde, es_auxiliar)
-}
-
-/// Pure over one process snapshot: see [`trabajo_suelto`].
-#[must_use]
-pub fn trabajo_suelto_en(
-    tabla: &[relay_core::proceso::ProcesoInfo],
-    dir: &Path,
-    propio: u32,
-    desde: u64,
-) -> Vec<(u32, u64, String)> {
-    trabajo_suelto_en_con(tabla, dir, propio, desde, &|_| false)
 }
 
 /// Pure over one process snapshot: see [`trabajo_suelto_con`].
@@ -2169,8 +2162,7 @@ mod signal_probes {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::{
-        entrega_en_curso, recent_commit, recently_modified, trabajo_en_curso, trabajo_suelto_en,
-        trabajo_suelto_en_con,
+        entrega_en_curso, recent_commit, recently_modified, trabajo_en_curso, trabajo_suelto_en_con,
     };
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
@@ -2393,13 +2385,15 @@ mod signal_probes {
             &[cli.clone(), mcp.clone(), shell],
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
         assert!(trabajo_en_curso(
             &[cli.clone(), mcp.clone(), hijo],
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
         // A delivery is one more process of the turn: absorbed by the same
         // fact, no second condition.
@@ -2408,14 +2402,16 @@ mod signal_probes {
             &[cli.clone(), mcp.clone(), entrega],
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
         // Only the pre-existing helper: nothing of the dev is alive.
         assert!(!trabajo_en_curso(
             &[cli.clone(), mcp.clone()],
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
         // Born in the watcher's own second: not newer than the floor.
         let justo = en(fila(202, 70, "/bin/zsh", &["/bin/zsh"]), WT, DESDE);
@@ -2423,7 +2419,8 @@ mod signal_probes {
             &[cli.clone(), mcp.clone(), justo],
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
     }
 
@@ -2437,20 +2434,22 @@ mod signal_probes {
         let mut zombi = en(fila(401, 70, "/bin/zsh", &["/bin/zsh"]), WT, 1_000);
         zombi.zombie = true;
         let tabla = vec![cli, fuera_dir, arbol_propio, cadena, zombi];
-        assert!(!trabajo_en_curso(&tabla, 100, 999, DESDE));
+        assert!(!trabajo_en_curso(&tabla, 100, 999, DESDE, &|_| false));
         // No watched row (or no cwd) is no worktree: never holds.
         let shell = en(fila(200, 70, "/bin/zsh", &["/bin/zsh"]), WT, 1_000);
         assert!(!trabajo_en_curso(
             std::slice::from_ref(&shell),
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
         assert!(!trabajo_en_curso(
             &[en(dev(100), "", 900), shell],
             100,
             999,
-            DESDE
+            DESDE,
+            &|_| false
         ));
     }
 
@@ -2487,14 +2486,14 @@ mod signal_probes {
         );
         let tabla = vec![shell.clone(), hijo, viejo, fuera, zombi, cadena, propia];
         assert_eq!(
-            trabajo_suelto_en(&tabla, Path::new(WT), 999, DESDE),
+            trabajo_suelto_en_con(&tabla, Path::new(WT), 999, DESDE, &|_| false),
             vec![
                 (200, 1_000, shell.command_line()),
                 (201, 1_000, "cargo nextest".to_string()),
             ]
         );
         // Nothing under the tree: nothing to resume.
-        assert!(trabajo_suelto_en(&[], Path::new(WT), 999, DESDE).is_empty());
+        assert!(trabajo_suelto_en_con(&[], Path::new(WT), 999, DESDE, &|_| false).is_empty());
     }
 
     /// VIGIA-IGNORA-AUXILIARES: the caller's declared auxiliaries never
@@ -2532,6 +2531,60 @@ mod signal_probes {
         // Only declared auxiliaries alive: nothing to resume for.
         let solos = vec![en(fila(300, 70, "/h/aux", &["aux", "daemon"]), WT, 1_000)];
         assert!(trabajo_suelto_en_con(&solos, Path::new(WT), 999, DESDE, &es_auxiliar).is_empty());
+    }
+
+    /// The same rule while the CLI is still alive: a declared auxiliary
+    /// born after the watcher (the terminal daemon, an MCP server) does
+    /// not hold the silence, but the dev's own `cargo` still does — and a
+    /// `cargo` the daemon spawned counts too, exactly as after the CLI
+    /// ended.
+    #[test]
+    fn trabajo_en_curso_ignora_auxiliares_pero_no_el_trabajo_del_dev() {
+        const DESDE: u64 = 950;
+        let es_auxiliar = |p: &relay_core::proceso::ProcesoInfo| p.exe.ends_with("aux");
+        let cli = en(dev(100), WT, 900);
+        let demonio = en(fila(300, 70, "/h/aux", &["aux", "daemon"]), WT, 1_000);
+        let mcp = en(fila(302, 70, "/h/aux", &["aux", "--mcp"]), WT, 1_000);
+        assert!(
+            !trabajo_en_curso(
+                &[cli.clone(), demonio.clone(), mcp],
+                100,
+                999,
+                DESDE,
+                &es_auxiliar
+            ),
+            "solo auxiliares vivos bajo el worktree: el turno cerrado no espera nada"
+        );
+        let cargo = en(
+            fila(304, 70, "/bin/cargo", &["cargo", "nextest", "run"]),
+            WT,
+            1_000,
+        );
+        assert!(
+            trabajo_en_curso(
+                &[cli.clone(), demonio.clone(), cargo],
+                100,
+                999,
+                DESDE,
+                &es_auxiliar
+            ),
+            "un cargo del dev sí sostiene el silencio"
+        );
+        let cargo_en_terminal = en(
+            fila(301, 300, "/bin/cargo", &["cargo", "nextest"]),
+            &format!("{WT}/target"),
+            1_000,
+        );
+        assert!(
+            trabajo_en_curso(
+                &[cli, demonio, cargo_en_terminal],
+                100,
+                999,
+                DESDE,
+                &es_auxiliar
+            ),
+            "el hijo de un auxiliar es trabajo del turno, como en trabajo_suelto_en_con"
+        );
     }
 
     #[test]

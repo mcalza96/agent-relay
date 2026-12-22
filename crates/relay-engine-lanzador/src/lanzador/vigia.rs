@@ -9,6 +9,17 @@
 //! restarts when it ends instead of noticing a turn that is only waiting.
 //! A tool running past `busy_min` is reported once. Output growth starts a
 //! new stretch (the notice may come once more).
+//!
+//! A dev whose turn already closed — the store sees its session inactive,
+//! no tool running, no live work of its own, its pedido not delivered or
+//! stopped — and who then stays silent past `silencio_min` is most likely
+//! waiting on a harness notice that never arrived: the watcher wakes that
+//! same session once per stretch through the same `reanudar` door
+//! [`Vigia::tras_fin`] uses (no second process ever attends the session).
+//! A second equal silence after the wake, or a wake the harness refuses,
+//! raises one `[bloqueo]` to the supervisor naming the pedido and the
+//! dev's last text. A turn still open (the model is generating) is never
+//! woken: there the silence is not a lost wake.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -28,6 +39,27 @@ pub trait Ojos {
     /// test run, a delivery), not a lost turn.
     fn proceso_vivo(&self, _vigilado: u32) -> bool {
         false
+    }
+    /// Whether the store sees this session's turn closed (`inactiva`: the
+    /// last turn ended and the model is not generating). `false` when the
+    /// turn is still open, or the store cannot answer: an open turn is
+    /// never woken.
+    fn turno_cerrado(&self) -> bool {
+        false
+    }
+    /// Whether this pedido no longer waits on the dev: already delivered
+    /// or final, proven stopped, or a lens whose verdict is written.
+    fn pedido_cerrado(&self) -> bool {
+        false
+    }
+    /// The dev's last text, for the one `[bloqueo]` naming what it said
+    /// last. Empty when the observation cannot tell.
+    fn ultimo_texto(&self) -> String {
+        String::new()
+    }
+    /// The watched pedido id, named in that `[bloqueo]`.
+    fn pedido(&self) -> String {
+        String::new()
     }
     /// Work of the dev's own turn still alive after its CLI ended
     /// (DEV-NO-CIERRA-ESPERANDO), ordered. Empty when none, or when the
@@ -115,6 +147,11 @@ pub struct Vigia {
     /// The last silence was held by a live dev process: the first quiet
     /// tick after it ends restarts the clock instead of counting.
     espera_proceso: bool,
+    /// This stretch already woke the closed turn once: a second equal
+    /// silence escalates to `[bloqueo]` instead of waking again.
+    despertado_silencio: bool,
+    /// The one `[bloqueo]` of this stretch already went out.
+    bloqueado_silencio: bool,
 }
 
 impl Vigia {
@@ -140,7 +177,52 @@ impl Vigia {
             avisadas: BTreeSet::new(),
             avisado_silencio: false,
             espera_proceso: false,
+            despertado_silencio: false,
+            bloqueado_silencio: false,
         }
+    }
+
+    /// A new stretch begins (new output, a tool or a process of the dev
+    /// running again): the silence clock and its one wake / one
+    /// `[bloqueo]` may come once more.
+    fn reiniciar_tramo(&mut self) {
+        self.callado = 0;
+        self.avisado_silencio = false;
+        self.despertado_silencio = false;
+        self.bloqueado_silencio = false;
+    }
+
+    /// The one `[bloqueo]` of this stretch: the pedido and the dev's
+    /// last text, to the supervisor. `motivo` separates a refused wake
+    /// from a second silence after a wake that went unanswered.
+    fn avisar_bloqueo_silencio(&mut self, o: &mut impl Ojos, sin_s: u64, motivo: &str) {
+        self.bloqueado_silencio = true;
+        let plano: String = o
+            .ultimo_texto()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let texto = if plano.is_empty() {
+            "(sin último texto)".to_string()
+        } else {
+            plano.chars().take(400).collect()
+        };
+        let pedido = o.pedido();
+        let pedido = if pedido.is_empty() {
+            self.ticket.as_str()
+        } else {
+            pedido.as_str()
+        };
+        let aviso = format!(
+            "[bloqueo] {} ({}): pedido {pedido} quedó en silencio con el turno cerrado \
+             ({motivo}). Último texto del dev: {texto}",
+            self.sid, self.pm
+        );
+        o.avisar("decision", &aviso);
+        if self.asistente_aparte {
+            o.avisar("al-dueno", &aviso);
+        }
+        o.registrar(sin_s, "bloqueo-silencio", motivo);
     }
 
     /// One more quiet period. The watched process rides `p`: liveness is
@@ -154,7 +236,7 @@ impl Vigia {
         if let Some((tool, inicio)) = herramienta {
             // A running tool is activity, not model silence: the silence
             // clock starts again when it ends.
-            self.callado = 0;
+            self.reiniciar_tramo();
             let mins = (o.ahora_ms() - inicio) as f64 / 60_000.0;
             if mins >= self.busy_min && self.avisadas.insert((tool.clone(), inicio)) {
                 let texto = format!(
@@ -170,7 +252,7 @@ impl Vigia {
         }
         if o.proceso_vivo(p.pid()) {
             self.espera_proceso = true;
-            self.callado = 0;
+            self.reiniciar_tramo();
             return;
         }
         if self.espera_proceso {
@@ -181,14 +263,55 @@ impl Vigia {
             return;
         }
         let sin_s = self.callado * self.plazo_s;
-        if self.avisado_silencio || (sin_s as f64) < self.silencio_min * 60.0 {
+        if (sin_s as f64) < self.silencio_min * 60.0 {
             return;
         }
-        self.avisado_silencio = true;
-        // AVISOS-SOLO-ACCION: dev silence is a fact in the watcher log,
-        // never a mailbox row. Only the busy-tool escalation above
-        // notifies.
-        o.registrar(sin_s, "silencio", "aviso de silencio, sin corte");
+        if !o.turno_cerrado() || o.pedido_cerrado() {
+            if self.avisado_silencio {
+                return;
+            }
+            self.avisado_silencio = true;
+            // AVISOS-SOLO-ACCION: dev silence is a fact in the watcher log,
+            // never a mailbox row. Only the busy-tool escalation above
+            // notifies. An open turn (the model is generating) and a
+            // pedido that no longer waits are never woken here.
+            o.registrar(sin_s, "silencio", "aviso de silencio, sin corte");
+            return;
+        }
+        if self.bloqueado_silencio {
+            return;
+        }
+        if !self.despertado_silencio {
+            // Turn closed, no tool, no live work of its own (held above)
+            // and the pedido still waits: the dev is most likely parked
+            // on a lost harness notice. Wake this same session once per
+            // stretch through the `reanudar` door `tras_fin` uses — the
+            // prompt queues into the session the harness already owns, so
+            // no second process attends it.
+            let texto = "[reanudar] Tu turno quedó cerrado esperando un aviso y tu \
+                 trabajo en segundo plano ya terminó. Lee la salida de ese trabajo \
+                 y sigue: entrega con dev_worktree entregar o escribe [bloqueo] \
+                 a tu PM si falta algo.";
+            if o.reanudar(texto) {
+                self.despertado_silencio = true;
+                self.avisado_silencio = true;
+                // The escalation below waits for another equal silence.
+                self.callado = 0;
+                o.registrar(
+                    sin_s,
+                    "despertado",
+                    "turno cerrado en silencio; sesión reanudada",
+                );
+                return;
+            }
+            self.avisar_bloqueo_silencio(o, sin_s, "el harness no pudo reanudar la sesión");
+            return;
+        }
+        self.avisar_bloqueo_silencio(
+            o,
+            sin_s,
+            "ya se despertó la sesión una vez y el silencio se repitió",
+        );
     }
 
     /// Watches until the CLI ends, checking every `paso`. The fake clock of
@@ -205,9 +328,10 @@ impl Vigia {
             if ahora != tamano {
                 tamano = ahora;
                 desde = o.ahora_ms();
-                // New output, new stretch: the notice may come once more.
-                self.callado = 0;
-                self.avisado_silencio = false;
+                // New output, new stretch: the notice may come once more,
+                // and a dev that retoma y escribe may be woken again after
+                // a later silence.
+                self.reiniciar_tramo();
             } else if o.ahora_ms() - desde >= (self.plazo_s * 1000) as i64 {
                 self.silencio(o, p);
                 desde = o.ahora_ms();

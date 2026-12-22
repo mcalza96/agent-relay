@@ -10,7 +10,7 @@ use relay_engine::lanzador::uno::{uno, Resultado};
 use relay_engine_lanzador::lanzador::consumo::tick;
 use relay_engine_lanzador::lanzador::vigia::{Fondo, Ojos, Vigia, Vigilado};
 use relay_engine_motor::lanzador::tick_real::TickReal;
-use relay_harness::sesion::Opencode;
+use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -119,6 +119,29 @@ impl OjosReales {
     fn reanudados(&self) -> PathBuf {
         relay_engine_base::lanzador::tick::qdir(&self.root).join(".reanudados")
     }
+
+    /// Whether this pedido no longer waits on the dev (shared by the
+    /// finished-turn resume and the closed-turn wake): a lens whose
+    /// verdict is already written is done, a proven-stopped dev is never
+    /// resumed, and delivered/verified or a final status means the dev
+    /// already delivered — the engine's own readers group those, no
+    /// second list here.
+    fn pedido_ya_no_espera(&self) -> bool {
+        if relay_engine::revisores::veredicto_escrito(&self.root, &self.pedido) {
+            return true;
+        }
+        let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
+        // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
+        // background work; its shells were stopped with the session.
+        if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
+            return true;
+        }
+        relay_engine_motor::reconciliar::abierto(&recibo)
+            || recibo
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(relay_log::consultas::es_final)
+    }
 }
 
 impl Ojos for OjosReales {
@@ -130,10 +153,36 @@ impl Ojos for OjosReales {
         Some(o.herramienta_en_curso(&self.sid))
     }
     fn proceso_vivo(&self, vigilado: u32) -> bool {
-        // The worktree process is the general fact; the exact-argv delivery
+        // The worktree process is the general fact, measured with the
+        // same rule as after the CLI ends: the harness's auxiliaries
+        // never count as the dev's live work. The exact-argv delivery
         // stays because a delivery may run from another cwd.
-        relay_engine::recursos::trabajo_in_flight(vigilado, self.desde)
-            || relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
+        relay_engine::recursos::trabajo_in_flight(
+            vigilado,
+            self.desde,
+            &relay_harness::auxiliares::es_auxiliar,
+        ) || relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
+    }
+    fn turno_cerrado(&self) -> bool {
+        // The store is the fact: its last turn ended (`inactiva`). A busy
+        // session (the model is generating) or an unobservable one never
+        // reads as closed.
+        let Some(o) = self.opencode.as_ref().filter(|_| self.es_opencode()) else {
+            return false;
+        };
+        matches!(o.estado(&self.sid), Ok(Estado::Inactiva))
+    }
+    fn pedido_cerrado(&self) -> bool {
+        self.pedido_ya_no_espera() || relay_engine::recursos::delivery_in_flight(&self.pedido, 0)
+    }
+    fn ultimo_texto(&self) -> String {
+        let Some(o) = self.opencode.as_ref().filter(|_| self.es_opencode()) else {
+            return String::new();
+        };
+        o.ultimo_texto_asistente(&self.sid).unwrap_or_default()
+    }
+    fn pedido(&self) -> String {
+        self.pedido.clone()
     }
     fn fondo(&self, _vigilado: u32) -> Vec<Fondo> {
         // The CLI died and its row is gone: the same work under its worktree
@@ -144,26 +193,7 @@ impl Ojos for OjosReales {
         {
             return Vec::new();
         }
-        // VIGIA-IGNORA-AUXILIARES point 2: a lens whose verdict is already
-        // written is done; whatever still lives under the worktree never
-        // resumes it.
-        if relay_engine::revisores::veredicto_escrito(&self.root, &self.pedido) {
-            return Vec::new();
-        }
-        let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
-        // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
-        // background work; its shells were stopped with the session.
-        if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
-            return Vec::new();
-        }
-        // Delivered/verified is not final, but the dev already delivered:
-        // the engine's own reader groups it, no second list here.
-        if relay_engine_motor::reconciliar::abierto(&recibo)
-            || recibo
-                .get("status")
-                .and_then(Value::as_str)
-                .is_some_and(relay_log::consultas::es_final)
-        {
+        if self.pedido_ya_no_espera() {
             return Vec::new();
         }
         // VIGIA-IGNORA-AUXILIARES point 1: only work the turn launched
@@ -394,6 +424,53 @@ mod fondo_guard {
                 .fondo(0)
                 .is_empty(),
             "verified is the same delivered state"
+        );
+    }
+
+    /// The closed-turn wake shares the finished-turn guards: a pedido
+    /// already delivered/final, proven stopped, or a lens with its
+    /// verdict written never wakes; one still in progress does not read
+    /// as closed.
+    #[test]
+    fn un_pedido_entregado_detenido_o_con_veredicto_no_se_despierta() {
+        let root = tempfile::tempdir().unwrap();
+        let directorio = tempfile::tempdir().unwrap();
+        let pedido = "DEV-PRUEBA--20260101000000-1";
+        dejar_recibo(root.path(), pedido, "launched");
+        assert!(
+            !ojos(root.path(), directorio.path(), pedido).pedido_cerrado(),
+            "un pedido en curso sí puede despertarse"
+        );
+        dejar_recibo(root.path(), pedido, "delivered");
+        assert!(
+            ojos(root.path(), directorio.path(), pedido).pedido_cerrado(),
+            "uno entregado ya no espera al dev"
+        );
+        // Proven stopped, still at `launched`.
+        let dir = root.path().join(".lanzar");
+        std::fs::write(
+            dir.join(format!("{pedido}.delivery")),
+            serde_json::json!({"id": pedido, "status": "launched", "detencion": "detenido"})
+                .to_string(),
+        )
+        .unwrap();
+        assert!(
+            ojos(root.path(), directorio.path(), pedido).pedido_cerrado(),
+            "uno detenido nunca se reanuda"
+        );
+        // A lens pedido with its verdict already written.
+        let lente = "REV-DEV-PRUEBA--20260101000000-1--0123456789ab--inverso";
+        dejar_recibo(root.path(), lente, "launched");
+        let dir = relay_engine::revisores::dir(root.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{lente}.json")),
+            r#"{"pedido":"DEV-PRUEBA--20260101000000-1","head_revisado":"abc1234","lente":"inverso","veredicto":"ok","hallazgos":[]}"#,
+        )
+        .unwrap();
+        assert!(
+            ojos(root.path(), directorio.path(), lente).pedido_cerrado(),
+            "una lente con veredicto escrito no se despierta"
         );
     }
 

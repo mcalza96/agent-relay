@@ -247,6 +247,51 @@ impl Opencode {
         }))
     }
 
+    /// The dev's last assistant text in the store: the newest assistant
+    /// message's text parts, or the newest text part when the message
+    /// content is empty (current stores keep text in `session_part`).
+    /// `None` when the store has no such text or cannot be read. The
+    /// watcher names it in its one `[bloqueo]`; the caller truncates.
+    #[must_use]
+    pub fn ultimo_texto_asistente(&self, sesion: &str) -> Option<String> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let mensaje: Option<String> = db
+            .query_row(
+                "select data from session_message where session_id = ?1 and type = 'assistant' \
+                 order by time_created desc limit 1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok();
+        if let Some(texto) = mensaje
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok())
+            .and_then(|v| texto_asistente_de(&v))
+            .filter(|t| !t.trim().is_empty())
+        {
+            return Some(texto);
+        }
+        let parte: String = db
+            .query_row(
+                "select data from session_part where session_id = ?1 and type = 'text' \
+                 order by time_created desc, ordinal desc limit 1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok()?;
+        serde_json::from_str::<serde_json::Value>(&parte)
+            .ok()
+            .and_then(|v| {
+                v.get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .filter(|t| !t.trim().is_empty())
+    }
+
     /// `ultimo_turno(sid).outcome` of the last idle turn (`succeeded`, ...).
     #[must_use]
     pub fn ultimo_resultado(&self, sesion: &str) -> Option<String> {
@@ -307,6 +352,23 @@ impl Opencode {
         }
         Some((nombre_de_herramienta(ultimo), creado))
     }
+}
+
+/// Assistant text of one stored message: its `text` field, else the
+/// `text` parts of `content` (or of `message.content` in the legacy
+/// transcript shape), joined in order.
+fn texto_asistente_de(v: &serde_json::Value) -> Option<String> {
+    if let Some(texto) = v.get("text").and_then(serde_json::Value::as_str) {
+        return Some(texto.to_string());
+    }
+    let contenido = v.get("content").or_else(|| v.pointer("/message/content"))?;
+    let textos: Vec<&str> = contenido
+        .as_array()?
+        .iter()
+        .filter(|c| c.get("type").and_then(serde_json::Value::as_str) == Some("text"))
+        .filter_map(|c| c.get("text").and_then(serde_json::Value::as_str))
+        .collect();
+    (!textos.is_empty()).then(|| textos.join("\n"))
 }
 
 /// The tool's name (`tool`, `name`, else the first 60 chars of its command).

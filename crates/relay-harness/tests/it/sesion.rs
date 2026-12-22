@@ -403,3 +403,51 @@ fn tool_calls_in_session_part_count_as_running_and_as_work() {
     assert_eq!(o.herramienta_en_curso("finished"), None);
     assert_eq!(o.sin_trabajo_desde("finished"), None);
 }
+
+/// The last dev text the watcher names in its `[bloqueo]`: the newest
+/// assistant message's text parts; when that content is empty (current
+/// stores), the newest text part.
+#[test]
+fn ultimo_texto_asistente_reads_message_content_then_text_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_message (session_id text, type text, data text, time_created integer);
+         create table session_part (message_id text, session_id text, ordinal integer, type text, \
+         call_id text, time_created integer, time_updated integer, data text);",
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('con-contenido', 'assistant', ?1, 10)",
+        rusqlite::params![r#"{"content":[{"type":"text","text":"primero"},{"type":"tool","text":"no"},{"type":"text","text":"segundo"}]}"#],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('con-contenido', 'assistant', \
+         '{\"content\":[{\"type\":\"text\",\"text\":\"más nuevo\"}]}', 20)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('solo-partes', 'assistant', '{\"content\":[]}', 10)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m', 'solo-partes', 0, 'text', null, 11, 11, \
+         '{\"type\":\"text\",\"text\":\"texto en la parte\"}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    let o = Opencode::en(&path);
+    assert_eq!(
+        o.ultimo_texto_asistente("con-contenido").as_deref(),
+        Some("más nuevo")
+    );
+    assert_eq!(
+        o.ultimo_texto_asistente("solo-partes").as_deref(),
+        Some("texto en la parte")
+    );
+    assert_eq!(o.ultimo_texto_asistente("sin-sesion"), None);
+}
