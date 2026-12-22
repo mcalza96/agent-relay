@@ -155,6 +155,38 @@ fn a_dev_turn_the_service_does_not_list_is_idle() {
     );
 }
 
+/// A reader built while the dev's CLI ran keeps that run in its photo
+/// forever: the resumed turn that later dies without writing idle
+/// still reads busy through it. A fresh photo re-reads the live runs —
+/// the CLI is gone — and the same dead turn reads idle.
+#[test]
+fn una_foto_fresca_olvida_la_corrida_del_cli_ya_cerrado() {
+    let (dir, _) = store(&[]);
+    let path = dir.path().join("opencode.db");
+    let titulo = "dev FOTO-FRESCA-PRUEBA-9q7 [FOTO--PM-x--9]";
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "insert into session_v2 (id, title, time_busy, time_idle) values \
+         ('reanudada-sin-idle', ?1, 30000, 20000)",
+        [titulo],
+    )
+    .unwrap();
+    drop(db);
+    let congelada = Opencode::en(&path).con_procesos(Some(vec![format!(
+        "opencode run --model m --title {titulo} --format json"
+    )]));
+    assert_eq!(
+        congelada.estado("reanudada-sin-idle"),
+        Ok(Estado::Ocupada),
+        "la foto congelada al arrancar el vigía aún lista la corrida muerta"
+    );
+    assert_eq!(
+        congelada.con_foto_fresca().estado("reanudada-sin-idle"),
+        Ok(Estado::Inactiva),
+        "la foto fresca ya no lista el CLI cerrado: el turno murió sin idle"
+    );
+}
+
 #[test]
 fn a_store_without_the_table_or_file_is_not_observed() {
     let dir = tempfile::tempdir().unwrap();
@@ -402,4 +434,155 @@ fn tool_calls_in_session_part_count_as_running_and_as_work() {
     );
     assert_eq!(o.herramienta_en_curso("finished"), None);
     assert_eq!(o.sin_trabajo_desde("finished"), None);
+}
+
+/// The last dev text the watcher names in its `[bloqueo]`: the newest
+/// assistant message's text parts; when that content is empty (current
+/// stores), the newest text part of an assistant message — a newer user
+/// text part (the prompt itself) never reads as the dev's last text.
+#[test]
+fn ultimo_texto_asistente_reads_message_content_then_text_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_message (id text primary key, session_id text, type text, \
+         data text, time_created integer);
+         create table session_part (message_id text, session_id text, ordinal integer, type text, \
+         call_id text, time_created integer, time_updated integer, data text);",
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m1', 'con-contenido', 'assistant', ?1, 10)",
+        rusqlite::params![r#"{"content":[{"type":"text","text":"primero"},{"type":"tool","text":"no"},{"type":"text","text":"segundo"}]}"#],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m2', 'con-contenido', 'assistant', \
+         '{\"content\":[{\"type\":\"text\",\"text\":\"más nuevo\"}]}', 20)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m3', 'solo-partes', 'assistant', '{\"content\":[]}', 10)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m3', 'solo-partes', 0, 'text', null, 11, 11, \
+         '{\"type\":\"text\",\"text\":\"texto en la parte\"}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    // A newer user prompt: its text part must not win the fallback.
+    db.execute(
+        "insert into session_message values ('m4', 'solo-partes', 'user', '{}', 30)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m4', 'solo-partes', 0, 'text', null, 31, 31, \
+         '{\"type\":\"text\",\"text\":\"el prompt del usuario\"}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    let o = Opencode::en(&path);
+    assert_eq!(
+        o.ultimo_texto_asistente("con-contenido").as_deref(),
+        Some("más nuevo")
+    );
+    assert_eq!(
+        o.ultimo_texto_asistente("solo-partes").as_deref(),
+        Some("texto en la parte")
+    );
+    assert_eq!(o.ultimo_texto_asistente("sin-sesion"), None);
+}
+
+/// The watcher measures a wake-resumed turn by the store: the newest
+/// write across the session's messages and parts.
+#[test]
+fn ultima_actividad_reads_the_latest_store_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_message (id text primary key, session_id text, type text, \
+         data text, time_created integer, time_updated integer);
+         create table session_part (message_id text, session_id text, ordinal integer, type text, \
+         call_id text, time_created integer, time_updated integer, data text);",
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m1', 'con-actividad', 'assistant', '{}', 10, 15)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m1', 'con-actividad', 0, 'text', null, 20, 25, '{}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m2', 'ajena', 'assistant', '{}', 99, 99)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    let o = Opencode::en(&path);
+    assert_eq!(o.ultima_actividad("con-actividad"), Some(25));
+    assert_eq!(o.ultima_actividad("sin-sesion"), None);
+}
+
+/// The wake restart reader: only a `tool` part counts. A newer user
+/// message (the wake prompt itself), a newer assistant text and a newer
+/// synthetic message never move the last tool use.
+#[test]
+fn ultima_herramienta_ignores_newer_user_and_text_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_message (id text primary key, session_id text, type text, \
+         data text, time_created integer, time_updated integer);
+         create table session_part (message_id text, session_id text, ordinal integer, type text, \
+         call_id text, time_created integer, time_updated integer, data text);",
+    )
+    .unwrap();
+    // The dev's tool use at 20, updated at 25.
+    db.execute(
+        "insert into session_message values ('m1', 'con-tool', 'assistant', '{}', 10, 15)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m1', 'con-tool', 0, 'tool', null, 20, 25, '{}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    // Newer loose model text: activity, not a tool.
+    db.execute(
+        "insert into session_part values ('m1', 'con-tool', 1, 'text', null, 40, 45, '{}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    // The wake itself: a newer user message, and a newer synthetic one.
+    db.execute(
+        "insert into session_message values ('m2', 'con-tool', 'user', '{}', 50, 55)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m3', 'con-tool', 'synthetic', '{}', 60, 65)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    // A session whose only newer write is the user wake: no tool at all.
+    db.execute(
+        "insert into session_message values ('m4', 'sin-tool', 'user', '{}', 90, 95)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    let o = Opencode::en(&path);
+    assert_eq!(o.ultima_herramienta("con-tool"), Some(25));
+    assert_eq!(o.ultima_herramienta("sin-tool"), None);
+    assert_eq!(o.ultima_herramienta("sin-sesion"), None);
 }

@@ -129,6 +129,21 @@ impl Opencode {
         Some(Path::new(&casa).join(".local/share/opencode/opencode.db"))
     }
 
+    /// Same store and service source, with the live-run snapshot re-read
+    /// now ([`invalidar_corridas`] drops the cached one first): a reader
+    /// built at watch start keeps that start's runs forever, so the CLI
+    /// it ended still reads as running its dev turn. Readers that judge
+    /// a turn after that ending ask for this fresh copy instead.
+    #[must_use]
+    pub fn con_foto_fresca(&self) -> Self {
+        invalidar_corridas();
+        let foto = foto_viva();
+        Self::en(self.db.clone())
+            .con_procesos(foto.as_ref().map(|f| f.corridas.clone()))
+            .con_servicio(foto.as_ref().and_then(|f| f.servicio_desde_ms))
+            .con_activas(self.activas.clone())
+    }
+
     /// Bind the command lines of the live `opencode run` processes. Devs run
     /// as `opencode run --title "dev <ticket> [<request>]"`: a dev session
     /// still marked busy with no live run carrying its title lost its turn to
@@ -247,6 +262,108 @@ impl Opencode {
         }))
     }
 
+    /// The dev's last assistant text in the store: the newest assistant
+    /// message's text parts, or the newest text part when the message
+    /// content is empty (current stores keep text in `session_part`).
+    /// `None` when the store has no such text or cannot be read. The
+    /// watcher names it in its one `[bloqueo]`; the caller truncates.
+    #[must_use]
+    pub fn ultimo_texto_asistente(&self, sesion: &str) -> Option<String> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let mensaje: Option<String> = db
+            .query_row(
+                "select data from session_message where session_id = ?1 and type = 'assistant' \
+                 order by time_created desc limit 1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok();
+        if let Some(texto) = mensaje
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok())
+            .and_then(|v| texto_asistente_de(&v))
+            .filter(|t| !t.trim().is_empty())
+        {
+            return Some(texto);
+        }
+        let parte: String = db
+            .query_row(
+                "select p.data from session_part p \
+                 join session_message m on m.id = p.message_id \
+                 where p.session_id = ?1 and p.type = 'text' and m.type = 'assistant' \
+                 order by p.time_created desc, p.ordinal desc limit 1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok()?;
+        serde_json::from_str::<serde_json::Value>(&parte)
+            .ok()
+            .and_then(|v| {
+                v.get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .filter(|t| !t.trim().is_empty())
+    }
+
+    /// Last store activity (epoch ms) of a session: the newest write in
+    /// its messages or parts (`time_updated`, else `time_created`), from
+    /// whichever table the store keeps. `None` when the store has no such
+    /// write or cannot be read. The watcher reads a wake-resumed turn's
+    /// progress here: in the shared service no CLI output file grows.
+    #[must_use]
+    pub fn ultima_actividad(&self, sesion: &str) -> Option<i64> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let mut mejor: Option<i64> = None;
+        for (tabla, columna) in [
+            ("session_message", "time_updated"),
+            ("session_message", "time_created"),
+            ("session_part", "time_updated"),
+            ("session_part", "time_created"),
+        ] {
+            let consulta = format!("select max({columna}) from {tabla} where session_id = ?1");
+            if let Ok(Some(valor)) =
+                db.query_row(&consulta, [sesion], |f| f.get::<_, Option<i64>>(0))
+            {
+                mejor = Some(mejor.map_or(valor, |actual: i64| actual.max(valor)));
+            }
+        }
+        mejor
+    }
+
+    /// Epoch ms of the session's newest tool use in the store: the newest
+    /// `tool` part (`time_updated`, else `time_created`), from whichever
+    /// column carries it. Messages (user, synthetic or assistant text)
+    /// never count: after a wake the watcher restarts the stretch only
+    /// when the dev used a tool after that wake. `None` when the store
+    /// has no tool part or cannot be read.
+    #[must_use]
+    pub fn ultima_herramienta(&self, sesion: &str) -> Option<i64> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let mut mejor: Option<i64> = None;
+        for columna in ["time_updated", "time_created"] {
+            let consulta = format!(
+                "select max({columna}) from session_part \
+                 where session_id = ?1 and type = 'tool'"
+            );
+            if let Ok(Some(valor)) =
+                db.query_row(&consulta, [sesion], |f| f.get::<_, Option<i64>>(0))
+            {
+                mejor = Some(mejor.map_or(valor, |actual: i64| actual.max(valor)));
+            }
+        }
+        mejor
+    }
+
     /// `ultimo_turno(sid).outcome` of the last idle turn (`succeeded`, ...).
     #[must_use]
     pub fn ultimo_resultado(&self, sesion: &str) -> Option<String> {
@@ -307,6 +424,23 @@ impl Opencode {
         }
         Some((nombre_de_herramienta(ultimo), creado))
     }
+}
+
+/// Assistant text of one stored message: its `text` field, else the
+/// `text` parts of `content` (or of `message.content` in the legacy
+/// transcript shape), joined in order.
+fn texto_asistente_de(v: &serde_json::Value) -> Option<String> {
+    if let Some(texto) = v.get("text").and_then(serde_json::Value::as_str) {
+        return Some(texto.to_string());
+    }
+    let contenido = v.get("content").or_else(|| v.pointer("/message/content"))?;
+    let textos: Vec<&str> = contenido
+        .as_array()?
+        .iter()
+        .filter(|c| c.get("type").and_then(serde_json::Value::as_str) == Some("text"))
+        .filter_map(|c| c.get("text").and_then(serde_json::Value::as_str))
+        .collect();
+    (!textos.is_empty()).then(|| textos.join("\n"))
 }
 
 /// The tool's name (`tool`, `name`, else the first 60 chars of its command).

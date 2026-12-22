@@ -158,7 +158,7 @@ mod tests {
         // A dev's own structural query is its work, not the MCP server.
         assert!(!es_auxiliar(&fila(
             "/home/x/.local/bin/mcview",
-            &["mcview", "--orient", "trabajo_suelto_en"],
+            &["mcview", "--orient", "trabajo_en_curso"],
         )));
         // A generic `node` process is not codegraph.
         assert!(!es_auxiliar(&fila(
