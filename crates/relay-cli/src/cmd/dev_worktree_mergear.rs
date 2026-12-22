@@ -10,12 +10,14 @@ use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};
 
+pub const USO: &str = "uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)";
+
 /// `args` start at `mergear`.
 pub fn run(args: &[String]) -> i32 {
     let con_valor = ["--pedido", "--pr", "--candados-ok", "--sin-rojo", "--head"];
     let root = posicional(&args[1..], &con_valor);
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)");
+        eprintln!("{USO}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {

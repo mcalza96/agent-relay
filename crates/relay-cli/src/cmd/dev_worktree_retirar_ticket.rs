@@ -9,6 +9,13 @@ use relay_request::worktree_marca::metadata;
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub fn uso() -> String {
+    format!(
+        "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",
+        relay_log::revision_choice_syntax()
+    )
+}
+
 /// Not a delivery yet: retired with the ticket. Any other non-final state stays.
 const SIN_ENTREGAR: [&str; 4] = ["encolado", "lanzado", "blocked", "sin_entrega"];
 const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
@@ -144,10 +151,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         (Some(_), Some(_), Some(_), _) => Err(relay_log::discard_usage()),
         (Some(r), _, _, Some(d)) => retirar_dir(r, Path::new(d), &GitCli),
-        _ => Err(format!(
-            "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",
-            relay_log::revision_choice_syntax()
-        )),
+        _ => Err(uso()),
     };
     match hecho {
         Ok(v) => {

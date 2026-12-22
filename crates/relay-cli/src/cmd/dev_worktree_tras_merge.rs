@@ -5,6 +5,8 @@ use relay_engine_motor::tras_merge::{cerrar_tras_merge, Merge};
 use serde_json::Value;
 use std::path::Path;
 
+pub const USO: &str = "uso: relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]";
+
 /// `relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]`.
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
@@ -17,7 +19,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
         None => {
-            eprintln!("uso: relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]");
+            eprintln!("{USO}");
             return 2;
         }
     };
@@ -26,7 +28,7 @@ pub fn run(args: &[String]) -> i32 {
         f("--pr").and_then(|p| p.parse().ok()),
         f("--sha"),
     ) else {
-        eprintln!("uso: relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]");
+        eprintln!("{USO}");
         return 2;
     };
     let candados_ok = f("--candados-ok");
