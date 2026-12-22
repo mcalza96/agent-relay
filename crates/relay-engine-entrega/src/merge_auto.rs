@@ -158,18 +158,36 @@ fn proyecto_unico(root: &Path, pr: u64) -> Result<(PathBuf, Vec<Value>), NoEncol
         .into_iter()
         .filter(|e| texto_lleno(e, "project").is_some())
         .collect();
-    let proyectos: BTreeSet<&str> = lanzamientos
+    match proyecto_de_lanzamientos(&lanzamientos) {
+        Ok(project) => Ok((project, lanzamientos)),
+        Err(proyectos) => Err(NoEncolado::ProyectoAmbiguo { pr, proyectos }),
+    }
+}
+
+/// The one project the launches name, or how many they name. Two spellings
+/// of one directory (a checkout reached through a symlink) are the same
+/// project; the first recorded spelling answers, so it never changes with
+/// a later launch.
+pub(crate) fn proyecto_de_lanzamientos(lanzamientos: &[Value]) -> Result<PathBuf, usize> {
+    let mut distintos: Vec<&Path> = Vec::new();
+    for nombre in lanzamientos
         .iter()
         .filter_map(|e| texto_lleno(e, "project"))
-        .collect();
-    let n_proyectos = proyectos.len();
-    let [project] = proyectos.into_iter().collect::<Vec<_>>()[..] else {
-        return Err(NoEncolado::ProyectoAmbiguo {
-            pr,
-            proyectos: n_proyectos,
-        });
-    };
-    Ok((PathBuf::from(project), lanzamientos))
+        .map(Path::new)
+    {
+        // Text first: the whole history names one spelling, and resolving
+        // every record would touch the disk once per launch.
+        if !distintos
+            .iter()
+            .any(|d| *d == nombre || relay_core::fs::misma_ruta(d, nombre))
+        {
+            distintos.push(nombre);
+        }
+    }
+    match distintos[..] {
+        [unico] => Ok(unico.to_path_buf()),
+        _ => Err(distintos.len()),
+    }
 }
 
 /// The verdict: the outcome when there is something to merge, else the

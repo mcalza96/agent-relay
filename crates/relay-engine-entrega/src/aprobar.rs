@@ -4,7 +4,7 @@
 //! module gathers identity and rows and applies the effects: the signature
 //! row, the candados stamp, the automatic merge and the preview notice.
 
-use crate::merge_auto::{registrada, NoEncolado};
+use crate::merge_auto::{proyecto_de_lanzamientos, registrada, NoEncolado};
 use relay_config::buzon_de_rol_en;
 use relay_config::proyecto;
 use relay_core::GitHub;
@@ -15,7 +15,6 @@ use relay_engine_servicio::registro_preview::registrar_sin_preview;
 use relay_git::arbol::Git;
 use relay_request::recibos;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
 use std::path::Path;
 
 /// One `aprobar` call.
@@ -212,19 +211,9 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     }
     let ocupados = identidad(a.root, a.buzon)?;
     let firma = sesion_registrada(a.firmante, a.buzon)?;
-    let proyectos: BTreeSet<String> = relay_log::launches_at(a.root)
-        .iter()
-        .filter_map(|e| e.get("project").and_then(Value::as_str))
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect();
-    let [project] = proyectos.iter().collect::<Vec<_>>()[..] else {
-        return Err(format!(
-            "aprobar: el buzón no apunta a un único proyecto ({})",
-            proyectos.len()
-        ));
-    };
-    let project = Path::new(project);
+    let project = proyecto_de_lanzamientos(&relay_log::launches_at(a.root))
+        .map_err(|n| format!("aprobar: el buzón no apunta a un único proyecto ({n})"))?;
+    let project = project.as_path();
     let ui = firma_nativa::ui_de_pr(a.root, a.pr, a.git)? != Some(false);
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
     // APROBAR-VE-CANDADOS: the lock judge answers before anything is
