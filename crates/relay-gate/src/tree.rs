@@ -674,27 +674,58 @@ fn tree_root(profile: &Path) -> PathBuf {
 /// may record. Anything else absolute recorded outside this tree was
 /// recorded by another tree.
 fn shared_input(input: &Path) -> bool {
-    if input.starts_with("/rustc") {
-        return true;
-    }
-    let home = |var: &str, suffix: &str| {
+    let (cargo_home, rustup_home) = shared_roots();
+    shared_input_with_roots(input, cargo_home.as_deref(), rustup_home.as_deref())
+}
+
+/// The shared roots resolved from the environment: the variable when set
+/// and non-empty, else `casa()` plus its suffix, else `None`. A missing
+/// root stays `None` — never an empty path, which prefixes every
+/// absolute path and would mark foreign inputs shared (#1050).
+fn shared_roots() -> (Option<PathBuf>, Option<PathBuf>) {
+    let home = |var: &str, suffix: &str| -> Option<PathBuf> {
         std::env::var_os(var)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                relay_core::entorno::casa()
-                    .map(|h| h.join(suffix))
-                    .unwrap_or_default()
-            })
+            .or_else(|| relay_core::entorno::casa().map(|h| h.join(suffix)))
     };
-    input.starts_with(home("CARGO_HOME", ".cargo"))
-        || input.starts_with(home("RUSTUP_HOME", ".rustup"))
+    (home("CARGO_HOME", ".cargo"), home("RUSTUP_HOME", ".rustup"))
+}
+
+/// Pure shared-root decision over roots already resolved: a missing (or
+/// empty) root never counts as shared.
+fn shared_input_with_roots(
+    input: &Path,
+    cargo_home: Option<&Path>,
+    rustup_home: Option<&Path>,
+) -> bool {
+    if input.starts_with("/rustc") {
+        return true;
+    }
+    let under = |root: Option<&Path>| {
+        root.is_some_and(|r| !r.as_os_str().is_empty() && input.starts_with(r))
+    };
+    under(cargo_home) || under(rustup_home)
 }
 
 /// An absolute dep-info input that belongs to another tree: not under
 /// this tree and not under a shared root (see [`shared_input`]).
 fn foreign_input(input: &Path, tree: &Path) -> bool {
-    input.is_absolute() && !input.starts_with(tree) && !shared_input(input)
+    let (cargo_home, rustup_home) = shared_roots();
+    foreign_input_with_roots(input, tree, cargo_home.as_deref(), rustup_home.as_deref())
+}
+
+/// [`foreign_input`] over roots already resolved, so the decision is
+/// testable without mutating the process environment.
+fn foreign_input_with_roots(
+    input: &Path,
+    tree: &Path,
+    cargo_home: Option<&Path>,
+    rustup_home: Option<&Path>,
+) -> bool {
+    input.is_absolute()
+        && !input.starts_with(tree)
+        && !shared_input_with_roots(input, cargo_home, rustup_home)
 }
 
 /// Drop every compile unit that is not provably tree-independent
@@ -1517,4 +1548,33 @@ fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Err
         // In place in the project checkout: nothing was seeded.
         seeded: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_tree_absolute_path_is_foreign_without_shared_roots() {
+        let other = Path::new("/otro-arbol/src/lib.rs");
+        let tree = Path::new("/este-arbol");
+        // No casa and no CARGO_HOME/RUSTUP_HOME: the roots are None, so
+        // nothing outside this tree counts as shared.
+        assert!(!shared_input_with_roots(other, None, None));
+        assert!(foreign_input_with_roots(other, tree, None, None));
+        // An empty root (e.g. an empty variable) is not shared either.
+        let empty = Path::new("");
+        assert!(!shared_input_with_roots(other, Some(empty), Some(empty)));
+        assert!(foreign_input_with_roots(
+            other,
+            tree,
+            Some(empty),
+            Some(empty)
+        ));
+        // A present root still marks its own inputs shared.
+        let cargo = Path::new("/compartido/registry");
+        let shared = Path::new("/compartido/registry/src/lib.rs");
+        assert!(shared_input_with_roots(shared, Some(cargo), None));
+        assert!(!foreign_input_with_roots(shared, tree, Some(cargo), None));
+    }
 }
