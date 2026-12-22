@@ -114,6 +114,8 @@ pub fn resolver(r: &Resolucion) -> Result<Value, String> {
             return Ok(json!({
                 "pedido": id.as_str(),
                 "accion": accion,
+                "pr": pr,
+                "head": head,
                 "estado": estado_actual(inbox, &id),
                 "merge": merge,
             }));

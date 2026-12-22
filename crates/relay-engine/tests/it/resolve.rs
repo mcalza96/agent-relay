@@ -363,6 +363,11 @@ fn approve_signs_the_last_registered_head_not_the_receipts() {
     recibo_relanzado(&c, json!({"pr": 7, "pr_head": viejo}));
     let salida = aprobar(&c).unwrap();
     assert_eq!(salida["merge"]["estado"], "merge-encolado", "{salida}");
+    assert_eq!(
+        (&salida["pr"], &salida["head"]),
+        (&json!(7), &json!(nuevo)),
+        "the row names what was approved"
+    );
     assert_eq!(aprobacion(&c)["head"], json!(nuevo));
     let filas = filas_merge(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
