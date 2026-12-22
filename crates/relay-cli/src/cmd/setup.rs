@@ -1340,8 +1340,10 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
     // The worktrees root may not exist yet (first check on a fresh
     // machine): probe its nearest existing ancestor, same volume.
     let mut ruta_disco = relay_core::fs::worktrees_root(proyecto);
-    while !ruta_disco.exists() && !ruta_disco.pop() {
-        break;
+    while !ruta_disco.exists() {
+        if !ruta_disco.pop() {
+            break;
+        }
     }
     let tmp_dir = relay_config::tmp_dir_maquina_en(casa).unwrap_or_else(std::env::temp_dir);
     let tmp_en_memoria = tmp_en_memoria(&tmp_dir);
