@@ -482,10 +482,25 @@ fn es_trabajo(
 /// table cannot be read: best effort, like `trabajo_in_flight`.
 #[must_use]
 pub fn trabajo_suelto(dir: &Path, desde: u64) -> Vec<(u32, u64, String)> {
+    trabajo_suelto_con(dir, desde, &|_| false)
+}
+
+/// [`trabajo_suelto`] minus the caller's auxiliaries
+/// (VIGIA-IGNORA-AUXILIARES): `es_auxiliar` is the harness adapter's own
+/// declaration of which processes are its helpers, never the turn's work;
+/// the core names no harness. The filter is per process: a child of an
+/// auxiliary (a build started inside one of its terminals) is the turn's
+/// work and still counts.
+#[must_use]
+pub fn trabajo_suelto_con(
+    dir: &Path,
+    desde: u64,
+    es_auxiliar: &dyn Fn(&relay_core::proceso::ProcesoInfo) -> bool,
+) -> Vec<(u32, u64, String)> {
     let Some(tabla) = relay_core::proceso::listar() else {
         return Vec::new();
     };
-    trabajo_suelto_en(&tabla, dir, std::process::id(), desde)
+    trabajo_suelto_en_con(&tabla, dir, std::process::id(), desde, es_auxiliar)
 }
 
 /// Pure over one process snapshot: see [`trabajo_suelto`].
@@ -496,11 +511,23 @@ pub fn trabajo_suelto_en(
     propio: u32,
     desde: u64,
 ) -> Vec<(u32, u64, String)> {
+    trabajo_suelto_en_con(tabla, dir, propio, desde, &|_| false)
+}
+
+/// Pure over one process snapshot: see [`trabajo_suelto_con`].
+#[must_use]
+pub fn trabajo_suelto_en_con(
+    tabla: &[relay_core::proceso::ProcesoInfo],
+    dir: &Path,
+    propio: u32,
+    desde: u64,
+    es_auxiliar: &dyn Fn(&relay_core::proceso::ProcesoInfo) -> bool,
+) -> Vec<(u32, u64, String)> {
     let top = relay_core::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     let fuera = relay_core::proceso::ancestros(tabla, propio);
     let mut filas: Vec<(u32, u64, String)> = tabla
         .iter()
-        .filter(|p| es_trabajo(p, &top, &fuera, desde))
+        .filter(|p| es_trabajo(p, &top, &fuera, desde) && !es_auxiliar(p))
         .map(|p| (p.pid, p.start_time, p.command_line()))
         .collect();
     filas.sort();
@@ -2143,6 +2170,7 @@ mod signal_probes {
 
     use super::{
         entrega_en_curso, recent_commit, recently_modified, trabajo_en_curso, trabajo_suelto_en,
+        trabajo_suelto_en_con,
     };
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
@@ -2467,6 +2495,43 @@ mod signal_probes {
         );
         // Nothing under the tree: nothing to resume.
         assert!(trabajo_suelto_en(&[], Path::new(WT), 999, DESDE).is_empty());
+    }
+
+    /// VIGIA-IGNORA-AUXILIARES: the caller's declared auxiliaries never
+    /// resume a finished turn, but a process of the turn spawned inside
+    /// one of them (a build in a terminal of the daemon) still counts.
+    #[test]
+    fn trabajo_suelto_ignora_auxiliares_declarados_pero_no_a_sus_hijos() {
+        const DESDE: u64 = 950;
+        let es_auxiliar = |p: &relay_core::proceso::ProcesoInfo| p.exe.ends_with("aux");
+        let demonio = en(fila(300, 70, "/h/aux", &["aux", "daemon"]), WT, 1_000);
+        let cargo_en_terminal = en(
+            fila(301, 300, "/bin/cargo", &["cargo", "nextest"]),
+            &format!("{WT}/target"),
+            1_000,
+        );
+        let servicio = en(fila(302, 70, "/h/aux", &["aux", "serve"]), WT, 1_000);
+        let cargo = en(
+            fila(
+                304,
+                70,
+                "/bin/cargo",
+                &["cargo", "nextest", "run", "-p", "x"],
+            ),
+            WT,
+            1_000,
+        );
+        let tabla = vec![demonio, cargo_en_terminal, servicio, cargo];
+        assert_eq!(
+            trabajo_suelto_en_con(&tabla, Path::new(WT), 999, DESDE, &es_auxiliar),
+            vec![
+                (301, 1_000, "cargo nextest".to_string()),
+                (304, 1_000, "cargo nextest run -p x".to_string()),
+            ]
+        );
+        // Only declared auxiliaries alive: nothing to resume for.
+        let solos = vec![en(fila(300, 70, "/h/aux", &["aux", "daemon"]), WT, 1_000)];
+        assert!(trabajo_suelto_en_con(&solos, Path::new(WT), 999, DESDE, &es_auxiliar).is_empty());
     }
 
     #[test]
