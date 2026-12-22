@@ -100,6 +100,10 @@ fn install_ps1_verifies_checksum_before_touching_the_destination() {
         text.contains("'$pkg.sha256'") || text.contains("$pkg.sha256"),
         "sidecar"
     );
+    assert!(
+        text.contains("if ($sidecar)"),
+        "empty sidecar is guarded before Trim and reports a mismatch"
+    );
     assert!(mismatch < swap, "checksum verified before the swap");
 }
 
@@ -133,6 +137,14 @@ fn install_ps1_guards_a_git_clone_and_restores_a_previous_install() {
         "in-use failure leaves it intact"
     );
     assert!(text.contains("was restored"), "mid-way failure restores it");
+    assert!(
+        text.contains("could not be restored and was left at $backup"),
+        "failed restore says so and names the .anterior folder"
+    );
+    assert!(
+        text.contains("there was no previous installation"),
+        "fresh install failure says there was no previous installation"
+    );
 }
 
 #[test]
@@ -145,6 +157,18 @@ fn install_ps1_accepts_install_sh_variables_and_prints_next_step() {
     );
     assert!(text.contains("RELAY_RELEASE_BASE"), "release base override");
     assert!(text.contains("Next step: relay setup"), "final step");
+    assert!(
+        text.contains("System32\\tar.exe"),
+        "uses the tar that ships with Windows by its full path"
+    );
+    assert!(
+        text.contains("Invoke-Checked $tarExe"),
+        "extraction runs the full tar path, never a bare tar from PATH"
+    );
+    assert!(
+        !text.contains("Get-Command tar") && !text.contains("Invoke-Checked 'tar'"),
+        "no bare tar lookup or invocation"
+    );
 }
 
 /// `install.sh` under a Windows-flavoured `uname` (Git Bash) must print
@@ -200,6 +224,10 @@ fn install_docs_and_release_publish_the_windows_line() {
     assert!(
         readme.contains("Windows on `x86_64` is experimental"),
         "README marks windows experimental"
+    );
+    assert!(
+        readme.contains("adds the skill's `bin` folder to your user `PATH`"),
+        "README says Windows adds bin to PATH instead of linking into ~/.local/bin"
     );
     let release = std::fs::read_to_string(repo_root().join(".github/workflows/release.yml"))
         .expect("release.yml");
@@ -387,6 +415,25 @@ fn windows_installer_rejects_a_tampered_checksum_without_writing() {
     assert!(
         !skill_dir(&profile).exists(),
         "nothing installed on checksum failure"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_installer_rejects_an_empty_checksum_without_writing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let profile = tmp.path().join("profile");
+    let base = tmp.path().join("release");
+    let dir = base.join("latest/download");
+    fake_package(&dir, "fresh\n", false, false);
+    std::fs::write(dir.join(format!("{PKG}.sha256")), "").expect("empty sidecar");
+
+    let (code, _out, err) = correr(tmp.path(), &profile, &base, None, None);
+    assert_ne!(code, 0, "empty checksum must fail");
+    assert!(err.contains("checksum mismatch"), "{err}");
+    assert!(
+        !skill_dir(&profile).exists(),
+        "nothing installed on empty checksum"
     );
 }
 

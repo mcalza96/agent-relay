@@ -50,8 +50,11 @@ function Install-AgentRelay {
     if (-not $gitCmd -or -not $shPath) {
         throw 'install.ps1: Git for Windows is required but was not found (relay uses its sh.exe). Install it with: winget install Git.Git'
     }
-    if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {
-        throw 'install.ps1: tar is required but was not found in PATH (Windows 10 and later ship it as System32\tar.exe)'
+    $windowsRoot = $env:SystemRoot
+    if (-not $windowsRoot) { $windowsRoot = [Environment]::GetFolderPath('Windows') }
+    $tarExe = Join-Path $windowsRoot 'System32\tar.exe'
+    if (-not (Test-Path -LiteralPath $tarExe)) {
+        throw "install.ps1: tar is required but was not found at $tarExe (Windows 10 and later ship it there)"
     }
 
     # --- destination (a temp profile can stand in through USERPROFILE) -
@@ -118,7 +121,12 @@ function Install-AgentRelay {
         }
 
         $sidecar = Get-Content -LiteralPath (Join-Path $tmpRoot "$pkg.sha256") -TotalCount 1
-        $expected = (($sidecar -split '\s+')[0]).Trim().ToLowerInvariant()
+        $expected = ''
+        if ($sidecar) {
+            foreach ($token in ($sidecar -split '\s+')) {
+                if ($token) { $expected = $token.Trim().ToLowerInvariant(); break }
+            }
+        }
         $actual = (Get-FileHash -LiteralPath (Join-Path $tmpRoot $pkg) -Algorithm SHA256).Hash.ToLowerInvariant()
         if (-not $expected -or ($expected -ne $actual)) {
             throw "install.ps1: checksum mismatch for $pkg; nothing was installed"
@@ -129,7 +137,7 @@ function Install-AgentRelay {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
         $stage = Join-Path $parent ('.relay-install-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $stage | Out-Null
-        Invoke-Checked 'tar' @('-xzf', "`"$(Join-Path $tmpRoot $pkg)`"", '-C', "`"$stage`"") "could not extract $pkg"
+        Invoke-Checked $tarExe @('-xzf', "`"$(Join-Path $tmpRoot $pkg)`"", '-C', "`"$stage`"") "could not extract $pkg"
 
         $stagedExe = Join-Path $stage 'bin\relay.exe'
         if (-not (Test-Path -LiteralPath $stagedExe)) {
@@ -166,9 +174,21 @@ function Install-AgentRelay {
         catch {
             $moveError = $_.Exception.Message
             if ($backup) {
-                try { Move-Item -LiteralPath $backup -Destination $skillDir } catch { }
+                $restored = $false
+                $restoreError = $null
+                try {
+                    Move-Item -LiteralPath $backup -Destination $skillDir
+                    $restored = $true
+                }
+                catch {
+                    $restoreError = $_.Exception.Message
+                }
+                if ($restored) {
+                    throw "install.ps1: could not install the new package ($moveError); the previous installation was restored"
+                }
+                throw "install.ps1: could not install the new package ($moveError); the previous installation could not be restored and was left at $backup ($restoreError)"
             }
-            throw "install.ps1: could not install the new package ($moveError); the previous installation was restored"
+            throw "install.ps1: could not install the new package ($moveError); there was no previous installation"
         }
         $stage = $null
 

@@ -124,8 +124,9 @@ relay --version
 ```
 
 You should see `Installed agent-relay (...) at ~/.agents/skills/agent-relay` and
-`Next step: relay setup`. The installer links `relay` into `~/.local/bin`; if it prints a
+`Next step: relay setup`. On macOS/Linux the installer links `relay` into `~/.local/bin`; if it prints a
 line telling you to extend your `PATH`, add it and open a new terminal before continuing.
+On Windows (experimental) it creates no link: it adds the skill's `bin` folder to your user `PATH` instead (open a new terminal to use it there).
 
 ### 3. Set up your project
 
