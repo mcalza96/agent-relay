@@ -137,6 +137,11 @@
           "const": "fuera_de_zona",
           "description": "The verdict approves or returns heads outside every `[firma]` zone;\na head in a zone stays a shadow decision.",
           "type": "string"
+        },
+        {
+          "const": "aprobar_fuera_de_zona",
+          "description": "Only an approval outside every `[firma]` zone and with no deleted\nassertions decides; returns and escalations stay shadow decisions.",
+          "type": "string"
         }
       ]
     },
