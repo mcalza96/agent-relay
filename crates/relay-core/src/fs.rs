@@ -174,19 +174,6 @@ pub fn ruta_externa(path: &Path) -> String {
     }
 }
 
-/// A local path as a git URL: `file:///` plus the slash-spelled absolute
-/// path. A bare `C:\...` is read by git as `host:path` over ssh
-/// ("hostname contains invalid characters"); a UNC share becomes
-/// `file://server/share`.
-#[must_use]
-pub fn url_git_local(path: &Path) -> String {
-    let texto = ruta_externa(path);
-    if let Some(rest) = texto.strip_prefix("//") {
-        return format!("file://{rest}");
-    }
-    format!("file:///{}", texto.trim_start_matches('/'))
-}
-
 /// Machine temp roots, deduplicated by canonical path: `TMPDIR`/`TEMP` plus
 /// the well-known Unix spots macOS firmlinks resolve to. Callers scan every
 /// entry instead of naming `/tmp`.
@@ -306,26 +293,6 @@ pub fn resolve_alias(ruta: &str) -> String {
         }
         ruta.to_string()
     }
-}
-
-/// Change-detection stamp of a file, `(inode, mtime_ns)`, from its metadata
-/// alone (never opened). Windows has no stable inode in `std`, so it reads 0
-/// there and the mtime and size carry the comparison.
-#[must_use]
-pub fn file_stamp(md: &std::fs::Metadata) -> (u64, i128) {
-    let mtime_ns = md
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX));
-    #[cfg(unix)]
-    let inode = {
-        use std::os::unix::fs::MetadataExt;
-        md.ino()
-    };
-    #[cfg(not(unix))]
-    let inode = 0;
-    (inode, mtime_ns)
 }
 
 /// Sets the modification time of `path`, file or directory.
@@ -1415,24 +1382,6 @@ mod pruebas {
 }
 
 #[cfg(test)]
-mod stamp_tests {
-    #[test]
-    fn file_stamp_changes_with_the_mtime() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let ruta = dir.path().join("f");
-        std::fs::write(&ruta, "a")?;
-        let antes = super::file_stamp(&std::fs::metadata(&ruta)?);
-        let f = std::fs::File::options().write(true).open(&ruta)?;
-        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))?;
-        let despues = super::file_stamp(&std::fs::metadata(&ruta)?);
-        assert_eq!(despues.1, 1_000_000_000_000);
-        assert_ne!(antes.1, despues.1);
-        assert_eq!(antes.0, despues.0, "same file, same inode");
-        Ok(())
-    }
-}
-
-#[cfg(test)]
 mod lock_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -1483,22 +1432,6 @@ mod lock_tests {
         set_modified(dir.path(), cuando).unwrap();
         let leido = std::fs::metadata(dir.path()).unwrap().modified().unwrap();
         assert_eq!(leido, cuando);
-    }
-
-    /// A local remote is a `file:///` URL with slashes: a bare path is
-    /// read by git as `host:path`.
-    #[test]
-    fn url_git_local_is_a_file_url_with_slashes() {
-        assert_eq!(url_git_local(Path::new("/tmp/x")), "file:///tmp/x");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn url_git_local_drops_the_verbatim_prefix() {
-        assert_eq!(
-            url_git_local(Path::new(r"\\?\C:\Users\dev\origin.git")),
-            "file:///C:/Users/dev/origin.git"
-        );
     }
 
     /// `canonical` documents "without the Windows verbatim prefix", also

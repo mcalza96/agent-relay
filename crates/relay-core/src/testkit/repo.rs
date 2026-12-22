@@ -46,6 +46,19 @@ pub fn escaped_path(path: &Path) -> String {
         .to_string()
 }
 
+/// A local path as a git URL: `file:///` plus the slash-spelled absolute
+/// path. A bare `C:\...` is read by git as `host:path` over ssh
+/// ("hostname contains invalid characters"); a UNC share becomes
+/// `file://server/share`.
+#[must_use]
+pub fn url_git_local(path: &Path) -> String {
+    let text = crate::fs::ruta_externa(path);
+    if let Some(rest) = text.strip_prefix("//") {
+        return format!("file://{rest}");
+    }
+    format!("file:///{}", text.trim_start_matches('/'))
+}
+
 /// One entry of the template tree: a directory (including empty ones, which
 /// git needs: `refs/heads`, `objects/pack`, ...) or a file.
 enum Entry {
@@ -170,7 +183,7 @@ fn build_template() -> FixtureResult<Template> {
     run(&app, &["init", "-q", "-b", "main"])?;
     // The bare origin never commits; the checkout carries the identity.
     persist_identity(&app)?;
-    let remote = crate::fs::url_git_local(&origin);
+    let remote = url_git_local(&origin);
     for args in [
         &["config", "commit.gpgsign", "false"][..],
         &["config", "core.hooksPath", "/dev/null"],
@@ -296,12 +309,7 @@ impl Builder {
         let origin = base.join("origin.git");
         run(
             &app,
-            &[
-                "remote",
-                "set-url",
-                "origin",
-                &crate::fs::url_git_local(&origin),
-            ],
+            &["remote", "set-url", "origin", &url_git_local(&origin)],
         )?;
         let mut repo = Repo {
             base,
@@ -498,7 +506,7 @@ pub mod git {
         let main = init(&seed, "f.txt", "base\n")?;
         super::run(
             &seed,
-            &["remote", "add", "origin", &crate::fs::url_git_local(&bare)],
+            &["remote", "add", "origin", &super::url_git_local(&bare)],
         )?;
         super::run(&seed, &["push", "-q", "origin", "main"])?;
         let _ = main;
@@ -507,7 +515,7 @@ pub mod git {
             &[
                 "clone",
                 "-q",
-                &crate::fs::url_git_local(&bare),
+                &super::url_git_local(&bare),
                 &crate::fs::ruta_externa(&clone),
             ],
         )?;
@@ -529,8 +537,24 @@ pub mod git {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{escaped_path, quoted_path, template_build_count, Builder, Repo};
+    use super::{escaped_path, quoted_path, template_build_count, url_git_local, Builder, Repo};
     use std::path::Path;
+
+    /// A local remote is a `file:///` URL with slashes: a bare path is
+    /// read by git as `host:path`.
+    #[test]
+    fn url_git_local_is_a_file_url_with_slashes() {
+        assert_eq!(url_git_local(Path::new("/tmp/x")), "file:///tmp/x");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn url_git_local_drops_the_verbatim_prefix() {
+        assert_eq!(
+            url_git_local(Path::new(r"\\?\C:\Users\dev\origin.git")),
+            "file:///C:/Users/dev/origin.git"
+        );
+    }
 
     #[test]
     fn two_repos_are_independent() {

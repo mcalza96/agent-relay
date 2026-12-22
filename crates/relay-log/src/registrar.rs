@@ -125,24 +125,6 @@ pub(crate) fn escribir(
     }
     for efecto in transicion.efectos() {
         match efecto {
-            Efecto::Avisar {
-                destinatario,
-                clave,
-            } => {
-                let cuerpo = serde_json::to_string(&serde_json::json!({
-                    "pedido": evento.pedido().as_str(),
-                    "tipo": evento.nombre(),
-                    "destinatario": destinatario,
-                }))
-                .map_err(|e| Error::Json {
-                    motivo: e.to_string(),
-                })?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
-                     VALUES(?1, ?2, ?3, NULL)",
-                    params![clave, destinatario, cuerpo],
-                )?;
-            }
             Efecto::PublicarEstado { head, verde } => {
                 // The engine publishes it on GitHub; one row per (order, head, verdict).
                 let cuerpo = serde_json::json!({
@@ -236,7 +218,6 @@ pub(crate) fn escribir(
                     params![clave, "po", cuerpo],
                 )?;
             }
-            _ => {}
         }
     }
     Ok(())

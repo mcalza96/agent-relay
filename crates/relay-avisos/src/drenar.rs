@@ -1,6 +1,6 @@
 //! One pass over the notice outbox and the open commitments.
 //!
-//! `pasar` delivers every pending `Avisar` row to its mailbox, then runs
+//! `pasar` delivers every pending notice row to its mailbox, then runs
 //! `pasar_compromisos`: expired commitments (`vence_ts` reached) are looked
 //! at: those whose outcome happened close, the rest
 //! record progress, and the quiet ones climb the ladder (holder, technical
@@ -23,7 +23,7 @@ use crate::Error;
 /// What one pass did, for the sweep log.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reporte {
-    /// `Avisar` rows delivered (resends excluded).
+    /// Notice rows delivered (resends excluded).
     pub entregados: usize,
     /// Commitment reminders and escalations (resends excluded).
     pub escalados: usize,
@@ -431,7 +431,7 @@ fn fases(base: &Connection) -> Result<HashMap<String, (Fase, String)>, Error> {
     Ok(mapa)
 }
 
-/// Undelivered `Avisar` rows, oldest first.
+/// Undelivered outbox rows, oldest first.
 fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
     let mut stmt = base.prepare(
         "SELECT clave, destinatario, cuerpo FROM outbox

@@ -9,8 +9,8 @@
 #![allow(clippy::expect_used)]
 
 use relay_core::{
-    aplicar, Actor, Efecto, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId, Rechazo,
-    SesionId, Sha, Ticket, Transicion,
+    aplicar, Actor, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId, Rechazo, SesionId,
+    Sha, Ticket, Transicion,
 };
 
 pub fn ped() -> Pedido {
@@ -141,13 +141,6 @@ pub fn corre(p: &Pedido, pasos: &[S]) -> Pedido {
 /// Corre esperando rechazo en el unico paso.
 pub fn falla(p: &Pedido, s: &S) -> Rechazo {
     aplicar(p, &ev(p, s)).expect_err("debe rechazar")
-}
-
-pub fn avisos(t: &Transicion) -> Vec<&Efecto> {
-    t.efectos()
-        .iter()
-        .filter(|e| matches!(e, Efecto::Avisar { .. }))
-        .collect()
 }
 
 pub fn hasta_trabajando() -> Vec<S> {

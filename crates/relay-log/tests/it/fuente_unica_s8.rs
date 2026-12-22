@@ -1,8 +1,7 @@
-//! FUENTE-UNICA-S8 characterization: open PM lines answer from the
-//! `lineas` table of `eventos.db` (the frozen `.lineas/*.json` record
-//! only fills lines opened before the cut, and the table wins per name),
-//! and the gate `modo` is the generated column of the gate event row —
-//! including on a database migrated from schema version 4.
+//! FUENTE-UNICA-S8 characterization: the gate `modo` is the generated
+//! column of the gate event row, including on a database migrated from
+//! schema version 4; and a base that still has the retired `lineas` table
+//! opens and reads whole.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::json;
@@ -60,4 +59,41 @@ fn gate_modo_filters_by_the_column_also_after_migrating_a_v4_base() {
     let inc = valor(relay_log::consultas::gate_rows_modo(&base, "incremental"));
     assert_eq!(inc.len(), 1);
     assert_eq!(inc[0]["tree"], json!("T2"));
+}
+
+#[test]
+fn a_base_with_the_retired_lineas_table_opens_and_keeps_every_row() {
+    let tablas = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'lineas'";
+    let tmp = tempfile::tempdir().unwrap();
+    let ruta = relay_log::ruta_db(tmp.path());
+    let base = valor(relay_log::conectar(&ruta));
+    let nuevas: i64 = base.query_row(tablas, [], |f| f.get(0)).unwrap();
+    assert_eq!(nuevas, 0, "a new base has no `lineas`");
+    drop(base);
+    // The current version (no migration runs) and an older one (it does).
+    for version in [relay_log::esquema::VERSION_ESQUEMA, 8] {
+        let vieja = rusqlite::Connection::open(&ruta).unwrap();
+        vieja
+            .execute_batch(&format!(
+                r#"CREATE TABLE IF NOT EXISTS lineas(
+                     nombre TEXT PRIMARY KEY, datos TEXT NOT NULL, ts TEXT NOT NULL);
+                   INSERT OR REPLACE INTO lineas VALUES('l-1', '{{}}', 't');
+                   INSERT OR REPLACE INTO outbox VALUES('P-9:EnRevision->PrAbierta:po', 'po',
+                     '{{"pedido":"P-9","tipo":"PrAbierta","destinatario":"po"}}', NULL);
+                   PRAGMA user_version = {version};"#
+            ))
+            .unwrap();
+        drop(vieja);
+        let base = valor(relay_log::conectar(&ruta));
+        let linea: String = base
+            .query_row("SELECT nombre FROM lineas", [], |f| f.get(0))
+            .unwrap();
+        assert_eq!(linea, "l-1", "version {version}");
+        let aviso: (String, Option<String>) = base
+            .query_row("SELECT destinatario, entregado_ts FROM outbox", [], |f| {
+                Ok((f.get(0)?, f.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(aviso, ("po".to_string(), None), "version {version}");
+    }
 }

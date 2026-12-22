@@ -71,7 +71,10 @@ impl Mundo {
             &app,
             &[
                 "config",
-                &format!("url.{}.insteadOf", relay_core::fs::url_git_local(&bare)),
+                &format!(
+                    "url.{}.insteadOf",
+                    relay_core::testkit::repo::url_git_local(&bare)
+                ),
                 "https://github.com/o/app.git",
             ],
         );

@@ -1,13 +1,13 @@
 #![allow(clippy::expect_used)]
 //! Generador de propiedades (`proptest-state-machine`): el modelo minimo
 //! (`Fase`) pliega secuencias validas e invalidas sobre `aplicar` y
-//! comprueba invariantes, rechazos sin movimiento y avisos de `TABLA`.
+//! comprueba invariantes y rechazos sin movimiento.
 
 use proptest::prelude::*;
 use proptest_state_machine::{prop_state_machine, ReferenceStateMachine, StateMachineTest};
 use relay_core::{
-    aplicar, avisos_de, Actor, ArbolId, Efecto, Estado, Evento, Fase, Instante, IntentoId,
-    NumeroPr, Pedido, PedidoId, SesionId, Sha, Ticket,
+    aplicar, Actor, ArbolId, Estado, Evento, Fase, Instante, IntentoId, NumeroPr, Pedido, PedidoId,
+    SesionId, Sha, Ticket,
 };
 
 /// Un paso del generador: un evento coherente o un sabotaje invalido.
@@ -403,21 +403,6 @@ impl StateMachineTest for Tabla {
                     esperado.0,
                     "aplicar discrepa del oraculo en {paso:?}"
                 );
-                let avisos: Vec<&Efecto> = t
-                    .efectos()
-                    .iter()
-                    .filter(|e| matches!(e, Efecto::Avisar { .. }))
-                    .collect();
-                let esperados = avisos_de(fase_antes, esperado.0, sut.id().as_str());
-                assert_eq!(
-                    avisos.len(),
-                    esperados.len(),
-                    "avisos de mas o de menos en {fase_antes:?}->{:?}",
-                    esperado.0
-                );
-                for (dado, pedido) in avisos.iter().zip(esperados.iter()) {
-                    assert_eq!(*dado, pedido, "aviso distinto al de TABLA");
-                }
                 t.nuevo_pedido().clone()
             }
             Err(rechazo) => {

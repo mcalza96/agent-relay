@@ -174,8 +174,8 @@ impl Mundo {
         .is_ok()
     }
 
-    /// One table notice for the PO, as `relay_log::registrar` writes an
-    /// `Efecto::Avisar` (the review chain itself notifies nobody).
+    /// One stored notice row for the PO: the review chain itself notifies
+    /// nobody.
     fn aviso_po(&self) {
         let cuerpo = serde_json::json!({"pedido": PEDIDO, "tipo": "Escalado",
                                         "destinatario": "po"});
