@@ -124,9 +124,8 @@ pub fn validate(
 ) -> Result<(Value, String, Vec<String>, Vec<String>), String> {
     let entry = live_entry(entry)?;
     let dir = PathBuf::from(text(&entry, "directory"));
-    let same = |a: &Path, b: &Path| {
-        relay_core::fs::canonical(a).ok() == relay_core::fs::canonical(b).ok()
-    };
+    let same =
+        |a: &Path, b: &Path| relay_core::fs::canonical(a).ok() == relay_core::fs::canonical(b).ok();
     if !same(cwd, &dir) {
         return Err(format!(
             "[regla:cwd] la entrega debe ejecutarse desde el worktree del pedido ({}); haz `cd` a ese directorio y repite la entrega",
