@@ -66,8 +66,7 @@ pub fn run(args: &[String]) -> i32 {
     else {
         return crate::salida::uso(USO);
     };
-    let Some(gestion) = Path::new(&gestion)
-        .canonicalize()
+    let Some(gestion) = relay_core::fs::canonical(Path::new(&gestion))
         .ok()
         .filter(|p| p.is_dir())
     else {

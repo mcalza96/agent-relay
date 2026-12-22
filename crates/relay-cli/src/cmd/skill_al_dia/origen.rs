@@ -16,9 +16,10 @@ pub(crate) fn checkout_principal(
     registro: &relay_config::Registro,
 ) -> Option<PathBuf> {
     let gestion = relay_config::gestion_de(buzon);
-    let gestion = std::fs::canonicalize(&gestion).unwrap_or_else(|_| gestion.clone());
+    let gestion = relay_core::fs::canonical(&gestion).unwrap_or_else(|_| gestion.clone());
     registro.lista().into_iter().find_map(|e| {
-        let g = std::fs::canonicalize(&e.gestion).unwrap_or_else(|_| PathBuf::from(&e.gestion));
+        let g = relay_core::fs::canonical(std::path::Path::new(&e.gestion))
+            .unwrap_or_else(|_| PathBuf::from(&e.gestion));
         (g == gestion && !e.repo.is_empty()).then(|| PathBuf::from(&e.repo))
     })
 }

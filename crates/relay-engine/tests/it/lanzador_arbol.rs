@@ -114,6 +114,81 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
         .contains("otro pedido"));
 }
 
+/// A marker written by a previous binary may spell its paths differently
+/// (on Windows the verbatim prefix `std::fs::canonicalize` added to
+/// `gestion`); relaunched after the upgrade, `preparar` must recover that
+/// worktree, not refuse it as another request's. Here the legacy spelling
+/// is a trailing `/.`, which resolves to the same path on every platform.
+#[test]
+fn prepare_recovers_a_marker_whose_paths_a_previous_binary_spelled_differently() {
+    use relay_engine::lanzador::preparar::{preparar, Comprobaciones};
+    use relay_git::arbol::{Git, GitCli};
+    use std::path::Path;
+    struct C;
+    impl Comprobaciones for C {
+        fn main_fresco(&self, p: &Path) -> Result<String, String> {
+            GitCli
+                .correr(p, &["rev-parse", "HEAD"])
+                .map_err(|e| e.to_string())
+        }
+        fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn sembrar(&self, _: &Path, _: &Path) {}
+    }
+    let d = tempfile::tempdir().unwrap();
+    let d = relay_core::fs::canonical(d.path()).unwrap();
+    let (repo, root) = (d.join("app"), d.join("g/inbox"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    for a in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+    ] {
+        GitCli.correr(&repo, a).unwrap();
+    }
+    let e = serde_json::json!({"id": "P1"});
+    let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
+    let dir = d.join(".scrum-worktrees/app/P1");
+    let gitdir = GitCli
+        .correr(&dir, &["rev-parse", "--path-format=absolute", "--git-dir"])
+        .unwrap();
+    let marker = Path::new(gitdir.trim()).join("scrum-dev.json");
+    let respell = |m: &serde_json::Value| {
+        let mut m = m.clone();
+        for k in ["project", "gestion", "directory"] {
+            let v = format!("{}/.", m[k].as_str().unwrap());
+            m[k] = serde_json::Value::String(v);
+        }
+        std::fs::write(&marker, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    };
+    respell(&m);
+    let recuperado = preparar(&GitCli, &C, &root, &repo, &e)
+        .expect("a marker spelled by the previous binary is still this request's");
+    assert_eq!(recuperado["id"], "P1");
+    // The tolerance is for spellings of the same path, not for any path:
+    // a `gestion` that names another directory is another request's tree.
+    let mut ajeno = recuperado.clone();
+    ajeno["gestion"] = serde_json::json!(d.join("otra-gestion").to_string_lossy());
+    std::fs::write(&marker, serde_json::to_string_pretty(&ajeno).unwrap()).unwrap();
+    assert!(
+        preparar(&GitCli, &C, &root, &repo, &e)
+            .unwrap_err()
+            .contains("otro pedido"),
+        "a gestion naming another directory must still be refused"
+    );
+}
+
 #[test]
 fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_the_branch() {
     use relay_engine::lanzador::preparar::{preparar, Comprobaciones};

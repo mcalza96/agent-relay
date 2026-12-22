@@ -192,7 +192,7 @@ fn ultima_lectura(root: &Path, ctx: &Contexto) -> Option<String> {
             }
         }
     }
-    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let real = relay_core::fs::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let cajas: Vec<String> = std::fs::read_dir(root)
         .map(|it| {
             it.filter_map(Result::ok)
@@ -221,9 +221,9 @@ fn ultima_lectura(root: &Path, ctx: &Contexto) -> Option<String> {
                 _ => PathBuf::from(raiz),
             };
             let ruta = Path::new(&ctx.directorio).join(expandida);
-            let ruta = std::fs::canonicalize(&ruta).unwrap_or(ruta);
+            let ruta = relay_core::fs::canonical(&ruta).unwrap_or(ruta);
             let nombrada = relay_core::inbox::resolve_inbox(&ruta);
-            let nombrada = std::fs::canonicalize(&nombrada).unwrap_or(nombrada);
+            let nombrada = relay_core::fs::canonical(&nombrada).unwrap_or(nombrada);
             if ruta == real || nombrada == real {
                 return Some(pm);
             }

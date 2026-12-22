@@ -151,8 +151,8 @@ pub(crate) fn exigir_limpio(git: &dyn Git, dir: &Path) -> Result<(), String> {
 
 fn exigir_reporte(gestion: &Path, reporte: &str) -> Result<std::path::PathBuf, String> {
     let error = || "--reporte debe ser un archivo no vacío dentro de la carpeta de gestión";
-    let ruta = std::fs::canonicalize(reporte).map_err(|_| error())?;
-    let gestion = std::fs::canonicalize(gestion).map_err(|_| error())?;
+    let ruta = relay_core::fs::canonical(std::path::Path::new(reporte)).map_err(|_| error())?;
+    let gestion = relay_core::fs::canonical(gestion).map_err(|_| error())?;
     let lleno = std::fs::read_to_string(&ruta).is_ok_and(|t| !t.trim().is_empty());
     if !lleno || ruta == gestion || !ruta.starts_with(&gestion) {
         return Err(error().into());

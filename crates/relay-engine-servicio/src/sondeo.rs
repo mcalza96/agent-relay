@@ -64,7 +64,12 @@ const MEMORIA: usize = 32;
 pub fn normalizar(cmd: &str) -> String {
     cmd.split_whitespace()
         .map(|w| {
-            if w.ends_with("/bin/relay") || w == "$R" || w == "\"$R\"" {
+            let spelled = w.replace('\\', "/");
+            if spelled.ends_with("/bin/relay")
+                || spelled.ends_with("/bin/relay.exe")
+                || w == "$R"
+                || w == "\"$R\""
+            {
                 "relay"
             } else {
                 w

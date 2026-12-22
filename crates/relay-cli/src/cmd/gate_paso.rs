@@ -20,7 +20,7 @@ fn gestiones(casa: &Path) -> Vec<PathBuf> {
         .filter(|e| !registro.pausada(&e.gestion))
         .map(|e| PathBuf::from(&e.gestion))
         .filter(|g| g.is_dir())
-        .map(|g| std::fs::canonicalize(&g).unwrap_or(g))
+        .map(|g| relay_core::fs::canonical(&g).unwrap_or(g))
         .collect();
     vistas.sort();
     vistas.dedup();

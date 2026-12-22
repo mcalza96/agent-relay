@@ -175,7 +175,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         None => cwd,
     };
-    let raiz = std::fs::canonicalize(&raiz).unwrap_or(raiz);
+    let raiz = relay_core::fs::canonical(&raiz).unwrap_or(raiz);
     let sistema = Sistema;
     let buzon = sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
     let buzon = buzon.trim();

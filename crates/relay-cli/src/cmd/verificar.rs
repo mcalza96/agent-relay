@@ -81,7 +81,7 @@ pub(crate) fn arbol_vigente(partida: &Path) -> Option<PathBuf> {
 /// Another repo's management dir (M-4329, M-6495): the generated tree there
 /// belongs to someone else, so there is nothing to demand here.
 fn es_gestion_ajena(sistema: &impl Entorno, proyecto: &Path) -> bool {
-    let real = std::fs::canonicalize(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
+    let real = relay_core::fs::canonical(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
     let casa = sistema
         .var("AGENT_RELAY_DIR")
         .filter(|c| !c.trim().is_empty())
@@ -89,9 +89,10 @@ fn es_gestion_ajena(sistema: &impl Entorno, proyecto: &Path) -> bool {
     let Some(casa) = casa else { return false };
     let filas = relay_engine_base::contexto::proyectos_registrados(Some(Path::new(&casa)));
     filas.iter().any(|(repo, gestion)| {
-        let (Ok(r_repo), Ok(r_gestion)) =
-            (std::fs::canonicalize(repo), std::fs::canonicalize(gestion))
-        else {
+        let (Ok(r_repo), Ok(r_gestion)) = (
+            relay_core::fs::canonical(Path::new(repo)),
+            relay_core::fs::canonical(Path::new(gestion)),
+        ) else {
             return false;
         };
         r_gestion == real && r_repo != real

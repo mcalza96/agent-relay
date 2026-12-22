@@ -1549,9 +1549,7 @@ pub fn deliver(
     // never from the main checkout.
     let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
     let command = selection(&config);
-    let project_name = req
-        .project
-        .canonicalize()
+    let project_name = relay_core::fs::canonical(&req.project)
         .unwrap_or_else(|_| req.project.clone())
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -2120,9 +2118,7 @@ pub fn full(
         &tip,
         req.gate_base.as_deref(),
     ) {
-        let project_name = req
-            .project
-            .canonicalize()
+        let project_name = relay_core::fs::canonical(&req.project)
             .unwrap_or_else(|_| req.project.clone())
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -2136,9 +2132,7 @@ pub fn full(
         ),
         None => None,
     };
-    let project_name = req
-        .project
-        .canonicalize()
+    let project_name = relay_core::fs::canonical(&req.project)
         .unwrap_or_else(|_| req.project.clone())
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
