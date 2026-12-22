@@ -1,0 +1,420 @@
+//! SETUP-CHECK: `relay setup --check` (and `--json`) over real temp
+//! worlds with doubles for `gh`, the harness executable and the
+//! service manager: PATH is exactly the doubles dir (plus a git
+//! symlink), HOME and the relay casa live inside the temp world, and
+//! no file may change under `--check`.
+
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+struct Mundo {
+    _tmp: tempfile::TempDir,
+    base: PathBuf,
+    home: PathBuf,
+    bin: PathBuf,
+    repo: PathBuf,
+}
+
+fn git_real() -> PathBuf {
+    let path = std::env::var_os("PATH").expect("PATH");
+    for dir in std::env::split_paths(&path) {
+        let candidato = dir.join("git");
+        if candidato.is_file() {
+            return candidato;
+        }
+    }
+    panic!("git not found on the test PATH");
+}
+
+#[cfg(target_os = "linux")]
+fn servicio_double(bin: &Path, estado: &Path) {
+    let estado_txt = estado.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        bin,
+        "systemctl",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
+             case \"$*\" in\n\
+             *daemon-reload*) exit 0 ;;\n\
+             *enable*) exit 0 ;;\n\
+             *restart*) touch \"{estado_txt}/active\"; exit 0 ;;\n\
+             *is-active*) [ -f \"{estado_txt}/active\" ] && exit 0 || exit 3 ;;\n\
+             esac\nexit 0\n"
+        ),
+        "@echo off\r\nexit 0\r\n",
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn servicio_double(bin: &Path, estado: &Path) {
+    let estado_txt = estado.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        bin,
+        "launchctl",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
+             case \"$1\" in\n\
+             list) [ -f \"{estado_txt}/loaded\" ] && exit 0 || exit 1 ;;\n\
+             unload) rm -f \"{estado_txt}/loaded\"; exit 0 ;;\n\
+             load) touch \"{estado_txt}/loaded\"; exit 0 ;;\n\
+             esac\nexit 0\n"
+        ),
+        "@echo off\r\nexit 0\r\n",
+    );
+}
+
+/// Temp world: git repo `app/` (with a `Cargo.toml`, so setup deduces
+/// a real gate) and doubles for `gh` and the harness. `gh repo view`
+/// answers `permiso` (the viewer permission) when given.
+fn mundo(permiso: Option<&str>) -> Mundo {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = relay_core::fs::canonical(tmp.path()).expect("canonical");
+    let home = base.join("home");
+    let bin = base.join("bin");
+    let estado = base.join("estado");
+    let repo = base.join("app");
+    for dir in [&home, &bin, &estado, &repo] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    relay_core::testkit::repo::init(&repo).expect("git init");
+    std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\n").expect("cargo");
+    std::os::unix::fs::symlink(git_real(), bin.join("git")).expect("git symlink");
+    let repo_view = match permiso {
+        Some(p) => format!("echo {p}; exit 0"),
+        None => "echo 'no permission answer' >&2; exit 1".to_string(),
+    };
+    let gh_script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"auth\" ]; then echo 'Logged in to github.com'; exit 0; fi\n\
+         if [ \"$1\" = \"repo\" ]; then {repo_view}; fi\n\
+         echo \"unexpected gh call: $*\" >&2; exit 1\n"
+    );
+    relay_core::testkit::bin::write_double(&bin, "gh", &gh_script, "@echo off\r\nexit 1\r\n");
+    relay_core::testkit::bin::write_double(
+        &bin,
+        "opencode",
+        "#!/bin/sh\nexit 0\n",
+        "@echo off\r\nexit 0\r\n",
+    );
+    servicio_double(&bin, &estado);
+    Mundo {
+        _tmp: tmp,
+        base,
+        home,
+        bin,
+        repo,
+    }
+}
+
+/// Hermetic binary run: blank environment, PATH is only the doubles
+/// dir, HOME and the relay casa inside the temp world.
+fn relay(mundo: &Mundo, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.env_clear();
+    cmd.args(args).current_dir(&mundo.repo);
+    cmd.env("HOME", &mundo.home);
+    let path = format!("{}:/usr/bin:/bin", mundo.bin.display());
+    cmd.env("PATH", path);
+    cmd.env("AGENT_RELAY_DIR", mundo.home.join(".agent-relay"));
+    cmd.env("AGENT_RELAY_SKILL", mundo.home.join("skill-inexistente"));
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("relay runs")
+}
+
+fn texto(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+fn git(mundo: &Mundo, args: &[&str]) -> Output {
+    relay_core::entorno::entorno_git()
+        .args(["-C", mundo.repo.to_str().unwrap()])
+        .args(args)
+        .output()
+        .expect("git runs")
+}
+
+/// File contents under `raiz` (`.git` excluded), by relative path.
+fn foto(raiz: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn visita(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for entrada in std::fs::read_dir(dir).expect("read_dir") {
+            let ruta = entrada.expect("entry").path();
+            if ruta.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            let rel = ruta
+                .strip_prefix(base)
+                .expect("under base")
+                .to_string_lossy()
+                .into_owned();
+            if ruta.is_dir() {
+                visita(base, &ruta, out);
+            } else {
+                out.insert(rel, std::fs::read(&ruta).expect("read"));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    if raiz.is_dir() {
+        visita(raiz, raiz, &mut out);
+    }
+    out
+}
+
+/// Drives a world to complete with the real `relay setup --yes`, then
+/// (optionally) a github.com `origin`, and commits the config file
+/// setup left: the state `--check` must call ready across the board.
+fn completar(mundo: &Mundo, con_remoto: bool) {
+    let o = relay(
+        mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    assert!(o.status.success(), "setup --yes: {}", texto(&o));
+    if con_remoto {
+        let o = git(
+            mundo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/app.git",
+            ],
+        );
+        assert!(o.status.success(), "remote add: {}", texto(&o));
+    }
+    let o = git(mundo, &["add", ".agent-relay/proyecto.toml"]);
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "relay setup: commit project config",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+}
+
+fn pendientes(texto: &str) -> Vec<String> {
+    texto
+        .lines()
+        .filter(|l| l.starts_with("[pending]"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Empty plain directory: rows pending in order, exit 1, and not one
+/// file changed nor registered (the read-only promise).
+#[test]
+fn check_vacio_pending_en_orden_sin_tocar_ni_registrar() {
+    let mundo = mundo(Some("WRITE"));
+    let proj = mundo.base.join("vacio");
+    std::fs::create_dir_all(&proj).expect("mkdir vacio");
+    let antes = foto(&proj);
+    let registro = mundo.home.join(".agent-relay/proyectos.toml");
+    assert!(!registro.exists());
+
+    // The temp base sits inside this checkout: ceiling git discovery
+    // at `base` so `vacio` is honestly not a repository.
+    let techo = mundo.base.to_string_lossy().into_owned();
+    let o = relay(
+        &mundo,
+        &["setup", "--check", proj.to_str().unwrap()],
+        &[("GIT_CEILING_DIRECTORIES", &techo)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("[ready] git:"), "{t}");
+    assert!(t.contains("[pending] git-repo:"), "{t}");
+    assert!(t.contains("blocked by `config`"), "{t}");
+    assert!(t.contains("[pending] po-session:"), "{t}");
+    assert_eq!(pendientes(&t).len(), 9, "{t}");
+    assert!(
+        t.trim_end().ends_with(
+            "run `git init <project>` first, or clone the project and run setup inside it"
+        ),
+        "only the first pending fix as next step: {t}"
+    );
+    assert_eq!(foto(&proj), antes, "--check changed project files");
+    assert!(!registro.exists(), "--check registered the project");
+}
+
+/// Complete project: every row ready, exit 0, text and JSON agree.
+#[test]
+fn check_completo_todo_ready_y_json_iguala_al_texto() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert_eq!(pendientes(&t).len(), 0, "{t}");
+    assert!(t.contains("[ready] github-remote:"), "{t}");
+    assert!(t.contains("[ready] po-session:"), "{t}");
+    assert!(!t.contains("next step:"), "{t}");
+
+    let oj = relay(
+        &mundo,
+        &["setup", "--check", "--json", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let tj = String::from_utf8_lossy(&oj.stdout).into_owned();
+    assert_eq!(oj.status.code(), Some(0), "{tj}");
+    let json: serde_json::Value = serde_json::from_str(&tj).expect("json parses");
+    assert_eq!(json["next_step"], serde_json::Value::Null);
+    let del_json: Vec<(String, String)> = json["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .map(|c| {
+            (
+                c["id"].as_str().expect("id").to_string(),
+                c["status"].as_str().expect("status").to_string(),
+            )
+        })
+        .collect();
+    let del_texto: Vec<(String, String)> = t
+        .lines()
+        .filter_map(|l| {
+            let resto = l.strip_prefix('[')?;
+            let (estado, resto) = resto.split_once(']')?;
+            let (id, _) = resto.trim().split_once(':')?;
+            Some((id.to_string(), estado.to_string()))
+        })
+        .collect();
+    assert_eq!(del_json, del_texto, "{t}\n{tj}");
+    assert_eq!(del_json.len(), 12, "{tj}");
+}
+
+/// Gate `true` (regenerated and committed, so nothing else is stale):
+/// only the gate row is pending, proposing the deduced gate.
+#[test]
+fn check_gate_true_solo_marca_el_gate() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    let config = config.replace("gate = \"cargo test\"", "gate = \"true\"");
+    assert!(config.contains("gate = \"true\""), "{config}");
+    std::fs::write(&ruta, &config).expect("escribe gate true");
+    let o = relay(&mundo, &["generar", mundo.repo.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "generar: {}", texto(&o));
+    let o = git(&mundo, &["add", ".agent-relay/proyecto.toml"]);
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "gate true",
+            "--",
+            ".agent-relay/proyecto.toml",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] gate:"), "{t}");
+    assert!(t.contains("gate is `true`, which proves nothing"), "{t}");
+    assert!(t.contains("set `gate = \"cargo test\"`"), "{t}");
+}
+
+/// Remote absent in an otherwise complete project: only its row.
+#[test]
+fn check_remoto_ausente_solo_marca_su_fila() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, false);
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] github-remote:"), "{t}");
+    assert!(t.contains("no `origin` remote configured"), "{t}");
+}
+
+/// Config file dirty (a comment nobody committed; the parsed config
+/// and the generated tree are unchanged): only config-committed.
+#[test]
+fn check_config_sin_commit_solo_marca_su_fila() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    std::fs::write(&ruta, format!("{config}\n# una nota sin commitear\n")).expect("escribe");
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] config-committed:"), "{t}");
+    assert!(t.contains("has uncommitted changes"), "{t}");
+}
+
+/// Registered through a symlink spelling of the same folder: one
+/// project, ready (Unix only: `std::os::unix::fs::symlink`).
+#[test]
+fn check_registro_por_enlace_simb_cuenta_una_sola_vez() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let registro_ruta = mundo.home.join(".agent-relay/proyectos.toml");
+    let reg = relay_config::leer_registro(&registro_ruta).expect("registry");
+    assert_eq!(reg.proyecto.len(), 1);
+    let enlace = mundo.base.join("enlace-app");
+    std::os::unix::fs::symlink(&mundo.repo, &enlace).expect("symlink");
+    let texto_reg = format!(
+        "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+        enlace.display(),
+        reg.proyecto[0].gestion
+    );
+    std::fs::write(&registro_ruta, texto_reg).expect("rewrite registry");
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("[ready] project-registered:"), "{t}");
+}

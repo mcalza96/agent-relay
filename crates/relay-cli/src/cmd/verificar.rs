@@ -225,16 +225,31 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
 /// setup`) can name the first fix verificar itself named. The `Ok` paths
 /// print their OK line here, as before.
 pub(crate) fn evaluar(args: &[String], sistema: &impl Entorno) -> Result<(), String> {
+    evaluar_con(args, sistema, true)
+}
+
+/// [`evaluar`] without its OK lines: the read-only `relay setup --check`
+/// reuses this exact evaluation for its PO-session row, and its own
+/// output (text or JSON) must stay clean.
+pub(crate) fn evaluar_silencioso(args: &[String], sistema: &impl Entorno) -> Result<(), String> {
+    evaluar_con(args, sistema, false)
+}
+
+fn evaluar_con(args: &[String], sistema: &impl Entorno, anunciar: bool) -> Result<(), String> {
     let partida = args
         .first()
         .filter(|a| !a.starts_with('-'))
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let Some(arbol) = arbol_vigente(&partida) else {
-        println!("OK: sesión registrada con `.agent-relay/` vigente");
+        if anunciar {
+            println!("OK: sesión registrada con `.agent-relay/` vigente");
+        }
         return Ok(());
     };
     if es_gestion_ajena(sistema, &arbol) {
-        println!("OK: sesión registrada con `.agent-relay/` vigente");
+        if anunciar {
+            println!("OK: sesión registrada con `.agent-relay/` vigente");
+        }
         return Ok(());
     }
     let pasos = pasos(sistema);
@@ -256,7 +271,9 @@ pub(crate) fn evaluar(args: &[String], sistema: &impl Entorno) -> Result<(), Str
         })
         .collect();
     if filas.is_empty() {
-        println!("OK: sesión registrada con `.agent-relay/` vigente");
+        if anunciar {
+            println!("OK: sesión registrada con `.agent-relay/` vigente");
+        }
         return Ok(());
     }
     let sesion = sistema
@@ -289,7 +306,9 @@ pub(crate) fn evaluar(args: &[String], sistema: &impl Entorno) -> Result<(), Str
         ));
     }
     let _ = actual;
-    println!("OK: sesión registrada con `.agent-relay/` vigente");
+    if anunciar {
+        println!("OK: sesión registrada con `.agent-relay/` vigente");
+    }
     Ok(())
 }
 
