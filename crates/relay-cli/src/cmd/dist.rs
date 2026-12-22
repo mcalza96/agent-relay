@@ -12,7 +12,7 @@
 //! adapters checkout behind the hooks.
 
 use relay_core::entorno::{exe_real, Entorno, Sistema};
-use relay_dist::{build, instalar, publish, respaldo, update};
+use relay_dist::{build, instalar, paquete, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +34,7 @@ pub fn ayuda(nombre: &str) -> &'static str {
         "install" => {
             "usage: relay install [PROJECT] [--gestion G] [--adapters-dir D] [--check] (same as relay dist install --repo PROJECT)"
         }
-        _ => "usage: relay build [--repo DIR] [--salida DIR]",
+        _ => "usage: relay build [--repo DIR] [--salida DIR] [--binario BIN] [--plataforma NAME]",
     }
 }
 
@@ -92,18 +92,49 @@ fn path_sistema() -> String {
     Sistema.var("PATH").unwrap_or_default()
 }
 
-/// `relay dist build [--repo DIR] [--salida DIR] [--seco]`.
+/// Platform suffix of this host (`macos-universal`, `linux-x86_64`):
+/// the loose-binary asset of [`update::activo_objetivo`] without its
+/// `relay-` prefix, so package and binary names stay paired.
+fn plataforma_defecto() -> Option<String> {
+    update::activo_objetivo()
+        .ok()
+        .map(|activo| activo.strip_prefix("relay-").unwrap_or(activo).to_string())
+}
+
+/// `relay dist build [--repo DIR] [--salida DIR] [--seco] [--binario BIN] [--plataforma NAME]`.
+///
+/// Without `--binario` it builds the legacy `relay.pyz`; with it, the
+/// release tarball (`bin/relay` staged from `BIN`) the workflow
+/// publishes per platform.
 fn build_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist build";
     let Some(repo) = repo_arg(args) else {
         return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
     };
     let git = GitCli;
+    let binario = valor(args, "--binario").map(PathBuf::from);
     if tiene(args, "--seco") {
         let version = match build::prepara(&git, &repo) {
             Ok(version) => version,
             Err(e) => return falla(PROG, &e.to_string()),
         };
+        if binario.is_some() {
+            let plataforma = match valor(args, "--plataforma").or_else(plataforma_defecto) {
+                Some(plataforma) => plataforma,
+                None => {
+                    return falla(
+                        PROG,
+                        "no published platform for this OS/arch; pass --plataforma NAME",
+                    )
+                }
+            };
+            let rutas = match paquete::listar(&git, &repo) {
+                Ok(rutas) => rutas,
+                Err(e) => return falla(PROG, &e.to_string()),
+            };
+            print!("{}", paquete::manifiesto(&rutas, &version, &plataforma));
+            return 0;
+        }
         // Native runs have no building checkout at hand: the manifest
         // describes exactly `repo` (the bridge passes its own respaldo).
         let archivos = match respaldo::listar_con_respaldo(&git, &repo, None) {
@@ -116,6 +147,24 @@ fn build_cli(args: &[String]) -> i32 {
     let salida = valor(args, "--salida")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("dist"));
+    if let Some(binario) = binario {
+        let plataforma = match valor(args, "--plataforma").or_else(plataforma_defecto) {
+            Some(plataforma) => plataforma,
+            None => {
+                return falla(
+                    PROG,
+                    "no published platform for this OS/arch; pass --plataforma NAME",
+                )
+            }
+        };
+        return match paquete::construye(&git, &repo, &binario, &plataforma, &salida) {
+            Ok(hecho) => {
+                print!("{}", paquete::informe(&hecho));
+                0
+            }
+            Err(e) => falla(PROG, &e.to_string()),
+        };
+    }
     match build::construye(&git, &repo, &salida, None) {
         Ok(hecho) => {
             print!("{}", build::informe(&hecho));

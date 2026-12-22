@@ -49,12 +49,16 @@ jobs:
             -output relay-macos-universal
       - name: sha256 sidecar
         run: shasum -a 256 relay-macos-universal > relay-macos-universal.sha256
+      - name: release package tarball
+        run: ./relay-macos-universal dist build --repo . --salida . --binario ./relay-macos-universal --plataforma macos-universal
       - uses: actions/upload-artifact@v4
         with:
           name: relay-macos-universal
           path: |
             relay-macos-universal
             relay-macos-universal.sha256
+            relay-macos-universal.tar.gz
+            relay-macos-universal.tar.gz.sha256
 
   build-linux:
     name: build Linux x86_64
@@ -68,12 +72,16 @@ jobs:
         run: |
           cp target/release/relay relay-linux-x86_64
           sha256sum relay-linux-x86_64 > relay-linux-x86_64.sha256
+      - name: release package tarball
+        run: ./relay-linux-x86_64 dist build --repo . --salida . --binario ./relay-linux-x86_64 --plataforma linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: relay-linux-x86_64
           path: |
             relay-linux-x86_64
             relay-linux-x86_64.sha256
+            relay-linux-x86_64.tar.gz
+            relay-linux-x86_64.tar.gz.sha256
 
   release:
     name: publish GitHub release
@@ -89,6 +97,10 @@ jobs:
           files: |
             dist/relay-macos-universal
             dist/relay-macos-universal.sha256
+            dist/relay-macos-universal.tar.gz
+            dist/relay-macos-universal.tar.gz.sha256
             dist/relay-linux-x86_64
             dist/relay-linux-x86_64.sha256
+            dist/relay-linux-x86_64.tar.gz
+            dist/relay-linux-x86_64.tar.gz.sha256
           generate_release_notes: true
