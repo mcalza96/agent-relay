@@ -12,10 +12,11 @@ use crate::junit::Summary;
 use crate::Error;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Warm slots per project: one per simultaneous gate; past them, a temporary tree.
 pub const SLOTS: usize = 4;
@@ -987,13 +988,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) -> bool {
         if !origin.exists() || target.exists() {
             continue;
         }
-        let ignored = relay_core::entorno::entorno_git()
-            .arg("-C")
-            .arg(tree)
-            .args(["check-ignore", "-q", &format!("{relative}/")])
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ignored {
+        if !is_ignored(tree, relative) {
             continue;
         }
         if !copy_tree(&origin, &target) {
@@ -1012,6 +1007,491 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) -> bool {
         let _ = sanitize_recycled_target(&tree.join("target"));
     }
     copied
+}
+
+/// Whether `relative` is git-ignored in `tree`: seeding only ever touches
+/// ignored paths.
+fn is_ignored(tree: &Path, relative: &str) -> bool {
+    relay_core::entorno::entorno_git()
+        .arg("-C")
+        .arg(tree)
+        .args(["check-ignore", "-q", &format!("{relative}/")])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Deposit root of a project's reusable dependency folders: beside the
+/// warm gate slots ([`warm_root`]), on the same volume as the worktrees,
+/// so handing a folder over is a `rename`, never a copy across volumes.
+#[must_use]
+pub fn deposit_root(project: &Path) -> PathBuf {
+    relay_core::fs::worktrees_root(project).join(".deps-pool")
+}
+
+fn deposit_entries(root: &Path) -> PathBuf {
+    root.join("entries")
+}
+
+fn deposit_seeds(root: &Path) -> PathBuf {
+    root.join("seeds")
+}
+
+/// One entry of a dependency folder's fingerprint: path relative to the
+/// folder root (`""` for the root itself), kind (`dir`/`file`/`link`/
+/// `other`), size, mtime in epoch nanoseconds (-1 when unreadable) and the
+/// destination when it is a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PrintEntry {
+    path: String,
+    kind: String,
+    size: u64,
+    mtime_nanos: i128,
+    link: Option<String>,
+}
+
+/// What the deposit remembers about one held dependency folder: its path
+/// relative to the tree, the key it was seeded under, the seal of its
+/// origin folder and the fingerprint taken when it was seeded.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DepositItem {
+    relative: String,
+    key: String,
+    seal: i128,
+    fingerprint: Vec<PrintEntry>,
+}
+
+/// What seeding one tree deposited or copied: the tree it belongs to (the
+/// spelling whose existence the stale-seed prune checks), the `clave`
+/// files the key was computed from and one item per dependency placed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SeedRecord {
+    tree: String,
+    keys: Vec<String>,
+    items: Vec<DepositItem>,
+}
+
+/// The current key of `tree`: the store directory name for its `clave`
+/// contents ([`store`]), `None` when the store cannot be resolved.
+fn key_hex(project: &Path, tree: &Path, keys: &[String]) -> Option<String> {
+    store(project, tree, keys)?
+        .1
+        .file_name()?
+        .to_str()
+        .map(str::to_string)
+}
+
+/// Tag of a tree path for its seed record: sha256 of the canonical
+/// spelling (the raw spelling when it does not resolve).
+fn tree_tag(tree: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let spelling = relay_core::fs::canonical(tree).unwrap_or_else(|_| tree.to_path_buf());
+    Sha256::digest(spelling.to_string_lossy().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn seed_file(root: &Path, tree: &Path) -> PathBuf {
+    deposit_seeds(root).join(format!("{}.json", tree_tag(tree)))
+}
+
+fn read_seed(root: &Path, tree: &Path) -> Option<SeedRecord> {
+    serde_json::from_str(&std::fs::read_to_string(seed_file(root, tree)).ok()?).ok()
+}
+
+/// Fingerprint of the folder at `root`: every entry below it (links are
+/// leaves, never followed). `None` on any unreadable entry.
+fn fingerprint(root: &Path) -> Option<Vec<PrintEntry>> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+    while let Some((path, rel)) = stack.pop() {
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        let ft = meta.file_type();
+        let kind = if ft.is_symlink() {
+            "link"
+        } else if ft.is_dir() {
+            "dir"
+        } else if ft.is_file() {
+            "file"
+        } else {
+            "other"
+        };
+        let link = (kind == "link")
+            .then(|| std::fs::read_link(&path).ok())
+            .flatten()
+            .map(|t| t.to_string_lossy().into_owned());
+        out.push(PrintEntry {
+            path: rel.clone(),
+            kind: kind.to_string(),
+            size: meta.len(),
+            mtime_nanos: meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(-1, |d| d.as_nanos() as i128),
+            link,
+        });
+        if kind == "dir" {
+            let mut children: Vec<PathBuf> = std::fs::read_dir(&path)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            children.sort();
+            for child in children.into_iter().rev() {
+                let name = child.file_name()?.to_string_lossy().into_owned();
+                let child_rel = if rel.is_empty() {
+                    name
+                } else {
+                    format!("{rel}/{name}")
+                };
+                stack.push((child, child_rel));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Some(out)
+}
+
+fn depth(path: &str) -> usize {
+    path.split('/').filter(|p| !p.is_empty()).count()
+}
+
+/// Whether one saved entry still matches its current counterpart.
+/// Directory sizes are not compared (filesystems grow them on entry
+/// churn that a removal does not shrink back); directory mtimes are
+/// compared only when `dir_mtime` holds, i.e. after a return restored
+/// them.
+fn print_entry_matches(saved: &PrintEntry, current: &PrintEntry, dir_mtime: bool) -> bool {
+    current.kind == saved.kind
+        && if saved.kind == "dir" {
+            !dir_mtime || current.mtime_nanos == saved.mtime_nanos
+        } else {
+            current.size == saved.size
+                && current.mtime_nanos == saved.mtime_nanos
+                && current.link == saved.link
+        }
+}
+
+/// Whether `current` still matches `saved` entry by entry.
+fn fingerprint_matches(saved: &[PrintEntry], current: &[PrintEntry], dir_mtime: bool) -> bool {
+    if saved.len() != current.len() {
+        return false;
+    }
+    let by_path: BTreeMap<&str, &PrintEntry> =
+        current.iter().map(|e| (e.path.as_str(), e)).collect();
+    saved.iter().all(|s| {
+        by_path
+            .get(s.path.as_str())
+            .is_some_and(|c| print_entry_matches(s, c, dir_mtime))
+    })
+}
+
+/// Whether the payload of a deposit entry is a real folder (never a
+/// link into a checkout or another worktree).
+fn payload_is_held(payload: &Path) -> bool {
+    std::fs::symlink_metadata(payload).is_ok_and(|m| !m.file_type().is_symlink())
+}
+
+fn read_entry_meta(entry: &Path) -> Option<DepositItem> {
+    serde_json::from_str(&std::fs::read_to_string(entry.join("meta.json")).ok()?).ok()
+}
+
+/// The deposit lock, held by the returned file: taking and returning
+/// folders are serialized across processes, so two launches never rename
+/// the same held folder into two trees.
+fn deposit_lock(root: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(root).ok()?;
+    let file = relay_core::fs::open_lock(&root.join(".lock")).ok()?;
+    relay_core::fs::acquire(&file).ok()?;
+    Some(file)
+}
+
+/// Drop every held entry that no longer answers to the current key or to
+/// the current seal of its origin, every unreadable entry, the oldest
+/// past `max_entries`, and seed records whose tree is gone. The caller
+/// holds the deposit lock.
+fn prune_deposit(project: &Path, root: &Path, current_key: &str, max_entries: usize) {
+    let mut kept: Vec<(PathBuf, SystemTime)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(deposit_entries(root)) {
+        for entry in rd.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let fresh = read_entry_meta(&dir).is_some_and(|m| {
+                m.key == current_key
+                    && m.seal == seal(&project.join(&m.relative))
+                    && payload_is_held(&dir.join("payload"))
+            });
+            if fresh {
+                let stamp = std::fs::metadata(&dir)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(UNIX_EPOCH);
+                kept.push((dir, stamp));
+            } else {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+    kept.sort_by_key(|(_, stamp)| *stamp);
+    while kept.len() > max_entries {
+        let (oldest, _) = kept.remove(0);
+        let _ = std::fs::remove_dir_all(oldest);
+    }
+    if let Ok(rd) = std::fs::read_dir(deposit_seeds(root)) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let stale = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.get("tree").and_then(Value::as_str).map(str::to_string))
+                .is_none_or(|tree| !Path::new(&tree).exists());
+            if stale {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// A fresh entry directory in the deposit, created exclusively so no two
+/// returns ever share one.
+fn new_entry_dir(root: &Path) -> Option<PathBuf> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let _ = std::fs::create_dir_all(deposit_entries(root));
+    for _ in 0..16 {
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = deposit_entries(root).join(format!("{}-{nanos}-{n}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Some(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Take a held folder for `relative` whose key and seal match, renaming
+/// it into the tree (the caller holds no lock; this takes it). `None`
+/// when nothing matches or the rename fails: the caller copies instead.
+fn take_from_deposit(
+    project: &Path,
+    tree: &Path,
+    relative: &str,
+    key: &str,
+    origin_seal: i128,
+    max_entries: usize,
+) -> Option<DepositItem> {
+    let root = deposit_root(project);
+    let _lock = deposit_lock(&root)?;
+    prune_deposit(project, &root, key, max_entries);
+    let rd = std::fs::read_dir(deposit_entries(&root)).ok()?;
+    for entry in rd.flatten() {
+        let dir = entry.path();
+        let Some(meta) = read_entry_meta(&dir) else {
+            continue;
+        };
+        if meta.relative != relative || meta.key != key || meta.seal != origin_seal {
+            continue;
+        }
+        let payload = dir.join("payload");
+        if !payload_is_held(&payload) {
+            continue;
+        }
+        let dest = tree.join(relative);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).ok()?;
+        }
+        std::fs::rename(&payload, &dest).ok()?;
+        let _ = std::fs::remove_dir_all(&dir);
+        return Some(meta);
+    }
+    None
+}
+
+/// Seed a dev worktree: caches exactly as [`clone_state`], dependencies
+/// through the deposit — a held folder with the same key and seal is
+/// renamed in, anything else is cloned as today and its fingerprint
+/// recorded so the retire can hand it back. Every deposit failure falls
+/// back to the plain clone; this never fails the launch.
+pub fn seed_worktree(project: &Path, tree: &Path, state: &State, max_entries: usize) -> bool {
+    if state.dependencies.is_empty() {
+        return clone_state(project, tree, state);
+    }
+    let key = key_hex(project, tree, &state.keys);
+    let mut placed: Vec<DepositItem> = Vec::new();
+    let mut saw_target = false;
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for relative in &state.dependencies {
+        if !seen.insert(relative.as_str()) {
+            continue;
+        }
+        let origin = project.join(relative);
+        let dest = tree.join(relative);
+        if dest.is_symlink() {
+            let _ = std::fs::remove_file(&dest);
+        }
+        if dest.exists() || std::fs::symlink_metadata(&origin).is_err() {
+            continue;
+        }
+        if !is_ignored(tree, relative) {
+            continue;
+        }
+        let origin_seal = seal(&origin);
+        let mut item = key
+            .as_ref()
+            .and_then(|k| take_from_deposit(project, tree, relative, k, origin_seal, max_entries));
+        if item.is_none() {
+            if !copy_tree(&origin, &dest) {
+                let _ = std::fs::remove_dir_all(&dest);
+                continue;
+            }
+            item = key.as_ref().and_then(|k| {
+                fingerprint(&dest).map(|fp| DepositItem {
+                    relative: relative.clone(),
+                    key: k.clone(),
+                    seal: origin_seal,
+                    fingerprint: fp,
+                })
+            });
+        }
+        if let Some(item) = item {
+            saw_target = saw_target || relative == "target" || relative.starts_with("target/");
+            placed.push(item);
+        }
+    }
+    if saw_target {
+        let _ = sanitize_recycled_target(&tree.join("target"));
+    }
+    let seeded = !placed.is_empty();
+    if seeded {
+        let root = deposit_root(project);
+        let record = SeedRecord {
+            tree: relay_core::fs::canonical(tree)
+                .unwrap_or_else(|_| tree.to_path_buf())
+                .to_string_lossy()
+                .into_owned(),
+            keys: state.keys.clone(),
+            items: placed,
+        };
+        if let Ok(text) = serde_json::to_string(&record) {
+            let _ = relay_core::fs::write_atomic(&seed_file(&root, tree), text);
+        }
+    }
+    let caches_only = State {
+        dependencies: Vec::new(),
+        caches: state.caches.clone(),
+        keys: state.keys.clone(),
+        install: state.install.clone(),
+    };
+    let caches_seeded = clone_state(project, tree, &caches_only);
+    seeded || caches_seeded
+}
+
+/// Make the folder at `dest` ready to hand back: entries the fingerprint
+/// never had are deleted and directory mtimes restored, so only a folder
+/// whose originals all still match can return. `false` leaves it in the
+/// tree to be deleted with the worktree, as today.
+fn clean_for_return(dest: &Path, item: &DepositItem) -> bool {
+    let held = std::fs::symlink_metadata(dest).is_ok_and(|m| !m.file_type().is_symlink());
+    if !held {
+        return false;
+    }
+    let Some(current) = fingerprint(dest) else {
+        return false;
+    };
+    let saved_paths: BTreeSet<&str> = item.fingerprint.iter().map(|e| e.path.as_str()).collect();
+    let current_by_path: BTreeMap<&str, &PrintEntry> =
+        current.iter().map(|e| (e.path.as_str(), e)).collect();
+    // Every original must still be there untouched (directory mtimes may
+    // have churned from additions alone; they are restored below).
+    let intact = item.fingerprint.iter().all(|s| {
+        current_by_path
+            .get(s.path.as_str())
+            .is_some_and(|c| print_entry_matches(s, c, false))
+    });
+    if !intact {
+        return false;
+    }
+    let mut added: Vec<&PrintEntry> = current
+        .iter()
+        .filter(|c| !saved_paths.contains(c.path.as_str()))
+        .collect();
+    added.sort_by(|a, b| {
+        depth(&b.path)
+            .cmp(&depth(&a.path))
+            .then_with(|| b.path.cmp(&a.path))
+    });
+    for entry in added {
+        let path = dest.join(&entry.path);
+        let removed = std::fs::symlink_metadata(&path).is_ok_and(|m| {
+            if m.is_dir() && !m.file_type().is_symlink() {
+                std::fs::remove_dir_all(&path).is_ok()
+            } else {
+                std::fs::remove_file(&path).is_ok()
+            }
+        });
+        if !removed && std::fs::symlink_metadata(&path).is_ok() {
+            return false;
+        }
+    }
+    let mut dirs: Vec<&PrintEntry> = item
+        .fingerprint
+        .iter()
+        .filter(|e| e.kind == "dir")
+        .collect();
+    dirs.sort_by_key(|a| std::cmp::Reverse(depth(&a.path)));
+    for dir in dirs {
+        if dir.mtime_nanos >= 0 {
+            let when = UNIX_EPOCH + Duration::from_nanos(dir.mtime_nanos as u64);
+            let _ = relay_core::fs::fijar_mtime(&dest.join(&dir.path), when);
+        }
+    }
+    fingerprint(dest).is_some_and(|after| fingerprint_matches(&item.fingerprint, &after, true))
+}
+
+/// Hand a retiring worktree's seeded dependency folders back to the
+/// deposit, before the worktree itself is removed: folders whose files
+/// moved or vanished, or whose tree key is no longer the seeded one,
+/// stay and are deleted with the worktree. Best-effort end to end: any
+/// failure just loses the reuse, never the retire.
+pub fn return_worktree_dependencies(project: &Path, tree: &Path, max_entries: usize) {
+    let root = deposit_root(project);
+    let Some(record) = read_seed(&root, tree) else {
+        return;
+    };
+    let current_key = key_hex(project, tree, &record.keys);
+    let mut ready: Vec<(DepositItem, PathBuf)> = Vec::new();
+    if let Some(key) = &current_key {
+        for item in &record.items {
+            if item.key != *key {
+                continue;
+            }
+            let dest = tree.join(&item.relative);
+            if clean_for_return(&dest, item) {
+                ready.push((item.clone(), dest));
+            }
+        }
+    }
+    if let Some(_lock) = deposit_lock(&root) {
+        for (item, dest) in &ready {
+            if let Some(entry) = new_entry_dir(&root) {
+                let meta = serde_json::to_string(item).unwrap_or_default();
+                let written = relay_core::fs::write_atomic(&entry.join("meta.json"), meta).is_ok();
+                let moved = written && std::fs::rename(dest, entry.join("payload")).is_ok();
+                if !moved {
+                    let _ = std::fs::remove_dir_all(&entry);
+                }
+            }
+        }
+        if let Some(key) = &current_key {
+            prune_deposit(project, &root, key, max_entries);
+        }
+    }
+    let _ = std::fs::remove_file(seed_file(&root, tree));
 }
 
 /// Publish the caches of `tree` under the current key; older keys are dropped.
@@ -1594,6 +2074,18 @@ mod tests {
         let shared = Path::new("/compartido/registry/src/lib.rs");
         assert!(shared_input_with_roots(shared, Some(cargo), None));
         assert!(!foreign_input_with_roots(shared, tree, Some(cargo), None));
+    }
+
+    #[test]
+    fn the_dependency_deposit_lives_beside_the_warm_slots() {
+        let guard = relay_core::testkit::IsolatedHome::new().with_registry_dir();
+        let Some(home) = guard.path() else {
+            panic!("the isolated home has a path");
+        };
+        let casa = home.join(".agent-relay");
+        let project = Path::new("/x/app");
+        assert_eq!(deposit_root(project), casa.join("worktrees/app/.deps-pool"));
+        assert_eq!(deposit_root(project).parent(), warm_root(project).parent());
     }
 
     #[test]

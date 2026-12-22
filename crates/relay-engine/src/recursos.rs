@@ -1045,6 +1045,11 @@ pub fn on_terminal(
         if let Some(other) = held {
             return json!({"freed": freed, "kept": format!("branch still checked out at {other}")});
         }
+        relay_gate::tree::return_worktree_dependencies(
+            &project,
+            &dir,
+            crate::lanzador::cupo_maquina::tope(relay_engine_base::cupo::Tipo::Dev),
+        );
         if relay_git::worktree::remove(git, &project, &dir).is_err() {
             return json!({"freed": freed, "kept": "worktree remove refused"});
         }
@@ -1173,6 +1178,11 @@ pub fn retirar_de_transicion(
         terminate_under(&dir);
         let _ = on_pr_registered(&project, &dir);
         let _ = liberar_target(&dir);
+        relay_gate::tree::return_worktree_dependencies(
+            &project,
+            &dir,
+            crate::lanzador::cupo_maquina::tope(relay_engine_base::cupo::Tipo::Dev),
+        );
         if relay_git::worktree::remove(git, &project, &dir).is_err() {
             return conserva("worktree remove refused", &[]);
         }
@@ -1563,6 +1573,11 @@ fn retire_orphan(
         }
     }
     terminate_under(dir);
+    relay_gate::tree::return_worktree_dependencies(
+        project,
+        dir,
+        crate::lanzador::cupo_maquina::tope(relay_engine_base::cupo::Tipo::Dev),
+    );
     if relay_git::worktree::remove(git, project, dir).is_err() {
         return json!({"freed": ["processes"], "kept": "worktree remove refused"});
     }

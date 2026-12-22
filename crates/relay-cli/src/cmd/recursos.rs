@@ -132,6 +132,14 @@ fn free_by_marker(dir: &Path, keep_branch: bool) -> (String, Option<String>) {
         let branch = texto(&m, "branch").to_string();
         let dir_s = dir.to_string_lossy().to_string();
         let _ = GitCli.correr(&project, &["worktree", "unlock", &dir_s]);
+        relay_gate::tree::return_worktree_dependencies(
+            &project,
+            dir,
+            relay_engine_base::cupo::cupo_maquina(
+                relay_core::entorno::agent_relay_dir().as_deref(),
+                relay_engine_base::cupo::Tipo::Dev,
+            ),
+        );
         if GitCli
             .correr(&project, &["worktree", "remove", "--force", &dir_s])
             .is_err()

@@ -156,6 +156,14 @@ pub(crate) fn reap(
             ));
             continue;
         }
+        relay_gate::tree::return_worktree_dependencies(
+            Path::new(repo),
+            &path,
+            relay_engine_base::cupo::cupo_maquina(
+                relay_core::entorno::agent_relay_dir().as_deref(),
+                relay_engine_base::cupo::Tipo::Dev,
+            ),
+        );
         if let Err(e) = git.correr(
             Path::new(repo),
             &["worktree", "remove", "--force", &path.to_string_lossy()],
