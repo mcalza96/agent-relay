@@ -693,7 +693,20 @@ fn a_pre_rename_install_is_migrated_by_skill_al_dia() {
     let (rc, stdout, stderr) = corre_migrando(&casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     assert!(nueva.join("bin/relay").is_file(), "the folder moved");
-    assert!(!vieja.exists(), "the old name is gone: {}", vieja.display());
+    assert!(
+        std::fs::symlink_metadata(&vieja)
+            .expect("compat link")
+            .file_type()
+            .is_symlink()
+            && std::fs::read_link(&vieja).expect("compat target") == nueva,
+        "the old .agents name stays as a compat link to the new folder: {}",
+        vieja.display()
+    );
+    assert!(
+        vieja.join("bin/relay").is_file(),
+        "the old path still resolves: {}",
+        vieja.display()
+    );
     let after = settings(&project);
     let path = after["extraKnownMarketplaces"]["agent-relay"]["source"]["path"]
         .as_str()
@@ -739,5 +752,9 @@ fn a_pre_rename_install_is_migrated_by_skill_al_dia() {
         llamadas_antes,
         "second run rebuilds nothing"
     );
-    assert!(nueva.join("bin/relay").is_file() && !vieja.exists());
+    assert!(
+        nueva.join("bin/relay").is_file()
+            && std::fs::read_link(&vieja).expect("compat link after second run") == nueva,
+        "second run leaves the compat link untouched"
+    );
 }

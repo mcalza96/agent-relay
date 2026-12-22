@@ -274,11 +274,57 @@ fn crear_enlace(destino: &Path, enlace: &Path) -> Result<(), String> {
     relay_core::fs::enlazar_dir(destino, enlace).map_err(|e| format!("{}: {e}", enlace.display()))
 }
 
+/// Leaves a compat link at the old name in the `.agents` base (`i == 0`)
+/// pointing at the new folder, so paths spelled with the old name keep
+/// resolving after the move. No compat link in `.claude/skills`: there
+/// the skill would be listed twice. A second run finds the link and
+/// changes nothing.
+fn dejar_enlace_viejo(i: usize, vieja: &Path, nueva: &Path) -> Result<(), String> {
+    if i != 0 || existe(vieja) {
+        return Ok(());
+    }
+    crear_enlace(nueva, vieja)
+}
+
+/// Repoints `<casa>/.local/bin/relay` at the new folder when its target
+/// passes through an old skill folder. Lexical and idempotent: a target
+/// already under the new name, a missing entry or a regular file is
+/// left alone.
+fn repuntar_entrada(casa: &Path, viejas: &[PathBuf], nuevas: &[PathBuf]) -> Result<(), String> {
+    let entry = casa.join(".local/bin/relay");
+    let destino_enlace = match std::fs::read_link(&entry) {
+        Ok(destino) => destino,
+        Err(_) => return Ok(()),
+    };
+    let absoluta = if destino_enlace.is_absolute() {
+        destino_enlace
+    } else {
+        entry.parent().unwrap_or(&entry).join(&destino_enlace)
+    };
+    let absoluta = normalizar(&absoluta);
+    for (vieja, nueva) in viejas.iter().zip(nuevas.iter()) {
+        let Ok(resto) = absoluta.strip_prefix(normalizar(vieja)) else {
+            continue;
+        };
+        let destino = nueva.join(resto);
+        let tmp = entry.with_extension("relay-tmp");
+        let _ = std::fs::remove_file(&tmp);
+        relay_core::fs::enlazar(&destino, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &entry).map_err(|e| format!("{}: {e}", entry.display()))?;
+        return Ok(());
+    }
+    Ok(())
+}
+
 /// Moves the pre-rename installed skill under `casa` to [`SKILL_NAME`]:
 /// each real folder is renamed, a link into another old skill folder is
 /// repointed at its new name, and a link elsewhere (a checkout) keeps its
-/// target under the new name. When the new folder already exists nothing
-/// is touched, so a second run moves nothing and answers empty.
+/// target under the new name. After a move the old `.agents` name stays
+/// as a link to the new folder (never in `.claude/skills`, where the
+/// skill would be listed twice) and `<casa>/.local/bin/relay` is
+/// repointed at the new folder when it passed through the old name.
+/// When the new folder already exists nothing is touched, so a second
+/// run moves nothing and answers empty.
 pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
     let viejas: Vec<PathBuf> = SKILL_BASES
         .iter()
@@ -317,6 +363,7 @@ pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
                     std::fs::remove_file(vieja).map_err(|e| format!("{}: {e}", vieja.display()))?;
                     crear_enlace(&nuevas[j], nueva)?;
                 }
+                dejar_enlace_viejo(i, vieja, nueva)?;
                 movidas.push(nueva.clone());
                 continue;
             }
@@ -328,6 +375,7 @@ pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
             }
             relay_core::fs::rename(vieja, nueva)
                 .map_err(|e| format!("{} -> {}: {e}", vieja.display(), nueva.display()))?;
+            dejar_enlace_viejo(i, vieja, nueva)?;
             movidas.push(nueva.clone());
             continue;
         }
@@ -339,8 +387,10 @@ pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
         }
         relay_core::fs::rename(vieja, nueva)
             .map_err(|e| format!("{} -> {}: {e}", vieja.display(), nueva.display()))?;
+        dejar_enlace_viejo(i, vieja, nueva)?;
         movidas.push(nueva.clone());
     }
+    repuntar_entrada(casa, &viejas, &nuevas)?;
     Ok(movidas)
 }
 

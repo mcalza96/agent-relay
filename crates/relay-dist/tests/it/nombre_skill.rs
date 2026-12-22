@@ -41,10 +41,39 @@ fn migration_moves_both_old_folders_and_is_idempotent() {
             std::fs::read_to_string(nueva.join("marca.txt")).expect("marker moved"),
             "installed"
         );
-        assert!(!casa.path().join(base).join("scrum-kanban-agents").exists());
     }
+    // The old `.agents` name stays as a link to the new folder, so
+    // paths spelled with it keep resolving; no compat link in
+    // `.claude/skills`, where the skill would be listed twice.
+    let vieja_agents = casa.path().join(".agents/skills/scrum-kanban-agents");
+    let nueva_agents = casa.path().join(".agents/skills/agent-relay");
+    assert!(
+        std::fs::symlink_metadata(&vieja_agents)
+            .expect("compat link")
+            .file_type()
+            .is_symlink(),
+        "old .agents name is a compat link"
+    );
+    assert_eq!(
+        std::fs::read_link(&vieja_agents).expect("compat target"),
+        nueva_agents
+    );
+    assert_eq!(
+        std::fs::read_to_string(vieja_agents.join("marca.txt")).expect("old path resolves"),
+        "installed"
+    );
+    assert!(
+        std::fs::symlink_metadata(casa.path().join(".claude/skills/scrum-kanban-agents")).is_err(),
+        "no compat link in .claude/skills"
+    );
+    let link_antes = std::fs::read_link(&vieja_agents).expect("compat link");
     let segunda = migrar_instalacion(casa.path()).expect("second run");
     assert!(segunda.is_empty(), "idempotent: {segunda:?}");
+    assert_eq!(
+        std::fs::read_link(&vieja_agents).expect("compat link after second run"),
+        link_antes,
+        "second run changes nothing with the compat link present"
+    );
 }
 
 #[test]
@@ -70,9 +99,156 @@ fn migration_repoints_a_link_between_the_old_bases() {
             std::fs::read_link(&nueva_agents).expect("link kept"),
             nueva_claude
         );
+        let vieja_agents = casa.path().join(".agents/skills/scrum-kanban-agents");
+        assert_eq!(
+            std::fs::read_link(&vieja_agents).expect("compat link"),
+            nueva_agents,
+            "the old .agents name stays as a link to the new folder"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vieja_agents.join("marca.txt"))
+                .expect("old path resolves through the compat link"),
+            "installed"
+        );
+        assert!(
+            std::fs::symlink_metadata(casa.path().join(".claude/skills/scrum-kanban-agents"))
+                .is_err(),
+            "no compat link in .claude/skills"
+        );
         assert!(migrar_instalacion(casa.path())
             .expect("second run")
             .is_empty());
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = Path::new("");
+    }
+}
+
+#[test]
+fn migration_repoints_the_path_entry_with_a_real_old_folder() {
+    #[cfg(unix)]
+    {
+        let casa = tempfile::tempdir().expect("tempdir");
+        let vieja = casa.path().join(".agents/skills/scrum-kanban-agents");
+        let vieja_claude = casa.path().join(".claude/skills/scrum-kanban-agents");
+        for carpeta in [&vieja, &vieja_claude] {
+            std::fs::create_dir_all(carpeta.join("bin")).expect("old folder");
+            std::fs::write(carpeta.join("marca.txt"), "installed").expect("marker");
+            std::fs::write(carpeta.join("bin/relay"), "binario").expect("binary");
+        }
+        let entry = casa.path().join(".local/bin/relay");
+        std::fs::create_dir_all(entry.parent().expect("parent")).expect("bin dir");
+        std::os::unix::fs::symlink(vieja.join("bin/relay"), &entry).expect("entry link");
+
+        let movidas = migrar_instalacion(casa.path()).expect("migration runs");
+        assert_eq!(movidas.len(), 2, "{movidas:?}");
+        let nueva = casa.path().join(".agents/skills/agent-relay");
+        assert_eq!(
+            std::fs::read_link(&entry).expect("entry repointed"),
+            nueva.join("bin/relay"),
+            "the PATH entry names the new folder"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&entry).expect("entry resolves"),
+            "binario"
+        );
+        assert_eq!(
+            std::fs::read_link(&vieja).expect("compat link"),
+            nueva,
+            "the old .agents name stays as a link to the new folder"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vieja.join("marca.txt")).expect("old path resolves"),
+            "installed"
+        );
+        assert!(
+            std::fs::symlink_metadata(&vieja_claude).is_err(),
+            "no compat link in .claude/skills"
+        );
+
+        let entrada_antes = std::fs::read_link(&entry).expect("entry");
+        let enlace_antes = std::fs::read_link(&vieja).expect("compat link");
+        let segunda = migrar_instalacion(casa.path()).expect("second run");
+        assert!(segunda.is_empty(), "second run moves nothing: {segunda:?}");
+        assert_eq!(
+            std::fs::read_link(&entry).expect("entry after second run"),
+            entrada_antes,
+            "second run changes nothing with the compat link present"
+        );
+        assert_eq!(
+            std::fs::read_link(&vieja).expect("compat link after second run"),
+            enlace_antes
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = Path::new("");
+    }
+}
+
+#[test]
+fn migration_repoints_the_path_entry_when_the_old_folder_links_a_checkout() {
+    #[cfg(unix)]
+    {
+        let casa = tempfile::tempdir().expect("tempdir");
+        let checkout = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(checkout.path().join("bin")).expect("checkout bin");
+        std::fs::write(checkout.path().join("marca.txt"), "installed").expect("marker");
+        std::fs::write(checkout.path().join("bin/relay"), "binario").expect("binary");
+        let vieja = casa.path().join(".agents/skills/scrum-kanban-agents");
+        std::fs::create_dir_all(vieja.parent().expect("parent")).expect("agents base");
+        std::os::unix::fs::symlink(checkout.path(), &vieja).expect("link to checkout");
+        let entry = casa.path().join(".local/bin/relay");
+        std::fs::create_dir_all(entry.parent().expect("parent")).expect("bin dir");
+        std::os::unix::fs::symlink(vieja.join("bin/relay"), &entry).expect("entry link");
+
+        let movidas = migrar_instalacion(casa.path()).expect("migration runs");
+        assert_eq!(
+            movidas,
+            vec![casa.path().join(".agents/skills/agent-relay")]
+        );
+        let nueva = casa.path().join(".agents/skills/agent-relay");
+        assert_eq!(
+            std::fs::read_link(&nueva).expect("new link keeps the checkout"),
+            checkout.path().to_path_buf()
+        );
+        assert_eq!(
+            std::fs::read_link(&entry).expect("entry repointed"),
+            nueva.join("bin/relay"),
+            "the PATH entry names the new folder"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&entry).expect("entry resolves"),
+            "binario"
+        );
+        assert_eq!(
+            std::fs::read_link(&vieja).expect("compat link"),
+            nueva,
+            "the old .agents name stays as a link to the new folder"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vieja.join("marca.txt")).expect("old path resolves"),
+            "installed"
+        );
+
+        let entrada_antes = std::fs::read_link(&entry).expect("entry");
+        let enlace_antes = std::fs::read_link(&vieja).expect("compat link");
+        let segunda = migrar_instalacion(casa.path()).expect("second run");
+        assert!(segunda.is_empty(), "second run moves nothing: {segunda:?}");
+        assert_eq!(
+            std::fs::read_link(&entry).expect("entry after second run"),
+            entrada_antes,
+            "second run changes nothing with the compat link present"
+        );
+        assert_eq!(
+            std::fs::read_link(&vieja).expect("compat link after second run"),
+            enlace_antes
+        );
+        assert_eq!(
+            std::fs::read_link(&nueva).expect("new link after second run"),
+            checkout.path().to_path_buf()
+        );
     }
     #[cfg(not(unix))]
     {

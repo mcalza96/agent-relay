@@ -369,7 +369,18 @@ fn install_migra_la_skill_vieja_y_reescribe_los_configs() {
         std::fs::read_to_string(nueva.join("marca.txt")).expect("folder moved"),
         "installed"
     );
-    assert!(!vieja.exists(), "the old name is gone");
+    assert!(
+        std::fs::symlink_metadata(&vieja)
+            .expect("compat link")
+            .file_type()
+            .is_symlink()
+            && std::fs::read_link(&vieja).expect("compat target") == nueva,
+        "the old .agents name stays as a compat link to the new folder"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vieja.join("marca.txt")).expect("old path resolves"),
+        "installed"
+    );
     let settings_texto = std::fs::read_to_string(&compartidos).expect("settings");
     assert!(
         settings_texto.contains(".agents/skills/agent-relay/bin/relay"),
