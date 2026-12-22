@@ -64,12 +64,15 @@ pub fn pin_no_editor(env: &mut Vec<(String, String)>) {
 /// system file (`osxkeychain` in Apple's git, `manager` in Git for
 /// Windows), so dropping it breaks every push of the motor and the PM
 /// (`could not read Username`, 2026-12-15). Hermetic fixtures pin
-/// `GIT_CONFIG_NOSYSTEM` themselves (`testkit::git`).
+/// `GIT_CONFIG_NOSYSTEM` themselves (`testkit::git`). Messages stay in
+/// English whatever the language of the machine: callers read them («remote
+/// ref does not exist»), and a translated one passes for another failure.
 /// The single owner: every production `git` spawns through [`entorno_git`].
-pub const GIT_ENV: [(&str, &str); 3] = [
+pub const GIT_ENV: [(&str, &str); 4] = [
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_NO_REPLACE_OBJECTS", "1"),
     ("GIT_PROTOCOL_FROM_USER", "0"),
+    ("LC_ALL", "C"),
 ];
 
 /// The single `git` constructor of the workspace: `git` with [`GIT_ENV`]
@@ -513,7 +516,7 @@ mod tests {
     #[test]
     fn git_env_pins_the_hermetic_vars_and_keeps_the_credential_config() {
         let map: HashMap<&str, &str> = GIT_ENV.iter().copied().collect();
-        assert_eq!(map.len(), 3, "one entry per var, no duplicates");
+        assert_eq!(map.len(), 4, "one entry per var, no duplicates");
         assert!(
             !map.contains_key("GIT_CONFIG_NOSYSTEM"),
             "the system config holds the credential helper: dropping it breaks the push"
@@ -628,6 +631,23 @@ mod tests {
             Some(value) => std::env::set_var("TZ", value),
             None => std::env::remove_var("TZ"),
         }
+    }
+
+    /// A language declared by the machine never reaches the messages of git:
+    /// the pinned locale wins over an inherited `LC_ALL`/`LANGUAGE`.
+    #[test]
+    fn git_answers_in_english_on_a_machine_in_another_language() {
+        let salida = entorno_git()
+            .env("LANG", "es_ES.UTF-8")
+            .env("LANGUAGE", "es_ES:es")
+            .args(["rev-parse", "--verify", "no-such-ref-here"])
+            .output()
+            .expect("git runs");
+        let texto = String::from_utf8_lossy(&salida.stderr).into_owned();
+        assert!(
+            texto.starts_with("fatal: Needed a single revision"),
+            "{texto}"
+        );
     }
 
     #[test]
