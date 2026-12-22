@@ -1631,7 +1631,6 @@ const DOBLES: &[ReglaDoble] = &[
         dueno: "relay-engine-entrega/src/testkit.rs",
         linea_base: &[
             "relay-engine-motor/src/motor_real.rs",
-            "relay-engine/tests/it/entrega_motor.rs",
             "relay-engine/tests/it/motor_reglas.rs",
             "relay-engine/tests/it/pr_quieta.rs",
             "relay-engine/tests/it/stuck.rs",

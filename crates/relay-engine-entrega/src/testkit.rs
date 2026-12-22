@@ -7,7 +7,6 @@
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use serde_json::Value;
 
@@ -69,8 +68,6 @@ pub struct FakeWorld {
     pub close_fails: bool,
     /// PRs the forge had already merged when closing.
     pub merged: BTreeSet<u64>,
-    /// Authorization granted; `None` blows up if a rule asks for it.
-    pub granted: Option<Option<String>>,
     /// Answer of `trabajo_en_disco`.
     pub work: bool,
     /// Answer of `recent_activity`.
@@ -90,8 +87,6 @@ pub struct FakeWorld {
     pub espera: Option<relay_engine::revisores::EsperaPr>,
     /// Heads whose diff with main is empty; `None` leaves `diff_vacio` at `None`.
     pub empty_diff: Option<BTreeSet<String>>,
-    /// Was the session consulted? (a test proves it is not)
-    pub session_checked: Cell<bool>,
 }
 
 impl Default for FakeWorld {
@@ -123,7 +118,6 @@ impl Default for FakeWorld {
             stopped: Cell::new(0),
             close_fails: false,
             merged: BTreeSet::new(),
-            granted: None,
             work: false,
             activity: false,
             auto_retries: 0,
@@ -133,7 +127,6 @@ impl Default for FakeWorld {
             queued: false,
             espera: None,
             empty_diff: None,
-            session_checked: Cell::new(false),
         }
     }
 }
@@ -148,7 +141,6 @@ impl Mundo for FakeWorld {
             .map_or(Ok(String::new()), |(_, r)| r.clone())
     }
     fn sesion_viva(&self, _data: &Value) -> bool {
-        self.session_checked.set(true);
         self.alive
     }
     fn dev_ocioso(&self, _data: &Value) -> Option<bool> {
@@ -264,20 +256,6 @@ impl Mundo for FakeWorld {
     }
     fn diff_vacio(&self, _p: &str, head: &str) -> Option<bool> {
         self.empty_diff.as_ref().map(|heads| heads.contains(head))
-    }
-    fn autorizacion_concedida(
-        &mut self,
-        _inbox: &Path,
-        kind: &str,
-        head: &str,
-        _pr: Option<u64>,
-    ) -> Option<String> {
-        self.calls
-            .push(format!("autorizacion_concedida {kind} {head}"));
-        match &self.granted {
-            Some(granted) => granted.clone(),
-            None => panic!("authorization not scripted: set granted on FakeWorld"),
-        }
     }
 }
 

@@ -4,21 +4,18 @@
 //! write goes through [`Mundo`], so the decisions are testable with doubles.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use serde_json::Value;
 
 use crate::avanzar::Falla;
 
 mod cierre_entrega;
-mod entrega_autorizada;
 mod pr_quieta;
 mod reanudar;
 mod registrar;
 mod stuck;
 
 pub use self::cierre_entrega::CierreEntrega;
-pub use self::entrega_autorizada::EntregaAutorizada;
 pub use self::pr_quieta::PrQuieta;
 pub(crate) use self::reanudar::resolver_encargo;
 pub use self::reanudar::Reanudar;
@@ -187,20 +184,6 @@ pub trait Mundo {
     /// cannot tell: the caller fails closed.
     fn diff_vacio(&self, proyecto: &str, head: &str) -> Option<bool> {
         let _ = (proyecto, head);
-        None
-    }
-    /// The granted authorization of type `tipo` over `head`, if any
-    /// (DELIVER-NATIVE-UNBLOCK C4): the `candados-ok` stamp in force comes
-    /// from `firma_ops::candados_ok_vigente`; anything else is fail
-    /// closed. Doubles decide (default: nothing granted).
-    fn autorizacion_concedida(
-        &mut self,
-        inbox: &Path,
-        tipo: &str,
-        head: &str,
-        pr: Option<u64>,
-    ) -> Option<String> {
-        let _ = (inbox, tipo, head, pr);
         None
     }
 }
