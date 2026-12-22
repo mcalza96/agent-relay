@@ -118,7 +118,8 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
         Ok(())
     );
     // Any other difference in the old set is still refused.
-    repo.write(&loader_viejo, "// edited by hand\n").expect("write");
+    repo.write(&loader_viejo, "// edited by hand\n")
+        .expect("write");
     repo.commit("edit").expect("commit");
     assert_eq!(faltan(repo.app()), [loader]);
     assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());

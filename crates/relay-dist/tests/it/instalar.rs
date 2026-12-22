@@ -302,8 +302,7 @@ fn el_install_reemplaza_el_juego_del_loader_viejo_y_borra_el_generado() {
     assert!(!tmp.path().join(&loader_viejo).exists());
     assert!(tmp.path().join(".opencode/lib/relay.js").exists());
     assert!(hecho.escritos.contains(&loader_viejo), "{hecho:?}");
-    let stub = std::fs::read_to_string(tmp.path().join(".opencode/plugin/guard.js"))
-        .expect("stub");
+    let stub = std::fs::read_to_string(tmp.path().join(".opencode/plugin/guard.js")).expect("stub");
     assert!(stub.contains("../lib/relay.js"), "{stub}");
 
     // A hand-edited old loader is left in place and said so.
