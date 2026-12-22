@@ -17,7 +17,7 @@
 #![forbid(unsafe_code)]
 
 use relay_engine_motor::cola_puertas::{
-    close_after_merge, outside_queue, project_of, root_of, typed_verdict, Place,
+    close_after_merge, project_of, root_of, typed_verdict, Place,
 };
 use relay_gate::cola::{self, Entrada};
 use relay_gate::{
@@ -160,34 +160,32 @@ fn devolver_a_la_cola(gestion: &Path, lider: &str, motivos: &[(String, String)])
     });
 }
 
-/// The merge lane's batch turn (MERGE-EN-LOTE): with 2+ signed waiting
-/// merge rows of the same project, one chain and one suite. `None` keeps
+/// The merge lane's batch turn (MERGE-EN-LOTE): with 2+ waiting merge
+/// rows of the same project that could each merge alone
+/// ([`crate::lote_admision::Admission`]), one chain and one suite. `None` keeps
 /// the single path byte for byte (batch of 1 included).
 fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecutado> {
     use relay_engine_merge::merge_lote::{fusionar_lote, DestinoMiembro, Miembro, TOPE_LOTE};
     let root = root_of(fila)?;
-    let pr = fila.pr?;
     let project = project_of(fila);
-    if outside_queue(&project, pr).is_some() {
-        return None;
-    }
     let base = match texto(fila, "base").filter(|b| !b.is_empty()) {
         Some(base) => base,
         None => traer_main(&GitCli, &project).ok()?.as_str().to_string(),
     };
     let filas = cola_io::leer(gestion).ok()?;
-    let firmada = |p: u64, h: &str| cola_io::hay_firma(gestion, p, h);
-    let mut ids = cola::lote_candidatos(&filas, &fila.id, &firmada, TOPE_LOTE);
-    if ids.len() < 2 {
-        return None;
-    }
-    // A PR closed outside the queue never joins: its row keeps its turn.
-    ids.retain(|id| {
-        filas
-            .iter()
-            .find(|p| &p.id == id)
-            .is_none_or(|p| p.pr.is_none_or(|n| outside_queue(&project, n).is_none()))
-    });
+    let place = Place {
+        project: project.clone(),
+        gestion: gestion.to_path_buf(),
+        root: root.clone(),
+        tool: tool.to_path_buf(),
+    };
+    let admission = crate::lote_admision::Admission {
+        place: &place,
+        base: &base,
+        forge: &relay_git::github::GhCli,
+        now: relay_core::entorno::epoch_now(),
+    };
+    let ids = cola::lote_candidatos(&filas, &fila.id, &|p| admission.admits(p), TOPE_LOTE);
     if ids.len() < 2 {
         return None;
     }
@@ -264,12 +262,7 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
         })
         .collect();
     let mundo = MundoLoteProd {
-        lugar: Place {
-            project: project.clone(),
-            gestion: gestion.to_path_buf(),
-            root: root.clone(),
-            tool: tool.to_path_buf(),
-        },
+        lugar: place,
         sellos: sellos.clone(),
     };
     let salida = match fusionar_lote(&GitCli, &project, gestion, base, &miembros, &mundo) {

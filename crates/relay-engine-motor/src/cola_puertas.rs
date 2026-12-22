@@ -168,7 +168,7 @@ pub fn classify_outside(pr: u64, view: &relay_git::github::pulls::Vista) -> Opti
 
 /// The row's state when the forge sees PR `pr` already finished; a read
 /// failure is not that (the chain runs and checks the head itself).
-pub fn outside_queue(project: &Path, pr: u64) -> Option<OutsideQueue> {
+fn outside_queue(project: &Path, pr: u64) -> Option<OutsideQueue> {
     let repo = project.to_str()?;
     let view = relay_git::github::pulls::vista(&relay_git::github::GhCli, repo, pr).ok()?;
     classify_outside(pr, &view)
