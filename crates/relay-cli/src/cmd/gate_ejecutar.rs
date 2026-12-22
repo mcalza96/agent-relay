@@ -1211,7 +1211,7 @@ mod tests {
             "ticket": "PO-7", "pm": "PO"});
         let gitdir = app.join(".git/worktrees/PO-7");
         std::fs::write(
-            gitdir.join("scrum-dev.json"),
+            gitdir.join("relay-dev.json"),
             json!({"id": "PO-7", "project": app, "branch": "PO/fix",
                    "base": base_sha, "gestion": gestion, "directory": dir})
             .to_string(),

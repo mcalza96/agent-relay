@@ -10,7 +10,7 @@ use serde_json::Value;
 
 const MAIN: &str = "refs/remotes/origin/main";
 /// The identity card a launch writes in the worktree's gitdir.
-pub const MARKER: &str = "scrum-dev.json";
+pub const MARKER: &str = "relay-dev.json";
 
 /// The worktree's gitdir, from its `.git` pointer file.
 pub fn gitdir(directory: &Path) -> Option<PathBuf> {

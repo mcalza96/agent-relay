@@ -165,7 +165,7 @@ fn gestion_marcador(path: &Path) -> Option<String> {
     let texto = std::fs::read_to_string(&punto).ok()?;
     let gd = gitdir_de(path, texto.trim())?;
     let datos: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(gd.join("scrum-dev.json")).ok()?).ok()?;
+        serde_json::from_str(&std::fs::read_to_string(gd.join("relay-dev.json")).ok()?).ok()?;
     datos.get("gestion")?.as_str().map(str::to_string)
 }
 

@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
         app.join(".git")
             .join("worktrees")
             .join(ID)
-            .join("scrum-dev.json"),
+            .join("relay-dev.json"),
         datos.to_string(),
     )
     .unwrap();

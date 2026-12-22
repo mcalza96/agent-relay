@@ -35,7 +35,7 @@ function scratchDev({ config = configDeTests() } = {}) {
   mkdirSync(join(repo, ".agent-relay"), { recursive: true });
   mkdirSync(gitdir, { recursive: true });
   writeFileSync(join(repo, ".git"), `gitdir: ${gitdir}`);
-  writeFileSync(join(gitdir, "scrum-dev.json"), JSON.stringify({ id: "T-1" }));
+  writeFileSync(join(gitdir, "relay-dev.json"), JSON.stringify({ id: "T-1" }));
   writeFileSync(join(repo, ".agent-relay", "proyecto.toml"), config);
   const root = join(base, "inbox");
   mkdirSync(root, { recursive: true });

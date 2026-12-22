@@ -44,7 +44,7 @@ fn es_dev(checkout: &Path) -> bool {
     if rel.is_empty() {
         return false;
     }
-    checkout.join(rel).join("scrum-dev.json").is_file()
+    checkout.join(rel).join("relay-dev.json").is_file()
 }
 
 fn sesion_de(repo: &Path) -> publish::Sesion {

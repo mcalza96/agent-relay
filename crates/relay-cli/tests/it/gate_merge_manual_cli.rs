@@ -143,7 +143,7 @@ impl Mundo {
         std::fs::write(root.join(".lanzar/log"), format!("{identidad}\n")).unwrap();
         // The launch marker in the worktree gitdir, as a real launch writes.
         let gitdir = app.join(".git").join("worktrees").join(REQUEST_ID);
-        std::fs::write(gitdir.join("scrum-dev.json"), identidad.to_string()).unwrap();
+        std::fs::write(gitdir.join("relay-dev.json"), identidad.to_string()).unwrap();
         let mut recibo = identidad;
         recibo["status"] = json!("delivered");
         recibo["commit"] = json!(head);

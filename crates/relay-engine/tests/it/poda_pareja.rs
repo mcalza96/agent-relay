@@ -161,7 +161,7 @@ impl Mundo {
             "gestion": self.gestion.to_string_lossy(), "directory": dir_s, "session": session,
             "ticket": ticket, "pm": "PM-a"});
         let gitdir = self.app.join(".git").join("worktrees").join(id);
-        std::fs::write(gitdir.join("scrum-dev.json"), entry.to_string())
+        std::fs::write(gitdir.join("relay-dev.json"), entry.to_string())
             .map_err(|e| e.to_string())?;
         {
             use std::io::Write;
@@ -693,7 +693,7 @@ fn recien_lanzado_sin_session_y_sin_commit_propio_se_conserva() -> Result<(), St
     sin_recibo(&m)?;
     // The marker loses the `session` key entirely (unknown, not empty).
     let gitdir = m.app.join(".git").join("worktrees").join(ID);
-    let ruta = gitdir.join("scrum-dev.json");
+    let ruta = gitdir.join("relay-dev.json");
     let mut marcador: Value =
         serde_json::from_str(&std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;

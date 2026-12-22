@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 const LOG_MAX: usize = 2000;
 const LOG_RECORTE_BYTES: u64 = 256 * 1024;
-const MARCA_DEV: &str = "scrum-dev.json";
+const MARCA_DEV: &str = "relay-dev.json";
 
 /// `<raiz>/.consumidores/<nombre>.<ext>`; creates only the leaf folder.
 #[must_use]

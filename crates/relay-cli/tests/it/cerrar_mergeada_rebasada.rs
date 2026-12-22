@@ -136,7 +136,7 @@ impl Mundo {
             "gestion": base.join("gestion"), "directory": dir_s, "session": "ses-1",
             "harness": "sin-lector"});
         let gitdir = app.join(".git").join("worktrees").join(ID);
-        std::fs::write(gitdir.join("scrum-dev.json"), entry.to_string())
+        std::fs::write(gitdir.join("relay-dev.json"), entry.to_string())
             .map_err(|e| e.to_string())?;
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n"))
             .map_err(|e| e.to_string())?;
