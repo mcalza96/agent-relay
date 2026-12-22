@@ -154,11 +154,11 @@ pub fn rojo_de(gestion: &Path, head: &str) -> Option<RojoLeido> {
     Some(armar_rojo(gestion, fila))
 }
 
-/// The last red delivery row of `pedido` (`tipo` `entrega`, state `rojo`):
-/// the delivery gate's own red over the delivered commit, with no
-/// `GateTerminado` of its own. `rojo-base` (main's red, the row state after
-/// classification) and any non-red verdict never match, so only a red the
-/// gate attributed to the delivered tree is read here.
+/// The last finished delivery row of `pedido` (`tipo` `entrega`), when it is
+/// red: the delivery gate's own red over the delivered commit, with no
+/// `GateTerminado` of its own. A later green delivery answers `None`, and
+/// `rojo-base` (main's red, the row state after classification) never
+/// matches: only a red the gate attributed to the delivered tree is read.
 pub fn rojo_entrega(gestion: &Path, pedido: &str) -> Option<RojoLeido> {
     let filas = relay_gate::cola_io::leer(gestion).ok()?;
     let fila = filas.into_iter().rev().find(|f| {
@@ -167,10 +167,10 @@ pub fn rojo_entrega(gestion: &Path, pedido: &str) -> Option<RojoLeido> {
                 .get("request_id")
                 .and_then(Value::as_str)
                 .is_some_and(|r| r == pedido)
-            && f.estado == "rojo"
-            && f.veredicto.as_ref().is_none_or(|v| v.estado == "rojo")
+            && !relay_gate::cola::VIVOS.contains(&f.estado.as_str())
     })?;
-    Some(armar_rojo(gestion, fila))
+    let rojo = fila.estado == "rojo" && fila.veredicto.as_ref().is_none_or(|v| v.estado == "rojo");
+    rojo.then(|| armar_rojo(gestion, fila))
 }
 
 /// One located red row as [`RojoLeido`]: the book row of its run (matched

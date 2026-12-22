@@ -811,6 +811,46 @@ fn un_rojo_de_entrega_reacciona_sin_dictamen_de_merge() {
     assert_eq!(estado(&c), "Encolado");
 }
 
+/// A merge red from an earlier round never answers for a later red delivery:
+/// the rework carries the delivery's own detail.
+#[test]
+fn una_entrega_roja_tras_un_rojo_de_merge_lleva_su_propio_detalle() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    let (chivato, _registro) = relay_falso(&c);
+    let reaccionar = || {
+        relay_engine::rework::reaccionar_al_rojo_con(&c.root, "T-1", &chivato, &|_, _, _, _| {
+            panic!("neither red may requeue the same head")
+        })
+        .unwrap()
+    };
+    gate_rojo(
+        &c,
+        "tests fallidos: viejo::rojo",
+        &["viejo::rojo"],
+        Some("[fase-roja] cargo test --lib\ntest viejo::rojo ... FAILED\n"),
+    );
+    let primera = reaccionar();
+    assert!(matches!(primera, Obra::Relanzado { .. }), "{primera:?}");
+
+    hasta_cola_de_nuevo(&c, "I-2", PR_HEAD);
+    gate_rojo_entrega(
+        &c,
+        "tests fallidos: foo::bar",
+        &["foo::bar"],
+        Some("[fase-roja] cargo test --lib\ntest foo::bar ... FAILED\n"),
+    );
+    devuelto(&c, Some(ReturnCause::MergeRed), "tests fallidos: foo::bar");
+    let segunda = reaccionar();
+    let Obra::Relanzado { prompt, .. } = segunda else {
+        panic!("{segunda:?}");
+    };
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    assert!(texto.contains("## Rojo del gate de entrega"), "{texto}");
+    assert!(texto.contains("foo::bar"), "{texto}");
+    assert!(!texto.contains("viejo::rojo"), "{texto}");
+}
+
 /// (c) conflict: `Reintentado` and a prompt with the files and the order to
 /// merge `origin/main`.
 #[test]

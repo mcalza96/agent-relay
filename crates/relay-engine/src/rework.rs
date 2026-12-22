@@ -455,12 +455,20 @@ fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
         Some(ReturnCause::Supervisor) => Some(Retorno::Supervisor(dev)),
         Some(ReturnCause::Conflict) => Some(Retorno::Conflict(dev)),
         Some(ReturnCause::MergeRed) => {
-            match relay_log::ultimo_gate_terminado(&base, pedido).map_err(|e| e.to_string())? {
-                Some((head, false)) => rojo(root, &head)?.map(Retorno::MergeRed),
-                // No merge verdict over the head: the return is the
-                // delivery gate's red, which left no `GateTerminado`
-                // (the gate records the return as this `Devuelto`).
-                _ => rojo_entrega(root, pedido)?.map(Retorno::MergeRed),
+            // The delivery gate records its red as this `Devuelto`, with no
+            // `GateTerminado`. A merge gate only runs after a green
+            // delivery, so a red last delivery is the pending return, and
+            // the last `GateTerminado` is then an earlier round's.
+            match rojo_entrega(root, pedido)? {
+                Some(entrega) => Some(Retorno::MergeRed(entrega)),
+                None => {
+                    match relay_log::ultimo_gate_terminado(&base, pedido)
+                        .map_err(|e| e.to_string())?
+                    {
+                        Some((head, false)) => rojo(root, &head)?.map(Retorno::MergeRed),
+                        _ => None,
+                    }
+                }
             }
         }
         None => None,
