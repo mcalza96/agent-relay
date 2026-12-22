@@ -116,6 +116,8 @@ mod lanzar;
 mod lectura;
 #[path = "cmd/log.rs"]
 mod log;
+#[path = "cmd/lote_admision.rs"]
+mod lote_admision;
 #[path = "cmd/mandate.rs"]
 mod mandate;
 #[path = "cmd/mapa.rs"]

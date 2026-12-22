@@ -506,29 +506,22 @@ fn antes_que(a: &Entrada, b: &Entrada) -> bool {
 }
 
 /// Batch mates of a merge turn (MERGE-EN-LOTE): the claimed row plus the
-/// queue-ordered signed merge rows of the same project at/after it, capped
-/// at `tope` (the leader counts). A mate is `encolado` with `pr` + `head`,
-/// taken by no other batch (`lote_de`) and with a recorded signature
-/// (`firmada`). Rows ahead of the leader keep their own turn. A batch of 1
-/// is the caller's single path, never this list.
+/// queue-ordered admitted merge rows of the same project at/after it, capped
+/// at `tope` (the leader counts). A mate is `encolado`, taken by no other
+/// batch (`lote_de`), and `admite` says it could merge on its own turn; a
+/// refused one takes no place and keeps its turn. Rows ahead of the leader
+/// keep their own turn. A batch of 1 is the caller's single path.
 #[must_use]
 pub fn lote_candidatos(
     filas: &[Entrada],
     id: &str,
-    firmada: &dyn Fn(u64, &str) -> bool,
+    admite: &dyn Fn(&Entrada) -> bool,
     tope: usize,
 ) -> Vec<String> {
     let Some(lider) = filas.iter().find(|p| p.id == id) else {
         return Vec::new();
     };
-    if lider.tipo != "merge" {
-        return Vec::new();
-    }
-    let firmada_lider = lider
-        .pr
-        .zip(head_de(lider))
-        .is_some_and(|(pr, head)| firmada(pr, head));
-    if !firmada_lider {
+    if lider.tipo != "merge" || !admite(lider) {
         return Vec::new();
     }
     let proyecto = proyecto_de(lider);
@@ -553,11 +546,7 @@ pub fn lote_candidatos(
         if antes_que(otro, lider) {
             continue;
         }
-        let firmada_otra = otro
-            .pr
-            .zip(head_de(otro))
-            .is_some_and(|(pr, head)| firmada(pr, head));
-        if !firmada_otra {
+        if !admite(otro) {
             continue;
         }
         salida.push(otro.id.clone());
