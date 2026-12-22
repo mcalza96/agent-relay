@@ -610,6 +610,17 @@
             }
           ]
         },
+        "gate_fusion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrOLista"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Phases appended at the end of a merge selection that replaces the\nfull suite over the merge (both the green-base and the over-F\npaths): same shape as `gate` (one command or a list). Absent: a\nreplacing selection runs only its declared phases, as before.\nThey never run at delivery nor alongside the full suite."
+        },
         "gate_reglas": {
           "type": [
             "string",
