@@ -115,11 +115,25 @@ pub fn sin_verbatim(path: &Path) -> PathBuf {
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     #[cfg(windows)]
     {
-        std::path::absolute(path)
+        // `absolute` keeps a verbatim prefix the caller (or a marker a
+        // previous binary wrote through `std::fs::canonicalize`) carries;
+        // the documented form has none, so drop it here, once.
+        std::path::absolute(path).map(|absoluta| sin_verbatim(&absoluta))
     }
     #[cfg(not(windows))]
     {
         std::fs::canonicalize(path)
+    }
+}
+
+/// Whether two spellings name the same path: both through [`canonical`]
+/// (the Windows verbatim prefix dropped), never as text. When either side
+/// does not resolve, the verbatim-stripped spellings compare as-is.
+#[must_use]
+pub fn misma_ruta(a: &Path, b: &Path) -> bool {
+    match (canonical(a), canonical(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => sin_verbatim(a) == sin_verbatim(b),
     }
 }
 
@@ -1256,6 +1270,32 @@ mod lock_tests {
             url_git_local(Path::new(r"\\?\C:\Users\dev\origin.git")),
             "file:///C:/Users/dev/origin.git"
         );
+    }
+
+    /// `canonical` documents "without the Windows verbatim prefix", also
+    /// for a path that arrives carrying one (a marker written through
+    /// `std::fs::canonicalize`): spellings compare equal as PathBufs.
+    #[cfg(windows)]
+    #[test]
+    fn canonical_drops_a_verbatim_prefix_the_caller_carries() {
+        assert_eq!(
+            canonical(Path::new(r"\\?\C:\Users\dev\app")).unwrap(),
+            PathBuf::from(r"C:\Users\dev\app")
+        );
+        assert!(misma_ruta(
+            Path::new(r"\\?\C:\Users\dev\app"),
+            Path::new(r"C:\Users\dev\app"),
+        ));
+    }
+
+    #[test]
+    fn misma_ruta_compares_resolved_paths_not_spellings() {
+        assert!(misma_ruta(Path::new("."), Path::new("./")));
+        assert!(!misma_ruta(Path::new("/"), Path::new("/tmp")));
+        assert!(!misma_ruta(
+            Path::new("/no/existe/uno"),
+            Path::new("/no/existe/dos")
+        ));
     }
 
     /// A bare `C:\...` remote is exactly what git cannot read; the

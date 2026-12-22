@@ -44,14 +44,17 @@ pub fn preparar(
     );
     if dir.exists() {
         if let Some(actual) = marker(&dir)? {
-            let esperado = [
-                ("id", id),
-                ("project", &ps),
-                ("branch", &rama),
-                ("gestion", &gs),
-                ("directory", &ds),
-            ];
-            if esperado.iter().any(|(k, v)| texto(&actual, k) != *v) {
+            // Paths compare as resolved PathBufs, never as text: a marker
+            // written by a previous binary spells `gestion` with the
+            // Windows verbatim prefix `std::fs::canonicalize` added, and a
+            // text comparison refused that worktree as another request's
+            // when the order was relaunched after the binary changed.
+            let ajeno = texto(&actual, "id") != id
+                || texto(&actual, "branch") != rama
+                || !relay_core::fs::misma_ruta(Path::new(texto(&actual, "project")), project)
+                || !relay_core::fs::misma_ruta(Path::new(texto(&actual, "gestion")), &gestion)
+                || !relay_core::fs::misma_ruta(Path::new(texto(&actual, "directory")), &dir);
+            if ajeno {
                 return Err("el directorio existente pertenece a otro pedido".into());
             }
             // A reused tree predates the cache (or its config): add what is missing.

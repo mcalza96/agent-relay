@@ -10,13 +10,25 @@ use std::path::Path;
 /// Managed marker keys: a retry carrying extra keys still matches.
 pub const CAMPOS_MARKER: [&str; 6] = ["id", "project", "branch", "base", "gestion", "directory"];
 
-/// The marker agrees with the launch on the managed keys only.
+/// The marker agrees with the launch on the managed keys only. Path keys
+/// compare as resolved PathBufs, never as text: a marker written before
+/// the canonical migration spells `gestion` with the Windows verbatim
+/// prefix the launch record no longer carries.
 #[must_use]
 pub fn marker_coincide(marker: Option<&Value>, entry: &Value) -> bool {
     marker.is_some_and(|m| {
-        CAMPOS_MARKER
-            .iter()
-            .all(|k| m.get(*k).unwrap_or(&Value::Null) == entry.get(*k).unwrap_or(&Value::Null))
+        CAMPOS_MARKER.iter().all(|k| {
+            let (a, b) = (
+                m.get(*k).unwrap_or(&Value::Null),
+                entry.get(*k).unwrap_or(&Value::Null),
+            );
+            match (a.as_str(), b.as_str()) {
+                (Some(a), Some(b)) if matches!(*k, "project" | "gestion" | "directory") => {
+                    relay_core::fs::misma_ruta(Path::new(a), Path::new(b))
+                }
+                _ => a == b,
+            }
+        })
     })
 }
 

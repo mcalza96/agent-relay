@@ -29,9 +29,20 @@ pub fn marker(dir: &Path) -> Result<Option<Value>, String> {
 /// the record itself comes from `_entry`, the launch log's single reader).
 pub fn live_entry(entry: Value) -> Result<Value, String> {
     let meta = marker(Path::new(text(&entry, "directory")))?;
+    // Path fields compare as resolved PathBufs: the marker and the launch
+    // record may spell the same path differently across a binary change
+    // (the legacy Windows verbatim prefix), and text equality would
+    // refuse a worktree this very launch created.
     let coincide = meta.as_ref().and_then(Value::as_object).is_some_and(|m| {
-        m.iter()
-            .all(|(k, v)| entry.get(k).unwrap_or(&Value::Null) == v)
+        m.iter().all(|(k, v)| {
+            let en_entrada = entry.get(k).unwrap_or(&Value::Null);
+            match (v.as_str(), en_entrada.as_str()) {
+                (Some(a), Some(b)) if matches!(k.as_str(), "project" | "gestion" | "directory") => {
+                    relay_core::fs::misma_ruta(Path::new(a), Path::new(b))
+                }
+                _ => en_entrada == v,
+            }
+        })
     });
     if coincide {
         Ok(entry)
