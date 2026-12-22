@@ -269,7 +269,7 @@ fn sync_inherited_reds(g: &PuertaMerge, base: &str, fuera: &[String], rojos: &[S
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     let cuando = relay_core::fmt_cuando(epoch);
-    match relay_log::conectar(&relay_log::ruta_db(g.gestion)) {
+    match relay_log::conectar(&relay_log::ruta_db(&g.gestion.join("inbox"))) {
         Ok(db) => {
             if let Err(e) = crate::rojo_heredado::sync(
                 &db,
@@ -370,5 +370,48 @@ mod tests {
             Turno::Rearmar(Some("M0".into()))
         );
         assert_eq!(turno(&fila(roja.clone()), "G-2", "M5"), Turno::Empujar);
+    }
+
+    #[test]
+    fn sync_inherited_reds_writes_the_commitment_to_the_inbox_store() {
+        const BASE: &str = "0123456789abcdef0123456789abcdef01234567";
+        const TEST: &str = "scripts.tests.test_x.TestC > test_m";
+        let tmp = tempfile::tempdir().unwrap();
+        let gestion = tmp.path().join("gestion");
+        let project = tmp.path().join("costos");
+        std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+        std::fs::write(
+            project.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n",
+        )
+        .unwrap();
+        let g = PuertaMerge {
+            project: &project,
+            gestion: &gestion,
+            tool: Path::new("relay"),
+            numero: 538,
+            ticket: None,
+            candados_ok: None,
+            espera_s: 0.0,
+        };
+        sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()]);
+        // `ruta_db` takes the inbox root: the commitment must land in
+        // <gestion>/inbox/.relay/eventos.db, the store the rest of the
+        // motor reads, never in <gestion>/.relay/eventos.db.
+        let inbox_db = relay_log::ruta_db(&gestion.join("inbox"));
+        assert!(
+            inbox_db.is_file(),
+            "commitment store under the inbox: {}",
+            inbox_db.display()
+        );
+        assert!(
+            !relay_log::ruta_db(&gestion).exists(),
+            "no commitment store at the gestion root"
+        );
+        let db = relay_log::conectar(&inbox_db).unwrap();
+        let objeto = crate::rojo_heredado::red_object("costos", TEST);
+        let filas = relay_log::compromiso::abiertas_objeto(&db, &objeto).unwrap();
+        assert_eq!(filas.len(), 1, "one commitment for the inherited red");
+        assert_eq!(filas[0].para, "claude", "owed by the PO mailbox");
     }
 }
