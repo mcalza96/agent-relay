@@ -261,6 +261,38 @@ fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
     );
 }
 
+/// COLA-QUIETA-CON-MOTIVO punto 3: the same signature (pedidos +
+/// motivos) is written once per episode; a changed motivo writes again,
+/// and a launch (`cola_activa`) re-arms the same signature.
+#[test]
+fn una_cola_quieta_se_anota_una_vez_por_firma() {
+    use relay_engine_base::lanzador::tick::{cola_activa, cola_quieta, TICK_LOG};
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let omitidos = vec![("P0".to_string(), "predecesor abierto".to_string())];
+    let l = cola_quieta(r, &omitidos).unwrap();
+    assert!(
+        l.ends_with(" tick omitido: cola quieta: P0: predecesor abierto"),
+        "{l}"
+    );
+    assert_eq!(cola_quieta(r, &omitidos), None, "same firma: one line");
+    let otro = vec![("P0".to_string(), "pausa: nadie lanza".to_string())];
+    assert!(cola_quieta(r, &otro).is_some(), "a distinct motivo writes");
+    cola_activa(r);
+    assert!(
+        cola_quieta(r, &otro).is_some(),
+        "after a launch the same firma writes again"
+    );
+    assert_eq!(cola_quieta(r, &[]), None, "nothing skipped: no line");
+    let log = std::fs::read_to_string(r.join(".lanzar").join(TICK_LOG)).unwrap();
+    assert_eq!(
+        log.lines()
+            .filter(|x| x.contains("tick omitido: cola quieta:"))
+            .count(),
+        3
+    );
+}
+
 #[test]
 fn a_dev_that_died_without_reporting_is_reaped_once() {
     use relay_engine_entrega::lanzador::reap::{muertos, Muerto};

@@ -16,10 +16,13 @@ struct Mundo {
     tope: [usize; 2],
     desconocidos: usize,
     pausa: Option<Option<String>>,
+    espera: Option<String>,
+    falla_reclamar: std::collections::BTreeSet<String>,
     cola: Vec<Value>,
     log: Vec<String>,
     esperando: std::collections::BTreeSet<String>,
     reconciliados: usize,
+    activas: usize,
 }
 
 impl Default for Mundo {
@@ -29,10 +32,13 @@ impl Default for Mundo {
             tope: [6, 3],
             desconocidos: 0,
             pausa: None,
+            espera: None,
+            falla_reclamar: std::collections::BTreeSet::new(),
             cola: Vec::new(),
             log: Vec::new(),
             esperando: std::collections::BTreeSet::new(),
             reconciliados: 0,
+            activas: 0,
         }
     }
 }
@@ -40,6 +46,20 @@ impl Default for Mundo {
 impl Tick for Mundo {
     fn reconciliar(&mut self) {
         self.reconciliados += 1;
+    }
+    fn espera_servicio(&mut self) -> Option<String> {
+        self.espera.clone()
+    }
+    fn cola_quieta(&mut self, omitidos: &[(String, String)]) {
+        let firma = omitidos
+            .iter()
+            .map(|(id, motivo)| format!("{id}: {motivo}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        self.log.push(format!("quieta {firma}"));
+    }
+    fn cola_activa(&mut self) {
+        self.activas += 1;
     }
     fn vivos(&mut self, tipo: Tipo) -> (usize, usize) {
         (self.vivos[tipo.indice()], self.desconocidos)
@@ -96,6 +116,9 @@ impl Tick for Mundo {
     }
     fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String> {
         let id = c.campo("id").unwrap().to_string();
+        if self.falla_reclamar.contains(&id) {
+            return Err("reserva ocupada".into());
+        }
         self.log.push(format!("reclama {id}"));
         // The claim takes the request out of the queue, like the row does.
         self.cola
@@ -308,4 +331,111 @@ fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
         Resultado::Lanzado("ses_P3".into())
     );
     assert_eq!(m.log, vec!["reclama P2", "reclama P3"]);
+}
+
+/// COLA-QUIETA-CON-MOTIVO punto 1: a claim error on the first pedido is
+/// recorded with its id, the walk goes on to the next one (which launches),
+/// and the failed pedido stays queued for the next pass.
+#[test]
+fn reclamar_falla_registra_el_error_y_lanza_el_siguiente() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0"}),
+            json!({"id": "P1", "ticket": "T1"}),
+        ],
+        falla_reclamar: BTreeSet::from(["P0".to_string()]),
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P1".into()));
+    assert_eq!(
+        m.log,
+        vec![
+            "reclama P1",
+            "quieta P0: error al reservar: reserva ocupada"
+        ]
+    );
+    assert_eq!(
+        m.cola,
+        vec![json!({"id": "P0", "ticket": "T0"})],
+        "the failed pedido stays queued"
+    );
+    assert_eq!(m.activas, 1, "the launch closed the quiet episode");
+}
+
+/// COLA-QUIETA-CON-MOTIVO punto 2: every empty exit with a pending queue
+/// and room in its lane leaves its reason on record.
+#[test]
+fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
+    let mut vista = BTreeSet::new();
+    // Service/fetch wait: the tick exits before walking the queue.
+    let mut m = Mundo {
+        espera: Some("servicio caído".into()),
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0"}),
+            json!({"id": "P1", "ticket": "T1"}),
+        ],
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        m.log,
+        vec![
+            "quieta P0: espera de servicio o red: servicio caído; \
+             P1: espera de servicio o red: servicio caído"
+        ]
+    );
+    // A pause that excludes everybody.
+    let mut m = Mundo {
+        pausa: Some(None),
+        cola: vec![json!({"id": "P0", "ticket": "T0", "pm": "PM-b"})],
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(m.log, vec!["quieta P0: pausa: nadie lanza"]);
+    // A pause of another owner.
+    let mut m = Mundo {
+        pausa: Some(Some("PM-a".into())),
+        cola: vec![json!({"id": "P0", "ticket": "T0", "pm": "PM-b"})],
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(m.log, vec!["quieta P0: pausa de PM-a"]);
+    // Exhausted harness quota.
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P0", "ticket": "T0", "harness": "claude"})],
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        m.log,
+        vec![
+            "cuota claude agotada; se omite el harness",
+            "quieta P0: cuota claude agotada",
+        ]
+    );
+    // An open predecessor holds the pedido.
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P0", "ticket": "T0"})],
+        esperando: BTreeSet::from(["P0".to_string()]),
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(m.log, vec!["espera P0", "quieta P0: predecesor abierto"]);
+    // A claim error with nobody else behind it.
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P0", "ticket": "T0"})],
+        falla_reclamar: BTreeSet::from(["P0".to_string()]),
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(m.log, vec!["quieta P0: error al reservar: reserva ocupada"]);
+    // Nothing pending: nothing is written.
+    let mut m = Mundo::default();
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert!(
+        m.log.is_empty(),
+        "an empty queue writes nothing: {:?}",
+        m.log
+    );
 }

@@ -92,6 +92,39 @@ pub fn cupo_libre(root: &Path, tipo: Tipo) {
     let _ = std::fs::remove_file(qdir(root).join(format!("{CUPO_LLENO_ESTADO}-{}", tipo.clave())));
 }
 
+/// Signature of the last quiet-queue note. It lives on disk, like
+/// [`CUPO_LLENO_ESTADO`], so the episode is deduplicated across processes.
+pub const COLA_QUIETA_ESTADO: &str = ".cola-quieta";
+
+/// Notes a tick that launched nothing though its lane had room: one line
+/// in `tick.log` with every pending pedido and why it was skipped
+/// (`(pedido, motivo)` pairs). The same signature (pedidos + motivos) is
+/// not repeated until it changes ([`cola_activa`]): one line per episode.
+/// Returns the logged line, or `None` when nothing changed or was skipped.
+pub fn cola_quieta(root: &Path, omitidos: &[(String, String)]) -> Option<String> {
+    if omitidos.is_empty() {
+        return None;
+    }
+    let firma = omitidos
+        .iter()
+        .map(|(id, motivo)| format!("{id}: {motivo}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let ruta = qdir(root).join(COLA_QUIETA_ESTADO);
+    if std::fs::read_to_string(&ruta).is_ok_and(|a| a.trim() == firma) {
+        return None;
+    }
+    let linea = omitido(root, &format!("cola quieta: {firma}"));
+    let _ = std::fs::write(&ruta, &firma);
+    Some(linea)
+}
+
+/// Something launched: the next quiet queue is logged again, even with
+/// the same signature.
+pub fn cola_activa(root: &Path) {
+    let _ = std::fs::remove_file(qdir(root).join(COLA_QUIETA_ESTADO));
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod pruebas {
