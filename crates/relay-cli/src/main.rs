@@ -171,6 +171,8 @@ mod salida;
 mod scan;
 #[path = "cmd/sesiones.rs"]
 mod sesiones;
+#[path = "cmd/setup.rs"]
+mod setup;
 #[path = "cmd/skill_al_dia.rs"]
 mod skill_al_dia;
 #[path = "cmd/stale_worktrees.rs"]
@@ -221,6 +223,9 @@ const EXENTOS_PUERTA: &[&str] = &[
     "quien",
     "init",
     "registrar",
+    // SETUP-GUIADO: composing init/generar/install/motor/verificar is the
+    // local repair path itself; gating it would block the fix.
+    "setup",
     // ORCA-ADAPTER: opens viewer tabs only; it changes no relay state.
     "orca",
 ];
@@ -303,6 +308,7 @@ fn texto_ayuda(canonical: &str) -> String {
             format!("{}\n", dist::ayuda(canonical))
         }
         "dev_worktree" => dev_worktree_help::help().to_string(),
+        "setup" => format!("{}\n", setup::USO),
         _ => {
             let mut mando = cli();
             match mando.find_subcommand_mut(canonical) {
@@ -581,6 +587,9 @@ fn main() {
         }
         "registrar" => {
             tiempos::salir(registrar::run(&remaining(&matches, subcommand)));
+        }
+        "setup" => {
+            tiempos::salir(setup::run(&remaining(&matches, subcommand)));
         }
         "quien" => {
             tiempos::salir(quien::run(&remaining(&matches, subcommand)));

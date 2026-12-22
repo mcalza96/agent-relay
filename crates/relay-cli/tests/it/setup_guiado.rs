@@ -1,0 +1,499 @@
+//! SETUP-GUIADO: `relay setup` from an empty temp repo to a green
+//! `verificar`, composed over the real commands with doubles for `gh`,
+//! the harness executable and the service manager. PATH is exactly the
+//! doubles dir (plus a git symlink): no real HOME, service or account
+//! is ever touched, and the only installed harness is the double.
+
+// The doubles are a git symlink and a systemd or launchd stub.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+struct Mundo {
+    _tmp: tempfile::TempDir,
+    base: PathBuf,
+    home: PathBuf,
+    bin: PathBuf,
+    repo: PathBuf,
+}
+
+fn git_real() -> PathBuf {
+    let path = std::env::var_os("PATH").expect("PATH");
+    for dir in std::env::split_paths(&path) {
+        let candidato = dir.join("git");
+        if candidato.is_file() {
+            return candidato;
+        }
+    }
+    panic!("git not found on the test PATH");
+}
+
+#[cfg(target_os = "linux")]
+fn servicio_double(bin: &Path, estado: &Path) {
+    let estado_txt = estado.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        bin,
+        "systemctl",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
+             case \"$*\" in\n\
+             *daemon-reload*) exit 0 ;;\n\
+             *enable*) exit 0 ;;\n\
+             *restart*) touch \"{estado_txt}/active\"; exit 0 ;;\n\
+             *is-active*) [ -f \"{estado_txt}/active\" ] && exit 0 || exit 3 ;;\n\
+             esac\nexit 0\n"
+        ),
+        "@echo off\r\nexit 0\r\n",
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn servicio_double(bin: &Path, estado: &Path) {
+    let estado_txt = estado.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        bin,
+        "launchctl",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
+             case \"$1\" in\n\
+             list) [ -f \"{estado_txt}/loaded\" ] && exit 0 || exit 1 ;;\n\
+             unload) rm -f \"{estado_txt}/loaded\"; exit 0 ;;\n\
+             load) touch \"{estado_txt}/loaded\"; exit 0 ;;\n\
+             esac\nexit 0\n"
+        ),
+        "@echo off\r\nexit 0\r\n",
+    );
+}
+
+/// Temp world: repo `app/` git-initialised, doubles dir with `gh`
+/// (authed unless `gh_authed` is false), one harness double and the
+/// service double, and a git symlink so PATH can be exactly that dir.
+fn mundo(gh_authed: bool) -> Mundo {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = relay_core::fs::canonical(tmp.path()).expect("canonical");
+    let home = base.join("home");
+    let bin = base.join("bin");
+    let estado = base.join("estado");
+    let repo = base.join("app");
+    for dir in [&home, &bin, &estado, &repo] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    relay_core::testkit::repo::init(&repo).expect("git init");
+    std::os::unix::fs::symlink(git_real(), bin.join("git")).expect("git symlink");
+    let gh_script = if gh_authed {
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"auth\" ]; then echo 'Logged in to github.com'; exit 0; fi\n\
+         echo \"unexpected gh call: $*\" >&2; exit 1\n"
+    } else {
+        "#!/bin/sh\necho 'You are not logged into any GitHub hosts' >&2; exit 1\n"
+    };
+    relay_core::testkit::bin::write_double(
+        bin_path(&bin),
+        "gh",
+        gh_script,
+        "@echo off\r\nexit 1\r\n",
+    );
+    relay_core::testkit::bin::write_double(
+        bin_path(&bin),
+        "opencode",
+        "#!/bin/sh\nexit 0\n",
+        "@echo off\r\nexit 0\r\n",
+    );
+    servicio_double(&bin, &estado);
+    Mundo {
+        _tmp: tmp,
+        base,
+        home,
+        bin,
+        repo,
+    }
+}
+
+fn bin_path(bin: &Path) -> &Path {
+    bin
+}
+
+/// Hermetic binary run: blank environment, PATH is only the doubles
+/// dir, HOME and the relay casa inside the temp world.
+fn relay(mundo: &Mundo, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.env_clear();
+    cmd.args(args).current_dir(&mundo.repo);
+    cmd.env("HOME", &mundo.home);
+    // Doubles first, then only the system dirs the doubles' own shell
+    // tools (touch/rm on macos) need: no user PATH, so no real harness
+    // in ~/.local/bin or /usr/local/bin can leak into the probe.
+    let path = format!("{}:/usr/bin:/bin", mundo.bin.display());
+    cmd.env("PATH", path);
+    cmd.env("AGENT_RELAY_DIR", mundo.home.join(".agent-relay"));
+    cmd.env("AGENT_RELAY_SKILL", mundo.home.join("skill-inexistente"));
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("relay runs")
+}
+
+fn texto(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+/// File contents under `raiz` (`.git` excluded), by relative path.
+fn foto(raiz: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn visita(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for entrada in std::fs::read_dir(dir).expect("read_dir") {
+            let ruta = entrada.expect("entry").path();
+            if ruta.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            let rel = ruta
+                .strip_prefix(base)
+                .expect("under base")
+                .to_string_lossy()
+                .into_owned();
+            if ruta.is_dir() {
+                visita(base, &ruta, out);
+            } else {
+                out.insert(rel, std::fs::read(&ruta).expect("read"));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    if raiz.is_dir() {
+        visita(raiz, raiz, &mut out);
+    }
+    out
+}
+
+fn servicio_instalado(mundo: &Mundo) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        mundo
+            .home
+            .join(".config/systemd/user/relay-motor.service")
+            .is_file()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mundo
+            .home
+            .join("Library/LaunchAgents/cl.jitdata.relay.motor.plist")
+            .is_file()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = mundo;
+        false
+    }
+}
+
+/// Point 1+2+3+4+5+6 happy path: empty repo, `--yes`, outside any agent
+/// session — gestion created, minimal config, generated tree, entries,
+/// motor installed, PO command printed (not faked), verificar green,
+/// files listed without committing; a second run changes nothing.
+#[test]
+fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
+    let mundo = mundo(true);
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("not inside an agent session"), "{t}");
+    assert!(t.contains("relay registrar --rol po"), "{t}");
+    assert!(!t.contains("PO session"), "no fake PO registration: {t}");
+
+    let gestion = mundo.base.join("app-gestion");
+    assert!(
+        gestion.join("inbox/.relay/eventos.db").is_file(),
+        "management created"
+    );
+    let config =
+        std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gestion = \"../app-gestion\""), "{config}");
+    assert!(config.contains("gate ="), "{config}");
+    assert!(config.contains("harness = \"opencode\""), "{config}");
+    assert!(
+        mundo.repo.join(".agent-relay/README.md").is_file(),
+        "generated tree"
+    );
+    assert!(
+        mundo.repo.join(".opencode/plugin/guard.js").is_file(),
+        "entries"
+    );
+    assert!(mundo.repo.join("AGENTS.md").is_file(), "pointer entry");
+    assert!(
+        servicio_instalado(&mundo),
+        "motor installed with the double"
+    );
+    assert!(
+        t.contains(".agent-relay/proyecto.toml"),
+        "to-commit list: {t}"
+    );
+    let head = relay_core::entorno::entorno_git()
+        .args(["-C", mundo.repo.to_str().unwrap(), "rev-parse", "HEAD"])
+        .output()
+        .expect("git rev-parse");
+    assert!(!head.status.success(), "setup must not commit");
+
+    let antes = foto(&mundo.repo);
+    let o2 = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t2 = texto(&o2);
+    assert!(o2.status.success(), "{t2}");
+    assert!(t2.contains("files to commit: none"), "{t2}");
+    assert_eq!(foto(&mundo.repo), antes, "second run changed files");
+}
+
+/// Point 5: an existing config is preserved byte for byte when it
+/// already declares gestion, gate and the dev role.
+#[test]
+fn setup_conserva_una_config_existente() {
+    let mundo = mundo(true);
+    let gestion = mundo.base.join("gestion-custom");
+    std::fs::create_dir_all(mundo.repo.join(".agent-relay")).expect("mkdir");
+    let config = format!(
+        "skill_min = \"0.10.0\"\ngestion = \"{}\"\ngate = \"make check\"\n\n\
+         [roles.dev]\nharness = \"opencode\"\nmodelo = \"m-fixed\"\n",
+        gestion.to_string_lossy()
+    );
+    std::fs::write(mundo.repo.join(".agent-relay/proyecto.toml"), &config).expect("config");
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    assert_eq!(
+        std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("relee"),
+        config
+    );
+    assert!(
+        gestion.join("inbox/.relay/eventos.db").is_file(),
+        "declared gestion created"
+    );
+}
+
+/// Points 1+6: a missing requirement (`gh` without a session) names
+/// its fix, exits non-zero and touches nothing.
+#[test]
+fn setup_sin_sesion_gh_nombrala_falta_y_no_toca_nada() {
+    let mundo = mundo(false);
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains("gh auth login"), "{t}");
+    assert!(t.contains("first fix"), "{t}");
+    assert!(
+        !mundo.repo.join(".agent-relay/proyecto.toml").exists(),
+        "config untouched"
+    );
+    assert!(
+        !mundo.base.join("app-gestion").exists(),
+        "gestion untouched"
+    );
+}
+
+/// Points 3+4: without a terminal and without `--yes` setup refuses
+/// naming the missing answers; inside an agent session the PO alta is
+/// really registered (seeded idle opencode store row) and the run
+/// still ends in a green verificar.
+#[test]
+fn setup_sin_terminal_falla_y_en_sesion_registra_al_po() {
+    let mundo = mundo(true);
+    let o = relay(&mundo, &["setup", mundo.repo.to_str().unwrap()], &[]);
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains("missing answer"), "{t}");
+    assert!(t.contains("--yes"), "{t}");
+    assert!(!mundo.base.join("app-gestion").exists(), "nothing touched");
+
+    let db = mundo.base.join("opencode.db");
+    let conn = rusqlite::Connection::open(&db).expect("db");
+    conn.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
+         time_busy INTEGER, time_idle INTEGER, title TEXT);",
+    )
+    .expect("schema");
+    conn.execute(
+        "INSERT INTO session_v2 VALUES ('ses-po-1', NULL, 1, 2, 'po')",
+        [],
+    )
+    .expect("seed");
+    drop(conn);
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[
+            ("AGENT_RELAY_SESION", "ses-po-1"),
+            ("AGENT_RELAY_HARNESS", "opencode"),
+            ("OPENCODE_SESSION_ID", "ses-po-1"),
+            ("OPENCODE_DB", db.to_str().unwrap()),
+        ],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("ses-po-1"), "{t}");
+    assert!(t.contains("registered"), "{t}");
+    assert!(!t.contains("not inside an agent session"), "{t}");
+}
+
+/// Ronda 2: `--gestion DIR` queda declarado en `proyecto.toml`; una
+/// segunda corrida sin la opcion usa esa misma carpeta y no crea el
+/// `<proyecto>-gestion` por defecto.
+#[test]
+fn setup_gestion_flag_queda_declarada_y_se_reusa() {
+    let mundo = mundo(true);
+    let mia = mundo.base.join("mi-gestion");
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--yes",
+            "--gestion",
+            mia.to_str().unwrap(),
+            mundo.repo.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(
+        mia.join("inbox/.relay/eventos.db").is_file(),
+        "flag gestion created"
+    );
+    assert!(
+        !mundo.base.join("app-gestion").exists(),
+        "default sibling not created"
+    );
+    let config =
+        std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gestion = \"../mi-gestion\""), "{config}");
+
+    let antes = foto(&mundo.repo);
+    let o2 = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t2 = texto(&o2);
+    assert!(o2.status.success(), "{t2}");
+    assert!(
+        !mundo.base.join("app-gestion").exists(),
+        "second run without the flag still does not create the default sibling"
+    );
+    assert_eq!(foto(&mundo.repo), antes, "second run changed files");
+}
+
+/// Ronda 2: `--gestion` contradiciendo la declarada rechaza antes de
+/// tocar nada, nombrando ambas.
+#[test]
+fn setup_gestion_flag_en_conflicto_no_toca_nada() {
+    let mundo = mundo(true);
+    let declarada = mundo.base.join("gestion-declarada");
+    let otra = mundo.base.join("otra-gestion");
+    std::fs::create_dir_all(mundo.repo.join(".agent-relay")).expect("mkdir");
+    let config = format!(
+        "skill_min = \"0.10.0\"\ngestion = \"{}\"\ngate = \"make check\"\n\n\
+         [roles.dev]\nharness = \"opencode\"\nmodelo = \"m-fixed\"\n",
+        declarada.to_string_lossy()
+    );
+    std::fs::write(mundo.repo.join(".agent-relay/proyecto.toml"), &config).expect("config");
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--yes",
+            "--gestion",
+            otra.to_str().unwrap(),
+            mundo.repo.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains(&declarada.to_string_lossy().to_string()), "{t}");
+    assert!(t.contains(&otra.to_string_lossy().to_string()), "{t}");
+    assert_eq!(
+        std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("relee"),
+        config,
+        "config untouched"
+    );
+    assert!(!otra.exists(), "conflicting gestion untouched");
+    assert!(!declarada.exists(), "declared gestion untouched");
+}
+
+/// Ronda 2: sin layout reconocible el defecto `true` queda escrito pero
+/// avisado en stderr y en el paso siguiente; con layout deducible no hay
+/// aviso.
+#[test]
+fn setup_gate_true_sin_deducir_avisa_y_con_layout_no() {
+    let mundo1 = mundo(true);
+    let o = relay(
+        &mundo1,
+        &["setup", "--yes", mundo1.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    let config =
+        std::fs::read_to_string(mundo1.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gate = \"true\""), "{config}");
+    assert!(t.matches("proves nothing").count() >= 2, "{t}");
+    assert!(t.contains("--gate"), "{t}");
+
+    let mundo2 = mundo(true);
+    std::fs::write(mundo2.repo.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("cargo");
+    let o = relay(
+        &mundo2,
+        &["setup", "--yes", mundo2.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    let config =
+        std::fs::read_to_string(mundo2.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gate = \"cargo test\""), "{config}");
+    assert!(!t.contains("proves nothing"), "{t}");
+}
+
+/// Ronda 2: si `verificar` falla por una causa que no es el registro
+/// (skill vieja), el primer arreglo remite al que verificar ya imprimio
+/// en vez de mandar siempre a registrar.
+#[test]
+fn setup_verificar_falla_por_skill_remite_al_arreglo_impreso() {
+    let mundo = mundo(true);
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[
+            ("RELAY_SKILL_VERSION", "0.0.0"),
+            ("RELAY_SKILL_MIN", "99.0.0"),
+        ],
+    );
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains("step `verificar` failed"), "{t}");
+    assert!(t.contains("is older than skill_min"), "{t}");
+    assert!(t.contains("named above"), "{t}");
+    assert!(
+        !t.contains("first fix: run `relay registrar --rol po`"),
+        "{t}"
+    );
+}
