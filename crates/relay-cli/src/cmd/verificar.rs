@@ -101,6 +101,7 @@ fn es_gestion_ajena(sistema: &impl Entorno, proyecto: &Path) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct Fila {
     pub(crate) sesion: Option<String>,
+    pub(crate) rol: Option<String>,
     pub(crate) hash: Option<String>,
     pub(crate) buzon: Option<String>,
     pub(crate) harness: Option<String>,
@@ -121,6 +122,10 @@ pub(crate) fn registrados(raiz_gestion: &Path) -> Vec<Fila> {
     .map(|v| Fila {
         sesion: v
             .get("sesion")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        rol: v
+            .get("rol")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
         buzon: v
@@ -461,6 +466,7 @@ mod pruebas {
         let env = entorno(&db, "ses_ociosa");
         let fila = Fila {
             sesion: Some("ses_ociosa".to_string()),
+            rol: None,
             hash: Some(String::new()),
             buzon: None,
             harness: Some("opencode".to_string()),
