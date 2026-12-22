@@ -124,7 +124,6 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         candados_ok: None,
         estado_ok: None,
         firma: None,
-        tool: Path::new("/no/existe"),
         cupo: Value::Null,
         git: &GitCli,
         forja: &mut gh,

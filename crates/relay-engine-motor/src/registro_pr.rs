@@ -35,8 +35,6 @@ pub struct Registro<'a> {
     pub estado_ok: Option<&'a str>,
     /// `(mailbox, harness, session)` of the registering process, if known.
     pub firma: Option<(&'a str, &'a str, &'a str)>,
-    /// The agent-relay checkout (the tool), for the red-without-fix run.
-    pub tool: &'a Path,
     pub cupo: Value,
     pub git: &'a dyn Git,
     pub forja: &'a mut dyn GitHub,

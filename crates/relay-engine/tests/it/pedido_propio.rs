@@ -292,7 +292,6 @@ fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FakeGitHub) -> Result<V
         candados_ok: None,
         estado_ok: None,
         firma: None,
-        tool: Path::new("/no/existe"),
         cupo: Value::Null,
         git: &GitCli,
         forja: gh,

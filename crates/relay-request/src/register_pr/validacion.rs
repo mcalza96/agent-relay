@@ -2,33 +2,6 @@
 //! Registration checks: the delivery matches the launch and the observed
 //! PR replaces nothing silently (`register._pr_registration`).
 
-use super::MOTIVO_SHA_REVISADO;
-use serde::{Deserialize, Serialize};
-
-/// The observed PR the registration reuses, as the rule validated it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Observada {
-    /// PR number.
-    pub numero: u64,
-    /// `owner/name`.
-    pub repo: String,
-    /// Head branch.
-    pub rama: String,
-    /// Exact head sha (40 hex).
-    pub head: String,
-}
-
-/// The old PR the request had registered, when the number changes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Vieja {
-    /// Old PR number.
-    pub numero: u64,
-    /// Its `owner/name`.
-    pub repo: String,
-    /// Its head, to compare with the new one (`RELEVO-PR-SIN-DESCARTE`).
-    pub head: String,
-}
-
 /// Validates the registration inputs (port of `_pr_registration`).
 ///
 /// `git` (`pull_identity`, `check-ref-format`, `_commit`) and the old-PR
@@ -43,13 +16,9 @@ pub fn validar_registro(
     estado: &str,
     pr_dato: Option<u64>,
     pr: u64,
-    rama_dada: Option<&str>,
-    sha_dado: Option<&str>,
-    sha_resuelto: Option<&str>,
     reubicando: bool,
     repo_dado: Option<&str>,
-    observada: &Observada,
-    _vieja: Option<&Vieja>,
+    repo_observado: &str,
     vieja_cerrada: Option<bool>,
     mismo_head: Option<bool>,
     contiene: Option<bool>,
@@ -70,14 +39,8 @@ pub fn validar_registro(
         }
         reemplazo = Some(anterior);
     }
-    if repo_dado.unwrap_or(&observada.repo).to_lowercase() != observada.repo.to_lowercase() {
+    if repo_dado.unwrap_or(repo_observado).to_lowercase() != repo_observado.to_lowercase() {
         return Err("ya existe otro repositorio registrado; no se sobrescribe".to_string());
-    }
-    if rama_dada.is_some_and(|rama| rama != observada.rama) {
-        return Err("la rama indicada no corresponde al PR real".to_string());
-    }
-    if sha_dado.is_some() && sha_resuelto != Some(observada.head.as_str()) {
-        return Err(MOTIVO_SHA_REVISADO.to_string());
     }
     if reubicando {
         return Err(
