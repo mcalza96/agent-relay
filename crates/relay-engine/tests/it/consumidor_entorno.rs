@@ -16,3 +16,29 @@ fn the_consumer_inherits_the_environment_but_not_the_identity() {
     assert!(!tiene("AGENT_RELAY_BUZON"));
     assert!(!tiene("PM_LINE"));
 }
+
+/// Each gate starts the next with its own environment: the machine's
+/// declared temporary directory wins over whatever the caller carries, and
+/// without a usable declaration the caller's stays.
+#[test]
+fn the_machine_temp_dir_wins_over_the_inherited_one() {
+    let casa = tempfile::tempdir().unwrap();
+    let tmp = casa.path().join("tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    let relay = std::path::Path::new("/nonexistent/skill/bin/relay");
+    let tmpdirs = |declarado: &std::path::Path| -> Vec<String> {
+        std::fs::write(
+            casa.path().join("config.toml"),
+            format!("[resources]\ntmp_dir = '{}'\n", declarado.display()),
+        )
+        .unwrap();
+        relay_engine_base::consumidor::entorno_sin_identidad_en(relay, Some(casa.path()))
+            .into_iter()
+            .filter(|(k, _)| k == "TMPDIR")
+            .map(|(_, v)| v)
+            .collect()
+    };
+    let heredado: Vec<String> = std::env::var("TMPDIR").into_iter().collect();
+    assert_eq!(tmpdirs(&tmp), [tmp.display().to_string()]);
+    assert_eq!(tmpdirs(&casa.path().join("missing")), heredado);
+}
