@@ -423,6 +423,46 @@ fn disco_mide_las_rutas_administradas() {
     assert!(v["disco"]["libre_gb"].as_f64().unwrap_or(0.0) > 0.0);
 }
 
+#[test]
+fn disco_fuera_de_un_repo_muestra_todas_las_raices_de_worktrees() {
+    let m = Mundo::nuevo();
+    let nueva = m.machine.join("worktrees/app/wt");
+    std::fs::create_dir_all(&nueva).expect("worktrees nueva");
+    std::fs::write(nueva.join("archivo"), vec![b'x'; 400]).expect("worktree nueva");
+    let legada = relay_core::fs::worktrees_dir(&m.home).join("app/wt");
+    std::fs::create_dir_all(&legada).expect("worktrees legada");
+    std::fs::write(legada.join("archivo"), vec![b'y'; 700]).expect("worktree legada");
+
+    let out = Command::new(binary())
+        .args(["rendimiento", &m.gestion_s(), "--json"])
+        .current_dir(&m.home)
+        .env("AGENT_RELAY_DIR", &m.machine)
+        .env("HOME", &m.home)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .expect("relay runs");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    let rutas = v["disco"]["rutas"].as_array().expect("disco");
+    let de = |nombre: &str| {
+        rutas
+            .iter()
+            .find(|r| r["nombre"] == nombre)
+            .unwrap_or_else(|| panic!("ruta {nombre}: {rutas:?}"))
+    };
+    assert_eq!(de("worktrees")["bytes"], serde_json::json!(400));
+    assert_eq!(de("worktrees (legacy)")["bytes"], serde_json::json!(700));
+    assert_eq!(
+        de("worktrees (legacy)")["ruta"],
+        serde_json::json!(relay_core::fs::worktrees_dir(&m.home).display().to_string())
+    );
+}
+
 // ── Tramos de PR (FLUJO-TRAMOS-PR) ─────────────────────────────────────
 
 /// Un `eventos.db` con la forma que escribe `relay-log`: cada fila trae sus

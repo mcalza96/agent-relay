@@ -770,18 +770,21 @@ fn repo_actual() -> Option<PathBuf> {
     Some(PathBuf::from(out))
 }
 
-/// Worktrees root of this project (`worktrees_root` of the main checkout);
-/// without a readable repo, the machine parent (`worktrees_parents` of
-/// home, new folder first).
-fn raiz_worktrees() -> PathBuf {
+/// Worktrees roots to size: `worktrees_root` of the main checkout when a
+/// repo resolves; without one, every machine parent of
+/// `worktrees_parents` (new folder first, then the legacy one), so the
+/// report never drops a generation.
+fn raices_worktrees() -> Vec<PathBuf> {
     let maquina = || {
         let home = casa().unwrap_or_else(|| PathBuf::from("."));
-        relay_core::fs::worktrees_parents(&home)
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| relay_core::fs::worktrees_dir(&home))
+        let padres = relay_core::fs::worktrees_parents(&home);
+        if padres.is_empty() {
+            vec![relay_core::fs::worktrees_dir(&home)]
+        } else {
+            padres
+        }
     };
-    main_checkout().map_or_else(maquina, |main| relay_core::fs::worktrees_root(&main))
+    main_checkout().map_or_else(maquina, |main| vec![relay_core::fs::worktrees_root(&main)])
 }
 
 /// The main checkout behind the current directory, when git resolves it.
@@ -887,10 +890,19 @@ fn disco(gestion: &Path, repo: Option<&Path>) -> (Vec<FilaDisco>, f64) {
             bytes,
         }
     };
-    let mut rutas = vec![
-        entrada("worktrees", Some(raiz_worktrees())),
-        entrada("target (CARGO_TARGET_DIR)", target_efectivo(repo)),
-    ];
+    let mut rutas: Vec<FilaDisco> = raices_worktrees()
+        .into_iter()
+        .enumerate()
+        .map(|(i, raiz)| {
+            let nombre = if i == 0 {
+                "worktrees"
+            } else {
+                "worktrees (legacy)"
+            };
+            entrada(nombre, Some(raiz))
+        })
+        .collect();
+    rutas.push(entrada("target (CARGO_TARGET_DIR)", target_efectivo(repo)));
     if let Some(legada) = raiz_worktrees_legada() {
         rutas.push(entrada("worktrees (legacy)", Some(legada)));
     }

@@ -90,8 +90,14 @@ pub fn entrada(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
         return Err("pedido sin lanzamiento único registrado".to_string());
     };
     let project = Path::new(texto_opt(entry, "project").unwrap_or_default());
-    let (esperado, rama) = ubicacion(project, id);
-    let administrado = texto_opt(entry, "directory") == esperado.to_str()
+    let (_, rama) = ubicacion(project, id);
+    // A request born in the legacy root stays verified there even after
+    // its folder was retired: `ubicacion` only answers the legacy folder
+    // while it exists on disk, so accept `<root>/<id>` for every root.
+    let directory = texto_opt(entry, "directory");
+    let administrado = relay_core::fs::worktrees_roots(project)
+        .iter()
+        .any(|root| directory == root.join(id).to_str())
         && texto_opt(entry, "base").is_some_and(|b| !b.is_empty());
     let rama_ok = texto_opt(entry, "branch")
         .is_some_and(|b| b == rama || Some(b) == texto_opt(entry, "rama_pr"));

@@ -38,13 +38,27 @@ impl Mundo {
     /// Application with `main` pushed to `origin`, and the request's worktree
     /// on `dev/<ID>` with one delivered commit, also pushed.
     fn nuevo() -> Result<Self, String> {
+        Self::nuevo_con(false)
+    }
+
+    /// Like `nuevo`, but the request's worktree is planted in the legacy
+    /// beside-the-repo root, as a request born before the registry move.
+    fn nuevo_legado() -> Result<Self, String> {
+        Self::nuevo_con(true)
+    }
+
+    fn nuevo_con(legada: bool) -> Result<Self, String> {
         let repo = Repo::new().map_err(|e| e.to_string())?;
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
         let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
-        let dir = relay_core::fs::worktrees_root(&app).join(ID);
+        let dir = if legada {
+            relay_core::fs::legacy_worktrees_root(&app).join(ID)
+        } else {
+            relay_core::fs::worktrees_root(&app).join(ID)
+        };
         let rama = format!("dev/{ID}");
         let dir_s = dir.to_string_lossy().to_string();
         correr(
@@ -273,6 +287,50 @@ fn a_vanished_worktree_outside_main_is_refused_and_nothing_is_deleted() -> Resul
     );
     assert_eq!(m.recibo()["status"], "delivered");
     assert!(m.rama(&format!("refs/heads/dev/{ID}")), "branch kept");
+    Ok(())
+}
+
+#[test]
+fn a_vanished_legacy_worktree_outside_main_is_refused_and_nothing_is_deleted() -> Result<(), String>
+{
+    let m = Mundo::nuevo_legado()?;
+    let mut recibo = m.recibo();
+    recibo["preview"] = json!({"sin-preview": true});
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{ID}.delivery")),
+        recibo.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    correr(
+        &m.app,
+        "git",
+        &["worktree", "remove", &m.dir.to_string_lossy()],
+    )?;
+    let main = correr(&m.app, "git", &["rev-parse", "refs/remotes/origin/main"])?;
+    let (rc, salida) = m.cerrar(&main);
+    assert_eq!(rc, 2);
+    assert!(
+        salida.contains("el worktree desapareció antes del cierre"),
+        "{salida}"
+    );
+    assert_eq!(m.recibo()["status"], "delivered");
+    assert!(m.rama(&format!("refs/heads/dev/{ID}")), "branch kept");
+    Ok(())
+}
+
+#[test]
+fn a_merged_legacy_delivery_without_worktree_still_closes() -> Result<(), String> {
+    let m = Mundo::nuevo_legado()?;
+    let sha = m.integrar()?;
+    correr(
+        &m.app,
+        "git",
+        &["worktree", "remove", &m.dir.to_string_lossy()],
+    )?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    assert!(!m.rama(&format!("refs/heads/dev/{ID}")));
     Ok(())
 }
 
