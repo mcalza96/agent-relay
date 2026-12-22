@@ -941,6 +941,8 @@ fn mode(is_tty: bool, json_mode: bool) -> Mode {
 
 // ---------------------------------------------------------------- entry
 
+pub const USO: &str = "usage: relay panel [--cada S] [--json] [--una-vez] [--refrescos N] [--foto]";
+
 struct Args {
     every: f64,
     json: bool,
@@ -975,13 +977,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--json" => a.json = true,
             "--una-vez" => a.once = true,
             "--foto" => a.foto = true,
-            "-h" | "--help" => {
-                return Err(
-                    "usage: relay panel [--cada S] [--json] [--una-vez] [--refrescos N] [--foto]"
-                        .into(),
-                )
-            }
-            other => return Err(format!("unknown argument: {other}")),
+            other => return Err(format!("unknown argument: {other}\n{USO}")),
         }
     }
     if a.every < MIN_EVERY_S {

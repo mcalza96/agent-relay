@@ -45,6 +45,13 @@ pub fn run(args: &[String]) -> i32 {
             println!("{fila}");
             0
         }
+        Err(e) if e.trim_start().starts_with('{') => {
+            // A completed `return` whose rework left no new work under way:
+            // the error carries the JSON row, which is the command's output;
+            // only the exit code differs.
+            println!("{e}");
+            1
+        }
         Err(e) => {
             eprintln!("relay resolve: {e}");
             1

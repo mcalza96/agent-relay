@@ -265,13 +265,21 @@ pub struct CompromisoVencido {
     pub id: String,
 }
 
-/// Earliest due instant among the open commitments (the motor's next wake).
-pub fn min_vence(base: &Connection) -> Result<Option<i64>, Error> {
-    Ok(base.query_row(
-        "SELECT MIN(vence_ts) FROM compromiso WHERE cerrada_ts IS NULL",
-        [],
-        |f| f.get::<_, Option<i64>>(0),
-    )?)
+/// Earliest open commitment due at `ahora` (epoch seconds): its due
+/// instant (`vence_ts`) and its object (the `objeto` column, or the
+/// commitment id when it carries none). Names what woke the motor
+/// (PASADA-CUENTA-REAL), so the pass line can say which expired term
+/// brought it; the instant lets the caller compare across databases.
+pub fn vencido_objeto(base: &Connection, ahora: i64) -> Result<Option<(i64, String)>, Error> {
+    Ok(base
+        .query_row(
+            "SELECT vence_ts, COALESCE(objeto, id) FROM compromiso
+              WHERE cerrada_ts IS NULL AND vence_ts <= ?1
+              ORDER BY vence_ts, para, id LIMIT 1",
+            params![ahora],
+            |f| Ok((f.get::<_, i64>(0)?, f.get::<_, String>(1)?)),
+        )
+        .optional()?)
 }
 
 /// Open commitments due at `ahora` (epoch seconds), oldest due first.

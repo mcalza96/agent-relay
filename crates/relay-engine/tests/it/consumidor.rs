@@ -158,7 +158,7 @@ fn code_from_a_dev_worktree_is_refused() {
     std::fs::create_dir_all(&raiz).unwrap();
     std::fs::create_dir_all(wt.join("bin")).unwrap();
     std::fs::create_dir_all(&gd).unwrap();
-    std::fs::write(gd.join("scrum-dev.json"), "{}").unwrap();
+    std::fs::write(gd.join("relay-dev.json"), "{}").unwrap();
     std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gd.display())).unwrap();
     std::fs::write(wt.join("bin/relay"), "").unwrap();
     let argv = vec![wt.join("bin/relay").to_string_lossy().into_owned()];

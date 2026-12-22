@@ -19,6 +19,25 @@ use std::path::{Path, PathBuf};
 use crate::args::flag_present as tiene;
 use crate::args::tomar as valor;
 
+pub const USO: &str = "uso: relay dist <build|publish|update|install> [--seco] ...";
+
+/// The one usage line of each legacy alias (`publicar|update|build|install`):
+/// the central `--help` dispatch prints it, and nothing else carries it.
+pub fn ayuda(nombre: &str) -> &'static str {
+    match nombre {
+        "publicar" => {
+            "usage: relay publicar [--repo DIR] [--salida DIR] [--releases R] [--gh G] [--notas N]"
+        }
+        "update" => {
+            "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]"
+        }
+        "install" => {
+            "usage: relay install [PROJECT] [--gestion G] [--adapters-dir D] [--check] (same as relay dist install --repo PROJECT)"
+        }
+        _ => "usage: relay build [--repo DIR] [--salida DIR]",
+    }
+}
+
 fn falla(prog: &str, detalle: &str) -> i32 {
     eprintln!("{prog}: error: {detalle}");
     1
@@ -44,7 +63,7 @@ fn es_dev(checkout: &Path) -> bool {
     if rel.is_empty() {
         return false;
     }
-    checkout.join(rel).join("scrum-dev.json").is_file()
+    checkout.join(rel).join("relay-dev.json").is_file()
 }
 
 fn sesion_de(repo: &Path) -> publish::Sesion {
@@ -295,6 +314,14 @@ fn install_cli(args: &[String]) -> i32 {
     match instalar::instalar(&p) {
         Ok(hecho) => {
             print!("{}", instalar::informe(&hecho, p.check));
+            if !p.check {
+                if let Err(e) = relay_request::worktree_marca::migrar_marca(&repo) {
+                    eprintln!(
+                        "relay dist install: migración de marca en {} ({e})",
+                        repo.display()
+                    );
+                }
+            }
             let plugin_ok = plugin_claude(&repo, p.check);
             if hecho.errores.is_empty() && plugin_ok {
                 0
@@ -374,21 +401,6 @@ fn plugin_claude(project: &Path, check: bool) -> bool {
 /// No logic is rewritten: the argv is mapped to the native subcommand and
 /// [`run`] does the rest; `install`'s leading positional becomes `--repo`.
 pub fn alias(nombre: &str, args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        match nombre {
-            "publicar" => println!(
-                "usage: relay publicar [--repo DIR] [--salida DIR] [--releases R] [--gh G] [--notas N]"
-            ),
-            "update" => println!(
-                "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]"
-            ),
-            "install" => println!(
-                "usage: relay install [PROJECT] [--gestion G] [--adapters-dir D] [--check] (same as relay dist install --repo PROJECT)"
-            ),
-            _ => println!("usage: relay build [--repo DIR] [--salida DIR]"),
-        }
-        return 0;
-    }
     let sub = match nombre {
         "publicar" => "publish",
         "update" => "update",
@@ -416,7 +428,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("update") => update_cli(&args[1..]),
         Some("install") => install_cli(&args[1..]),
         _ => {
-            eprintln!("uso: relay dist <build|publish|update|install> [--seco] ...");
+            eprintln!("{USO}");
             2
         }
     }

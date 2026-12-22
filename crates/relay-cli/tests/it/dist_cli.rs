@@ -74,7 +74,7 @@ fn arma_dev(base: &Path, marcador: Option<&str>) -> PathBuf {
     std::fs::create_dir_all(&gitdir).expect("gitdir");
     std::fs::write(repo.join(".git"), format!("gitdir: {}\n", gitdir.display())).expect(".git");
     if let Some(contenido) = marcador {
-        std::fs::write(gitdir.join("scrum-dev.json"), contenido).expect("marcador");
+        std::fs::write(gitdir.join("relay-dev.json"), contenido).expect("marcador");
     }
     repo
 }

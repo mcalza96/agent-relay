@@ -74,23 +74,28 @@ impl Cursores {
         }
     }
 
-    /// The earliest `vence_ts` at or before `ahora` among the projects
-    /// (MOTOR-TIEMPO-DATOS): the next wake-up is `min(vence_ts)`, so the
-    /// full pass runs when it arrives, not on a fixed clock. A database that
-    /// cannot be read counts as nothing due.
-    pub fn vencido(&mut self, casa: &Path, ahora: i64) -> Option<i64> {
-        let mut salida: Option<i64> = None;
+    /// Object of the earliest commitment due at `ahora` across the
+    /// projects (PASADA-CUENTA-REAL): the object whose expiry woke the
+    /// pass, for the motor log line. Compares `vence_ts` between
+    /// projects and keeps the smallest; a database that cannot be read
+    /// counts as nothing due.
+    pub fn vencido_objeto(&mut self, casa: &Path, ahora: i64) -> Option<String> {
+        let mut mejor: Option<(i64, String)> = None;
         for (gestion, _) in proyectos(casa) {
             let Some(base) = abrir(&mut self.bases, &gestion) else {
                 continue;
             };
-            if let Ok(Some(min)) = relay_log::compromiso::min_vence(base) {
-                if min <= ahora {
-                    salida = Some(salida.map_or(min, |m| m.min(min)));
+            if let Ok(Some((vence, objeto))) = relay_log::compromiso::vencido_objeto(base, ahora) {
+                let gana = match &mejor {
+                    None => true,
+                    Some((m, _)) => vence < *m,
+                };
+                if gana {
+                    mejor = Some((vence, objeto));
                 }
             }
         }
-        salida
+        mejor.map(|(_, objeto)| objeto)
     }
 
     /// Projects with order events past their cursor, advancing it. A
@@ -153,4 +158,55 @@ fn proyectos(casa: &Path) -> Vec<(PathBuf, String)> {
         .filter(|e| Path::new(&e.repo).is_dir() && !registro.pausada(&e.gestion))
         .map(|e| (PathBuf::from(&e.gestion), e.repo.clone()))
         .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::Cursores;
+
+    /// Two registered projects: the first in registry order (repo-a)
+    /// expires later than the second (repo-b), so the object that woke
+    /// the pass is the second project's, not the first one found.
+    #[test]
+    fn vencido_objeto_names_the_earliest_due_across_projects() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let casa = tmp.path();
+        let mut registro = String::new();
+        for (repo, gestion, objeto, plazo) in [
+            ("repo-a", "gestion-a", "ticket:PRIMERO", 3600),
+            ("repo-b", "gestion-b", "ticket:SEGUNDO", 60),
+        ] {
+            let repo_dir = casa.join(repo);
+            let gestion_dir = casa.join(gestion);
+            std::fs::create_dir_all(&repo_dir).expect("repo dir");
+            std::fs::create_dir_all(gestion_dir.join("inbox")).expect("inbox dir");
+            let base =
+                relay_log::conectar(&relay_log::ruta_db(&gestion_dir.join("inbox"))).expect("db");
+            relay_log::compromiso::abrir(
+                &base,
+                "po",
+                "msg-1",
+                "motor",
+                "2026-01-01T00:00:00Z",
+                Some(objeto),
+                plazo,
+            )
+            .expect("open commitment");
+            registro.push_str(&format!(
+                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                repo_dir.display(),
+                gestion_dir.display()
+            ));
+        }
+        std::fs::write(casa.join("proyectos.toml"), registro).expect("registry");
+        let mut cursores = Cursores::nuevo();
+        // Both are due long after; repo-b (`SEGUNDO`, +60s) expired
+        // before repo-a (`PRIMERO`, +3600s).
+        assert_eq!(
+            cursores.vencido_objeto(casa, 2_000_000_000),
+            Some("ticket:SEGUNDO".to_string()),
+            "the earliest expiry across projects names the object"
+        );
+    }
 }

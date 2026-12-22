@@ -189,7 +189,7 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
         },
         &mut [&mut i],
     );
-    assert!(!cambio);
+    assert!(!cambio.avance);
     assert!(celda.borrow().calls.is_empty());
 }
 
@@ -887,6 +887,89 @@ fn reubicada_con_head_nuevo_se_re_registra_y_reubicando_no() {
     let d = recibo("r1", json!({"pr": 5, "pr_head": "c1", "reubicada": true}));
     let (m, _) = correr(mundo(), uno("r1", d), ent, AHORA, Efe::default());
     assert!(m.calls.is_empty(), "commit igual al head no aplica");
+}
+
+#[test]
+fn correccion_no_contenida_en_pr_abierta_sube_y_registra_el_commit_entregado() {
+    let ent = vec![("r1".into(), entrada("r1", json!({})))];
+    // A green gate row over the old head is still fresh: the PR does not
+    // count as quiet yet, and the correction must not wait for that.
+    let m = FakeWorld {
+        secured: Some((5, "h3".into())),
+        contained: Some(Ok(false)),
+        gates: Some(vec![
+            json!({"sha": "h2", "resultado": "ok", "fin_ts": AHORA - 5.0}),
+        ]),
+        ..mundo()
+    };
+    let d = recibo("r1", json!({"pr": 5, "pr_head": "h2", "commit": "h3"}));
+    let (m, e) = correr(m, uno("r1", d), ent.clone(), AHORA, Efe::default());
+    assert_eq!(
+        m.calls,
+        vec![
+            "asegurar r1",
+            "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 5 --sha h3"
+        ]
+    );
+    // Once registered, the head is the delivered commit: a second pass
+    // pushes and registers nothing.
+    let d = recibo("r1", json!({"pr": 5, "pr_head": "h3", "commit": "h3"}));
+    let (m, _) = correr(
+        FakeWorld {
+            secured: Some((5, "h3".into())),
+            ..mundo()
+        },
+        uno("r1", d),
+        ent,
+        AHORA + 10.0,
+        e,
+    );
+    assert!(m.calls.is_empty());
+}
+
+#[test]
+fn commit_ya_contenido_en_pr_head_no_sube_ni_registra() {
+    let m = FakeWorld {
+        secured: Some((5, "h1".into())),
+        contained: Some(Ok(true)),
+        gates: Some(vec![
+            json!({"sha": "h2", "resultado": "ok", "fin_ts": AHORA - 5.0}),
+        ]),
+        ..mundo()
+    };
+    let d = recibo("r1", json!({"pr": 5, "pr_head": "h2", "commit": "h1"}));
+    let (m, _) = correr(
+        m,
+        uno("r1", d),
+        vec![("r1".into(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(
+        m.calls.is_empty(),
+        "main sincronizada encima no se rebobina"
+    );
+}
+
+#[test]
+fn error_al_leer_la_ascendencia_no_sube_nada() {
+    let m = FakeWorld {
+        secured: Some((5, "h3".into())),
+        contained: Some(Err(Falla::Error(
+            "no se pudo comprobar la ascendencia".into(),
+        ))),
+        ..mundo()
+    };
+    let d = recibo("r1", json!({"pr": 5, "pr_head": "h2", "commit": "h3"}));
+    let (m, e) = correr(
+        m,
+        uno("r1", d),
+        vec![("r1".into(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.calls.is_empty());
+    assert_eq!(e.recibos["r1"]["excepcion"]["regla"], "registrar");
 }
 
 #[test]

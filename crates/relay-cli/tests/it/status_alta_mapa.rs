@@ -8,7 +8,7 @@
 //! the second file.
 #![allow(clippy::expect_used)]
 
-use relay_engine_base::lanzador::mapa::{self, EntornoAlta};
+use relay_engine_base::lanzador::mapa::{self, MapEnvironment};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -201,7 +201,7 @@ struct RelojTopeAgotado {
     corridos: RefCell<Vec<String>>,
 }
 
-impl EntornoAlta for RelojTopeAgotado {
+impl MapEnvironment for RelojTopeAgotado {
     fn current_instant(&self) -> Instant {
         *self.ahora.borrow()
     }

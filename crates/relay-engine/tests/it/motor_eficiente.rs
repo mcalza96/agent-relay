@@ -61,6 +61,7 @@ fn proyectar_en(
         relay: PathBuf::from("relay"),
         inbox: inbox.to_path_buf(),
         cuando: "2026-12-10T00:00:00Z".to_string(),
+        candado_ms: 0,
     };
     ejecutor.proyectar(id, datos, campos)
 }
@@ -412,6 +413,7 @@ fn reporte_tick_carries_effect_counters_and_timing() {
             ok: 1,
             fallidos: 1,
             omitidos: 2,
+            ..SalidaPaso::default()
         },
     };
     let mut reglas = PasoFalso {
@@ -422,6 +424,7 @@ fn reporte_tick_carries_effect_counters_and_timing() {
             ok: 3,
             fallidos: 0,
             omitidos: 0,
+            ..SalidaPaso::default()
         },
     };
     let mut graba = Graba::default();

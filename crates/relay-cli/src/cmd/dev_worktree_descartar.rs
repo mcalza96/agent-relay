@@ -463,6 +463,8 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
     descartar_con(root, id, Some(cause), false, git)
 }
 
+pub const USO_DETENER: &str = "uso: relay dev_worktree detener <root> --pedido ID";
+
 /// `args` start at `detener`: stops the request's dev through the one stop
 /// door and keeps its delivery (no discard). The receipt only gains the
 /// stop state (`detencion`), never a new status.
@@ -473,7 +475,7 @@ pub fn run_detener(args: &[String]) -> i32 {
         .skip(1)
         .find_map(|(i, a)| (!a.starts_with("--") && args[i - 1] != "--pedido").then_some(a));
     let (Some(root), Some(id)) = (root, flag(args, "--pedido")) else {
-        eprintln!("uso: relay dev_worktree detener <root> --pedido ID");
+        eprintln!("{USO_DETENER}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(std::path::Path::new(root)) {

@@ -37,6 +37,8 @@ const CON_VALOR: [&str; 9] = [
     "--regate",
 ];
 
+pub const USO: &str = "uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio [--ticket ID]) --pr N --sha SHA";
+
 fn falla(e: &str) -> i32 {
     eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
     2
@@ -60,7 +62,7 @@ fn checkout_principal(repo: &Path) -> Result<PathBuf, String> {
 pub fn run(args: &[String]) -> i32 {
     let root = posicional(&args[1..], &CON_VALOR);
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio [--ticket ID]) --pr N --sha SHA");
+        eprintln!("{USO}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {

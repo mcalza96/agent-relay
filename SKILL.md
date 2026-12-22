@@ -374,8 +374,12 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
     y avisa al PO por PR/HEAD aunque nadie más haya avisado. Read `references/inbox.md`.
 
     **A commitment closes with the act, never with an ack.** An `[encargo]` with `--objeto`
-    (a PR or a ticket) opens a commitment for its addressee. If nothing new happens on that object
-    for 30 minutes, the commitment escalates to the supervisor and then to the owner. The engine closes
+    (a PR or a ticket) opens a commitment for its addressee. A person's `[encargo]` to the PO
+    mailbox opens one too, with or without `--objeto` (closes on the object's outcome when it
+    declares one), while a system sender's `[encargo]` to the PO opens none. If nothing new
+    happens on that object for 30 minutes, the commitment escalates to the supervisor and then
+    to the owner (a commitment held by the PO itself skips the supervisor rung and goes
+    straight to the owner). The engine closes
     it when the event happens: the PR merges, the gate turns green, the ticket closes. An ack
     leaves it open. `relay compromiso mios <inbox> --buzon <B>` lists each open commitment, how
     long it has been quiet, and its next action. The stop hook and the idle plugin show the same

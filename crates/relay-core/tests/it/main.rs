@@ -25,5 +25,6 @@ mod revisor_muere_con_pedido;
 mod semillas;
 mod semillas_avisos;
 mod single_writer;
+mod techo_git;
 mod terminar_arbol;
 mod transicion_head_nuevo;

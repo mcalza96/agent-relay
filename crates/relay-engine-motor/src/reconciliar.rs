@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 
 use relay_core::json::texto_lleno;
 use relay_engine_servicio::forja_memo::{ForjaMemo, ListadoForja};
-use relay_engine_servicio::legacy_pass::ChildRunner;
+use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 pub const MAIN: &str = "refs/remotes/origin/main";
@@ -238,6 +238,38 @@ pub struct SalidaPaso {
     pub fallidos: u32,
     /// Effects skipped by [`MemoriaFallos`].
     pub omitidos: u32,
+    /// Normal waits of the step (a rule waiting on a merge or a busy
+    /// session): counted apart, never as failures (PASADA-CUENTA-REAL).
+    pub esperas: u32,
+    /// Tickets acted on (applied, failed or waiting), in pass order.
+    pub objetos: Vec<String>,
+    /// One line per failed effect, naming rule and receipt.
+    pub fallos: Vec<String>,
+    /// Wall time per rule name, milliseconds.
+    pub ms_regla: BTreeMap<String, u64>,
+    /// Time inside child processes (`relay` CLI runs), milliseconds.
+    pub ms_hijo: u64,
+    /// Launch-lock wait, milliseconds.
+    pub ms_candado: u64,
+}
+
+/// A [`ChildRunner`] that times every child it runs (PASADA-CUENTA-REAL):
+/// the pass line splits rule time into our own work and the time spent
+/// inside spawned `relay` processes.
+pub struct ChildTimer<'a> {
+    /// The wrapped runner.
+    pub inner: &'a mut dyn ChildRunner,
+    /// Milliseconds inside `run_pass` so far.
+    pub ms: u64,
+}
+
+impl ChildRunner for ChildTimer<'_> {
+    fn run_pass(&mut self, argv: &[String], timeout_secs: u64) -> Result<ChildOutcome, String> {
+        let marca = std::time::Instant::now();
+        let salida = self.inner.run_pass(argv, timeout_secs);
+        self.ms += marca.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        salida
+    }
 }
 
 /// A notice for the request's PM: `(mailbox, ticket, fact, text)`.
@@ -560,6 +592,9 @@ pub fn pasar_en(
             Ok(()) => {
                 salida.lineas.push(format!("reconciliar: {efecto:?}"));
                 salida.ok += 1;
+                salida
+                    .objetos
+                    .push(relay_engine_servicio::novedades::ticket_de(id, &datos).to_string());
                 if let Efecto::Reemplazar { viejo, nuevo, .. } = &efecto {
                     let pr = datos.get("pr").and_then(Value::as_u64).unwrap_or(0);
                     let ticket = texto_lleno(&datos, "ticket").unwrap_or(viejo).to_string();
@@ -581,6 +616,10 @@ pub fn pasar_en(
             Err(e) => {
                 memoria.recordar(&efecto, &datos);
                 salida.fallidos += 1;
+                salida
+                    .objetos
+                    .push(relay_engine_servicio::novedades::ticket_de(id, &datos).to_string());
+                salida.fallos.push(format!("reconciliar {id}: {e}"));
                 salida
                     .lineas
                     .push(format!("reconciliar: {efecto:?} falló ({e})"));
@@ -961,6 +1000,9 @@ pub struct EjecutorReal<'a> {
     pub inbox: PathBuf,
     /// Event timestamp for the projection.
     pub cuando: String,
+    /// Launch-lock wait accumulated by [`EjecutorReal::proyectar`],
+    /// milliseconds (PASADA-CUENTA-REAL).
+    pub candado_ms: u64,
 }
 
 impl EjecutorReal<'_> {
@@ -1017,7 +1059,13 @@ impl Ejecutor for EjecutorReal<'_> {
         // receipt must still be that photo: a writer that moved it meanwhile
         // (a concurrent close) would be undone by this stale write, so
         // nothing is written and the next pass decides over the new receipt.
-        let _candado = relay_request::candado::candado_lanzar(&self.inbox)?;
+        let marca_candado = std::time::Instant::now();
+        let candado = relay_request::candado::candado_lanzar(&self.inbox);
+        self.candado_ms += marca_candado
+            .elapsed()
+            .as_millis()
+            .min(u128::from(u64::MAX)) as u64;
+        let _candado = candado?;
         if !misma_foto(&self.inbox, id, datos) {
             return Err(relay_log::Error::ReciboCambiado.to_string());
         }
@@ -1171,19 +1219,34 @@ impl PasoReal<'_> {
                     .clone()
                     .unwrap_or_else(ListadoForja::compartido),
             );
-        let mut ejecutor = EjecutorReal {
-            runner: &mut *self.runner,
-            relay: self.relay.clone(),
-            inbox: inbox.to_path_buf(),
-            cuando: cuando.to_string(),
+        let mut hijo = ChildTimer {
+            inner: &mut *self.runner,
+            ms: 0,
         };
-        let salida = pasar_en(
-            inbox,
-            &vista,
-            &mut ejecutor,
-            ahora,
-            &mut *self.memoria,
-            alcance,
+        let marca = std::time::Instant::now();
+        let (mut salida, ms_candado) = {
+            let mut ejecutor = EjecutorReal {
+                runner: &mut hijo,
+                relay: self.relay.clone(),
+                inbox: inbox.to_path_buf(),
+                cuando: cuando.to_string(),
+                candado_ms: 0,
+            };
+            let salida = pasar_en(
+                inbox,
+                &vista,
+                &mut ejecutor,
+                ahora,
+                &mut *self.memoria,
+                alcance,
+            );
+            (salida, ejecutor.candado_ms)
+        };
+        salida.ms_hijo = hijo.ms;
+        salida.ms_candado = ms_candado;
+        salida.ms_regla.insert(
+            "reconciliar".to_string(),
+            marca.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
         );
         self.omitidos = salida.omitidos;
         salida

@@ -91,6 +91,10 @@ const PRESCINDIBLES: &[&str] = &[
     "main",
 ];
 
+pub fn uso(accion: &str) -> String {
+    format!("uso: relay dev_worktree {accion} <root> ...")
+}
+
 /// True when `relay dev_worktree <args>` is served here.
 pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
@@ -291,7 +295,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let op = accion;
     let Some(root) = posicionales(args, 1).into_iter().next() else {
-        eprintln!("uso: relay dev_worktree {accion} <root> ...");
+        eprintln!("{}", uso(accion));
         return 2;
     };
     let buzon = match relay_core::inbox::require_inbox(Path::new(root.as_str())) {

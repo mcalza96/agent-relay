@@ -1,5 +1,6 @@
 //! GATE-PASO backstop: every motor pass steps the gate queue of each
-//! gestion that holds a queued row or a running one whose owner is dead.
+//! gestion that holds a queued row, a running one whose owner is dead, or
+//! an approval the enqueue sweep has not read.
 //!
 //! Enqueue and finish wake the drainer directly, but a dead, hung or slow
 //! `gate_cola ejecutar` child leaves the queue stalled with no bound: the
@@ -30,8 +31,8 @@ fn hay_trabajo(gestion: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Wakes the gate drainer of `gestion` when its queue has work to move;
-/// any other queue wakes nothing and spawns no process.
+/// Wakes the gate drainer of `gestion` when its queue has work to move or
+/// an approval waits to be queued; otherwise spawns no process.
 pub fn pasar(gestion: &Path, relay: &Path) {
     pasar_con(gestion, &|g| {
         crate::merge_encolar::despertar_drenador(g, relay);
@@ -40,7 +41,7 @@ pub fn pasar(gestion: &Path, relay: &Path) {
 
 /// [`pasar`] with the wake injected, so tests count wakes without spawning.
 pub fn pasar_con(gestion: &Path, despertar: &dyn Fn(&Path)) {
-    if hay_trabajo(gestion) {
+    if hay_trabajo(gestion) || crate::merge_auto::approval_waits(&gestion.join("inbox")) {
         despertar(gestion);
     }
 }

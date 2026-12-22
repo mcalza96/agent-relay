@@ -297,13 +297,20 @@ fn pide_ayuda(resto: &[String]) -> bool {
 }
 
 /// The help `relay <canonical> --help` prints: the command's native text
-/// where one is already pinned (motor, inbox, wake, dev_worktree), the
-/// clap subcommand help everywhere else.
+/// where one is pinned (motor, inbox, wake, dev_worktree, trinquete, panel,
+/// dist and its aliases), the clap subcommand help everywhere else. Each
+/// pinned text is the same constant its misuse error prints.
 fn texto_ayuda(canonical: &str) -> String {
     let texto = match canonical {
         "motor" => format!("{}\n", motor::USO),
         "inbox" => inbox::AYUDA.to_string(),
         "wake" => format!("{}\n", wake::AYUDA),
+        "trinquete" => format!("{}\n", trinquete::USO),
+        "panel" => format!("{}\n", panel_live::USO),
+        "dist" => format!("{}\n", dist::USO),
+        "publicar" | "build" | "update" | "install" => {
+            format!("{}\n", dist::ayuda(canonical))
+        }
         "dev_worktree" => dev_worktree_help::help().to_string(),
         _ => {
             let mut mando = cli();
@@ -345,15 +352,15 @@ fn main() {
     // `--help`/`-h` never executes, in any command: answered here, once,
     // before the freshness gate and before routing, so the help cannot
     // start, write or advance anything. `dev_worktree` with a known action
-    // answers here too, with that action's usage (the same text the bare
-    // action prints today, stderr/exit 2), or the general help when the
+    // answers here too, with that action's usage on stdout (the same text
+    // the bare action prints on stderr/exit 2), or the general help when the
     // action has none — never its router, which would execute a complete
     // invocation (`entregar <root> --pedido ID --commit SHA --help`).
     if pide_ayuda(&resto) {
         if canonical == "dev_worktree" {
             if let Some(uso) = dev_worktree_help::usage(&resto) {
-                eprintln!("{uso}");
-                tiempos::salir(2);
+                println!("{uso}");
+                tiempos::salir(0);
             }
         }
         print!("{}", texto_ayuda(canonical));

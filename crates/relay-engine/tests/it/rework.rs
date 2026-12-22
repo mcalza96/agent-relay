@@ -437,6 +437,180 @@ fn la_tercera_devolucion_escala_sin_relanzar() {
     );
 }
 
+/// Drives `T-1` to the third-return escalation (`Escalated`), like
+/// `la_tercera_devolucion_escala_sin_relanzar`, without repeating its asserts.
+fn hasta_escalado_por_tercera(c: &Caso) {
+    en_cola_de_merge(c);
+    revisado(c, "inverso", 2, 2);
+    devuelto(c, Some(ReturnCause::Review), &motivo_revision());
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otra_ronda(c, "I-2", "dddddddddddddddddddddddddddddddddddddddd");
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otra_ronda(c, "I-3", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Escalado);
+    assert_eq!(estado(c), "Escalated");
+}
+
+/// A supervisor return answering the round-3 escalation relaunches one extra
+/// round past the cap, with the supervisor's motive in the prompt and no
+/// "ronda 4 de 3" wording.
+#[test]
+fn la_devolucion_del_supervisor_tras_escalar_relanza_una_vuelta_extra() {
+    let c = caso();
+    hasta_escalado_por_tercera(&c);
+    devuelto(
+        &c,
+        Some(ReturnCause::Supervisor),
+        "vuelta extra: corrige la invariante I1",
+    );
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    let Obra::Relanzado {
+        intento,
+        prompt,
+        request,
+    } = obra
+    else {
+        panic!("{obra:?}");
+    };
+    assert_eq!(intento, "I-4");
+    assert_eq!(request, "T-1");
+    assert_eq!(estado(&c), "Encolado");
+    assert!(cola(&c).contains(&"T-1.json".to_string()), "{:?}", cola(&c));
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    assert!(
+        texto.contains("vuelta extra: corrige la invariante I1"),
+        "{texto}"
+    );
+    assert!(
+        texto.contains("vuelta extra pedida por el supervisor"),
+        "{texto}"
+    );
+    assert!(!texto.contains("ronda 4 de 3"), "{texto}");
+}
+
+/// A late lens verdict (`Revisado`) landing between the `Escalated` and
+/// the supervisor's `Devuelto` does not hide that the return answers the
+/// escalation: the extra round still relaunches.
+#[test]
+fn la_vuelta_extra_reconoce_un_revisado_atrasado_tras_escalar() {
+    let c = caso();
+    hasta_escalado_por_tercera(&c);
+    revisado(&c, "inverso", 1, 1);
+    devuelto(
+        &c,
+        Some(ReturnCause::Supervisor),
+        "vuelta extra: corrige la invariante I1",
+    );
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    assert!(
+        matches!(obra, Obra::Relanzado { ref intento, .. } if intento == "I-4"),
+        "{obra:?}"
+    );
+    assert_eq!(estado(&c), "Encolado");
+}
+
+/// The extra round returned again (by a lens) escalates again, with no
+/// further launch: the cap did not move.
+#[test]
+fn la_vuelta_extra_devuelta_por_una_lente_escala_sin_relanzar() {
+    let c = caso();
+    hasta_escalado_por_tercera(&c);
+    devuelto(
+        &c,
+        Some(ReturnCause::Supervisor),
+        "vuelta extra: corrige la invariante I1",
+    );
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { intento, .. } if intento == "I-4"
+    ));
+    otra_ronda(&c, "I-4", FUSION);
+    let antes = cola(&c).len();
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Escalado);
+    assert_eq!(estado(&c), "Escalated");
+    // Solo I-2, I-3 y la vuelta extra I-4: la segunda devolución no relanza.
+    assert_eq!(tipos(&c).iter().filter(|t| *t == "Reintentado").count(), 3);
+    assert_eq!(cola(&c).len(), antes, "{:?}", cola(&c));
+}
+
+/// With three failed attempts the failure circuit still refuses the new
+/// attempt, even for a supervisor return answering an escalation.
+#[test]
+fn con_tres_intentos_fallidos_la_vuelta_del_supervisor_no_relanza() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    // I-1 was delivered (its end is Exito): this return adds no failure.
+    devuelto(&c, Some(ReturnCause::Review), &motivo_revision());
+    // Three attempts that fall without delivering: each `merge_red` return
+    // from `Trabajando` liquidates its attempt as Fallo.
+    for intento in ["I-2", "I-3", "I-4"] {
+        registrar(
+            &c,
+            &Evento::Reintentado {
+                pedido: pid(),
+                intento: IntentoId::nuevo(intento).unwrap(),
+                base: Sha::nuevo(COMMIT).unwrap(),
+                actor: actor(),
+                en: inst(),
+            },
+        );
+        registrar(
+            &c,
+            &Evento::Arrancado {
+                pedido: pid(),
+                intento: IntentoId::nuevo(intento).unwrap(),
+                sesion: SesionId::nuevo(format!("ses-{intento}")).unwrap(),
+                actor: actor(),
+                en: inst(),
+            },
+        );
+        devuelto(&c, Some(ReturnCause::MergeRed), "rojo del gate de entrega");
+    }
+    registrar(
+        &c,
+        &Evento::Escalated {
+            pedido: pid(),
+            class: EscalationClass::ReworkNotConverging,
+            detail: "tres fallos".to_string(),
+            actor: actor(),
+            en: inst(),
+        },
+    );
+    devuelto(&c, Some(ReturnCause::Supervisor), "intenta una vez más");
+    // relay-core's circuit rejects a fresh `Reintentado` untouched.
+    {
+        let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let err = relay_log::registrar(
+            &mut base,
+            &Evento::Reintentado {
+                pedido: pid(),
+                intento: IntentoId::nuevo("I-5").unwrap(),
+                base: Sha::nuevo(COMMIT).unwrap(),
+                actor: actor(),
+                en: inst(),
+            },
+            relay_log::Origen::numerado("test"),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("cortacircuito"), "{err}");
+    }
+    let antes = tipos(&c).iter().filter(|t| *t == "Reintentado").count();
+    assert_eq!(antes, 3);
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Escalado);
+    assert_eq!(estado(&c), "Escalated");
+    assert_eq!(
+        tipos(&c).iter().filter(|t| *t == "Reintentado").count(),
+        antes
+    );
+}
+
 /// (c) sin cupo de máquina el rework igual queda encolado: el lanzador lo
 /// deja esperando en la cola de siempre, sin perderlo.
 #[test]

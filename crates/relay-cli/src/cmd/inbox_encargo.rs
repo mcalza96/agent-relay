@@ -106,7 +106,8 @@ pub fn validar(
         ) {
             return Err(format!(
                 "--objeto {objeto}: only a message that opens an obligation has an object \
-                 ([encargo] to a role mailbox, [bloqueo], or a PM's [decisión] to the PO)"
+                 (a person's [encargo] to a role mailbox, the PO's included, \
+                 [bloqueo], or a PM's [decisión] to the PO)"
             ));
         }
         // A ticket object that can never close is refused before writing
@@ -491,6 +492,48 @@ mod pruebas {
     #[test]
     fn system_encargo_naming_a_pr_passes() {
         encargo("vigilante", "[encargo] revisa #2117", None).expect("passes");
+    }
+
+    /// An `[encargo]` with a `[roles.po]` mailbox: a person's opens (with
+    /// its object, so the send is accepted), a system sender's does not.
+    fn encargo_al_po(
+        sender: &'static str,
+        text: &'static str,
+        objeto: Option<&'static str>,
+    ) -> Result<(), String> {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
+        std::fs::write(
+            tmp.path().join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n[roles.pm]\nbuzon = \"PM-x\"\n",
+        )
+        .expect("config");
+        let req = relay_notify::mailbox::SendRequest {
+            sender,
+            text,
+            when: CUANDO,
+            ticket: "",
+            event: None,
+        };
+        let e = super::Encargo { re: None, objeto };
+        super::validar(tmp.path(), "claude", &req, &e)
+    }
+
+    #[test]
+    fn person_encargo_to_the_po_with_objeto_passes() {
+        encargo_al_po("PO-otro", "[encargo] revisa #227", Some("pr:227")).expect("passes");
+        encargo_al_po("PO-otro", "[encargo] revisa la cola", None).expect("passes");
+    }
+
+    #[test]
+    fn system_encargo_to_the_po_with_objeto_is_refused() {
+        let err = encargo_al_po("lanzador", "[encargo] revisa #227", Some("pr:227"))
+            .expect_err("refused");
+        assert!(
+            err.contains("only a message that opens an obligation"),
+            "{err}"
+        );
+        assert!(err.contains("the PO's included"), "{err}");
     }
 
     #[test]

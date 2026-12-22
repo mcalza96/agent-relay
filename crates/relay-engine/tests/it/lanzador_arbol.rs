@@ -163,7 +163,7 @@ fn prepare_recovers_a_marker_whose_paths_a_previous_binary_spelled_differently()
     let gitdir = GitCli
         .correr(&dir, &["rev-parse", "--path-format=absolute", "--git-dir"])
         .unwrap();
-    let marker = Path::new(gitdir.trim()).join("scrum-dev.json");
+    let marker = Path::new(gitdir.trim()).join(relay_engine::delivery::MARKER);
     let respell = |m: &serde_json::Value| {
         let mut m = m.clone();
         for k in ["project", "gestion", "directory"] {

@@ -9,8 +9,11 @@
 //! archived-only receipt answers here; archived files never emit events.
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::rc::Rc;
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -312,6 +315,17 @@ pub fn pedidos_desde(base: &Connection, desde: i64) -> Result<(i64, BTreeSet<Str
         }
     }
     Ok((cursor, pedidos))
+}
+
+/// Whether an `Approved` was recorded past `desde`: an approval the
+/// drainer's enqueue sweep has not read yet.
+pub fn approved_since(base: &Connection, desde: i64) -> Result<bool, Error> {
+    let n: i64 = base.query_row(
+        "SELECT EXISTS(SELECT 1 FROM eventos WHERE id > ?1 AND tipo = 'Approved')",
+        rusqlite::params![desde],
+        |fila| fila.get(0),
+    )?;
+    Ok(n > 0)
 }
 
 /// Whether the order already carries a `Mergeada` event (the close of a
@@ -748,6 +762,19 @@ pub fn cuerpos_de_tipo(base: &Connection, pedido: &str, tipo: &str) -> Result<Ve
     Ok(salida)
 }
 
+/// Event types of `pedido`, oldest first: the order of the store, so a
+/// reader can tell which fact immediately precedes another (the rework
+/// reads whether a supervisor return answers an escalation).
+pub fn tipos_de_eventos(base: &Connection, pedido: &str) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id")?;
+    let filas = consulta.query_map([pedido], |f| f.get::<_, String>(0))?;
+    let mut salida = Vec::new();
+    for fila in filas {
+        salida.push(fila?);
+    }
+    Ok(salida)
+}
+
 /// Línea del pedido: eventos por instante, estado de la proyección y recibo.
 pub fn linea_pedido(base: &Connection, pedido: &str, limite: i64) -> Result<Value, Error> {
     let mut eventos = todas(
@@ -1010,22 +1037,134 @@ fn texto_o_num(v: Option<&Value>) -> String {
     v.map(|n| n.to_string()).unwrap_or_default()
 }
 
-/// Launch records as readers knew them: `recibos` rows carrying a
-/// `session` overlaid on the frozen `.lanzar/log` lines, joined by
-/// request id, the table winning per key. File-only records must not
-/// vanish under table-wins (a discard would orphan a live line-mate):
-/// the frozen log line stays the authority for static launch fields,
-/// the table row owns live receipt state. Order: log order (duplicates
-/// kept), then table-only rows in table order.
+/// Opens this thread's launches pass (LANZAMIENTOS-UNA-LECTURA): while it
+/// lives, every [`launches_at`] reader of the pass shares one reading per
+/// root, renewed when the reading's inputs change. The engine pass
+/// (`relay_engine::proyeccion::diffs::Pasada`) opens and closes it; no other
+/// caller does, so outside a pass every reader still reads fresh, as today.
+/// A nested open joins the pass already open.
+pub fn begin_launches_pass() {
+    LAUNCHES_PASS.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.is_none() {
+            *p = Some(BTreeMap::new());
+        }
+    });
+}
+
+/// Closes this thread's launches pass, forgetting every shared reading.
+pub fn end_launches_pass() {
+    LAUNCHES_PASS.with(|p| *p.borrow_mut() = None);
+}
+
+/// One remembered launch reading per resolved root, under the fingerprint
+/// of its inputs.
+type LaunchesMemo = BTreeMap<String, (u64, Rc<Vec<Value>>)>;
+
+thread_local! {
+    /// The open launches pass of this thread: one reading per root,
+    /// remembered while its fingerprint holds (see [`launches_fingerprint`]).
+    static LAUNCHES_PASS: RefCell<Option<LaunchesMemo>> = const { RefCell::new(None) };
+    /// Test-level counters of actual launch readings per resolved root,
+    /// like `relay_engine_base::proyeccion::conteo`: how many times this
+    /// thread really read the log and the table under `root`.
+    static LAUNCH_READS: RefCell<BTreeMap<String, usize>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The resolved root spelling: two spellings of one root share a reading.
+fn launches_key(root: &Path) -> String {
+    relay_core::fs::canonical(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Fingerprint of everything [`lanzamientos_todos`] reads under `root`:
+/// the frozen log's size and mtime, plus every receipt row's `(id,
+/// huella)` — `huella` is the content hash of `datos`, so a launch write
+/// (a new receipt, a session recorded) changes it, and an append to the
+/// log changes its size. The same receipt fingerprints the gather memo
+/// (`relay_engine_base::proyeccion::huella`) already trusts.
+fn launches_fingerprint(root: &Path, base: Option<&Connection>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match std::fs::metadata(root.join(".lanzar").join("log")) {
+        Ok(m) => {
+            m.len().hash(&mut h);
+            m.modified().ok().hash(&mut h);
+        }
+        Err(_) => false.hash(&mut h),
+    }
+    match base {
+        Some(b) => huellas_recibos(b).unwrap_or_default().hash(&mut h),
+        None => false.hash(&mut h),
+    }
+    h.finish()
+}
+
+/// One actual reading of the launches under `root`, counted.
+fn read_launches(root: &Path, base: Option<&Connection>) -> Vec<Value> {
+    LAUNCH_READS.with(|c| {
+        *c.borrow_mut().entry(launches_key(root)).or_default() += 1;
+    });
+    lanzamientos_todos(base, root)
+}
+
+/// Actual launch readings of `root` on this thread since the last
+/// [`reset_launch_read_counts`].
+#[must_use]
+pub fn launch_read_count(root: &Path) -> usize {
+    LAUNCH_READS.with(|c| c.borrow().get(&launches_key(root)).copied().unwrap_or(0))
+}
+
+/// Clears this thread's launch-reading counters.
+pub fn reset_launch_read_counts() {
+    LAUNCH_READS.with(|c| c.borrow_mut().clear());
+}
+
+/// The shared reading of `root` while a launches pass is open on this
+/// thread: the remembered one while its fingerprint holds, else a fresh
+/// reading remembered under the new fingerprint. No borrow is held while
+/// reading.
+fn launches_shared(root: &Path) -> Rc<Vec<Value>> {
+    let clave = launches_key(root);
+    let base = crate::connect_if_present(&crate::ruta_db(root));
+    let huella = launches_fingerprint(root, base.as_ref());
+    let recordado = LAUNCHES_PASS.with(|p| {
+        p.borrow().as_ref().and_then(|m| {
+            m.get(&clave)
+                .filter(|(h, _)| *h == huella)
+                .map(|(_, v)| Rc::clone(v))
+        })
+    });
+    if let Some(v) = recordado {
+        return v;
+    }
+    let v = Rc::new(read_launches(root, base.as_ref()));
+    LAUNCHES_PASS.with(|p| {
+        if let Some(m) = p.borrow_mut().as_mut() {
+            m.insert(clave, (huella, Rc::clone(&v)));
+        }
+    });
+    v
+}
+
 /// Every launch record under an inbox root: [`lanzamientos_todos`] over the
 /// root's own base, when it exists. The one root-based reader; callers no
-/// longer open the base themselves.
+/// longer open the base themselves. Inside an open launches pass (the
+/// engine pass opens it) the readers of the pass share one reading per
+/// root, renewed after a launch or any write that changes the reading's
+/// inputs; outside a pass every call reads fresh, as before.
 #[must_use]
 pub fn launches_at(root: &Path) -> Vec<Value> {
-    lanzamientos_todos(
-        crate::connect_if_present(&crate::ruta_db(root)).as_ref(),
-        root,
-    )
+    if LAUNCHES_PASS.with(|p| p.borrow().is_some()) {
+        (*launches_shared(root)).clone()
+    } else {
+        read_launches(
+            root,
+            crate::connect_if_present(&crate::ruta_db(root)).as_ref(),
+        )
+    }
 }
 
 /// Whether the receipt of `id` carries the proven-stop state
@@ -1055,6 +1194,13 @@ pub fn detenido_ticket_at(root: &Path, ticket: &str) -> bool {
     campo(&entry, "id").is_some_and(|id| detenido_at(root, id))
 }
 
+/// Launch records as readers knew them: `recibos` rows carrying a
+/// `session` overlaid on the frozen `.lanzar/log` lines, joined by
+/// request id, the table winning per key. File-only records must not
+/// vanish under table-wins (a discard would orphan a live line-mate):
+/// the frozen log line stays the authority for static launch fields,
+/// the table row owns live receipt state. Order: log order (duplicates
+/// kept), then table-only rows in table order.
 #[must_use]
 pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
     // One read of the table serves both the merge and the tail below.
@@ -1756,5 +1902,89 @@ mod finales_tests {
                 ("P-2".into(), "ccccccc".into(), "pm".into()),
             ]
         );
+    }
+}
+
+/// LANZAMIENTOS-UNA-LECTURA: inside one launches pass the readers share a
+/// single reading per root, renewed after a write that changes it (a launch
+/// receipt, an appended log line); outside the pass every call reads fresh.
+#[cfg(test)]
+mod launches_pass_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn ids(root: &Path) -> Vec<String> {
+        launches_at(root)
+            .iter()
+            .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn one_pass_reads_launches_once_and_a_write_renews() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        std::fs::write(
+            root.join(".lanzar/log"),
+            "{\"id\":\"LOG-1\",\"ticket\":\"T-1\"}\n",
+        )
+        .unwrap();
+        let base = crate::conectar(&crate::ruta_db(root)).unwrap();
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(\
+             'T-1--PM-a--1', ?1, 'h1', '.delivery', '2026-12-01T00:00:00Z')",
+            rusqlite::params![
+                r#"{"id":"T-1--PM-a--1","ticket":"T-1","session":"sess-1","status":"lanzado"}"#
+            ],
+        )
+        .unwrap();
+        drop(base);
+
+        reset_launch_read_counts();
+        // Outside a pass every call reads fresh, as before.
+        assert_eq!(ids(root), ["LOG-1", "T-1--PM-a--1"]);
+        assert_eq!(launch_read_count(root), 1);
+        let _ = ids(root);
+        assert_eq!(launch_read_count(root), 2, "outside a pass, no sharing");
+
+        begin_launches_pass();
+        assert_eq!(ids(root), ["LOG-1", "T-1--PM-a--1"]);
+        let _ = ids(root);
+        let _ = ids(root);
+        assert_eq!(launch_read_count(root), 3, "one reading for the whole pass");
+
+        // A launch inside the pass writes a receipt: the next reader sees
+        // the new dev without waiting for the pass to end.
+        let base = crate::conectar(&crate::ruta_db(root)).unwrap();
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(\
+             'T-2--PM-a--1', ?1, 'h2', '.delivery', '2026-12-01T01:00:00Z')",
+            rusqlite::params![
+                r#"{"id":"T-2--PM-a--1","ticket":"T-2","session":"sess-2","status":"lanzado"}"#
+            ],
+        )
+        .unwrap();
+        drop(base);
+        assert_eq!(ids(root), ["LOG-1", "T-1--PM-a--1", "T-2--PM-a--1"]);
+        assert_eq!(launch_read_count(root), 4, "the launch renews the reading");
+        let _ = ids(root);
+        assert_eq!(launch_read_count(root), 4);
+
+        // An appended frozen-log line renews it too.
+        use std::io::Write;
+        let mut log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(root.join(".lanzar/log"))
+            .unwrap();
+        writeln!(log, "{{\"id\":\"LOG-2\",\"ticket\":\"T-3\"}}").unwrap();
+        drop(log);
+        assert!(ids(root).contains(&"LOG-2".to_string()), "{:?}", ids(root));
+        assert_eq!(launch_read_count(root), 5);
+
+        end_launches_pass();
+        let _ = ids(root);
+        assert_eq!(launch_read_count(root), 6, "after the pass, fresh again");
     }
 }

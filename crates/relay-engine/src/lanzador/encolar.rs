@@ -61,12 +61,35 @@ pub(crate) fn s<'v>(v: &'v Value, k: &str) -> Option<&'v str> {
     v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())
 }
 
-fn local(fmt: &str) -> String {
-    std::process::Command::new("date")
-        .arg(format!("+{fmt}"))
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+/// Current local instant (`YYYY-MM-DDTHH:MM:SS±HH:MM`) computed
+/// in-process — the same base `stamp_local` uses. No `date` child is
+/// launched, so this also works on Windows, where there is no `date`.
+fn ahora_local() -> String {
+    let epoch = relay_core::entorno::epoch_now() as i64;
+    relay_core::tiempo::instante_local_de(epoch, relay_core::entorno::local_offset_at(epoch))
+}
+
+/// The `date +%Y%m%d%H%M%S` shape of an [`ahora_local`] stamp: date and
+/// time with every separator stripped.
+fn sello_compacto_de(instante_local: &str) -> String {
+    instante_local
+        .get(..19)
         .unwrap_or_default()
+        .replace(['-', ':', 'T'], "")
+}
+
+/// The `date +"%Y-%m-%d %H:%M %z"` shape of an [`ahora_local`] stamp:
+/// space instead of `T`, minutes only, offset without its colon.
+fn hora_legible_de(instante_local: &str) -> String {
+    format!(
+        "{} {} {}",
+        instante_local.get(..10).unwrap_or_default(),
+        instante_local.get(11..16).unwrap_or_default(),
+        instante_local
+            .get(19..)
+            .unwrap_or_default()
+            .replace(':', ""),
+    )
 }
 
 pub(crate) fn real(p: &Path) -> PathBuf {
@@ -602,7 +625,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del supervisor permite --retry", q.ticket));
         }
         congelado(&project, q.ticket)?;
-        let sello = format!("{}-{}", local("%Y%m%d%H%M%S"), std::process::id());
+        let sello = format!(
+            "{}-{}",
+            sello_compacto_de(&ahora_local()),
+            std::process::id()
+        );
         let base = format!("{}--{sello}", q.ticket);
         // A rework keeps its order's id: the attempt chain lives on it.
         let mut uniq = q.rework.map_or_else(|| base.clone(), str::to_string);
@@ -626,7 +653,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             }
         }
         let mut data = json!({"id": uniq, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(""),
-            "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": retry, "project": project, "harness": q.harness,
+            "created": hora_legible_de(&ahora_local()), "status": "pending", "retry": retry, "project": project, "harness": q.harness,
             "agente": relay_harness::cli_harness::uuid_sesion()});
         // Retry without an explicit SHA resumes at the previous attempt's
         // head, unless the retry works on an inherited PR branch (that branch
@@ -742,7 +769,7 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
         return;
     }
     let para = format!("dev-{ticket}");
-    let cuando = local("%Y-%m-%d %H:%M %z");
+    let cuando = hora_legible_de(&ahora_local());
     if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) {
         // COMPROMISO C4: through the single ensure point, never a direct
         // open — a relaunch for the same ticket merges facts instead.
@@ -837,5 +864,21 @@ impl Puerto for PuertoHarness {
         #[allow(clippy::cast_precision_loss)]
         o.sin_trabajo_desde(sid)
             .is_some_and(|ms| (ahora - ms) as f64 >= umbral * 1000.0)
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::{hora_legible_de, sello_compacto_de};
+
+    #[test]
+    fn local_shapes_keep_the_date_formats_encolar_used() {
+        let instante = "2026-12-22T07:39:13-03:00";
+        assert_eq!(sello_compacto_de(instante), "20261222073913");
+        assert_eq!(hora_legible_de(instante), "2026-12-22 07:39 -0300");
+        // Positive offset and midnight keep their sign and zero padding.
+        let instante = "2026-01-15T00:05:09+05:30";
+        assert_eq!(sello_compacto_de(instante), "20260115000509");
+        assert_eq!(hora_legible_de(instante), "2026-01-15 00:05 +0530");
     }
 }

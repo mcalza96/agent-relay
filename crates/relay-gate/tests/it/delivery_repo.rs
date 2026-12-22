@@ -229,9 +229,20 @@ fn stale_tip_runs_over_its_fusion_with_main() {
         report.outcome
     );
     assert_eq!(report.row["sha"], Value::from(tip.clone()));
+    // `tree` keeps meaning the tip's own tree (other readers look rows
+    // up by it); `fusion_tree` carries the tree actually proven
+    // (FLAKY-ARBOL-PROBADO).
+    assert_eq!(
+        report.row["tree"],
+        Value::from(git(dir, &["rev-parse", &format!("{tip}^{{tree}}")]))
+    );
     let fusion = report.row["fusion"].as_str().unwrap().to_string();
     assert_eq!(git(dir, &["rev-parse", &format!("{fusion}^1")]), main);
     assert_eq!(git(dir, &["rev-parse", &format!("{fusion}^2")]), tip);
+    assert_eq!(
+        report.row["fusion_tree"],
+        Value::from(git(dir, &["rev-parse", &format!("{fusion}^{{tree}}")]))
+    );
 }
 
 /// A tip that already contains main is tested alone, with no fusion.
@@ -247,6 +258,7 @@ fn tip_up_to_date_with_main_runs_alone() {
         report.outcome
     );
     assert!(report.row.get("fusion").is_none());
+    assert!(report.row.get("fusion_tree").is_none());
 }
 
 #[test]

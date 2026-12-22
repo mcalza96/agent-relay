@@ -198,6 +198,21 @@ fn preparar_mapa(casa: &Path) {
     }
 }
 
+/// Marker migration at install and motor start, before any pass reads a
+/// worktree marker: worktrees marked with the old name become visible to
+/// the readers again. Idempotent; a project that fails is warned about
+/// and skipped, never stops the others.
+fn migrar_marcas(casa: &Path) {
+    for entrada in instalacion::proyectos_de(casa) {
+        let Some(repo) = entrada.get("repo") else {
+            continue;
+        };
+        if let Err(e) = relay_request::worktree_marca::migrar_marca(Path::new(repo)) {
+            eprintln!("relay motor: migración de marca en {repo} ({e})");
+        }
+    }
+}
+
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     match destino(args.first().map(String::as_str)) {
@@ -210,6 +225,7 @@ pub fn run(args: &[String]) -> i32 {
                     return 1;
                 }
             };
+            migrar_marcas(&casa);
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
@@ -302,6 +318,9 @@ pub fn run(args: &[String]) -> i32 {
                 &path_gate,
                 &self_hosted,
             );
+            // Before the service loads: the motor this install starts must
+            // already see every worktree under the new marker name.
+            migrar_marcas(&casa);
             crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
         }
         Destino::Desinstalar => {
@@ -457,6 +476,9 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             return 1;
         }
     };
+    // A binary swapped in place reaches the loop here first: rename the
+    // old markers before the first pass reads any worktree.
+    migrar_marcas(casa);
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -477,6 +499,9 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         let propio = relay_engine_servicio::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
         let mut cursores = relay_engine_servicio::novedades::Cursores::nuevo();
+        // Object of the term whose expiry broke the wait: the next full
+        // pass runs as `vencimiento` for it (PASADA-CUENTA-REAL).
+        let mut vencimiento_sig: Option<String> = None;
         loop {
             if relay_engine_servicio::autoexec::debe_autoexec(&exe, &propio) {
                 let casa_s = casa.to_string_lossy();
@@ -512,7 +537,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             cursores.al_dia(casa);
             let inicio = std::time::Instant::now();
             let mut hold = relay_core::wake::FileHold::for_casa(casa);
-            let reporte = daemon::tick(Tick {
+            let mut reporte = daemon::tick(Tick {
                 casa,
                 ahora,
                 sin_latido_min: daemon::SIN_LATIDO_MIN,
@@ -527,15 +552,28 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 motor: Some(&mut reglas),
                 tmp_roots: &relay_core::fs::temp_roots(),
             });
+            if let Some(objeto) = vencimiento_sig.take() {
+                reporte.motivo = "vencimiento".to_string();
+                reporte.vence_objeto = Some(objeto);
+            }
             preparar_mapa(casa);
             let linea = serde_json::json!({
                 "ts": relay_core::tiempo::instante_de(ahora),
+                "motivo": reporte.motivo,
+                "objeto": reporte.vence_objeto,
                 "dur_ms": inicio.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
                 "ms": reporte.ms,
                 "cpu_ms": reporte.cpu_ms,
+                "ms_regla": reporte.ms_regla,
+                "ms_proyecto": reporte.ms_proyecto,
+                "ms_hijo": reporte.ms_hijo,
+                "ms_candado": reporte.ms_candado,
                 "efectos_ok": reporte.efectos_ok,
                 "efectos_fallidos": reporte.efectos_fallidos,
                 "efectos_omitidos": reporte.efectos_omitidos,
+                "esperas": reporte.esperas,
+                "fallos": reporte.fallos,
+                "solo_completa": solo_completa(&reporte.objetos, reporte.vence_objeto.as_deref()),
                 "proyectos": reporte.proyectos,
                 "alarmas": reporte.alarmas,
             });
@@ -559,7 +597,8 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 // `drenar` leaves no open row with `vence_ts` in the past, so
                 // a due row wakes the pass once and then moves on.
                 let ahora_s = relay_core::entorno::epoch_now() as i64;
-                if cursores.vencido(casa, ahora_s).is_some() {
+                if let Some(objeto) = cursores.vencido_objeto(casa, ahora_s) {
+                    vencimiento_sig = Some(objeto);
                     break;
                 }
                 let novedades = cursores.novedades(casa);
@@ -573,6 +612,22 @@ fn correr(casa: &Path, cada: u64) -> i32 {
 
 /// How often the motor looks for new order events between full passes.
 const SONDEO: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Tickets a full pass acted on that neither an event nor the expiry
+/// that woke it named (PASADA-CUENTA-REAL): what only the full pass
+/// finds, the evidence for spacing it. Sorted and deduplicated; the
+/// expiry object names a ticket as `ticket:<name>`.
+fn solo_completa(objetos: &[String], vence_objeto: Option<&str>) -> Vec<String> {
+    let nombrado = vence_objeto.map(|o| o.strip_prefix("ticket:").unwrap_or(o));
+    let mut solo: Vec<String> = objetos
+        .iter()
+        .filter(|o| Some(o.as_str()) != nombrado)
+        .cloned()
+        .collect();
+    solo.sort();
+    solo.dedup();
+    solo
+}
 
 /// One event-scoped pass over `novedades`, logged like a full pass with
 /// `"acotada": true` and the tickets it covered.
@@ -609,12 +664,21 @@ fn pasada_acotada(
     let tickets: Vec<&String> = novedades.iter().flat_map(|n| n.alcance.0.iter()).collect();
     let linea = serde_json::json!({
         "ts": relay_core::tiempo::instante_de(ahora),
+        "motivo": reporte.motivo,
+        "objeto": reporte.vence_objeto,
         "acotada": true,
         "tickets": tickets,
         "dur_ms": reporte.dur_ms,
         "ms": reporte.ms,
+        "ms_regla": reporte.ms_regla,
+        "ms_proyecto": reporte.ms_proyecto,
+        "ms_hijo": reporte.ms_hijo,
+        "ms_candado": reporte.ms_candado,
         "efectos_ok": reporte.efectos_ok,
         "efectos_fallidos": reporte.efectos_fallidos,
+        "efectos_omitidos": reporte.efectos_omitidos,
+        "esperas": reporte.esperas,
+        "fallos": reporte.fallos,
         "proyectos": reporte.proyectos,
         "alarmas": reporte.alarmas,
     });
@@ -723,5 +787,25 @@ mod pruebas_marca {
             CandadoMotor::abrir_candado(&casa).is_ok(),
             "retakes after the holder died"
         );
+    }
+
+    /// PASADA-CUENTA-REAL: a full pass names only what the expiry that
+    /// woke it did not name; a periodic pass names everything it touched.
+    #[test]
+    fn only_full_pass_objects_are_named() {
+        let objetos = vec![
+            "T-DUE".to_string(),
+            "T-OTRO".to_string(),
+            "T-DUE".to_string(),
+        ];
+        assert_eq!(
+            solo_completa(&objetos, Some("ticket:T-DUE")),
+            vec!["T-OTRO".to_string()]
+        );
+        assert_eq!(
+            solo_completa(&objetos, None),
+            vec!["T-DUE".to_string(), "T-OTRO".to_string()]
+        );
+        assert!(solo_completa(&[], Some("ticket:T-DUE")).is_empty());
     }
 }

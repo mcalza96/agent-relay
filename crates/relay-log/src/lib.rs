@@ -41,11 +41,12 @@ pub mod retiro;
 pub mod sesiones;
 
 pub use consultas::{
-    aprobaciones, aprobada_cubre, delivery_rows, detenido_at, detenido_ticket_at, firmas,
-    firmas_todas, gate_rows, gate_rows_modo, gate_rows_resumen, gate_rows_resumen_tras,
-    head_vigente, head_vigente_at, huellas_recibos, ids_eventos, ids_recibos, lanzamientos,
-    lanzamientos_todos, launches_at, linea_pedido, mergeada_registrada, pedidos_de_pr,
-    pendientes_de, queue_rows, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts,
+    aprobaciones, aprobada_cubre, begin_launches_pass, delivery_rows, detenido_at,
+    detenido_ticket_at, end_launches_pass, firmas, firmas_todas, gate_rows, gate_rows_modo,
+    gate_rows_resumen, gate_rows_resumen_tras, head_vigente, head_vigente_at, huellas_recibos,
+    ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, launch_read_count, launches_at,
+    linea_pedido, mergeada_registrada, pedidos_de_pr, pendientes_de, queue_rows,
+    reset_launch_read_counts, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts,
     sesiones, sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado,
     ultimo_id_evento, vivos, QueueRow,
 };

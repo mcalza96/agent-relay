@@ -575,6 +575,7 @@ fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
         relay: PathBuf::from("relay"),
         inbox: PathBuf::from("/tmp/inbox"),
         cuando: "ahora".into(),
+        candado_ms: 0,
     };
     // No `pr` on the receipt: the forge close is skipped, this asserts the
     // `descartar` child alone.
@@ -785,6 +786,7 @@ fn superseder_retira_al_huerfano_caido_como_descartado() {
         relay: std::path::PathBuf::from("relay"),
         inbox: inbox.clone(),
         cuando: "2026-12-16T00:01:00Z".into(),
+        candado_ms: 0,
     };
     ejecutor
         .aplicar(
@@ -923,6 +925,7 @@ fn a_photo_collision_writes_nothing_notifies_nobody_and_the_next_pass_closes() {
         relay: std::path::PathBuf::from("relay"),
         inbox: inbox.clone(),
         cuando: "2026-12-19T00:00:00Z".into(),
+        candado_ms: 0,
     };
     let primera = pasar_con_memoria(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria);
     assert_eq!(primera.fallidos, 1);
