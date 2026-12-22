@@ -70,6 +70,14 @@ pub trait Mundo {
     fn filas_gate(&self, proyecto: &str) -> Option<Vec<Value>>;
     /// Tree the merge of `head` with today's main would give.
     fn arbol_de_main(&self, proyecto: &str, head: &str) -> Option<String>;
+    /// Whether `commit` is already contained in `head` (ancestor of it, or
+    /// equal): a delivered commit the PR head already carries needs no new
+    /// push. `Err` when git cannot tell — the caller fails closed and
+    /// pushes nothing on a guess. Default: untellable in this world.
+    fn commit_contained_in(&self, proyecto: &str, commit: &str, head: &str) -> Result<bool, Falla> {
+        let _ = (proyecto, commit, head);
+        Err(Falla::Error("no ancestry check in this world".into()))
+    }
     /// Pushes and opens (or reuses) the PR of a line or a request: `(pr, sha)`.
     fn asegurar(
         &mut self,

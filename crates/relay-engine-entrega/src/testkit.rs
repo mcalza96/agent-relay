@@ -54,6 +54,9 @@ pub struct FakeWorld {
     pub gates: Option<Vec<Value>>,
     /// Merge tree with main.
     pub tree: Option<String>,
+    /// Scripted answer of `commit_contained_in`; unscripted reads as
+    /// contained, which (like every default here) triggers no push.
+    pub contained: Option<Result<bool, Falla>>,
     /// `(pr, sha)` of `asegurar`.
     pub secured: Option<(u64, String)>,
     /// Comments written on the PR.
@@ -113,6 +116,7 @@ impl Default for FakeWorld {
             signatures: Vec::new(),
             gates: None,
             tree: None,
+            contained: None,
             secured: None,
             comments: Vec::new(),
             closed: Vec::new(),
@@ -200,6 +204,9 @@ impl Mundo for FakeWorld {
     }
     fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
         self.tree.clone()
+    }
+    fn commit_contained_in(&self, _p: &str, _commit: &str, _head: &str) -> Result<bool, Falla> {
+        self.contained.clone().unwrap_or(Ok(true))
     }
     fn asegurar(&mut self, name: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
         self.calls.push(format!("asegurar {name}"));
@@ -294,6 +301,7 @@ mod tests {
         assert_eq!(m.prs_abiertas("/p"), None);
         assert_eq!(m.filas_gate("/p"), None);
         assert_eq!(m.arbol_de_main("/p", "h"), None);
+        assert_eq!(m.commit_contained_in("/p", "c", "h"), Ok(true));
         assert_eq!(m.diff_vacio("/p", "h"), None);
         assert!(!m.gate_rojo("/p", 1, "h"));
         assert!(!m.gate_verde("/p", 1, "h"));
