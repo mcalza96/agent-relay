@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
@@ -1041,7 +1042,9 @@ impl PasoMotor<'_> {
         // stalls the queue with no bound, so every pass re-wakes the
         // drainer of each gestion with queued rows. Detached, never blocks
         // the tick; an empty queue spawns nothing.
+        let marca_gate = Instant::now();
         relay_engine_entrega::gate_respaldo::pasar(&gestion, &self.relay);
+        let ms_gate = marca_gate.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let cfg = relay_config::leer(Path::new(repo)).ok();
         if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
             return SalidaPaso::default();
@@ -1082,60 +1085,96 @@ impl PasoMotor<'_> {
             po: &po,
             efectos: &mut efectos,
         };
-        let mundo = std::cell::RefCell::new(MundoReal {
-            runner: &mut *self.runner,
-            relay: self.relay.clone(),
-            inbox: inbox.to_path_buf(),
-            entradas: &entradas,
-            cuando: cuando.to_string(),
-            listadas: self
-                .listadas
-                .clone()
-                .unwrap_or_else(relay_engine_servicio::forja_memo::ListadoForja::compartido),
-            conversaciones: RefCell::new(BTreeMap::new()),
-            forja: RefCell::new(relay_engine_servicio::forja_memo::ForjaMemo::cargar(
-                &gestion,
-            )),
-            gates: RefCell::new(BTreeMap::new()),
-            firmas_cache: RefCell::new(None),
-            tope_quieta: RefCell::new(BTreeMap::new()),
-        });
-        let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
-        let mut reanudar = Reanudar::new(&mundo);
-        let mut autorizada = EntregaAutorizada { mundo: &mundo };
-        let mut atascado = Stuck {
-            mundo: &mundo,
-            inbox: inbox.to_path_buf(),
+        let mut hijo = crate::reconciliar::ChildTimer {
+            inner: &mut *self.runner,
+            ms: 0,
         };
-        let mut quieta = PrQuieta::new(&mundo);
-        let mut cierre = CierreEntrega { mundo: &mundo };
-        let avance = avanzar::pasar(
-            &mut ctx,
-            &recibos,
-            &entradas,
-            &|_| Proyecto {
-                encendido: true,
-                tope_s,
-            },
-            &mut [
-                &mut atascado,
-                &mut registrar,
-                &mut quieta,
-                &mut reanudar,
-                &mut autorizada,
-                &mut cierre,
-            ],
-        );
-        // PR-QUIETA: a `closed` receipt with a still-open, empty-diff PR
-        // retires the PR on the forge (2026-12-10: 7 h open with an empty
-        // diff and a `closed` receipt). The rule above never sees final
-        // receipts, so this sweep reads them directly, fail closed.
-        let salidas_quieta = if alcance.is_some() {
-            Vec::new()
-        } else {
-            let cerrados = recibos_del_barrido(base.as_ref(), inbox, repo);
-            PrQuieta::barrer(&cerrados, &mundo, &po, &mut efectos.avisos)
+        // The world and its rules live in this block so the child timer
+        // can be read once every rule has run through it.
+        let (cuenta, salidas_quieta, barrer_objetos, barrer_fallos, ms_quieta) = {
+            let mundo = std::cell::RefCell::new(MundoReal {
+                runner: &mut hijo,
+                relay: self.relay.clone(),
+                inbox: inbox.to_path_buf(),
+                entradas: &entradas,
+                cuando: cuando.to_string(),
+                listadas: self
+                    .listadas
+                    .clone()
+                    .unwrap_or_else(relay_engine_servicio::forja_memo::ListadoForja::compartido),
+                conversaciones: RefCell::new(BTreeMap::new()),
+                forja: RefCell::new(relay_engine_servicio::forja_memo::ForjaMemo::cargar(
+                    &gestion,
+                )),
+                gates: RefCell::new(BTreeMap::new()),
+                firmas_cache: RefCell::new(None),
+                tope_quieta: RefCell::new(BTreeMap::new()),
+            });
+            let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
+            let mut reanudar = Reanudar::new(&mundo);
+            let mut autorizada = EntregaAutorizada { mundo: &mundo };
+            let mut atascado = Stuck {
+                mundo: &mundo,
+                inbox: inbox.to_path_buf(),
+            };
+            let mut quieta = PrQuieta::new(&mundo);
+            let mut cierre = CierreEntrega { mundo: &mundo };
+            let cuenta = avanzar::pasar(
+                &mut ctx,
+                &recibos,
+                &entradas,
+                &|_| Proyecto {
+                    encendido: true,
+                    tope_s,
+                },
+                &mut [
+                    &mut atascado,
+                    &mut registrar,
+                    &mut quieta,
+                    &mut reanudar,
+                    &mut autorizada,
+                    &mut cierre,
+                ],
+            );
+            // PR-QUIETA: a `closed` receipt with a still-open, empty-diff PR
+            // retires the PR on the forge (2026-12-10: 7 h open with an empty
+            // diff and a `closed` receipt). The rule above never sees final
+            // receipts, so this sweep reads them directly, fail closed.
+            let antes_avisos = efectos.avisos.len();
+            let marca_quieta = Instant::now();
+            let salidas_quieta = if alcance.is_some() {
+                Vec::new()
+            } else {
+                let cerrados = recibos_del_barrido(base.as_ref(), inbox, repo);
+                PrQuieta::barrer(&cerrados, &mundo, &po, &mut efectos.avisos)
+            };
+            let ms_quieta = marca_quieta.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+            // The sweep reports through notices: a closed PR names its
+            // ticket, a failed close names it too. Both are objects this
+            // full-only sweep acted on.
+            let barrer_objetos: Vec<String> = efectos.avisos[antes_avisos..]
+                .iter()
+                .map(|aviso| aviso.1.clone())
+                .collect();
+            let barrer_fallos: Vec<String> = efectos.avisos[antes_avisos..]
+                .iter()
+                .filter(|aviso| {
+                    aviso
+                        .2
+                        .as_deref()
+                        .is_some_and(|h| h.starts_with("pr-quieta:error"))
+                })
+                .map(|aviso| format!("pr_quieta {}: {}", aviso.1, aviso.3))
+                .collect();
+            (
+                cuenta,
+                salidas_quieta,
+                barrer_objetos,
+                barrer_fallos,
+                ms_quieta,
+            )
         };
+        let ms_hijo = hijo.ms;
         // LANZAR (corte A): one native launch tick when the `lanzables`
         // projection leaves a row unblocked. Same tick `relay lanzar` runs,
         // once per motor tick: single launcher under the queue lock, quota,
@@ -1153,6 +1192,7 @@ impl PasoMotor<'_> {
             tienda: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
+            candado_ms: 0,
         };
         // LANZAR-AUTO in the motor: a launchable row nobody enqueued is
         // enqueued here, the same `lanzar_auto` `relay lanzar` runs. Only
@@ -1173,27 +1213,48 @@ impl PasoMotor<'_> {
             );
         }
         let pendiente = !relay_engine::lanzador::elegir::cola_pendiente(inbox).is_empty();
+        let marca_lanzar = Instant::now();
         let lanzo = matches!(
             relay_engine::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista, pendiente),
             relay_engine::lanzador::uno::Resultado::Lanzado(_)
         );
+        let ms_lanzar = marca_lanzar.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        let ms_candado_lanzar = lanzamiento.candado_ms;
         let mut salidas = if lanzo {
             vec![format!("motor: lanzó un pedido en {}", inbox.display())]
-        } else if avance {
+        } else if cuenta.avance {
             vec![format!("motor: pasada con cambios en {}", inbox.display())]
         } else {
             Vec::new()
         };
+        // Failures are counted from the rules themselves, never from the
+        // lines written: a pass with no effects counts zero correct.
+        let ok_quieta = salidas_quieta.len() as u32;
         salidas.extend(salidas_quieta);
-        // Rule failures surface as notices (counted as alarms by the tick),
-        // so every line here is applied work.
-        let ok = salidas.len();
+        salidas.extend(cuenta.fallos.iter().cloned());
+        let fallidos = cuenta.fallidas + barrer_fallos.len() as u32;
+        let mut fallos = cuenta.fallos.clone();
+        fallos.extend(barrer_fallos);
+        let mut objetos = cuenta.objetos;
+        objetos.extend(barrer_objetos);
+        let mut ms_regla = cuenta.ms_regla;
+        *ms_regla.entry("gate_respaldo".to_string()).or_default() += ms_gate;
+        if alcance.is_none() {
+            *ms_regla.entry("pr_quieta".to_string()).or_default() += ms_quieta;
+        }
+        *ms_regla.entry("lanzar".to_string()).or_default() += ms_lanzar;
         SalidaPaso {
             lineas: salidas,
             avisos: efectos.avisos,
-            ok: ok as u32,
-            fallidos: 0,
+            ok: cuenta.aplicadas + ok_quieta + u32::from(lanzo),
+            fallidos,
             omitidos: 0,
+            esperas: cuenta.esperas,
+            objetos,
+            fallos,
+            ms_regla,
+            ms_hijo,
+            ms_candado: cuenta.ms_candado + ms_candado_lanzar,
         }
     }
 }

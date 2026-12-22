@@ -93,6 +93,24 @@ impl Cursores {
         salida
     }
 
+    /// Object of the earliest commitment due at `ahora` across the
+    /// projects (PASADA-CUENTA-REAL): the object whose expiry woke the
+    /// pass, for the motor log line. A database that cannot be read
+    /// counts as nothing due, like [`Self::vencido`].
+    pub fn vencido_objeto(&mut self, casa: &Path, ahora: i64) -> Option<String> {
+        for (gestion, _) in proyectos(casa) {
+            let Some(base) = abrir(&mut self.bases, &gestion) else {
+                continue;
+            };
+            if let Ok(objeto) = relay_log::compromiso::vencido_objeto(base, ahora) {
+                if objeto.is_some() {
+                    return objeto;
+                }
+            }
+        }
+        None
+    }
+
     /// Projects with order events past their cursor, advancing it. A
     /// gestion seen for the first time only sets its cursor; a database
     /// that cannot be read is skipped (the periodic pass still covers it).

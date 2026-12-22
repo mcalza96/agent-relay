@@ -230,7 +230,7 @@ fn vencer_lanzamientos_descarta_solo_el_vencido() {
         .as_secs_f64()
         + 3600.0;
     assert_eq!(
-        vencer_lanzamientos(&m.root, ahora, 900.0),
+        vencer_lanzamientos(&m.root, ahora, 900.0).0,
         vec![vieja.to_string()]
     );
     assert!(!dir.join(format!("{vieja}.json.claim")).exists());

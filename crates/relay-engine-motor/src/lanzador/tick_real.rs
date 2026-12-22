@@ -32,6 +32,9 @@ pub struct TickReal<'a, G: Git> {
     pub tienda: Option<Tienda>,
     pub candado: Option<relay_request::candado::Guardia>,
     pub candado_maquina: Option<relay_request::candado::Guardia>,
+    /// Lock wait accumulated by `acquire`/`candado_maquina`, milliseconds
+    /// (PASADA-CUENTA-REAL).
+    pub candado_ms: u64,
 }
 
 impl<G: Git> TickReal<'_, G> {
@@ -179,10 +182,14 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
 
 impl<G: Git> Tick for TickReal<'_, G> {
     fn acquire(&mut self) {
+        let marca = std::time::Instant::now();
         self.candado = relay_request::candado::candado_lanzar(self.root).ok();
+        self.candado_ms += marca.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     }
     fn candado_maquina(&mut self) {
+        let marca = std::time::Instant::now();
         self.candado_maquina = relay_request::candado::candado_maquina(self.root).ok();
+        self.candado_ms += marca.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     }
     fn soltar(&mut self) {
         self.candado = None;

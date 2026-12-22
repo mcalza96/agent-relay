@@ -189,7 +189,7 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
         },
         &mut [&mut i],
     );
-    assert!(!cambio);
+    assert!(!cambio.avance);
     assert!(celda.borrow().calls.is_empty());
 }
 

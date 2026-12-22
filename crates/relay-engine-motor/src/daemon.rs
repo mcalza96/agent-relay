@@ -65,6 +65,26 @@ pub struct ReporteTick {
     pub efectos_fallidos: u32,
     /// Step effects skipped by the failure memory.
     pub efectos_omitidos: u32,
+    /// Why this pass ran (PASADA-CUENTA-REAL): `respaldo` (periodic full
+    /// pass), `vencimiento` (a term expired; see `vence_objeto`) or
+    /// `evento` (scoped pass over new order events).
+    pub motivo: String,
+    /// Object of the expired term that woke a `vencimiento` pass.
+    pub vence_objeto: Option<String>,
+    /// Normal waits of the steps, counted apart from failures.
+    pub esperas: u32,
+    /// One line per failed rule or effect, naming it.
+    pub fallos: Vec<String>,
+    /// Tickets the steps acted on (applied, failed or waiting).
+    pub objetos: Vec<String>,
+    /// Wall time per rule name, milliseconds, all projects.
+    pub ms_regla: BTreeMap<String, u64>,
+    /// Wall time per project, milliseconds.
+    pub ms_proyecto: BTreeMap<String, u64>,
+    /// Time inside child processes, milliseconds, all steps.
+    pub ms_hijo: u64,
+    /// Launch-lock wait, milliseconds, all steps.
+    pub ms_candado: u64,
 }
 
 /// Whole milliseconds of a duration, saturating.
@@ -334,6 +354,14 @@ fn correr_pasos(
         reporte.efectos_ok += salida.ok;
         reporte.efectos_fallidos += salida.fallidos;
         reporte.efectos_omitidos += salida.omitidos;
+        reporte.esperas += salida.esperas;
+        reporte.fallos.extend(salida.fallos);
+        reporte.objetos.extend(salida.objetos);
+        reporte.ms_hijo += salida.ms_hijo;
+        reporte.ms_candado += salida.ms_candado;
+        for (regla, ms) in salida.ms_regla {
+            *reporte.ms_regla.entry(regla).or_default() += ms;
+        }
         anotar_log(p.casa, &salida.lineas);
         let evento = paso.evento();
         for (buzon, ticket, hecho, texto) in salida.avisos {
@@ -377,13 +405,18 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
     } = cfg;
     // One gather per project for every consumer of this pass.
     let _pasada = relay_engine::proyeccion::diffs::Pasada::abrir();
-    let mut reporte = ReporteTick::default();
+    let mut reporte = ReporteTick {
+        motivo: "evento".to_string(),
+        ..ReporteTick::default()
+    };
     let inicio = Instant::now();
     let (mut ms_drenar, mut ms_reconciliar, mut ms_reglas) =
         (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let cuando = instante_de(ahora);
     for novedad in novedades {
-        reporte.proyectos.push(nombre_proyecto(&novedad.repo));
+        let marca_proyecto = Instant::now();
+        let nombre = nombre_proyecto(&novedad.repo);
+        reporte.proyectos.push(nombre.clone());
         let raiz = raiz_inbox(&novedad.gestion);
         let marca_drenar = Instant::now();
         let ruta = relay_log::ruta_db(&raiz);
@@ -415,6 +448,7 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
             &mut ms_reconciliar,
             &mut ms_reglas,
         );
+        *reporte.ms_proyecto.entry(nombre).or_default() += ms_totales(marca_proyecto.elapsed());
     }
     reporte.ms.insert("drenar".into(), ms_totales(ms_drenar));
     reporte
@@ -446,7 +480,10 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // pass: drain board, stuck tickets, machine quota and launcher
     // (MOTOR-PASADA-COMPARTIDA).
     let _pasada = relay_engine::proyeccion::diffs::Pasada::abrir();
-    let mut reporte = ReporteTick::default();
+    let mut reporte = ReporteTick {
+        motivo: "respaldo".to_string(),
+        ..ReporteTick::default()
+    };
     let inicio = Instant::now();
     let mut ms_drenar = Duration::ZERO;
     let mut ms_drain_notices = Duration::ZERO;
@@ -572,6 +609,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         }
     }
     for entrada in &validas {
+        let marca_proyecto = Instant::now();
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());
         let estado = dir_estado_gestion(&entrada.gestion);
@@ -785,6 +823,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         ms_alarmas += marca_plazos.elapsed();
         // Machine-load sample: one row per minute for `relay pulso`.
         relay_engine_lanzador::carga_pase::muestrear(Path::new(&entrada.gestion), ahora);
+        *reporte.ms_proyecto.entry(nombre).or_default() += ms_totales(marca_proyecto.elapsed());
     }
     // Paused projects (PODA-PAREJA point 4): no heartbeat, no rules and no
     // launch, but the prune of final receipts still runs — freeing disk is
@@ -860,7 +899,8 @@ mod pasada_compartida {
     //! launch projection and scans its order map once, however many
     //! consumers (drain board, stuck tickets, machine quota, launcher) ask.
 
-    use super::{tick, Avisar, Tick};
+    use super::{tick, tick_acotado, Avisar, Tick, TickAcotado};
+    use crate::reconciliar::{Paso, SalidaPaso};
     use relay_engine_base::proyeccion::conteo;
     use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
     use std::path::{Path, PathBuf};
@@ -881,6 +921,52 @@ mod pasada_compartida {
                 output: String::new(),
                 timed_out: false,
             })
+        }
+    }
+
+    /// A fake step with a scripted account (PASADA-CUENTA-REAL).
+    struct PasoGuion {
+        ok: u32,
+        fallidos: u32,
+        esperas: u32,
+    }
+
+    impl PasoGuion {
+        fn salida(&self) -> SalidaPaso {
+            SalidaPaso {
+                ok: self.ok,
+                fallidos: self.fallidos,
+                esperas: self.esperas,
+                objetos: vec!["T-1".to_string()],
+                fallos: if self.fallidos > 0 {
+                    vec!["guion-x T-1--PM-a--1: rojo".to_string()]
+                } else {
+                    Vec::new()
+                },
+                ms_regla: [("guion-x".to_string(), 7)].into(),
+                ms_hijo: 5,
+                ms_candado: 3,
+                ..SalidaPaso::default()
+            }
+        }
+    }
+
+    impl Paso for PasoGuion {
+        fn evento(&self) -> &'static str {
+            "motor-avanzar"
+        }
+        fn pasar(&mut self, _inbox: &Path, _repo: &str, _ahora: f64, _cuando: &str) -> SalidaPaso {
+            self.salida()
+        }
+        fn pasar_acotado(
+            &mut self,
+            _inbox: &Path,
+            _repo: &str,
+            _ahora: f64,
+            _cuando: &str,
+            _alcance: &relay_engine_servicio::novedades::Alcance,
+        ) -> SalidaPaso {
+            self.salida()
         }
     }
 
@@ -962,6 +1048,106 @@ mod pasada_compartida {
             assert_eq!(leidas, 1, "one gather per project per pass");
             assert_eq!(mapas, 1, "one order-map scan per project per pass");
         }
+    }
+
+    /// PASADA-CUENTA-REAL: the full pass names its `respaldo` motive,
+    /// counts a pass without effects as zero correct, and a failed rule
+    /// as one failure named in the account, waits apart.
+    #[test]
+    fn full_pass_counts_real_effects_and_names_respaldo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo, gestion) = proyecto(tmp.path(), "a");
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+                repo.display(),
+                gestion.display()
+            ),
+        )
+        .unwrap();
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        let mut guion = PasoGuion {
+            ok: 0,
+            fallidos: 0,
+            esperas: 0,
+        };
+        let correr = |guion: &mut PasoGuion| {
+            tick(Tick {
+                casa: &casa,
+                ahora: AHORA as f64,
+                sin_latido_min: super::SIN_LATIDO_MIN,
+                drenar: true,
+                fuente: &fuente,
+                avisos: &mut SinAvisos,
+                relay_procesos: 0,
+                relay_umbral: super::RELAY_PROCESOS_ALARMA,
+                sleep_hold: None,
+                legacy: None,
+                reconciliar: None,
+                motor: Some(guion),
+                tmp_roots: &[],
+            })
+        };
+        let sin_efectos = correr(&mut guion);
+        assert_eq!(sin_efectos.motivo, "respaldo", "{sin_efectos:?}");
+        assert_eq!(sin_efectos.efectos_ok, 0, "{sin_efectos:?}");
+        assert_eq!(sin_efectos.efectos_fallidos, 0, "{sin_efectos:?}");
+
+        guion.fallidos = 1;
+        guion.esperas = 2;
+        let reporte = correr(&mut guion);
+        assert_eq!(reporte.efectos_fallidos, 1, "{reporte:?}");
+        assert_eq!(reporte.esperas, 2, "{reporte:?}");
+        assert!(
+            reporte
+                .fallos
+                .iter()
+                .any(|f| f.contains("guion-x") && f.contains("T-1--PM-a--1")),
+            "the account names the failed rule: {:?}",
+            reporte.fallos
+        );
+        assert_eq!(reporte.objetos, vec!["T-1".to_string()], "{reporte:?}");
+        assert_eq!(reporte.ms_regla.get("guion-x"), Some(&7), "{reporte:?}");
+        assert_eq!(reporte.ms_hijo, 5, "{reporte:?}");
+        assert_eq!(reporte.ms_candado, 3, "{reporte:?}");
+        assert!(
+            !reporte.ms_proyecto.is_empty(),
+            "per-project time is accounted: {reporte:?}"
+        );
+    }
+
+    /// PASADA-CUENTA-REAL: an event-scoped pass names its `evento` motive
+    /// and carries the same truthful account.
+    #[test]
+    fn event_scoped_pass_names_evento_motivo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo, gestion) = proyecto(tmp.path(), "a");
+        let novedad = relay_engine_servicio::novedades::Novedad {
+            gestion: gestion.clone(),
+            repo: repo.to_string_lossy().into_owned(),
+            alcance: relay_engine_servicio::novedades::Alcance(["S-1".to_string()].into()),
+        };
+        let mut guion = PasoGuion {
+            ok: 0,
+            fallidos: 1,
+            esperas: 0,
+        };
+        let reporte = tick_acotado(TickAcotado {
+            casa: &casa,
+            ahora: AHORA as f64,
+            novedades: &[novedad],
+            avisos: &mut SinAvisos,
+            reconciliar: None,
+            motor: Some(&mut guion),
+        });
+        assert_eq!(reporte.motivo, "evento", "{reporte:?}");
+        assert_eq!(reporte.efectos_fallidos, 1, "{reporte:?}");
+        assert_eq!(reporte.efectos_ok, 0, "{reporte:?}");
     }
 
     /// A write between two readers of one pass (a STATUS edit, a ticket

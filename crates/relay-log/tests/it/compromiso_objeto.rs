@@ -1492,3 +1492,46 @@ fn the_escalation_owes_the_order_to_the_po_and_the_approval_closes_it() {
         "the supervisor's act closes what the escalation owed"
     );
 }
+
+/// PASADA-CUENTA-REAL: the earliest due commitment names its object, so a
+/// `vencimiento` pass line can say which term woke it; nothing due names
+/// nothing.
+#[test]
+fn vencido_objeto_names_the_earliest_due_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    assert_eq!(
+        relay_log::compromiso::vencido_objeto(&db, 2_000_000_000).expect("query"),
+        None,
+        "nothing open, nothing due"
+    );
+    abrir(
+        &db,
+        "po",
+        "msg-lejano",
+        "motor",
+        "2026-01-01T00:00:00Z",
+        Some("ticket:LEJANO"),
+        3600,
+    )
+    .expect("open far");
+    abrir(
+        &db,
+        "po",
+        "msg-temprano",
+        "motor",
+        "2026-01-01T00:00:00Z",
+        Some("ticket:TEMPRANO"),
+        60,
+    )
+    .expect("open early");
+    let ahora = relay_log::compromiso::min_vence(&db)
+        .expect("min")
+        .expect("due instant")
+        + 120;
+    assert_eq!(
+        relay_log::compromiso::vencido_objeto(&db, ahora).expect("query"),
+        Some("ticket:TEMPRANO".to_string()),
+        "the earliest due term names the object"
+    );
+}

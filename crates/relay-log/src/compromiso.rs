@@ -274,6 +274,22 @@ pub fn min_vence(base: &Connection) -> Result<Option<i64>, Error> {
     )?)
 }
 
+/// Object of the earliest open commitment due at `ahora` (epoch seconds):
+/// the `objeto` column, or the commitment id when it carries none. Names
+/// what woke the motor (PASADA-CUENTA-REAL), so the pass line can say
+/// which expired term brought it.
+pub fn vencido_objeto(base: &Connection, ahora: i64) -> Result<Option<String>, Error> {
+    Ok(base
+        .query_row(
+            "SELECT COALESCE(objeto, id) FROM compromiso
+              WHERE cerrada_ts IS NULL AND vence_ts <= ?1
+              ORDER BY vence_ts, para, id LIMIT 1",
+            params![ahora],
+            |f| f.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
 /// Open commitments due at `ahora` (epoch seconds), oldest due first.
 pub fn vencidos(base: &Connection, ahora: i64) -> Result<Vec<CompromisoVencido>, Error> {
     let mut stmt = base.prepare(

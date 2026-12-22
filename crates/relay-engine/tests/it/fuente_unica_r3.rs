@@ -251,7 +251,7 @@ fn expired_claim_row_projects_its_discard_and_final_rows_skip() {
         .as_secs_f64()
         + 3600.0;
     assert_eq!(
-        vencer_lanzamientos(&root, ahora, 900.0),
+        vencer_lanzamientos(&root, ahora, 900.0).0,
         vec![id.to_string()]
     );
     // FUENTE-UNICA-R4: the discard lands in the row only (no file).
