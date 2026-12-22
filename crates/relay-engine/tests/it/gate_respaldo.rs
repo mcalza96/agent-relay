@@ -122,16 +122,15 @@ impl Mundo {
         )
         .unwrap();
         // Fake `relay`: records its argv, so the test sees the wake
-        // without running a real gate child.
-        let relay = base.join("relay-falso");
-        std::fs::write(&relay, "#!/bin/sh\necho \"$@\" >> \"$0.marker\"\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permisos = std::fs::metadata(&relay).unwrap().permissions();
-            permisos.set_mode(0o755);
-            std::fs::set_permissions(&relay, permisos).unwrap();
-        }
+        // without running a real gate child. An extensionless shebang
+        // script is not spawnable on Windows: the double goes through
+        // testkit (`write_double`: `.cmd` there).
+        let relay = relay_core::testkit::bin::write_double(
+            &base,
+            "relay-falso",
+            "#!/bin/sh\necho \"$@\" >> \"$0.marker\"\n",
+            "@echo off\r\necho %*>>\"%~f0.marker\"\r\n",
+        );
         let marcador = PathBuf::from(format!("{}.marker", relay.display()));
         Mundo {
             _tmp: tmp,

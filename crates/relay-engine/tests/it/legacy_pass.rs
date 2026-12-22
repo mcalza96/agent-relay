@@ -229,10 +229,13 @@ fn success_clears_the_open_latch_silently() {
 #[test]
 fn live_runner_reports_exit_code() {
     let mut runner = LiveRunner;
+    // The shell comes from `proceso::shell()`: `/bin/sh` does not exist
+    // on Windows (os error 3).
+    let shell = relay_core::proceso::shell().expect("a shell");
     let done = runner
         .run_pass(
             &[
-                "/bin/sh".to_string(),
+                shell.to_string_lossy().into_owned(),
                 "-c".to_string(),
                 "echo out; exit 3".to_string(),
             ],

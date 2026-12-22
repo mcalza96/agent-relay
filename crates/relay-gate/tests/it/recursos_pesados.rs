@@ -31,6 +31,55 @@ fn deliver_report(project: &Path, gestion: &Path, head: &str) -> relay_gate::del
     deliver(&req, &GitCli, project).unwrap()
 }
 
+/// One PATH entry in a spelling both sides can compare: separators as
+/// `/`, and Git Bash's MSYS drive form (`/c/...`) folded back to `c:/...`.
+/// Under MSYS the phase's `$PATH` is rewritten at shell startup (`;`
+/// becomes `:`, `C:\` becomes `/c/`, MSYS dirs are prepended), so the
+/// ambient Windows PATH never appears verbatim in the output.
+fn normalized(entry: &str) -> String {
+    let e = entry.trim().replace('\\', "/");
+    let e = e.trim_end_matches('/');
+    let b = e.as_bytes();
+    if b.len() > 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+        format!("{}:{}", &e[1..2], &e[2..])
+    } else {
+        e.to_string()
+    }
+}
+
+/// Comparison key: Windows paths are case-insensitive.
+fn key(entry: &str) -> String {
+    #[cfg(windows)]
+    {
+        entry.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        entry.to_string()
+    }
+}
+
+/// The `PATH=...` line the echo phase prints, as normalized entries.
+fn seen_entries(output: &str) -> Vec<String> {
+    let line = output
+        .lines()
+        .find(|l| l.starts_with("PATH="))
+        .unwrap_or_else(|| panic!("no PATH= line in the phase output: {output}"));
+    line["PATH=".len()..]
+        .split(':')
+        .map(normalized)
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
+/// This process's ambient PATH as normalized entries.
+fn ambient_entries() -> Vec<String> {
+    let previo = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&previo)
+        .map(|d| normalized(&d.to_string_lossy()))
+        .collect()
+}
+
 // The gate takes heavy slots through the same shim PATH as the devs: with
 // `[resources.heavy]` the phases see the shims first on PATH.
 #[test]
@@ -46,30 +95,60 @@ fn gate_phases_run_with_the_heavy_shim_path() {
     // The shims live under the machine dir, which the test setup points at
     // a scratch dir: never the real `~/.agent-relay`.
     let maquina = relay_core::entorno::agent_relay_dir().expect("machine dir");
-    let shims = maquina.join("shims").to_string_lossy().into_owned();
+    let shims = key(&normalized(&maquina.join("shims").to_string_lossy()));
+    let seen = seen_entries(&report.output);
     assert!(
-        report.output.contains(&shims),
+        seen.iter().any(|e| key(e).starts_with(&shims)),
         "phases must inherit the slot PATH under {shims}: {}",
         report.output
     );
 }
 
-// Without `[resources.heavy]` the gate PATH is untouched: the phase sees
-// exactly the ambient PATH. It may already carry shims from an outer
-// session; the gate must add none of its own.
+// Without `[resources.heavy]` the gate PATH is untouched: every ambient
+// entry reaches the phase (under Git Bash, in MSYS spelling — see
+// `normalized`) and the gate adds no shim dir of its own. The ambient
+// PATH may already carry shims from an outer session; those pass through.
 #[test]
 fn gate_phases_without_heavy_have_no_shim_path() {
     let (p, g, head) = repo(
         "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml && echo PATH=$PATH\"]\n\
          junit = [\"r/a.xml\"]\n",
     );
-    let before = std::env::var_os("PATH").unwrap_or_default();
+    let ambient: Vec<String> = ambient_entries().iter().map(|e| key(e)).collect();
     let report = deliver_report(p.app(), g.path(), &head);
     assert_eq!(report.outcome, Outcome::Ok);
-    let seen = format!("PATH={}", before.to_string_lossy());
-    assert!(
-        report.output.contains(&seen),
-        "no heavy section means the PATH is untouched: {}",
-        report.output
-    );
+    // Git Bash respells the PATH; everywhere else it arrives verbatim.
+    #[cfg(not(windows))]
+    {
+        let before = std::env::var_os("PATH").unwrap_or_default();
+        assert!(
+            report
+                .output
+                .contains(&format!("PATH={}", before.to_string_lossy())),
+            "no heavy section means the PATH is untouched: {}",
+            report.output
+        );
+    }
+    let seen: Vec<String> = seen_entries(&report.output)
+        .iter()
+        .map(|e| key(e))
+        .collect();
+    for entry in &ambient {
+        assert!(
+            seen.contains(entry),
+            "no heavy section means the PATH is untouched: ambient {entry} missing from {}",
+            report.output
+        );
+    }
+    let maquina = relay_core::entorno::agent_relay_dir().expect("machine dir");
+    let shims = key(&normalized(&maquina.join("shims").to_string_lossy()));
+    for entry in &seen {
+        if entry.starts_with(&shims) {
+            assert!(
+                ambient.contains(entry),
+                "no heavy section means the gate adds no shim path: {entry} in {}",
+                report.output
+            );
+        }
+    }
 }

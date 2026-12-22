@@ -2211,7 +2211,17 @@ pub fn full(
         if !verifier.is_file() {
             return Err(Error::Payload(NO_GATE.to_string()));
         }
-        steps = vec![format!("bash {} {tip}", verifier.display())];
+        // The phase runs under `proceso::shell()` (see `run_phases_con_corte`);
+        // its `bash` resolves inside that shell (Git Bash on Windows, whose
+        // PATH leads with its own bin — never the WSL stub a bare Windows
+        // PATH can carry). The verifier path must ride quoted in its
+        // external spelling: a bare `display()` (`C:\...`) is mangled by
+        // that shell's backslash escapes and split on spaces.
+        steps = vec![format!(
+            "bash {} {}",
+            relay_core::texto::citar(&relay_core::fs::ruta_externa(&verifier)),
+            relay_core::texto::citar(&tip)
+        )];
     }
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     let mut extra = cache_env;

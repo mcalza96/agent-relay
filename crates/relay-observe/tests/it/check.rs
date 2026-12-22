@@ -73,7 +73,9 @@ impl Runner for NoRun {
     }
 }
 
-/// Real `bash -c` runner with a timeout, for the parity snapshots only.
+/// Real shell runner with a timeout, for the parity snapshots only. The
+/// shell comes from `proceso::shell()` — a bare `bash` is the WSL stub
+/// on the Windows runner ("no installed distributions").
 struct Shell;
 
 impl Runner for Shell {
@@ -81,7 +83,8 @@ impl Runner for Shell {
         use std::io::Read;
         use std::process::{Command as Proc, Stdio};
         use std::time::Duration;
-        let mut child = Proc::new("bash");
+        let shell = relay_core::proceso::shell().map_err(|_| RunFail::Timeout)?;
+        let mut child = Proc::new(shell);
         child
             .arg("-c")
             .arg(cmd)
