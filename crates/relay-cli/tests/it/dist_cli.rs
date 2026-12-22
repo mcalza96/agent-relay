@@ -322,3 +322,63 @@ fn install_check_fails_when_an_installed_plugin_is_behind() {
     assert_ne!(code, 0, "una versión atrasada falla --check: {out}{err}");
     assert!(out.contains("0.3.0") && out.contains("0.3.2"), "{out}");
 }
+
+#[test]
+fn install_migra_la_skill_vieja_y_reescribe_los_configs() {
+    // NOMBRE-5-SKILL: `relay install` mueve la carpeta instalada
+    // `scrum-kanban-agents` a `agent-relay` y reescribe los configs del
+    // proyecto que nombraban la ruta vieja. Sin override de skill ni
+    // marca de suite: la migración corre contra el HOME temporal.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    let vieja = home.join(".agents/skills/scrum-kanban-agents");
+    std::fs::create_dir_all(&vieja).expect("old folder");
+    std::fs::write(vieja.join("marca.txt"), "installed").expect("marker");
+    std::fs::create_dir_all(repo.join(".claude")).expect("claude dir");
+    let compartidos = repo.join(".claude/settings.json");
+    std::fs::write(
+        &compartidos,
+        format!(
+            "{{\"env\": {{\"AGENT_RELAY_RELAY\": \"[\\\"{}/bin/relay\\\"]\"}}}}",
+            vieja.display()
+        ),
+    )
+    .expect("settings");
+    let loader = repo.join(".opencode/lib/scrum.js");
+    std::fs::create_dir_all(loader.parent().expect("parent")).expect("parent");
+    std::fs::write(
+        &loader,
+        "// Generado por relay install. Lógica en la skill.\nconst skill = join(homedir(), \".agents/skills/scrum-kanban-agents\");\n",
+    )
+    .expect("loader");
+
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.args(["dist", "install", "--repo", repo.to_str().expect("repo")])
+        .args(["--adapters-dir", "/tmp/ad-vacia-install-migra"])
+        .env("HOME", home.to_str().expect("home"))
+        .env_remove("AGENT_RELAY_SKILL")
+        .env_remove("AGENT_RELAY_TEST_REPO")
+        .env_remove("AGENT_RELAY_BUZON");
+    let salida = cmd.output().expect("relay runs");
+    let out = String::from_utf8_lossy(&salida.stdout).to_string();
+    let err = String::from_utf8_lossy(&salida.stderr).to_string();
+    assert!(salida.status.success(), "install migrates: {out}{err}");
+    let nueva = home.join(".agents/skills/agent-relay");
+    assert_eq!(
+        std::fs::read_to_string(nueva.join("marca.txt")).expect("folder moved"),
+        "installed"
+    );
+    assert!(!vieja.exists(), "the old name is gone");
+    let settings_texto = std::fs::read_to_string(&compartidos).expect("settings");
+    assert!(
+        settings_texto.contains(".agents/skills/agent-relay/bin/relay"),
+        "shared settings rewritten: {settings_texto}"
+    );
+    let loader_texto = std::fs::read_to_string(&loader).expect("loader");
+    assert!(
+        loader_texto.contains(".agents/skills/agent-relay"),
+        "loader rewritten: {loader_texto}"
+    );
+    assert!(err.contains("migrada"), "migration said: {err}");
+}

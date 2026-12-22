@@ -97,7 +97,7 @@ export function crear() {
     const salida = procesar(payload);
     if (salida) console.log(JSON.stringify(salida));
   });
-  return { id: "scrum-kanban-agents.codex.hook", traducir: eventoDesdePayload, guard, segundoPlano: _segundoPlano };
+  return { id: "agent-relay.codex.hook", traducir: eventoDesdePayload, guard, segundoPlano: _segundoPlano };
 }
 
 export default crear();

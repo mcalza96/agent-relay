@@ -133,7 +133,7 @@ export function crear() {
       try { correrSinFallar(pedidoReporte(JSON.parse(datos || "{}"))); } catch {}
     });
   };
-  return { id: "scrum-kanban-agents.hook", traducir: eventoDesdePayload, estado, guard, reporte, segundoPlano: _segundoPlano };
+  return { id: "agent-relay.hook", traducir: eventoDesdePayload, estado, guard, reporte, segundoPlano: _segundoPlano };
 }
 
 export default crear();

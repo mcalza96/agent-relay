@@ -614,3 +614,130 @@ fn a_matching_plugin_version_runs_nothing() {
     assert!(!llamadas.exists(), "no CLI call for a matching version");
     assert!(!stdout.contains("plugin actualizado"), "{stdout}");
 }
+
+/// `relay skill_al_dia <inbox>` against an installed skill still under
+/// the pre-rename name at the fixture HOME: no `AGENT_RELAY_SKILL`
+/// override, so the folder itself migrates to `agent-relay` and the
+/// project configs naming the old path are rewritten. A second run
+/// moves nothing and leaves the settings byte-identical.
+fn corre_migrando(casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Salida {
+    let cargo = doble_cargo(base, 0);
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.arg("skill_al_dia").arg(inbox).current_dir(cwd);
+    cmd.env_remove("AGENT_RELAY_SKILL");
+    cmd.env("AGENT_RELAY_DIR", casa);
+    cmd.env(relay_core::entorno::CARGO, &cargo);
+    cmd.env("HOME", base.join("home"));
+    cmd.env(
+        "PATH",
+        format!(
+            "{}:{}",
+            base.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        ),
+    );
+    for var in [
+        "AGENT_RELAY_GESTION",
+        "GESTION",
+        "AGENT_RELAY_TEST_REPO",
+        "AGENT_RELAY_BUZON",
+        "CLAUDE_CODE_SESSION_ID",
+    ] {
+        cmd.env_remove(var);
+    }
+    let salida = cmd.output().unwrap();
+    (
+        salida.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&salida.stdout).into_owned(),
+        String::from_utf8_lossy(&salida.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_pre_rename_install_is_migrated_by_skill_al_dia() {
+    let base = tempfile::tempdir().unwrap();
+    let sembrada = skill_clone(base.path());
+    let home = base.path().join("home");
+    let vieja = home.join(".agents/skills/scrum-kanban-agents");
+    std::fs::create_dir_all(vieja.parent().unwrap()).unwrap();
+    std::fs::rename(&sembrada, &vieja).unwrap();
+    let nueva = home.join(".agents/skills/agent-relay");
+    let (project, inbox, casa) = proyecto(base.path());
+    // A project installed under the old name: plugin settings and the
+    // harness loader both spell the old path.
+    let claude_dir = project.join(".claude");
+    std::fs::create_dir_all(&claude_dir).unwrap();
+    std::fs::write(
+        claude_dir.join("settings.local.json"),
+        serde_json::json!({
+            "env": {
+                "AGENT_RELAY_RELAY": format!("[\"{}/bin/relay\"]", vieja.display()),
+                "OTRA": "1",
+            },
+            "extraKnownMarketplaces": {
+                "agent-relay": {"source": {"source": "directory", "path": vieja.to_string_lossy()}},
+            },
+            "enabledPlugins": {"buzon-relay@agent-relay": true},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let loader = project.join(".opencode/lib/scrum.js");
+    std::fs::create_dir_all(loader.parent().unwrap()).unwrap();
+    std::fs::write(
+        &loader,
+        "const skill = join(homedir(), \".agents/skills/scrum-kanban-agents\");\n",
+    )
+    .unwrap();
+
+    let (rc, stdout, stderr) = corre_migrando(&casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(nueva.join("bin/relay").is_file(), "the folder moved");
+    assert!(!vieja.exists(), "the old name is gone: {}", vieja.display());
+    let after = settings(&project);
+    let path = after["extraKnownMarketplaces"]["agent-relay"]["source"]["path"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        path.ends_with(".agents/skills/agent-relay"),
+        "marketplace path moved: {path}"
+    );
+    let argv = after["env"]["AGENT_RELAY_RELAY"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        argv.contains(".agents/skills/agent-relay/bin/relay")
+            && !argv.contains("scrum-kanban-agents"),
+        "relay argv moved: {argv}"
+    );
+    assert_eq!(after["env"]["OTRA"], "1", "unrelated settings survive");
+    let loader_texto = std::fs::read_to_string(&loader).unwrap();
+    assert!(
+        loader_texto.contains(".agents/skills/agent-relay"),
+        "the loader was rewritten: {loader_texto}"
+    );
+    assert!(
+        stderr.contains("migrada"),
+        "the migration is said on stderr: {stderr}"
+    );
+
+    // Idempotent: a second run moves nothing, rewrites nothing and
+    // rebuilds nothing (the binary already declares the head).
+    let settings_antes =
+        std::fs::read_to_string(project.join(".claude/settings.local.json")).unwrap();
+    let llamadas_antes = llamadas_cargo(base.path()).lines().count();
+    let (rc, stdout, stderr) = corre_migrando(&casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        std::fs::read_to_string(project.join(".claude/settings.local.json")).unwrap(),
+        settings_antes,
+        "second run leaves the settings identical"
+    );
+    assert_eq!(
+        llamadas_cargo(base.path()).lines().count(),
+        llamadas_antes,
+        "second run rebuilds nothing"
+    );
+    assert!(nueva.join("bin/relay").is_file() && !vieja.exists());
+}

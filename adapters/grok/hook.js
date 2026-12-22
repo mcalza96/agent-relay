@@ -131,7 +131,7 @@ export function crear() {
     const salida = procesar(payload);
     if (salida) console.log(JSON.stringify(salida));
   });
-  return { id: "scrum-kanban-agents.grok.hook", traducir: eventoDesdePayload, guard };
+  return { id: "agent-relay.grok.hook", traducir: eventoDesdePayload, guard };
 }
 
 export default crear();

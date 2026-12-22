@@ -107,7 +107,7 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
                  ni contenido de buzones.";
     let readme = format!(
         "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill \
-         `scrum-kanban-agents`, versión mínima `{minimo}`).\n\nAntes de tocar \
+         `agent-relay`, versión mínima `{minimo}`).\n\nAntes de tocar \
          nada:\n\n1. Carga la skill (versión mínima `{minimo}`).\n2. Regístrate: \
          `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\n\
          En `local.toml` (no versionado), `[roles.<rol>]` solo puede fijar \

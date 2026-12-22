@@ -143,7 +143,7 @@ export function enforceMensajeBuzon(root, event) {
 
 // 2026-11-13: dos veces un PO cumplió «actualiza la skill» con reset --hard y mv sobre la copia
 // instalada, y se llevó trabajo sin commit de otra sesión. Se actualiza solo avanzando.
-const SKILL_INSTALADA = /skills\/scrum-kanban-agents(?![\w-])/;
+const SKILL_INSTALADA = /skills\/(?:scrum-kanban-agents|agent-relay)(?![\w-])/;
 const DESTRUCTIVO = /\bgit\b[^;&|\n]*\b(?:reset\s+--hard|checkout\s+(?:-f\b|--\s|\.(?:\s|$))|restore\b|clean\b|stash\b)|(?:^|[\s;&|(])(?:mv|rm)\s/;
 
 // GUARD-SKILL-SEGMENTO (2026-11-24): la regla se evalúa por segmento. Antes se

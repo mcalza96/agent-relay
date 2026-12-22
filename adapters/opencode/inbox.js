@@ -201,7 +201,7 @@ async function injectTurnEnd(api, sessionID, reason) {
 }
 
 return {
-  id: "scrum-kanban-agents.inbox",
+  id: "agent-relay.inbox",
   setup: async (api) => {
     // One turn-end push per turn: after an inject, the next idle of the same
     // turn reports stop_hook_active so the core lets it close (and a retry
