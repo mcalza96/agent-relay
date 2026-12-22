@@ -118,7 +118,7 @@ fn build_cli(args: &[String]) -> i32 {
             Ok(version) => version,
             Err(e) => return falla(PROG, &e.to_string()),
         };
-        if binario.is_some() {
+        if let Some(binario) = &binario {
             let plataforma = match valor(args, "--plataforma").or_else(plataforma_defecto) {
                 Some(plataforma) => plataforma,
                 None => {
@@ -135,7 +135,6 @@ fn build_cli(args: &[String]) -> i32 {
             // `--seco` promises the same verdict as the real build:
             // platform name, required entries and binary existence are
             // validated before the manifest is printed.
-            let binario = binario.as_ref().expect("binario checked above");
             if let Err(e) = paquete::validar_armado(&rutas, binario, &plataforma) {
                 return falla(PROG, &e.to_string());
             }
