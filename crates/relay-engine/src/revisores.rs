@@ -2677,7 +2677,7 @@ mod pruebas {
         let fila = cola(&c)
             .into_iter()
             .find(|x| x.data["id"].as_str() == Some(rid.as_str()))
-            .expect("la revisión reencolada");
+            .unwrap();
         assert_eq!(fila.suffix, ".json", "{}", fila.data);
         for clave in ["session", "fase", "dev", "motivo"] {
             assert!(
@@ -2686,7 +2686,7 @@ mod pruebas {
                 fila.data
             );
         }
-        let guardada = relay_log::receipt_at(&c.root, &rid).expect("la fila guardada");
+        let guardada = relay_log::receipt_at(&c.root, &rid).unwrap();
         for clave in ["session", "fase", "dev", "motivo"] {
             assert!(
                 guardada.get(clave).is_none(),
