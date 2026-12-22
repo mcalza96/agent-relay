@@ -96,31 +96,301 @@ pub fn cupo_libre(root: &Path, tipo: Tipo) {
 /// [`CUPO_LLENO_ESTADO`], so the episode is deduplicated across processes.
 pub const COLA_QUIETA_ESTADO: &str = ".cola-quieta";
 
+/// How long a quiet-queue episode may hold the arrival line before its
+/// pedidos stop counting for the others (TURNO-NO-RETENIDO): 5 minutes
+/// from the episode's start, judged in the pass that asks.
+pub const COLA_QUIETA_TOPE_S: f64 = 300.0;
+
+/// A launch failure worth counting (TURNO-NO-RETENIDO): the only motivos
+/// that open a pedido's 5-minute account. `uno.rs` builds its skip motivos
+/// through [`MotivoFallo::con_detalle`]; nothing downstream re-reads loose
+/// motivo strings to tell a failure from a normal wait (`predecesor
+/// abierto`, pausa, cuota agotada never open an account).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotivoFallo {
+    EsperaDeServicioORed,
+    ErrorAlReservar,
+}
+
+impl MotivoFallo {
+    /// The recorded motivo text for this failure kind, with its detail.
+    pub fn con_detalle(self, detalle: &str) -> String {
+        let marca = match self {
+            Self::EsperaDeServicioORed => "espera de servicio o red",
+            Self::ErrorAlReservar => "error al reservar",
+        };
+        format!("{marca}: {detalle}")
+    }
+
+    fn codigo(self) -> &'static str {
+        match self {
+            Self::EsperaDeServicioORed => "espera",
+            Self::ErrorAlReservar => "reserva",
+        }
+    }
+
+    fn desde_codigo(codigo: &str) -> Option<Self> {
+        match codigo {
+            "espera" => Some(Self::EsperaDeServicioORed),
+            "reserva" => Some(Self::ErrorAlReservar),
+            _ => None,
+        }
+    }
+}
+
+/// One skipped pedido of a quiet tick: its recorded motivo and, when the
+/// launcher tried and failed to launch it, the failure kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Omitido {
+    pub id: String,
+    pub motivo: String,
+    pub fallo: Option<MotivoFallo>,
+}
+
+impl Omitido {
+    /// A normal skip (predecessor, pause, spent quota): no failure account.
+    pub fn new(id: impl Into<String>, motivo: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            motivo: motivo.into(),
+            fallo: None,
+        }
+    }
+
+    /// A failed launch attempt: opens (or keeps) the pedido's account.
+    pub fn con_fallo(id: impl Into<String>, fallo: MotivoFallo, detalle: &str) -> Self {
+        Self {
+            motivo: fallo.con_detalle(detalle),
+            id: id.into(),
+            fallo: Some(fallo),
+        }
+    }
+}
+
+/// One pedido's open failure account: when it first failed, with which
+/// kind, and the last recorded motivo text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FalloPedido {
+    pub desde: f64,
+    pub motivo: MotivoFallo,
+    pub texto: String,
+}
+
+/// One open quiet-queue episode: when its first note was written, the
+/// last signature (pedidos + motivos), whether the crossing notice
+/// already went out, and each failed pedido's own account. Stored in
+/// [`COLA_QUIETA_ESTADO`] as a `v2` header (`desde`, avisado, firma)
+/// plus one `fallo` line per failed pedido; legacy files (only the
+/// signature, or a header without fallo lines) read with no failure
+/// accounts, so their pedidos never stop counting for the others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EpisodioQuieto {
+    pub desde: f64,
+    pub avisado: bool,
+    pub firma: String,
+    pub fallos: std::collections::BTreeMap<String, FalloPedido>,
+}
+
+impl EpisodioQuieto {
+    /// Whether `id`'s own account has been open at least
+    /// [`COLA_QUIETA_TOPE_S`] at `ahora` (epoch seconds). No clock of
+    /// its own: the caller judges it in its pass against the current
+    /// instant. Only that pedido expires; the episode's age and the
+    /// other pedidos' accounts are untouched.
+    #[must_use]
+    pub fn fallo_vencido(&self, id: &str, ahora: f64) -> bool {
+        self.fallos
+            .get(id)
+            .is_some_and(|f| ahora - f.desde >= COLA_QUIETA_TOPE_S)
+    }
+}
+
+fn escribir_episodio(root: &Path, ep: &EpisodioQuieto) {
+    let _ = std::fs::create_dir_all(qdir(root));
+    let mut texto = format!("v2\t{}\t{}\t{}", ep.desde, u8::from(ep.avisado), ep.firma);
+    for (id, f) in &ep.fallos {
+        texto.push_str(&format!(
+            "\nfallo\t{}\t{}\t{}\t{}",
+            f.desde,
+            f.motivo.codigo(),
+            id,
+            f.texto
+        ));
+    }
+    let _ = std::fs::write(qdir(root).join(COLA_QUIETA_ESTADO), texto);
+}
+
+/// The open quiet-queue episode of `root`, if any. A launch closes it
+/// ([`cola_activa`]); nothing else does.
+#[must_use]
+pub fn episodio_quieto(root: &Path) -> Option<EpisodioQuieto> {
+    let ruta = qdir(root).join(COLA_QUIETA_ESTADO);
+    let texto = std::fs::read_to_string(&ruta).ok()?;
+    let limpio = texto.trim_end_matches(['\n', '\r']);
+    let mut lineas = limpio.lines();
+    let primera = lineas.next().unwrap_or("");
+    if let Some(resto) = primera.strip_prefix("v2\t") {
+        let mut partes = resto.splitn(3, '\t');
+        if let (Some(desde), Some(avisado), Some(firma)) =
+            (partes.next(), partes.next(), partes.next())
+        {
+            if let Ok(desde) = desde.parse::<f64>() {
+                let mut fallos = std::collections::BTreeMap::new();
+                for linea in lineas {
+                    let mut p = linea.splitn(5, '\t');
+                    if p.next() != Some("fallo") {
+                        continue;
+                    }
+                    let (desde_f, codigo, id, detalle) = (p.next(), p.next(), p.next(), p.next());
+                    if let (Some(desde_f), Some(codigo), Some(id), Some(detalle)) =
+                        (desde_f, codigo, id, detalle)
+                    {
+                        if let (Ok(desde_f), Some(motivo)) =
+                            (desde_f.parse::<f64>(), MotivoFallo::desde_codigo(codigo))
+                        {
+                            fallos.insert(
+                                id.to_string(),
+                                FalloPedido {
+                                    desde: desde_f,
+                                    motivo,
+                                    texto: detalle.to_string(),
+                                },
+                            );
+                        }
+                    }
+                }
+                return Some(EpisodioQuieto {
+                    desde,
+                    avisado: avisado == "1",
+                    firma: firma.to_string(),
+                    fallos,
+                });
+            }
+        }
+    }
+    let mut partes = limpio.splitn(3, '\t');
+    if let (Some(desde), Some(avisado), Some(firma)) = (partes.next(), partes.next(), partes.next())
+    {
+        if let Ok(desde) = desde.parse::<f64>() {
+            return Some(EpisodioQuieto {
+                desde,
+                avisado: avisado == "1",
+                firma: firma.to_string(),
+                fallos: std::collections::BTreeMap::new(),
+            });
+        }
+    }
+    let desde = std::fs::metadata(&ruta)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0.0, |d| d.as_secs_f64());
+    Some(EpisodioQuieto {
+        desde,
+        avisado: false,
+        firma: limpio.trim().to_string(),
+        fallos: std::collections::BTreeMap::new(),
+    })
+}
+
+/// Marks the open episode as already noticed; `true` only when this
+/// call flipped the mark, so one episode sends one notice.
+pub fn marcar_cola_quieta_avisada(root: &Path) -> bool {
+    let Some(mut ep) = episodio_quieto(root) else {
+        return false;
+    };
+    if ep.avisado {
+        return false;
+    }
+    ep.avisado = true;
+    escribir_episodio(root, &ep);
+    true
+}
+
 /// Notes a tick that launched nothing though its lane had room: one line
 /// in `tick.log` with every pending pedido and why it was skipped
-/// (`(pedido, motivo)` pairs). The same signature (pedidos + motivos) is
+/// ([`Omitido`] pairs). The same signature (pedidos + motivos) is
 /// not repeated until it changes ([`cola_activa`]): one line per episode.
 /// Returns the logged line, or `None` when nothing changed or was skipped.
-pub fn cola_quieta(root: &Path, omitidos: &[(String, String)]) -> Option<String> {
+pub fn cola_quieta(root: &Path, omitidos: &[Omitido]) -> Option<String> {
+    cola_quieta_en(root, omitidos, relay_core::entorno::epoch_now())
+}
+
+/// Opens or refreshes each failed pedido's account: the first failure
+/// starts its clock and later failures keep that start (only the kind
+/// and recorded texto follow the last failure). Normal skips open
+/// nothing.
+fn registrar_fallos(ep: &mut EpisodioQuieto, omitidos: &[Omitido], ahora: f64) {
+    for o in omitidos {
+        let Some(fallo) = o.fallo else {
+            continue;
+        };
+        match ep.fallos.entry(o.id.clone()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(FalloPedido {
+                    desde: ahora,
+                    motivo: fallo,
+                    texto: o.motivo.clone(),
+                });
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                e.get_mut().motivo = fallo;
+                e.get_mut().texto = o.motivo.clone();
+            }
+        }
+    }
+}
+
+/// [`cola_quieta`] at a given instant: the episode starts at the first
+/// note after the last launch; a changed signature rewrites the note
+/// but keeps the original start (and its notice mark), so flipping
+/// motivos cannot stretch the episode past the tope. Each failed
+/// pedido's account starts at its own first failure, whenever that is.
+pub fn cola_quieta_en(root: &Path, omitidos: &[Omitido], ahora: f64) -> Option<String> {
     if omitidos.is_empty() {
         return None;
     }
     let firma = omitidos
         .iter()
-        .map(|(id, motivo)| format!("{id}: {motivo}"))
+        .map(|o| format!("{}: {}", o.id, o.motivo))
         .collect::<Vec<_>>()
         .join("; ");
-    let ruta = qdir(root).join(COLA_QUIETA_ESTADO);
-    if std::fs::read_to_string(&ruta).is_ok_and(|a| a.trim() == firma) {
-        return None;
+    match episodio_quieto(root) {
+        Some(mut ep) if ep.firma == firma => {
+            // Same signature: no new log line. A legacy episode may
+            // still lack the failure accounts this note carries.
+            let antes = ep.fallos.clone();
+            registrar_fallos(&mut ep, omitidos, ahora);
+            if ep.fallos != antes {
+                escribir_episodio(root, &ep);
+            }
+            None
+        }
+        Some(mut ep) => {
+            let linea = omitido(root, &format!("cola quieta: {firma}"));
+            ep.firma = firma;
+            registrar_fallos(&mut ep, omitidos, ahora);
+            escribir_episodio(root, &ep);
+            Some(linea)
+        }
+        None => {
+            let linea = omitido(root, &format!("cola quieta: {firma}"));
+            let mut ep = EpisodioQuieto {
+                desde: ahora,
+                avisado: false,
+                firma,
+                fallos: std::collections::BTreeMap::new(),
+            };
+            registrar_fallos(&mut ep, omitidos, ahora);
+            escribir_episodio(root, &ep);
+            Some(linea)
+        }
     }
-    let linea = omitido(root, &format!("cola quieta: {firma}"));
-    let _ = std::fs::write(&ruta, &firma);
-    Some(linea)
 }
 
-/// Something launched: the next quiet queue is logged again, even with
-/// the same signature.
+/// Something launched: the quiet episode closes (its pedidos count in
+/// arrival order again, by their original time) and the next quiet
+/// queue is logged again, even with the same signature.
 pub fn cola_activa(root: &Path) {
     let _ = std::fs::remove_file(qdir(root).join(COLA_QUIETA_ESTADO));
 }
@@ -129,6 +399,63 @@ pub fn cola_activa(root: &Path) {
 #[allow(clippy::unwrap_used)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_episodio_quieto_conserva_su_inicio_entre_firmas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        // A normal skip opens the episode but no failure account: the
+        // pedido never expires on a predecessor wait, however long.
+        let omitidos = vec![Omitido::new("P0", "predecesor abierto")];
+        assert!(cola_quieta_en(root, &omitidos, 1_000.0).is_some());
+        let ep = episodio_quieto(root).expect("episode open");
+        assert_eq!(ep.desde, 1_000.0);
+        assert!(ep.fallos.is_empty(), "a predecessor opens no account");
+        assert!(!ep.fallo_vencido("P0", 9_999.0), "never expires");
+        // The account starts at the pedido's first failure, not at the
+        // episode's first note.
+        let fallo = vec![Omitido::con_fallo(
+            "P0",
+            MotivoFallo::EsperaDeServicioORed,
+            "red caida",
+        )];
+        assert!(cola_quieta_en(root, &fallo, 1_100.0).is_some());
+        let ep = episodio_quieto(root).expect("episode open");
+        assert_eq!(ep.desde, 1_000.0, "the episode start is the first note's");
+        let cuenta = ep.fallos.get("P0").expect("failure account");
+        assert_eq!(cuenta.desde, 1_100.0, "the account is the first failure's");
+        assert_eq!(cuenta.texto, "espera de servicio o red: red caida");
+        assert!(!ep.fallo_vencido("P0", 1_399.0), "before its 5 minutes");
+        assert!(ep.fallo_vencido("P0", 1_400.0), "at its 5 minutes");
+        // A later failure keeps the original start; the same signature
+        // after it stays silent.
+        let otro_fallo = vec![Omitido::con_fallo(
+            "P0",
+            MotivoFallo::ErrorAlReservar,
+            "reserva ocupada",
+        )];
+        assert!(cola_quieta_en(root, &otro_fallo, 1_200.0).is_some());
+        assert_eq!(cola_quieta_en(root, &otro_fallo, 1_300.0), None);
+        let ep = episodio_quieto(root).expect("episode still open");
+        assert_eq!(ep.fallos["P0"].desde, 1_100.0, "first failure stands");
+        assert_eq!(ep.fallos["P0"].texto, "error al reservar: reserva ocupada");
+        // A changed motivo rewrites the note but not the episode start.
+        let otro = vec![Omitido::new("P0", "pausa: nadie lanza")];
+        assert!(cola_quieta_en(root, &otro, 1_350.0).is_some());
+        let ep = episodio_quieto(root).expect("episode still open");
+        assert_eq!(ep.desde, 1_000.0);
+        assert_eq!(ep.firma, "P0: pausa: nadie lanza");
+        // One notice mark per episode; a launch closes and reopens it.
+        assert!(marcar_cola_quieta_avisada(root));
+        assert!(!marcar_cola_quieta_avisada(root), "already noticed");
+        cola_activa(root);
+        assert!(episodio_quieto(root).is_none(), "a launch closes it");
+        assert!(cola_quieta_en(root, &otro, 2_000.0).is_some());
+        let ep = episodio_quieto(root).expect("new episode");
+        assert_eq!(ep.desde, 2_000.0);
+        assert!(!ep.avisado, "the new episode may notice again");
+        assert!(ep.fallos.is_empty(), "a launch closes every account");
+    }
 
     #[test]
     fn disco_bajo_avisa_una_vez_por_episodio() {
