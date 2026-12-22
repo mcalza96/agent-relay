@@ -21,20 +21,6 @@ impl ForgeCli {
         Self { path }
     }
 
-    fn es_ejecutable(ruta: &Path) -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(ruta)
-                .map(|m| m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-        }
-        #[cfg(not(unix))]
-        {
-            ruta.is_file()
-        }
-    }
-
     fn correr(programa: &str, args: &[&str]) -> Result<String, String> {
         let salida = std::process::Command::new(programa)
             .args(args)
@@ -49,14 +35,7 @@ impl ForgeCli {
 
 impl Forge for ForgeCli {
     fn hay_gh(&self, gh: &str) -> bool {
-        let candidato = Path::new(gh);
-        if candidato.components().count() > 1 {
-            return Self::es_ejecutable(candidato);
-        }
-        self.path
-            .split(':')
-            .map(|d| Path::new(d).join(gh))
-            .any(|c| Self::es_ejecutable(&c))
+        relay_core::fs::resolve_program_in(gh, std::ffi::OsStr::new(&self.path)).is_some()
     }
 
     fn tag_existe(&self, gh: &str, releases: &str, tag: &str) -> Result<bool, String> {

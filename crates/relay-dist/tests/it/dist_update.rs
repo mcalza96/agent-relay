@@ -454,13 +454,24 @@ fn hay_gh_busca_en_el_path_inyectado() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let bin = tmp.path().join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
-    let gh = bin.join("gh");
-    std::fs::write(&gh, b"#!/bin/sh\n").expect("gh falso");
-    chmod_x(&gh);
+    let gh = relay_core::testkit::bin::write_double(&bin, "gh", "#!/bin/sh\n", "@echo off\r\n");
     let forge = relay_dist::forge_cli::ForgeCli::con_path(bin.to_string_lossy().into_owned());
     assert!(forge.hay_gh("gh"), "gh ejecutable en el PATH inyectado");
     assert!(!forge.hay_gh("programa-que-no-existe"));
     assert!(forge.hay_gh(gh.to_string_lossy().as_ref()), "ruta directa");
+    let vacio = tmp.path().join("vacio");
+    std::fs::create_dir_all(&vacio).expect("vacio");
+    let segundo = tmp.path().join("segundo");
+    std::fs::create_dir_all(&segundo).expect("segundo");
+    relay_core::testkit::bin::write_double(&segundo, "gh", "#!/bin/sh\n", "@echo off\r\n");
+    let path_doble =
+        std::env::join_paths([vacio.as_path(), segundo.as_path()]).expect("join_paths");
+    let forge_doble =
+        relay_dist::forge_cli::ForgeCli::con_path(path_doble.to_string_lossy().into_owned());
+    assert!(
+        forge_doble.hay_gh("gh"),
+        "gh en la segunda carpeta del PATH inyectado"
+    );
     let falso = FakeForge {
         con_gh: true,
         ..Default::default()
