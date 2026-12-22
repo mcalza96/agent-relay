@@ -69,7 +69,6 @@ pub fn usage(args: &[String]) -> Option<String> {
         "detener" => crate::dev_worktree_descartar::USO_DETENER.to_string(),
         "entregar" => crate::dev_worktree_entregar::USO.to_string(),
         "mergear" => crate::dev_worktree_mergear::USO.to_string(),
-        "migrar-descartes" => crate::dev_worktree_migrar_descartes::USO.to_string(),
         "registrar-pr" => crate::dev_worktree_registrar::USO.to_string(),
         "registrar-preview" => crate::dev_worktree_preview::USO.to_string(),
         "reubicar" => crate::dev_worktree_reubicar::USO.to_string(),

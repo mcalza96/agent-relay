@@ -459,9 +459,9 @@ fn is_manual_listo(text: &str, sender: &str) -> bool {
 /// Was `token` already delivered? To the `po` mailbox, live or archived,
 /// or with `any_mailbox` to any live mailbox.
 ///
-/// Port of `pr_watch._already_delivered` / `_aviso_pr_ya_emitido` (RUST-66
-/// paso 2): registrar-pr, the reviewer and the PR watch ask it before a
-/// notice. Since FUENTE-UNICA-S3 it folds the `mensaje.*` facts: archived
+/// Port of the former Python PR-watch `_already_delivered` /
+/// `_aviso_pr_ya_emitido` (RUST-66 paso 2): registrar-pr and the reviewer
+/// ask it before a notice. Since FUENTE-UNICA-S3 it folds the `mensaje.*` facts: archived
 /// rows count through the events, and no archive file is opened.
 pub fn token_delivered(
     root: &Path,

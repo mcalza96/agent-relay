@@ -4,7 +4,6 @@
 //! `sh scripts/consolidate-tests.sh relay-cli`; re-run it after
 //! adding a file instead of hand-editing).
 
-mod alarma;
 mod ancla;
 mod away;
 mod ayuda_un_solo_texto;
@@ -63,12 +62,10 @@ mod mapa_compactacion_cli;
 mod mapa_preparar;
 mod mapa_racha;
 mod mapa_uso;
-mod migrar_descartes_cli;
 mod motor_instalar_recarga;
 mod motor_unico;
 mod nextest_tope;
 mod orca_vistas_cli;
-mod pr_watch_scan_cli;
 mod pulso_cli;
 mod quien_worktree_cli;
 mod raiz_symlink;

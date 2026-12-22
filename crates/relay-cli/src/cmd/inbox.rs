@@ -41,6 +41,15 @@ fn root_of(args: &Args) -> Option<&str> {
     args.pos.first().map(String::as_str)
 }
 
+/// The relay waking a mailbox: nothing under the suite (same rule as
+/// `inbox send`: `AGENT_RELAY_TEST_REPO` launches nothing).
+pub(crate) fn relay_para_despertar() -> Option<std::path::PathBuf> {
+    if relay_core::entorno::en_suite() {
+        return None;
+    }
+    std::env::current_exe().ok()
+}
+
 /// `--to PO` is the role, not a mailbox name: it goes to the mailbox the
 /// project declares for `po` (`[roles.po] buzon`), so a project whose PO is
 /// another mailbox (agent-relay: `claude`) never leaves a message in a
@@ -127,7 +136,7 @@ fn send_pide(args: &Args, resolved: PathBuf) -> i32 {
     };
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: resolved.clone(),
-        relay: crate::alarma::relay_para_despertar(),
+        relay: relay_para_despertar(),
     };
     let envio = relay_avisos::envio::Envio {
         clase,
