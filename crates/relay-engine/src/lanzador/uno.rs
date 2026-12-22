@@ -146,6 +146,67 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     uno_excluding(t, vista, &BTreeSet::new())
 }
 
+/// What the pre-quota walk decided for one queued order: its pause and
+/// exhausted-harness skips (with their note texts) and its wait, resolved
+/// once per tick before the quota is asked. `harness` is the name the
+/// refusal check needs, resolved here with the quota skip it feeds.
+struct Previo {
+    excluido: bool,
+    pausa: Option<String>,
+    cuota: Option<String>,
+    harness: String,
+    esperando: bool,
+}
+
+impl Previo {
+    /// Whether the order can still launch this tick, so its lane needs a
+    /// quota answer.
+    fn lanzable(&self) -> bool {
+        !self.excluido && self.pausa.is_none() && self.cuota.is_none() && !self.esperando
+    }
+}
+
+/// The pre-quota verdict of one order, in the walk's own order: excluded
+/// (already attempted in this pass), pause, exhausted harness, wait.
+fn previo(
+    t: &mut impl Tick,
+    vista: &mut BTreeSet<String>,
+    pausa: &Option<Option<String>>,
+    c: &mut Candidato,
+    exclude: &BTreeSet<String>,
+) -> Previo {
+    let mut previo = Previo {
+        excluido: exclude.contains(&id_de(c)),
+        pausa: None,
+        cuota: None,
+        harness: String::new(),
+        esperando: false,
+    };
+    if previo.excluido {
+        return previo;
+    }
+    if let Some(dueno) = pausa {
+        if c.campo("pm") != dueno.as_deref() {
+            previo.pausa = Some(match dueno {
+                Some(dueno) => format!("pausa de {dueno}"),
+                None => "pausa: nadie lanza".to_string(),
+            });
+            return previo;
+        }
+    }
+    let nombre = t.harness(c);
+    if t.cuota_agotada(&nombre) {
+        if vista.insert(nombre.clone()) {
+            t.omitir(&format!("cuota {nombre} agotada; se omite el harness"));
+        }
+        previo.cuota = Some(format!("cuota {nombre} agotada"));
+        return previo;
+    }
+    previo.harness = nombre;
+    previo.esperando = t.waiting(c);
+    previo
+}
+
 /// `uno` skipping the requests in `exclude` (already attempted in this
 /// pass): a skipped one leaves no notice behind.
 fn uno_excluding(
@@ -173,12 +234,31 @@ fn uno_excluding(
         return Resultado::Vacio;
     }
     let pausa = t.pausa();
-    let cola = t.cola();
-    // Each lane asks its own quota, once per tick: a full dev quota never
-    // holds a lens, nor a full review round the next dev.
+    let mut cola = t.cola();
+    // Each order's wait is resolved once, before any quota probe: an order
+    // waiting on an open predecessor (or paused out, or on an exhausted
+    // harness) cannot launch this tick whatever the quota says, so a lane
+    // whose orders all wait needs no probe at all. Until now the quota
+    // probes ran first — `puede` re-checks every queued order of the
+    // asking project (and counts the other projects') — and the wait was
+    // paid again inside the walk. The walk below consumes these verdicts
+    // instead of re-asking; the discard notice inside `waiting` may now
+    // fire on a pass whose lane turns out full, but what launches, and
+    // when, does not change.
+    let mut previos: Vec<Previo> = Vec::with_capacity(cola.len());
+    for c in &mut cola {
+        previos.push(previo(t, vista, &pausa, c, exclude));
+    }
+    // Each lane that still has a launchable order asks its own quota, once
+    // per tick: a full dev quota never holds a lens, nor a full review
+    // round the next dev.
     let mut respuestas: Vec<(Tipo, bool, usize, usize, Option<String>)> = Vec::new();
     for tipo in Tipo::TODOS {
-        if !cola.iter().any(|c| tipo_de(&c.datos) == tipo) {
+        if !cola
+            .iter()
+            .zip(&previos)
+            .any(|(c, p)| p.lanzable() && tipo_de(&c.datos) == tipo)
+        {
             continue;
         }
         let (vivos, desconocidos) = t.vivos(tipo);
@@ -207,37 +287,27 @@ fn uno_excluding(
     let mut omitidos: Vec<Omitido> = Vec::new();
     let mut errores_reclamar: Vec<Omitido> = Vec::new();
     let mut elegido = None;
-    for mut c in cola {
-        if exclude.contains(&id_de(&c)) {
+    for (mut c, previo) in cola.into_iter().zip(previos) {
+        if previo.excluido {
             continue;
         }
         let id = c.campo("id").unwrap_or("").to_string();
-        if !libre(tipo_de(&c.datos)) {
+        if let Some(motivo) = &previo.pausa {
+            omitidos.push(Omitido::new(id_de(&c), motivo.clone()));
             continue;
         }
-        if let Some(dueno) = &pausa {
-            if c.campo("pm") != dueno.as_deref() {
-                let motivo = match dueno {
-                    Some(dueno) => format!("pausa de {dueno}"),
-                    None => "pausa: nadie lanza".to_string(),
-                };
-                omitidos.push(Omitido::new(id_de(&c), motivo));
-                continue;
-            }
-        }
-        let nombre = t.harness(&c);
-        if t.cuota_agotada(&nombre) {
-            if vista.insert(nombre.clone()) {
-                t.omitir(&format!("cuota {nombre} agotada; se omite el harness"));
-            }
-            omitidos.push(Omitido::new(id_de(&c), format!("cuota {nombre} agotada")));
+        if let Some(motivo) = &previo.cuota {
+            omitidos.push(Omitido::new(id_de(&c), motivo.clone()));
             continue;
         }
-        if t.waiting(&mut c) {
+        if previo.esperando {
             omitidos.push(Omitido::new(id_de(&c), "predecesor abierto"));
             continue;
         }
-        if let Some(error) = t.rechazo(&mut c, &nombre) {
+        if !libre(tipo_de(&c.datos)) {
+            continue;
+        }
+        if let Some(error) = t.rechazo(&mut c, &previo.harness) {
             if t.bloquear(&mut c, &error) {
                 cambios.push((id.clone(), "bloqueado"));
             }

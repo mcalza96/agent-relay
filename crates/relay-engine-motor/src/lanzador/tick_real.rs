@@ -498,12 +498,11 @@ impl<G: Git> Tick for TickReal<'_, G> {
             c.campo("ticket"),
             retry,
         ) {
-            Some(relay_engine::launch_check::Rechazo::Abiertos(abiertos)) => {
-                let vista = relay_engine::proyeccion::vista(&self.gestion);
-                let discarded: Vec<String> = abiertos
-                    .into_iter()
-                    .filter(|t| vista.descartado(t))
-                    .collect();
+            Some(relay_engine::launch_check::Rechazo::Abiertos { descartadas, .. }) => {
+                // The discarded subset rides the verdict: the launch check
+                // already built the one launch view this pass reads for the
+                // order, so the wait never rebuilds it to ask again.
+                let discarded = descartadas;
                 if !discarded.is_empty() {
                     // One decision per order and discarded set: the mark is
                     // written only when the send landed, so a failed send is

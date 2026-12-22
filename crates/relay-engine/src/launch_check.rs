@@ -232,8 +232,13 @@ pub enum Rechazo {
     Orden(String),
     /// A dependency id with no row, file or archive anywhere: a typo.
     Inexistente(String),
-    /// Known predecessors still open.
-    Abiertos(Vec<String>),
+    /// Known predecessors still open, with the discarded subset of them
+    /// resolved from the same launch view: the launcher's wait asks for
+    /// both in the one verdict instead of rebuilding the view per order.
+    Abiertos {
+        abiertas: Vec<String>,
+        descartadas: Vec<String>,
+    },
     /// The written state is not launchable.
     Estado(String),
 }
@@ -251,10 +256,10 @@ impl Rechazo {
             }
             Self::Orden(motivo) => motivo.clone(),
             Self::Inexistente(d) => format!("dependencia inexistente {d}: corrige la fila"),
-            Self::Abiertos(abiertos) => format!(
+            Self::Abiertos { abiertas, .. } => format!(
                 "{ticket} no se lanza: predecesor abierto {}; cita [decisión-dueño] M-NNN o \
                  decisiones/<archivo>.md en la fila, o espera a que cierre",
-                abiertos.join(", ")
+                abiertas.join(", ")
             ),
             Self::Estado(e) => format!(
                 "la fila de {ticket} está en «{e}»; no es lanzable \
@@ -337,7 +342,15 @@ fn rechazo_de_con(gestion: &Path, ticket: &str, ordena: bool, retry: bool) -> Op
                 &filas,
             );
             if !abiertos.is_empty() {
-                return Some(Rechazo::Abiertos(abiertos));
+                let descartadas: Vec<String> = abiertos
+                    .iter()
+                    .filter(|d| vista.descartado(d))
+                    .cloned()
+                    .collect();
+                return Some(Rechazo::Abiertos {
+                    abiertas: abiertos,
+                    descartadas,
+                });
             }
         }
     }
