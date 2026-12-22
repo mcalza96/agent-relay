@@ -174,11 +174,14 @@ pub fn rojo_entrega(gestion: &Path, pedido: &str) -> Option<RojoLeido> {
 }
 
 /// One located red row as [`RojoLeido`]: the book row of its run (matched
-/// by sha and PR), its inherited flag, detail and failed tests. The one
-/// reader for both gate lanes.
+/// by the tested tree and PR), its inherited flag, detail and failed tests.
+/// The one reader for both gate lanes.
 fn armar_rojo(gestion: &Path, fila: relay_gate::cola::Entrada) -> RojoLeido {
     let entrega = fila.tipo == "entrega";
-    let juez = fila.sha.as_deref().and_then(|sha| {
+    // The book keys its rows by the tested tree: a merge row's fusion, not
+    // the PR head its `sha` carries (`Entrada::arbol_probado`).
+    let probado = fila.arbol_probado().map(str::to_string);
+    let juez = probado.as_deref().and_then(|sha| {
         relay_log::gate::rows_for(gestion)
             .into_iter()
             .rev()
@@ -207,7 +210,7 @@ fn armar_rojo(gestion: &Path, fila: relay_gate::cola::Entrada) -> RojoLeido {
         .filter(|v: &Vec<String>| !v.is_empty())
         .unwrap_or_else(|| relay_gate::atribucion::tests_del_detalle(&detalle));
     RojoLeido {
-        fusion: fila.sha.clone(),
+        fusion: probado,
         fila,
         juez,
         heredado,

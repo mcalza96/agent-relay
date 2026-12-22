@@ -249,10 +249,20 @@ fn ruta_log_esperada(gestion: &Path) -> String {
         .to_string()
 }
 
+/// Create the derived log file of a `con_inicio` fixture row: the notice
+/// cites it only because it exists.
+fn crear_log_derivado(gestion: &Path) {
+    let ruta = PathBuf::from(ruta_log_esperada(gestion));
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    std::fs::write(&ruta, "").unwrap();
+}
+
 #[test]
 fn a_red_main_already_has_waits_without_asking_the_pm() {
-    let (d, root, fila) = gestion();
+    let (d, root, mut fila) = gestion();
+    fila.resto.insert("fusion".into(), serde_json::json!("abc"));
     let fila = con_inicio(fila);
+    crear_log_derivado(d.path());
     let m = prueba(d.path(), "main-rojo", "m1");
     let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
         .unwrap()
@@ -271,8 +281,10 @@ fn a_red_main_already_has_waits_without_asking_the_pm() {
 
 #[test]
 fn an_infra_red_main_that_moved_requeues_the_pr() {
-    let (d, root, fila) = gestion();
+    let (d, root, mut fila) = gestion();
+    fila.resto.insert("fusion".into(), serde_json::json!("abc"));
     let fila = con_inicio(fila);
+    crear_log_derivado(d.path());
     let m = prueba(d.path(), "main-rojo", "m2");
     let t = alarma_merge_rojo(&root, &fila, "rojo", INFRA, &m)
         .unwrap()
@@ -886,6 +898,68 @@ fn a_touched_red_notices_as_before() {
         t,
         format!("[bloqueo] #7 merge rojo · 1 tests · {}", fila.id)
     );
+}
+
+/// ROJO-LEE-FUSION: the notice cites the real log of the fusion the book
+/// judged (the book keys its row by the fusion, not by the PR head).
+#[test]
+fn a_merge_red_cites_the_book_log_of_its_fusion() {
+    let (d, root, mut fila) = gestion();
+    fila.resto
+        .insert("fusion".into(), serde_json::json!("ffffff9999999999"));
+    fila.resto
+        .insert("encolado".into(), serde_json::json!("2026-12-07T10:00:00"));
+    relay_log::gate::record_at(
+        d.path(),
+        &serde_json::json!({
+            "inicio": "2026-12-07T10:05:00", "proyecto": "app", "ticket": "T-7",
+            "pr": 7, "clase": "mejora", "sha": "ffffff9999999999", "tree": "t",
+            "etapa": "mergear", "modo": "incremental", "resultado": "rojo",
+            "tests": [], "fallos": ["a.B.t1"], "log": "/logs/fusion-real.log",
+        }),
+    )
+    .unwrap();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("/logs/fusion-real.log"), "{t}");
+}
+
+/// ROJO-LEE-FUSION: without a book log the notice cites the derived log
+/// path (over the tested tree) only when that file exists; otherwise it
+/// cites the row id, never a path that does not exist.
+#[test]
+fn a_merge_red_without_book_cites_the_derived_log_only_when_it_exists() {
+    let (d, root, mut fila) = gestion();
+    fila.resto
+        .insert("fusion".into(), serde_json::json!("ffffff9999999999"));
+    let fila = con_inicio(fila);
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains(&fila.id), "{t}");
+    assert!(!t.contains("gate-logs"), "{t}");
+    // The same notice with the derived file on disk cites the file.
+    let (d, root, mut fila) = gestion();
+    fila.resto
+        .insert("fusion".into(), serde_json::json!("ffffff9999999999"));
+    let fila = con_inicio(fila);
+    let ruta = relay_gate::delivery::ruta_log(
+        d.path(),
+        &format!(
+            "{}.log",
+            relay_gate::delivery::log_stem("ffffff9999999999", "2026-12-13T02:39:34-03:00")
+        ),
+    );
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    std::fs::write(&ruta, "").unwrap();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains(&ruta.display().to_string()), "{t}");
 }
 
 fn entorno() -> EntornoFalso {

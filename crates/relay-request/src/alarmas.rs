@@ -86,11 +86,12 @@ fn dicho(root: &Path, objeto: &str, head: &str, plano: &str) -> bool {
 }
 
 /// Where a red notice points the reader: the log of the run when the
-/// row carries one (`log`), else the log the gate book row cites, else
-/// the path derived from the row's sha and start under
+/// row carries one (`log`), else the log the gate book row of the tested
+/// tree cites, else the path derived from the tested tree and start under
 /// `<gestion>/.sesiones/gate-logs/` (the one shared join,
-/// [`relay_gate::delivery::ruta_log`]), else just the row id. Never a
-/// command the binary does not have (AVISO-ROJO-COMANDO).
+/// [`relay_gate::delivery::ruta_log`]) — cited only when that file
+/// exists — else just the row id. Never a command the binary does not
+/// have (AVISO-ROJO-COMANDO), never a path that does not exist.
 fn sufijo_log(m: &dyn Mundo, p: &Entrada) -> String {
     if let Some(log) = resto(p, "log") {
         return log.to_string();
@@ -104,16 +105,12 @@ fn sufijo_log(m: &dyn Mundo, p: &Entrada) -> String {
     {
         return log.to_string();
     }
-    let sha = p
-        .sha
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .or_else(|| p.head.as_deref().filter(|s| !s.is_empty()));
-    if let (Some(sha), Some(inicio)) = (sha, resto(p, "inicio")) {
-        let nombre = format!("{}.log", relay_gate::delivery::log_stem(sha, inicio));
-        return relay_gate::delivery::ruta_log(&gestion, &nombre)
-            .display()
-            .to_string();
+    if let (Some(probado), Some(inicio)) = (p.arbol_probado(), resto(p, "inicio")) {
+        let nombre = format!("{}.log", relay_gate::delivery::log_stem(probado, inicio));
+        let ruta = relay_gate::delivery::ruta_log(&gestion, &nombre);
+        if ruta.exists() {
+            return ruta.display().to_string();
+        }
     }
     p.id.clone()
 }
