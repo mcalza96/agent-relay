@@ -27,6 +27,7 @@ rusqlite.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+relay-dist = { path = "../relay-dist" }
 tempfile.workspace = true
 
 # RUST-12 (M-79): niega `unwrap`/`expect` fuera de tests.

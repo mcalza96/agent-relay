@@ -109,7 +109,7 @@ fn escribir_comandos_skill(proyecto: &Path, cambios: &mut Vec<String>) {
         return;
     };
     fn canonica(ruta: &Path) -> PathBuf {
-        std::fs::canonicalize(ruta).unwrap_or_else(|_| ruta.to_path_buf())
+        relay_core::fs::canonical(ruta).unwrap_or_else(|_| ruta.to_path_buf())
     }
     if canonica(proyecto) != canonica(&skill) {
         return;
