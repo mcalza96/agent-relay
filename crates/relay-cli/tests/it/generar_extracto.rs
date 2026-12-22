@@ -1,6 +1,5 @@
 //! SKILL-DEV-EXTRACTO: `relay generar` deja el extracto del dev en
 //! `.agent-relay/`, generado desde la skill y sin nombrarla completa.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[test]
 fn generar_escribe_el_extracto_del_dev_sin_nombrar_la_skill() {

@@ -59,9 +59,11 @@ tokio = { version = "1", features = ["rt", "process", "time", "signal", "fs"] }
 toml = "1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_System_Time"] }
 
-# RUST-12 (M-79): fuera de tests ni `unwrap` ni `expect`; el manejo de
-# errores va con `?`/`thiserror`. Cada crate lo activa con
-# `[lints] workspace = true` en su `Cargo.toml`.
+# RUST-12 (M-79): outside tests, neither `unwrap` nor `expect`; handle
+# errors with `?`/`thiserror`. Each crate enables it with
+# `[lints] workspace = true` in its `Cargo.toml`. The test exception
+# lives in `clippy.toml` (`allow-expect-in-tests` / `allow-unwrap-in-tests`),
+# so product code stays denied while test code needs no local `allow`.
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
