@@ -460,7 +460,9 @@ fn install_sh_reinstalls_with_the_old_link_dangling() {
     let (home, base) = layout(tmp.path());
     fake_package(&base.join("latest/download"), false);
     let nueva = home.join(".agents/skills/agent-relay");
-    let vieja = home.join(".agents/skills/scrum-kanban-agents");
+    let vieja = home
+        .join(".agents/skills")
+        .join(relay_dist::skill::SKILL_NAME_VIEJA);
     std::fs::create_dir_all(vieja.parent().expect("parent")).expect("skills base");
     std::os::unix::fs::symlink(&nueva, &vieja).expect("dangling old link");
 

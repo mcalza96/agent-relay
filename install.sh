@@ -97,7 +97,7 @@ main() {
     if [ -e "$skill_dir" ] || [ -L "$skill_dir" ]; then
         die "$skill_dir already exists and is not a package install; leaving it untouched"
     fi
-    # A dangling scrum-kanban-agents link pointing at $skill_dir is fine:
+    # A dangling pre-rename skill link pointing at $skill_dir is fine:
     # installing the folder again makes it resolve.
 
     # --- download + checksum (before touching anything) ---------------

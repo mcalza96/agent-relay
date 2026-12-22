@@ -288,7 +288,7 @@ fn migration_leaves_a_dangling_link_to_the_new_folder_alone() {
     {
         let casa = tempfile::tempdir().expect("tempdir");
         let base = casa.path().join(".agents/skills");
-        let vieja = base.join("scrum-kanban-agents");
+        let vieja = base.join(relay_dist::skill::SKILL_NAME_VIEJA);
         let nueva = base.join("agent-relay");
         std::fs::create_dir_all(&base).expect("agents base");
         std::os::unix::fs::symlink(&nueva, &vieja).expect("dangling link");
