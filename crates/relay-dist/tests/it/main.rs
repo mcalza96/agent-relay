@@ -4,6 +4,7 @@
 //! `sh scripts/consolidate-tests.sh relay-dist`; re-run it after
 //! adding a file instead of hand-editing).
 
+mod adaptadores_js;
 mod canonicas;
 mod comandos;
 mod dist_build;

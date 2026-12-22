@@ -151,6 +151,8 @@ test("a mandate-opened commitment pushes on idle and survives the mandate close"
   assert.ok(existsSync(RELAY_BIN), `build the core first: cargo build -p relay-cli (${RELAY_BIN})`);
   const { base, repo, gestion, inbox } = scratch();
   mkdirSync(join(gestion, "epic-test"), { recursive: true });
+  // The core only takes a folder that is already a mailbox.
+  mkdirSync(join(inbox, ".relay"), { recursive: true });
   appendFileSync(
     join(gestion, "epic-test", "STATUS.md"),
     "| Ticket | PM | x | Estado |\n| T-1 algo | PM-x | x | pending |\n",

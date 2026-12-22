@@ -28,7 +28,7 @@ const RELAY = process.env.RELAY_PY || BIN;
 // IDENTIDAD-AGENTE: el título de una sesión puede llevar el token acuñado
 // (`PM-x · agente:<token>`, opencode serve comparte un proceso y no hay
 // entorno por sesión). El buzón es siempre la primera ficha del título.
-export function buzonDelTitulo(titulo) {
+function buzonDelTitulo(titulo) {
   return String(titulo || "").split(" · ")[0].trim();
 }
 
