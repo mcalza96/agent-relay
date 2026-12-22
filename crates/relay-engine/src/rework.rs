@@ -392,8 +392,13 @@ struct Rojo {
     detalle: String,
     /// Bounded tail of the gate log.
     log: String,
+    /// Path of the gate log the run left, when it named one.
+    log_ruta: String,
     /// The red was inherited from main (`rojo-base`): not the PR's.
     heredado: bool,
+    /// The red came from the delivery gate (`entrega`), not the merge
+    /// gate: the same reaction, without the same-head re-queue dictamen.
+    entrega: bool,
 }
 
 /// What returned the order this rework answers.
@@ -412,6 +417,9 @@ impl Retorno {
                 "última devolución de {} el {}: {}",
                 d.actor, d.fecha, d.motivo
             ),
+            Self::MergeRed(r) if r.entrega => {
+                format!("rojo del gate de entrega sobre {}: {}", r.head, r.detalle)
+            }
             Self::MergeRed(r) => format!(
                 "rojo del gate de merge sobre {} (F {}): {}",
                 r.head, r.fusion, r.detalle
@@ -447,9 +455,20 @@ fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
         Some(ReturnCause::Supervisor) => Some(Retorno::Supervisor(dev)),
         Some(ReturnCause::Conflict) => Some(Retorno::Conflict(dev)),
         Some(ReturnCause::MergeRed) => {
-            match relay_log::ultimo_gate_terminado(&base, pedido).map_err(|e| e.to_string())? {
-                Some((head, false)) => rojo(root, &head)?.map(Retorno::MergeRed),
-                _ => None,
+            // The delivery gate records its red as this `Devuelto`, with no
+            // `GateTerminado`. A merge gate only runs after a green
+            // delivery, so a red last delivery is the pending return, and
+            // the last `GateTerminado` is then an earlier round's.
+            match rojo_entrega(root, pedido)? {
+                Some(entrega) => Some(Retorno::MergeRed(entrega)),
+                None => {
+                    match relay_log::ultimo_gate_terminado(&base, pedido)
+                        .map_err(|e| e.to_string())?
+                    {
+                        Some((head, false)) => rojo(root, &head)?.map(Retorno::MergeRed),
+                        _ => None,
+                    }
+                }
             }
         }
         None => None,
@@ -469,24 +488,54 @@ fn rojo(root: &Path, head: &str) -> Result<Option<Rojo>, String> {
     let Some(leido) = relay_engine_servicio::reencolar::rojo_de(gestion, head) else {
         return Ok(None);
     };
-    let log_completo = leido
+    Ok(Some(rojo_desde(leido, head)))
+}
+
+/// The delivery gate's red of `pedido`, read as the same [`Rojo`] the
+/// merge red builds: red phases from its log, failed tests, detail,
+/// bounded log tail and log path.
+fn rojo_entrega(root: &Path, pedido: &str) -> Result<Option<Rojo>, String> {
+    let gestion = root.parent().unwrap_or(root);
+    let Some(leido) = relay_engine_servicio::reencolar::rojo_entrega(gestion, pedido) else {
+        return Ok(None);
+    };
+    let head = leido
+        .fila
+        .sha
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| leido.fila.head.clone())
+        .unwrap_or_default();
+    Ok(Some(rojo_desde(leido, &head)))
+}
+
+/// One located red row (either gate lane) as the [`Rojo`] the rework
+/// prompt and the mechanical-retouch check consume.
+fn rojo_desde(leido: relay_engine_servicio::reencolar::RojoLeido, head: &str) -> Rojo {
+    let log_ruta = leido
         .juez
         .as_ref()
         .and_then(|r| r.get("log"))
         .or_else(|| leido.fila.resto.get("log"))
         .and_then(Value::as_str)
-        .and_then(|ruta| std::fs::read_to_string(ruta).ok())
+        .unwrap_or_default()
+        .to_string();
+    let log_completo = (!log_ruta.is_empty())
+        .then(|| std::fs::read_to_string(&log_ruta).ok())
+        .flatten()
         .unwrap_or_default();
     let fases = fases_rojas(&log_completo, &leido.detalle);
-    Ok(Some(Rojo {
+    Rojo {
         head: head.to_string(),
         fusion: leido.fusion.unwrap_or_default(),
         fases,
         fallos: leido.fallos,
         detalle: leido.detalle,
         log: cola_del_log(&log_completo),
+        log_ruta,
         heredado: leido.heredado,
-    }))
+        entrega: leido.entrega,
+    }
 }
 
 /// Red phases of a gate run: every `[fase-roja]` marker in its log, else the
@@ -539,6 +588,7 @@ fn escribir_prompt(
     let vuelta = match retorno {
         Retorno::Review(_) => "volvió de revisión",
         Retorno::Supervisor(_) => "volvió del supervisor",
+        Retorno::MergeRed(r) if r.entrega => "volvió del gate de entrega",
         Retorno::MergeRed(_) => "volvió del gate de merge",
         Retorno::Conflict(_) => "no pudo fusionarse con origin/main",
     };
@@ -592,10 +642,17 @@ fn escribir_prompt(
     }
     match retorno {
         Retorno::MergeRed(r) => {
-            crudo.push_str(&format!(
-                "\n## Rojo del gate de merge\nEl gate juzgó el head {} sobre F {}.\n",
-                r.head, r.fusion
-            ));
+            if r.entrega {
+                crudo.push_str(&format!(
+                    "\n## Rojo del gate de entrega\nEl gate juzgó el head {}.\n",
+                    r.head
+                ));
+            } else {
+                crudo.push_str(&format!(
+                    "\n## Rojo del gate de merge\nEl gate juzgó el head {} sobre F {}.\n",
+                    r.head, r.fusion
+                ));
+            }
             if !r.fases.is_empty() {
                 crudo.push_str(&format!("Fases rojas: {}\n", r.fases.join(", ")));
             }
@@ -604,6 +661,9 @@ fn escribir_prompt(
             }
             if !r.detalle.is_empty() {
                 crudo.push_str(&format!("Detalle: {}\n", r.detalle));
+            }
+            if !r.log_ruta.is_empty() {
+                crudo.push_str(&format!("Ruta del log del gate: {}\n", r.log_ruta));
             }
             if !r.log.is_empty() {
                 crudo.push_str("\nCola del log del gate:\n");
@@ -751,9 +811,11 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
     relanzar(root, pedido, &pid, &d, &retorno, ronda)
 }
 
-/// The one reaction to a merge red: reads the pending return, asks the pure
+/// The one reaction to a gate red: reads the pending return, asks the pure
 /// dictamen once and executes its output. `Reencolar` queues the same head;
 /// `Rework` hands the red to [`tras_devuelto_con`]; `Nada` does nothing.
+/// A delivery-gate red (`entrega`) takes the same reaction minus the
+/// dictamen: no PR fusion exists to re-queue, so the dev answers directly.
 ///
 /// The gate red is its production entry. It is separate from
 /// [`tras_devuelto_con`] so the review step's static path never reaches the
@@ -789,39 +851,44 @@ pub fn reaccionar_al_rojo_con(
         return Ok(Obra::Ignorado);
     };
     let d = datos(root, pedido)?;
-    if let Some(pr) = d.pr {
-        let gestion = root.parent().unwrap_or(root);
-        let criterio = relay_engine_servicio::reencolar::Criterio {
-            root,
-            gestion,
-            pedido,
-            head: &r.head,
-            pm: Some(d.pm.as_str()),
-            // The motor acts without a mailbox identity; the actor check
-            // is the manual `mergear` guard's, not the reaction's.
-            actor: None,
-        };
-        match relay_engine_servicio::reencolar::decidir(&relay_engine_servicio::reencolar::hechos(
-            &criterio,
-        )?) {
-            relay_engine_servicio::reencolar::Decision::Reencolar => {
-                let juntos = Reencolo {
-                    project: d.project.clone(),
-                    ticket: d.ticket.clone(),
-                    pm: d.pm.clone(),
-                    pr,
-                    head: r.head.clone(),
-                };
-                match reencolar(root, pedido, &juntos, exe) {
-                    Ok(gate) => return Ok(Obra::Reencolado { gate }),
-                    // The queue refused the same head (no approval in force,
-                    // precheck): the red still needs an answer, so the dev
-                    // takes it instead of leaving the order parked.
-                    Err(e) => eprintln!("rework: el reencolado no procede ({e}); va al dev"),
+    // A delivery-gate red is the delivered tree's own red: there is no
+    // PR fusion to re-queue, so the same-head dictamen never sees it and
+    // the rework below answers it directly.
+    if !r.entrega {
+        if let Some(pr) = d.pr {
+            let gestion = root.parent().unwrap_or(root);
+            let criterio = relay_engine_servicio::reencolar::Criterio {
+                root,
+                gestion,
+                pedido,
+                head: &r.head,
+                pm: Some(d.pm.as_str()),
+                // The motor acts without a mailbox identity; the actor check
+                // is the manual `mergear` guard's, not the reaction's.
+                actor: None,
+            };
+            match relay_engine_servicio::reencolar::decidir(
+                &relay_engine_servicio::reencolar::hechos(&criterio)?,
+            ) {
+                relay_engine_servicio::reencolar::Decision::Reencolar => {
+                    let juntos = Reencolo {
+                        project: d.project.clone(),
+                        ticket: d.ticket.clone(),
+                        pm: d.pm.clone(),
+                        pr,
+                        head: r.head.clone(),
+                    };
+                    match reencolar(root, pedido, &juntos, exe) {
+                        Ok(gate) => return Ok(Obra::Reencolado { gate }),
+                        // The queue refused the same head (no approval in force,
+                        // precheck): the red still needs an answer, so the dev
+                        // takes it instead of leaving the order parked.
+                        Err(e) => eprintln!("rework: el reencolado no procede ({e}); va al dev"),
+                    }
                 }
+                relay_engine_servicio::reencolar::Decision::Rework => {}
+                relay_engine_servicio::reencolar::Decision::Nada(_) => return Ok(Obra::Ignorado),
             }
-            relay_engine_servicio::reencolar::Decision::Rework => {}
-            relay_engine_servicio::reencolar::Decision::Nada(_) => return Ok(Obra::Ignorado),
         }
     }
     tras_devuelto_con(root, pedido, exe)

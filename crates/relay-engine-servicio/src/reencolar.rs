@@ -122,6 +122,10 @@ pub struct RojoLeido {
     pub detalle: String,
     pub fallos: Vec<String>,
     pub fusion: Option<String>,
+    /// The red row is the delivery gate's (`entrega`), not a merge row's:
+    /// the reaction sends it straight to the dev, with no same-head
+    /// re-queue dictamen (there is no PR fusion to re-queue yet).
+    pub entrega: bool,
 }
 
 /// Reads the last merge row of `head`, with its verdict, its failed tests
@@ -147,6 +151,33 @@ pub fn rojo_de(gestion: &Path, head: &str) -> Option<RojoLeido> {
         .position(|f| f.veredicto.is_some())
         .unwrap_or(0);
     let fila = del_head.swap_remove(pos);
+    Some(armar_rojo(gestion, fila))
+}
+
+/// The last finished delivery row of `pedido` (`tipo` `entrega`), when it is
+/// red: the delivery gate's own red over the delivered commit, with no
+/// `GateTerminado` of its own. A later green delivery answers `None`, and
+/// `rojo-base` (main's red, the row state after classification) never
+/// matches: only a red the gate attributed to the delivered tree is read.
+pub fn rojo_entrega(gestion: &Path, pedido: &str) -> Option<RojoLeido> {
+    let filas = relay_gate::cola_io::leer(gestion).ok()?;
+    let fila = filas.into_iter().rev().find(|f| {
+        f.tipo == "entrega"
+            && f.resto
+                .get("request_id")
+                .and_then(Value::as_str)
+                .is_some_and(|r| r == pedido)
+            && !relay_gate::cola::VIVOS.contains(&f.estado.as_str())
+    })?;
+    let rojo = fila.estado == "rojo" && fila.veredicto.as_ref().is_none_or(|v| v.estado == "rojo");
+    rojo.then(|| armar_rojo(gestion, fila))
+}
+
+/// One located red row as [`RojoLeido`]: the book row of its run (matched
+/// by sha and PR), its inherited flag, detail and failed tests. The one
+/// reader for both gate lanes.
+fn armar_rojo(gestion: &Path, fila: relay_gate::cola::Entrada) -> RojoLeido {
+    let entrega = fila.tipo == "entrega";
     let juez = fila.sha.as_deref().and_then(|sha| {
         relay_log::gate::rows_for(gestion)
             .into_iter()
@@ -175,14 +206,15 @@ pub fn rojo_de(gestion: &Path, head: &str) -> Option<RojoLeido> {
         })
         .filter(|v: &Vec<String>| !v.is_empty())
         .unwrap_or_else(|| relay_gate::atribucion::tests_del_detalle(&detalle));
-    Some(RojoLeido {
+    RojoLeido {
         fusion: fila.sha.clone(),
         fila,
         juez,
         heredado,
         detalle,
         fallos,
-    })
+        entrega,
+    }
 }
 
 /// Checkout of the order's project, per its launch (the queue row keeps only
