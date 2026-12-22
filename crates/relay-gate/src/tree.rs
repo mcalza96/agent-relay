@@ -665,7 +665,7 @@ fn profile_is_complete(profile: &Path) -> bool {
 /// on macOS), the tree path as handed in may not be.
 fn tree_root(profile: &Path) -> PathBuf {
     let tree = profile.parent().and_then(Path::parent).unwrap_or(profile);
-    std::fs::canonicalize(tree).unwrap_or_else(|_| tree.to_path_buf())
+    relay_core::fs::canonical(tree).unwrap_or_else(|_| tree.to_path_buf())
 }
 
 /// Shared roots whose files are identical in every tree — keyed by the
