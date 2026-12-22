@@ -681,6 +681,13 @@ fn pgid_de(_pid: i32) -> i32 {
     0
 }
 
+/// Is this row a process? On Linux `sysinfo` also lists every thread, with
+/// its own id and the command line of its process: read as processes, one
+/// motor counted as dozens. Always true elsewhere.
+fn es_proceso(p: &sysinfo::Process) -> bool {
+    p.thread_kind().is_none()
+}
+
 /// The whole table with the identity fields of the sweep, one cheap
 /// snapshot. `None` when it cannot be read.
 #[cfg(unix)]
@@ -691,6 +698,7 @@ fn foto_de_tabla() -> Option<Vec<Fila>> {
     let filas: Vec<Fila> = sistema
         .processes()
         .values()
+        .filter(|p| es_proceso(p))
         .filter_map(|p| {
             let pid = i32::try_from(p.pid().as_u32()).ok()?;
             Some(Fila {
@@ -1151,6 +1159,7 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
     Some(
         procesos
             .values()
+            .filter(|p| es_proceso(p))
             .map(|p| ProcesoInfo {
                 pid: p.pid().as_u32(),
                 ppid: p.parent().map_or(0, |pp| pp.as_u32()),
@@ -1750,6 +1759,24 @@ mod tests {
         assert_eq!(
             super::pids_con_archivos_bajo(std::path::Path::new("/")),
             None
+        );
+    }
+
+    /// A thread is not a process: the snapshot keeps one row for this test
+    /// binary however many threads it runs.
+    #[test]
+    fn listar_no_cuenta_los_hilos_como_procesos() {
+        let (soltar, espera) = std::sync::mpsc::channel::<()>();
+        let hilo = std::thread::Builder::new()
+            .name("relay-hilo".to_string())
+            .spawn(move || espera.recv().is_ok())
+            .expect("thread");
+        let tabla = super::listar().expect("snapshot readable");
+        soltar.send(()).expect("thread waits");
+        assert!(hilo.join().expect("thread ends"));
+        assert!(
+            !tabla.iter().any(|p| p.name == "relay-hilo"),
+            "a thread is listed as a process"
         );
     }
 

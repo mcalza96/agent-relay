@@ -58,6 +58,8 @@ fn commit_without_a_message_fails_fast_instead_of_opening_an_editor() {
         .arg(p)
         .arg("commit")
         .envs(SESSION_NO_EDITOR)
+        // The assert reads git's English message, whatever the machine speaks.
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
         .unwrap();

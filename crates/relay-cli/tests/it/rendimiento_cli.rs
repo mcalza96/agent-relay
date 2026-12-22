@@ -341,8 +341,14 @@ fn procesos_clasifica_el_harness_que_declara_el_adapter() {
     // Un proceso real con el nombre del ejecutable declarado: la foto lo ve.
     // Enlace (no copia) al binario del sistema: el argv[0] es el nombre del adapter.
     let bin = m.base.join("harness-prueba");
-    std::os::unix::fs::symlink("/bin/sleep", &bin).expect("enlace");
-    let mut hijo = Command::new(&bin).arg("30").spawn().expect("hijo");
+    // La shell y no `sleep`: en Ubuntu `sleep` es un binario múltiple que elige
+    // la orden por su nombre y con otro nombre termina al tiro.
+    std::os::unix::fs::symlink("/bin/sh", &bin).expect("enlace");
+    let mut hijo = Command::new(&bin)
+        .args(["-c", "read linea; :"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("hijo");
     std::thread::sleep(std::time::Duration::from_millis(150));
     let (code, out, err) = m.correr(&["rendimiento", &m.gestion_s(), "--json"]);
     // El hijo se apaga antes de cualquier aserción: en un árbol sin la función

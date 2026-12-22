@@ -299,6 +299,10 @@ fn cp_rec(from: &Path, to: &Path) {
                 std::fs::create_dir_all(parent).unwrap();
             }
             std::fs::copy(&entry, &dest).unwrap();
+            // The product's copy keeps mtimes on every platform; `fs::copy`
+            // only does on macOS, and cargo compares them.
+            relay_core::fs::fijar_mtime(&dest, entry.metadata().unwrap().modified().unwrap())
+                .unwrap();
         }
     }
 }

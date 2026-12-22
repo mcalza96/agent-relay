@@ -183,7 +183,7 @@ fn init_is_idempotent_and_builds_the_event_store_and_mailboxes() {
     let o = relay(&["init", gestion.to_str().unwrap()], &base, &[]);
     assert!(o.status.success(), "{}", texto(&o));
     assert!(gestion.join("inbox/.relay/eventos.db").is_file());
-    assert!(gestion.join("inbox/po/.relay").is_dir());
+    assert!(gestion.join("inbox/PO/.relay").is_dir());
     let antes = std::fs::metadata(gestion.join("inbox/.relay/eventos.db"))
         .unwrap()
         .modified()
