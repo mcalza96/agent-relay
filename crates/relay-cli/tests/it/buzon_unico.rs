@@ -6,7 +6,7 @@
 //! `PO`/`claude`: it proves the requirement, not a single configuration.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_core::testkit::repo::Repo;
+use relay_core::testkit::repo::{quoted_path, Repo};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,7 +47,7 @@ fn arbol() -> Arbol {
     .expect("app config");
     std::fs::write(
         app.join(".agent-relay/local.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = {}\n", quoted_path(&gestion)),
     )
     .expect("app local");
     // A real checkout root: `relay registrar` resolves the git top level,
@@ -69,7 +69,7 @@ fn relay(t: &Arbol, args: &[&str]) -> (i32, String, String) {
         .current_dir(&t.app)
         .env("AGENT_RELAY_TEST_REPO", &t.app)
         .env("AGENT_RELAY_TEST_GESTION_DIR", &t.gestion)
-        .env_remove("SCRUM_GESTION")
+        .env_remove("AGENT_RELAY_GESTION")
         .env_remove("GESTION")
         .env_remove("AGENT_RELAY_BUZON")
         .env_remove("AGENT_RELAY_SESION")

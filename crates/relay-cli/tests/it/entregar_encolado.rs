@@ -156,7 +156,7 @@ impl Mundo {
     fn entregar(&self, pedido: &str, commit: &str) -> (i32, String, String) {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.app)
-            .env("SCRUM_GESTION", &self.gestion)
+            .env("AGENT_RELAY_GESTION", &self.gestion)
             .env_remove("AGENT_RELAY_BUZON")
             .args([
                 "dev_worktree",

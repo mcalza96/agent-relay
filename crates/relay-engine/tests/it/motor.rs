@@ -296,9 +296,9 @@ fn instalar_imprime_un_plist_para_toda_la_maquina() {
     assert!(texto.contains(&casa.casa.to_string_lossy() as &str));
     assert!(texto.contains("<key>KeepAlive</key>"));
     // The launcher it runs keeps the self-hosted mode of the install shell.
-    assert!(texto.contains("<key>SCRUM_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"));
+    assert!(texto.contains("<key>AGENT_RELAY_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"));
     let sin = plist("relay", "casa", "PATH", "");
-    assert!(!sin.contains("SCRUM_SELF_HOSTED"));
+    assert!(!sin.contains("AGENT_RELAY_SELF_HOSTED"));
 }
 
 #[test]

@@ -82,6 +82,13 @@ review. `veredicto` is `ok` or `devuelve`. `confidence` levels: `high` = you ver
 `confidence` cannot be `high` (such a JSON is discarded as a failed review).
 Each finding carries `severity`: `blocking` (the PR must not merge as is) or
 `minor`. A finding without `severity` counts as `blocking`.
+A finding caused by the diff and verified in the code is always `blocking` if it:
+- stops a test that ran before from running, or makes it skip silently;
+- breaks a command, flag, template or usage doc, or contradicts what the head accepts;
+- leaves stale state (a marker, receipt, generated file or installed variable)
+  that survives and is read as current.
+With a `blocking` finding the verdict is `devuelve`. Style, duplication
+without effect and improvements remain `minor`.
 
 The `inverso` lens also writes `candados`, one entry per assertion line the
 diff removes from a test file:

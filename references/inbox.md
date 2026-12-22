@@ -187,7 +187,7 @@ hour, and nearly all of them were status echoes (D-282).
 1. **Every turn starts with its own mailbox, never other mailboxes'.** The session reads its own
    mailbox first (`relay inbox read`) and nothing else's: los buzones ajenos atrasados ya los
    vigilan `relay wake` y el barrido con avisos dirigidos al PO; el aviso general sobra.
-   - **opencode:** run `relay install <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
+   - **opencode:** run `relay install <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `AGENT_RELAY_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
      En proyectos migrados,
      cada buzón recibe el aviso solo en el ID registrado para ese buzón. Para migrar, consultar
      o reemplazar sesiones, ver [el adaptador OpenCode](../adapters/opencode.md).

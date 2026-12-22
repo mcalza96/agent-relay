@@ -85,7 +85,9 @@ fn avisar(root: &Path, id: &str, datos: &Value, razon: &str, marca: Option<&str>
     let etiqueta = if ticket.is_empty() { id } else { ticket };
     let mensaje = mensaje(etiqueta, id, razon, &extra);
     let envio = relay_avisos::envio::Envio {
-        clase: "resultado",
+        // The text is a `[bloqueo]`: the slot stays taken until a human
+        // verifies the process, so it is an escalation, not a result.
+        clase: "bloqueo",
         remitente: "detener",
         texto: &mensaje,
         ticket: Some(ticket).filter(|t| !t.is_empty()),

@@ -473,12 +473,12 @@ pub fn free_gb(ruta: &Path) -> f64 {
         .map_or(f64::INFINITY, |bytes| bytes as f64 / 1_000_000_000.0)
 }
 
-/// The installed skill (`SCRUM_SKILL` or
+/// The installed skill (`AGENT_RELAY_SKILL` or
 /// `~/.agents/skills/scrum-kanban-agents`): the single owner of this path,
 /// so the launcher, the gate and the disk relief name the same dir.
 #[must_use]
 pub fn skill_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("SCRUM_SKILL") {
+    if let Ok(dir) = std::env::var("AGENT_RELAY_SKILL") {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
         }

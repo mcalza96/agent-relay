@@ -427,22 +427,15 @@ pub fn tickets_por_id(entradas: &BTreeMap<String, Value>) -> BTreeMap<String, St
 /// `lanzables` rows for the `lanzar` rule: the native gather over the
 /// gestion files with the caller's clock and no machine registry (one
 /// gestion quota). Same [`relay_engine::proyeccion::armar::Entrada`] shape the panel and
-/// the demand writer use; reads files only, never env nor the real clock.
-fn filas_lanzables(
-    inbox: &Path,
-    ahora: f64,
-    cuando: &str,
-) -> Vec<relay_engine::lanzables::evaluar::Fila> {
+/// the CLI use; reads files only, never env nor the real clock.
+fn filas_lanzables(inbox: &Path, cuando: &str) -> Vec<relay_engine::lanzables::evaluar::Fila> {
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
-    let memo = relay_engine_base::contexto::memo_dir();
     let entrada = relay_engine::proyeccion::armar::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(cuando),
-        ahora_epoch: Some(ahora),
-        memo_dir: &memo,
         estados: None,
     };
     let diffs = relay_engine::proyeccion::diffs::CacheDiffs::persistente(&gestion);
@@ -1140,7 +1133,7 @@ impl PasoMotor<'_> {
         // once per motor tick: single launcher under the queue lock, quota,
         // `Harness::lanzar`, receipt. A blocked board or a full quota
         // launches nothing.
-        let filas = filas_lanzables(inbox, ahora, cuando);
+        let filas = filas_lanzables(inbox, cuando);
         let mut vista = BTreeSet::new();
         let git = GitCli;
         let mut lanzamiento = TickReal {

@@ -22,7 +22,7 @@ fn cita(args: &[&str]) -> String {
 pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
     let ticket = campo(entry, "ticket");
     if campo(entry, "status") != "blocked" {
-        return ("resultado", format!("[bloqueo] {ticket}: {msg}"));
+        return ("bloqueo", format!("[bloqueo] {ticket}: {msg}"));
     }
     let r = root.to_string_lossy();
     let prompt = Some(campo(entry, "prompt"))
@@ -46,7 +46,9 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
         &causas,
     ]);
     (
-        "tecnico",
+        // An `[encargo]` with the relaunch/discard commands: a decision
+        // for the owning mailbox, the class the PO mailbox admits.
+        "decision",
         format!(
             "[encargo] {ticket}: {msg} Corrige y relanza con {relanzar}, o descarta con {descartar}; \
              revisa cualquier worktree conservado."
@@ -84,7 +86,7 @@ mod pruebas {
         let entry = serde_json::json!({"ticket": "T", "pm": "PM-a", "status": "blocked",
                                        "id": "T--PM-a--1", "error": "boom"});
         let (clase, texto) = texto(Path::new("/g/inbox"), &entry, "boom");
-        assert_eq!(clase, "tecnico");
+        assert_eq!(clase, "decision");
         assert!(texto.contains("relanza con relay inbox lanzar"), "{texto}");
         assert!(
             texto.contains("descarta con relay dev_worktree descartar"),

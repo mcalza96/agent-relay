@@ -45,7 +45,7 @@ pub fn evento_lanzar(root: &Path) {
     let candado = qd.join(relay_engine_base::lanzador::tick::TICK_LOCK);
     let log = relay_engine_base::consumidor::ruta(root, "lanzar", "log");
     // The caller's environment minus its identity (IDENTIDAD-NO-SE-HEREDA):
-    // an empty env left the tick without HOME, PATH and SCRUM_SELF_HOSTED.
+    // an empty env left the tick without HOME, PATH and AGENT_RELAY_SELF_HOSTED.
     let env = relay_engine_base::consumidor::entorno_sin_identidad(&argv_relay);
     let e = Evento {
         nombre: "lanzar",

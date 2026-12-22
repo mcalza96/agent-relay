@@ -39,16 +39,13 @@ pub struct Ficha {
 
 /// Whether this row's motive is one nobody moves: not a wait someone else
 /// owns (`BoardRow::waiting`), not an attempt in flight and not the
-/// machine's quota (its own cap or the fair share over other projects).
+/// machine's quota.
 #[must_use]
 pub fn nadie_lo_mueve(row: &BoardRow) -> bool {
     let Some(motivo) = row.motivo.as_deref() else {
         return false;
     };
-    !row.waiting
-        && !motivo.starts_with("pedido abierto: ")
-        && !motivo.starts_with("sin cupo")
-        && !motivo.starts_with("parte justa")
+    !row.waiting && !motivo.starts_with("pedido abierto: ") && !motivo.starts_with("sin cupo")
 }
 
 /// The card `motivo` leaves at `ahora`: the same motive keeps its start, a

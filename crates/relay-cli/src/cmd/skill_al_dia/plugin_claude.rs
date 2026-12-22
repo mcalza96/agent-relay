@@ -526,7 +526,10 @@ mod pruebas {
         let missing = base.path().join("agent-relay/scripts/falta.py");
         let before = serde_json::json!({
             "env": {
-                "AGENT_RELAY_RELAY": format!("[\"python3.14\", \"{}\"]", missing.display()),
+                "AGENT_RELAY_RELAY": format!(
+                    "[\"python3.14\", {}]",
+                    relay_core::testkit::repo::quoted_path(&missing)
+                ),
                 "OTRA": "1",
             },
             "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "algo"}]}]},
@@ -539,10 +542,16 @@ mod pruebas {
         let after = read_settings(&project);
         assert_eq!(
             after["env"]["AGENT_RELAY_RELAY"],
-            Value::String(format!(
-                "[\"{}\"]",
-                skill.join("bin").join("relay").display()
-            ))
+            // The product stores the serializer-escaped argv (`native_value`);
+            // mirror that escaping instead of hand-quoting the path.
+            Value::String(
+                serde_json::to_string(&vec![skill
+                    .join("bin")
+                    .join("relay")
+                    .to_string_lossy()
+                    .into_owned()])
+                .unwrap(),
+            )
         );
         assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
         assert_eq!(after["hooks"], before["hooks"], "unrelated keys survive");
@@ -576,10 +585,16 @@ mod pruebas {
         let after = read_settings(&project);
         assert_eq!(
             after["env"]["AGENT_RELAY_RELAY"],
-            Value::String(format!(
-                "[\"{}\"]",
-                skill.join("bin").join("relay").display()
-            ))
+            // The product stores the serializer-escaped argv (`native_value`);
+            // mirror that escaping instead of hand-quoting the path.
+            Value::String(
+                serde_json::to_string(&vec![skill
+                    .join("bin")
+                    .join("relay")
+                    .to_string_lossy()
+                    .into_owned()])
+                .unwrap(),
+            )
         );
         assert_eq!(after["env"]["OTRA"], "1");
         assert_eq!(after["hooks"], before["hooks"]);
@@ -657,7 +672,7 @@ mod pruebas {
         let project = base.path().join("proyecto");
         let custom = base.path().join("mi-relay");
         std::fs::write(&custom, "").unwrap();
-        let stored = format!("[\"{}\"]", custom.display());
+        let stored = format!("[{}]", relay_core::testkit::repo::quoted_path(&custom));
         write_settings(
             &project,
             &serde_json::json!({"env": {"AGENT_RELAY_RELAY": stored}}),

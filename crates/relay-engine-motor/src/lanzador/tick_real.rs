@@ -65,7 +65,7 @@ impl<G: Git> TickReal<'_, G> {
              ({libre:.1} GB libres < {minimo:.0} GB), el lanzador no arranca devs hasta recuperar."
         );
         let envio = relay_avisos::envio::Envio {
-            clase: "tecnico",
+            clase: "bloqueo",
             remitente: "lanzador",
             texto: &texto,
             ticket: None,
@@ -203,7 +203,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             .chars()
             .take(14)
             .collect::<String>();
-        for h in relay_engine_lanzador::lanzador::cuota::marcas(self.root) {
+        for h in relay_engine_base::despertar_cuota::marcas(self.root) {
             let n = relay_engine_lanzador::lanzador::cuota::reanudar(
                 self.root,
                 &h,
@@ -349,7 +349,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         cola_pendiente(self.root)
     }
     fn pausa(&mut self) -> Option<Option<String>> {
-        relay_engine_lanzador::lanzador::cuota::pausa(self.root)
+        relay_engine_base::despertar_cuota::pausa(self.root)
     }
     fn harness(&self, c: &Candidato) -> String {
         c.campo("harness")
@@ -357,7 +357,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             .map_or_else(|| self.defecto(c), str::to_string)
     }
     fn cuota_agotada(&self, harness: &str) -> bool {
-        relay_engine_lanzador::lanzador::cuota::marcas(self.root)
+        relay_engine_base::despertar_cuota::marcas(self.root)
             .iter()
             .any(|m| m == harness)
     }
@@ -572,7 +572,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
                 "lanzador",
             );
             self.enviar(
-                "resultado",
+                relay_engine_entrega::lanzador::reap::Muerto::CLASE,
                 &json!({"ticket": m.ticket, "pm": m.pm}),
                 &m.aviso(),
             );

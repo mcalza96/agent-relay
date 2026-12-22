@@ -50,7 +50,7 @@ impl Mundo {
         let path = std::env::var("PATH").unwrap();
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .env("PATH", format!("{d}/bin:{path}"))
-            .env("SCRUM_GESTION", format!("{d}/gestion"))
+            .env("AGENT_RELAY_GESTION", format!("{d}/gestion"))
             .env("AGENT_RELAY_TEST_REPO", "1") // no real consumer is woken
             .args(["pr_watch", &format!("{d}/app")])
             .output()

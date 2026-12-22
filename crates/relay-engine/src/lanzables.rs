@@ -3,4 +3,4 @@
 //! declara solo los hijos que viven en este crate.
 
 pub mod evaluar;
-pub use evaluar::{evaluar, evaluar_sin_cupo, Candidato, Cupo, Fila, Proyeccion};
+pub use evaluar::{evaluar, Candidato, Cupo, Fila, Proyeccion};

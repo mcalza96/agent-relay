@@ -260,7 +260,11 @@ fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
 
 #[test]
 fn a_dev_that_died_without_reporting_is_reaped_once() {
-    use relay_engine_entrega::lanzador::reap::muertos;
+    use relay_engine_entrega::lanzador::reap::{muertos, Muerto};
+    assert!(
+        relay_avisos::ruteo::po_allows(Muerto::CLASE),
+        "a death lands in the PO box"
+    );
     let d = tempfile::tempdir().unwrap();
     let q = d.path().join(".lanzar");
     std::fs::create_dir_all(&q).unwrap();
@@ -354,7 +358,8 @@ fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
 
 #[test]
 fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
-    use relay_engine_lanzador::lanzador::cuota::{marcas, reanudar};
+    use relay_engine_base::despertar_cuota::marcas;
+    use relay_engine_lanzador::lanzador::cuota::reanudar;
     let d = tempfile::tempdir().unwrap();
     let inbox = d.path().join("inbox");
     let q = inbox.join(".lanzar");

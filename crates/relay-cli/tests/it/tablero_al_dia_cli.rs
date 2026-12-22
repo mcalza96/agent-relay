@@ -132,7 +132,10 @@ impl Mundo {
         let o = relay_core::testkit::bin::relay!()
             .current_dir(&self.app)
             .env("PATH", ruta)
-            .env("SCRUM_GESTION", self.root.parent().unwrap_or(&self.root))
+            .env(
+                "AGENT_RELAY_GESTION",
+                self.root.parent().unwrap_or(&self.root),
+            )
             .env_remove("AGENT_RELAY_BUZON")
             .args(args)
             .output()
@@ -236,7 +239,7 @@ fn descartado_sin_entrega_integrada_no_cierra_la_fila() {
         let root = m.root.to_string_lossy().to_string();
         let o = relay_core::testkit::bin::relay!()
             .current_dir(&m.app)
-            .env("SCRUM_GESTION", m.root.parent().unwrap_or(&m.root))
+            .env("AGENT_RELAY_GESTION", m.root.parent().unwrap_or(&m.root))
             .env_remove("AGENT_RELAY_BUZON")
             .args([
                 "dev_worktree",

@@ -170,7 +170,7 @@ pub fn gestiones() -> Vec<PathBuf> {
 /// `gestion`, whose own live count of that lane is `vivos_local`, with the
 /// machine's resources probed by the caller (`cupo::sondear`): the quota
 /// rule never reads the real disk, so a test of it cannot go red when the
-/// machine runs low (2026-12-09: 10 gate reds on `cupo_lanzador_demanda`
+/// machine runs low (2026-12-09: 10 gate reds on `cupo_lanzador`
 /// while the disk sat under 20 GB). The dev and the review lanes count only
 /// their own live requests, each against its own cap.
 pub fn puede(
@@ -185,53 +185,29 @@ pub fn puede(
     if !todas.contains(&yo) {
         todas = vec![yo.clone()];
     }
-    let clave = |p: &Path| p.to_string_lossy().to_string();
-    let conteo: HashMap<String, usize> = todas
+    let total: usize = todas
         .iter()
         .map(|g| {
-            let n = if *g == yo {
+            if *g == yo {
                 vivos_local
             } else {
                 vivos_en(&g.join("inbox"), corriendo, Some(tipo)).len()
-            };
-            (clave(g), n)
+            }
         })
-        .collect();
-    let yo_s = clave(&yo);
-    // Another gestion waits only when it has something launchable: the
-    // memoized demand, computed when stale (#1369). `|_| true` read every
-    // idle project as waiting and held each one at its fair share. Demand is
-    // the dev projection's; a review round is a queue entry, not a board row,
-    // so the review lane splits among the projects that run reviewers.
-    let casa = relay_core::entorno::agent_relay_dir();
-    let memo = relay_engine_base::contexto::memo_dir();
-    let turno = relay_engine_base::contexto::turno_actual(casa.as_deref());
-    let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
-    let ahora_epoch = relay_core::tiempo::parsear_iso(ahora.as_str());
-    let ahora_min = relay_engine_base::lanzables::minutos_de_instante(ahora.as_str());
-    let espera = |otra: &str| match tipo {
-        Tipo::Dev => crate::proyeccion::cupo::demanda_de_otra(
-            casa.as_deref(),
-            ahora_min,
-            &memo,
-            otra,
-            turno,
-            ahora_epoch,
-        ),
-        Tipo::Revisor => false,
-    };
-    puede_lanzar(
-        tope(tipo),
-        &conteo,
-        &yo_s,
-        &espera,
-        recursos,
-        relay_avisos::disco::minimo(),
-    )
+        .sum();
+    let tope = tope(tipo);
+    let (hay, motivo) = puede_lanzar(tope, total, recursos, relay_avisos::disco::minimo());
+    if !hay || tipo == Tipo::Revisor {
+        return (hay, motivo);
+    }
+    match super::llegada::turno(&yo, &todas, tope - total) {
+        Some(motivo) => (false, Some(motivo)),
+        None => (true, None),
+    }
 }
 
-/// Reviewer sessions this project may run at once outside the dev fair
-/// share: `[revisores] cupo` (one round's lenses when absent). The machine
+/// Reviewer sessions this project may run at once outside the dev
+/// quota: `[revisores] cupo` (one round's lenses when absent). The machine
 /// lane is `[topes] revisores_maquina`; this is the project's own small cap.
 #[must_use]
 pub fn cupo_revisores(project: &Path) -> usize {

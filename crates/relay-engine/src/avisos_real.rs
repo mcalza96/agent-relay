@@ -133,6 +133,13 @@ impl Entorno for EntornoReal {
         Some(po_con_accion(&self.root, "mergear"))
     }
 
+    /// The PO mailbox: the one declared for the `po` role. A distinct
+    /// technical/supervisor mailbox is not the PO box, even when it is
+    /// the role that merges.
+    fn es_po(&self, buzon: &str) -> bool {
+        buzon_de_rol_en(&self.root, "po").is_some_and(|po| po == buzon)
+    }
+
     fn ventana_s(&self) -> f64 {
         config_de(&self.root).topes.aviso_ventana_s
     }

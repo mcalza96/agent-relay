@@ -1,5 +1,5 @@
 /// Installed skill dir override (`paths.skill_dir`).
-const SKILL_ENV: &str = "SCRUM_SKILL";
+const SKILL_ENV: &str = "AGENT_RELAY_SKILL";
 
 /// Default installed skill dir.
 const SKILL_DEFAULT: &str = ".agents/skills/scrum-kanban-agents";

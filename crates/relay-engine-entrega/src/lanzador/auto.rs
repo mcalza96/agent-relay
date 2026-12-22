@@ -6,8 +6,8 @@
 use relay_avisos::envio::{enviar, Envio};
 use relay_engine::lanzador::encolar::{encolar, estado_de, Pedido, Puerto};
 use relay_engine::lanzador::reserva::escribir;
+use relay_engine_base::despertar_cuota::pausa;
 use relay_engine_base::lanzador::tick::qdir;
-use relay_engine_lanzador::lanzador::cuota::pausa;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -183,7 +183,8 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
         root,
         relay,
         &Envio {
-            clase: "resultado",
+            // An `[encargo]` asks for an act: the PO box admits a decision.
+            clase: "decision",
             remitente: "lanzador",
             texto: &texto,
             pm: Some(pm),
@@ -214,14 +215,11 @@ fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
     // The machine dir the rest of the flow reads (env, else
     // `~/.agent-relay`): without it the quota fell back to the default cap.
     let casa = relay_core::entorno::agent_relay_dir();
-    let memo = relay_engine_base::contexto::memo_dir();
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let entrada = relay_engine::proyeccion::armar::Entrada {
         gestion,
         casa: casa.as_deref(),
         ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(ahora.as_str()),
-        ahora_epoch: relay_core::tiempo::parsear_iso(ahora.as_str()),
-        memo_dir: &memo,
         estados: Some(estados),
     };
     let diffs = relay_engine::proyeccion::diffs::CacheDiffs::persistente(gestion);
@@ -320,19 +318,8 @@ pub fn lanzar_auto(
             }
             let _ = escribir(root, &ruta, &pedido, "lanzar_auto");
         }
-        let aviso = format!("[aviso] lanzado solo: {qid}");
-        mandar(
-            root,
-            relay,
-            &Envio {
-                clase: "resultado",
-                remitente: "lanzador",
-                texto: &aviso,
-                pm: None,
-                ticket: Some(ticket),
-                ..Envio::default()
-            },
-        );
+        // AVISOS-SOLO-ACCION: an auto-launch is a fact (the queued order
+        // itself), never a mailbox row for the PO.
         encolados.push(qid);
     }
     encolados

@@ -262,6 +262,13 @@ pub fn run(args: &[String]) -> i32 {
                 .unwrap_or_else(|_| "relay".to_string());
             let path_gate = Sistema.var("PATH").unwrap_or_default();
             let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
+            // One resolution for --seco and the real install: the new env
+            // var, else the value the installed plist/unit already carries
+            // (under either name), written with the new name.
+            let self_hosted = instalacion::self_hosted_para_instalar(
+                &home,
+                Sistema.var("AGENT_RELAY_SELF_HOSTED").as_deref(),
+            );
             if resto.iter().any(|a| a == "--seco") {
                 #[cfg(target_os = "linux")]
                 crate::motor_install::print_unit(
@@ -270,7 +277,7 @@ pub fn run(args: &[String]) -> i32 {
                         &binario,
                         &casa.to_string_lossy(),
                         &path_gate,
-                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        &self_hosted,
                     ),
                 );
                 #[cfg(not(target_os = "linux"))]
@@ -280,7 +287,7 @@ pub fn run(args: &[String]) -> i32 {
                         &binario,
                         &casa.to_string_lossy(),
                         &path_gate,
-                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        &self_hosted,
                         resto.iter().any(|a| a == "--retirar-fondo"),
                     );
                     crate::motor_install::print_plan(&plan);
@@ -292,7 +299,7 @@ pub fn run(args: &[String]) -> i32 {
                 &binario,
                 &casa.to_string_lossy(),
                 &path_gate,
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                &self_hosted,
             );
             crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
         }
@@ -302,11 +309,16 @@ pub fn run(args: &[String]) -> i32 {
             let binario = std::env::current_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "relay".to_string());
+            let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
+            let self_hosted = instalacion::self_hosted_para_instalar(
+                &home,
+                Sistema.var("AGENT_RELAY_SELF_HOSTED").as_deref(),
+            );
             let spec = instalacion::motor_spec(
                 &binario,
                 &casa.to_string_lossy(),
                 &Sistema.var("PATH").unwrap_or_default(),
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                &self_hosted,
             );
             if resto.iter().any(|a| a == "--seco") {
                 println!("remove {}", spec.label);

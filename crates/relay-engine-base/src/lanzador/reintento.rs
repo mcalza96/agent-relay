@@ -34,7 +34,7 @@ fn archivo(root: &Path, nombre: &str) -> PathBuf {
 
 /// Whether the refusal leaves a project waiting for a freed slot.
 fn es_cupo(razon: &str) -> bool {
-    razon.starts_with("sin cupo") || razon.starts_with("parte justa")
+    razon.starts_with("sin cupo")
 }
 
 /// Whether the refusal retries by deadline: disk, memory, machine quota or

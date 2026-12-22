@@ -94,7 +94,7 @@ fn source_project(skill: &str) -> Option<String> {
     )
     .ok()?;
     let repos: Vec<String> = registro.lista().iter().map(|e| e.repo.clone()).collect();
-    let hosted = std::env::var("SCRUM_SELF_HOSTED").unwrap_or_default();
+    let hosted = std::env::var("AGENT_RELAY_SELF_HOSTED").unwrap_or_default();
     for repo in &repos {
         if self_hosted(repo, &hosted) {
             return Some(repo.clone());

@@ -18,7 +18,7 @@ const GUARD: &str = "guard";
 pub struct Candidato {
     pub ruta: PathBuf,
     pub datos: Value,
-    /// Queue-entry timestamp (row `ts`, or the file mtime): the FIFO key.
+    /// Queue-entry timestamp (row `ts`, or the file mtime).
     ts: String,
 }
 
@@ -33,14 +33,43 @@ impl Candidato {
         }
     }
 
+    /// When the request arrived, in epoch seconds: the FIFO key. A returned
+    /// request goes back to the queue with a new row time; its id keeps the
+    /// original one, so a rework never pays the line twice.
+    #[must_use]
+    pub fn llegada(&self) -> f64 {
+        let fila = relay_core::tiempo::parsear_iso(&self.ts).unwrap_or(0.0);
+        self.pedida().map_or(fila, |p| p.min(fila))
+    }
+
+    /// The request's own time: the local stamp of its id
+    /// (`<ticket>--YYYYMMDDHHMMSS-<pid>`), in the zone of its `created`.
+    fn pedida(&self) -> Option<f64> {
+        let (sello, _) = self.campo("id")?.rsplit("--").next()?.split_once('-')?;
+        if sello.len() != 14 || !sello.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let (_, zona) = self.campo("created")?.rsplit_once(' ')?;
+        let minuto = format!(
+            "{}-{}-{} {}:{} {zona}",
+            &sello[..4],
+            &sello[4..6],
+            &sello[6..8],
+            &sello[8..10],
+            &sello[10..12]
+        );
+        let segundos: f64 = sello[12..].parse().ok()?;
+        Some(relay_core::tiempo::parsear_estampa(&minuto)? + segundos)
+    }
+
     /// A text field of the request, if present.
     pub fn campo(&self, clave: &str) -> Option<&str> {
         self.datos.get(clave).and_then(Value::as_str)
     }
 }
 
-/// Pending requests of `root`, oldest first (FIFO by the queue-entry
-/// timestamp); unreadable entries are skipped. The queue is served from
+/// Pending requests of `root`, oldest first (FIFO by
+/// [`Candidato::llegada`]); unreadable entries are skipped. The queue is served from
 /// the table (`relay_log::show_queue`): a pending row whose file is gone
 /// still launches, and a legacy file without a row still answers.
 pub fn cola_pendiente(root: &Path) -> Vec<Candidato> {
@@ -55,12 +84,8 @@ pub fn cola_pendiente(root: &Path) -> Vec<Candidato> {
         })
         .collect();
     out.sort_by(|a, b| {
-        let (ta, tb) = (
-            relay_core::tiempo::parsear_iso(&a.ts).unwrap_or(0.0),
-            relay_core::tiempo::parsear_iso(&b.ts).unwrap_or(0.0),
-        );
-        ta.partial_cmp(&tb)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        a.llegada()
+            .total_cmp(&b.llegada())
             .then_with(|| a.ts.cmp(&b.ts))
             .then_with(|| a.ruta.cmp(&b.ruta))
     });

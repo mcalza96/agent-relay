@@ -21,7 +21,7 @@ pub(crate) fn dir_foco(path: &Path) -> PathBuf {
         return path.to_path_buf();
     }
     // Gestion layout: `<g>/focus/PROJECT.md` lives next to `inbox/` and
-    // `epic-*/` even without a config marker (fixtures, `SCRUM_GESTION`).
+    // `epic-*/` even without a config marker (fixtures, `AGENT_RELAY_GESTION`).
     if path.join("focus").join("PROJECT.md").is_file() {
         return path.join("focus");
     }

@@ -160,8 +160,8 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
 /// The prune of final receipts (the ticket's pass): terminal receipts
 /// whose worktree outlived their transition, plus the orphan sweep over
 /// the project's managed worktrees — one shared cap per pass. Same
-/// guards both ways; every keep is reported with its reason, and newly
-/// kept worktrees also notify their owning PM once.
+/// guards both ways; every keep is reported with its reason as a log
+/// line (a fact, never a mailbox row).
 fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> relay_engine::recursos::PruneOutcome {
     let puerto = relay_engine::recursos::puerto_real(raiz);
     relay_engine::recursos::prune_finals(
@@ -174,26 +174,10 @@ fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> relay_engine::recursos::
     )
 }
 
-/// Routes a prune outcome: lines to `motor.log`, kept-worktree notices to
-/// their owning PM.
-fn informar_poda(
-    salida: &relay_engine::recursos::PruneOutcome,
-    raiz: &Path,
-    avisos: &mut dyn Avisar,
-    cuando: &str,
-    reporte: &mut ReporteTick,
-) -> Vec<String> {
-    for aviso in &salida.notices {
-        avisos.avisar(
-            raiz,
-            &aviso.pm,
-            &aviso.ticket,
-            Some("motor-poda"),
-            &aviso.text,
-            cuando,
-        );
-        reporte.alarmas += 1;
-    }
+/// Routes a prune outcome: its lines to `motor.log`. A kept worktree
+/// stays that recorded line; it writes no mailbox row
+/// (AVISOS-SOLO-ACCION).
+fn informar_poda(salida: &relay_engine::recursos::PruneOutcome) -> Vec<String> {
     salida.lines.clone()
 }
 
@@ -659,16 +643,10 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
                     // managed worktrees no receipt reaches any more — one
-                    // shared cap per pass, keeps notified to their PM once.
+                    // shared cap per pass; keeps stay log lines (facts).
                     let marca = Instant::now();
                     let cpu = cpu_now_ms();
-                    lineas.extend(informar_poda(
-                        &poda_finales(&raiz, &entrada.repo, ahora),
-                        &raiz,
-                        &mut *avisos,
-                        &cuando,
-                        &mut reporte,
-                    ));
+                    lineas.extend(informar_poda(&poda_finales(&raiz, &entrada.repo, ahora)));
                     ms_prune += marca.elapsed();
                     cpu_prune += cpu_now_ms() - cpu;
                     // 3c. PR preview waits: poll the deploy status, tell the
@@ -817,7 +795,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         let marca = Instant::now();
         let cpu = cpu_now_ms();
         let salida = poda_finales(&raiz, &entrada.repo, ahora);
-        let lineas = informar_poda(&salida, &raiz, &mut *avisos, &cuando, &mut reporte);
+        let lineas = informar_poda(&salida);
         ms_prune += marca.elapsed();
         cpu_prune += cpu_now_ms() - cpu;
         anotar_log(casa, &lineas);
@@ -887,6 +865,9 @@ mod pasada_compartida {
     use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
     use std::path::{Path, PathBuf};
 
+    /// Clock of the pass under test.
+    const AHORA: i64 = 1_800_000_000;
+
     struct SinAvisos;
     impl Avisar for SinAvisos {
         fn avisar(&mut self, _: &Path, _: &str, _: &str, _: Option<&str>, _: &str, _: &str) {}
@@ -921,7 +902,11 @@ mod pasada_compartida {
         )
         .unwrap();
         std::fs::write(epic.join("tickets/S-1.md"), "# S-1\nestado: semilla\n").unwrap();
-        drop(relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap());
+        let base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap();
+        // The day's low-disk notice counts as sent: on a machine under the
+        // floor the pass would otherwise size the real home with `du`.
+        let dia = &relay_core::fmt_cuando(AHORA)[..10];
+        relay_log::buzon::reservar(&base, "claude", &format!("disco-bajo:{dia}")).unwrap();
         (repo, gestion)
     }
 
@@ -955,7 +940,7 @@ mod pasada_compartida {
         let fuente: Vec<(f64, f64)> = Vec::new();
         let _ = tick(Tick {
             casa: &casa,
-            ahora: 1_800_000_000.0,
+            ahora: AHORA as f64,
             sin_latido_min: super::SIN_LATIDO_MIN,
             drenar: true,
             fuente: &fuente,
@@ -985,13 +970,10 @@ mod pasada_compartida {
     fn a_changed_input_gathers_again_within_the_pass() {
         let tmp = tempfile::tempdir().unwrap();
         let (_, g) = proyecto(tmp.path(), "a");
-        let memo = tmp.path().join("memo-demanda");
         let entrada = relay_engine::proyeccion::armar::Entrada {
             gestion: &g,
             casa: None,
             ahora_min: None,
-            ahora_epoch: None,
-            memo_dir: &memo,
             estados: None,
         };
         conteo::reiniciar();

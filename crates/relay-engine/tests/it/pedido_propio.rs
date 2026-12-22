@@ -418,14 +418,10 @@ fn tablero_con_ticket(c: &Caso) -> PathBuf {
 
 /// Whether the launcher would offer `ticket` now (a row with no motive).
 fn se_ofrece(gestion: &Path, ticket: &str) -> bool {
-    let memo = gestion.join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     relay_engine::lanzables::evaluar(&relay_engine::proyeccion::leer(&entrada, &SinMain))

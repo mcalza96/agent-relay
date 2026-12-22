@@ -94,7 +94,10 @@ fn setup(project: &Path, gestion: &Path, tip: &str, disco: Disco, marker: &Path)
         gestion: gestion.to_path_buf(),
         tool: project.to_path_buf(),
         tip: tip.to_string(),
-        phases: vec![format!("touch {}", marker.display())],
+        phases: vec![format!(
+            "touch {}",
+            relay_core::testkit::bin::shell_path(marker)
+        )],
         junit: vec![],
         known_failures: None,
         extra: BTreeMap::new(),

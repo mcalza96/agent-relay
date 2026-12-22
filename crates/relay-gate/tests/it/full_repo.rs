@@ -7,7 +7,7 @@
 //! declared state and the warm tree.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::{init, Builder, Repo};
+use relay_core::testkit::repo::{escaped_path, init, Builder, Repo};
 use relay_gate::delivery::{full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
@@ -92,7 +92,7 @@ fn a_green_tree_is_not_run_twice_and_regate_forces_it_with_its_reason() {
     let (r, g, head) = repo(
         &format!(
             "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo run >> {}\"\njunit = \"r/a.xml\"\n",
-            runs_file.display()
+            escaped_path(&runs_file)
         ),
         &[],
     );
@@ -487,7 +487,7 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     let (r, g, base) = repo(
         &format!(
             "gate = \"exit 7\"\ngate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
-            rango.display()
+            escaped_path(&rango)
         ),
         &[],
     );
@@ -567,7 +567,7 @@ fn config_con_seleccion(runs: &Path, arbol: Option<&str>) -> String {
          por_unidad = \"-p {{unidad}}\"\n\
          todas = \"--workspace\"\n\
          amplia = 0.8\n",
-        runs = runs.display(),
+        runs = escaped_path(runs),
     )
 }
 
@@ -631,10 +631,11 @@ fn without_a_green_base_the_merge_runs_the_selection_over_f_with_dependents_and_
     cargo_falso(&bin);
     let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let viejo = std::env::var("PATH").ok();
-    std::env::set_var(
-        "PATH",
-        format!("{}:{}", bin.display(), viejo.as_deref().unwrap_or_default()),
-    );
+    let mut rutas = vec![bin.to_path_buf()];
+    if let Some(v) = &viejo {
+        rutas.extend(std::env::split_paths(v));
+    }
+    std::env::set_var("PATH", std::env::join_paths(rutas).unwrap_or_default());
     let corrida = full(&request(r.path(), g.path(), &f), &GitCli, r.path());
     match &viejo {
         Some(v) => std::env::set_var("PATH", v),
@@ -798,7 +799,7 @@ fn without_gate_entrega_the_merge_runs_the_complete_suite() {
          por_unidad = \"-p {{unidad}}\"\n\
          todas = \"--workspace\"\n\
          amplia = 0.8\n",
-        runs = runs.display(),
+        runs = escaped_path(&runs),
     );
     let (r, g, _base) = repo_con_unidades(
         &config,
@@ -909,10 +910,11 @@ fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
     let viejo = std::env::var("PATH").ok();
     let con_gh = |marker: &Path| {
         gh_falso(&bin, marker);
-        std::env::set_var(
-            "PATH",
-            format!("{}:{}", bin.display(), viejo.as_deref().unwrap_or_default()),
-        );
+        let mut rutas = vec![bin.to_path_buf()];
+        if let Some(v) = &viejo {
+            rutas.extend(std::env::split_paths(v));
+        }
+        std::env::set_var("PATH", std::env::join_paths(rutas).unwrap_or_default());
     };
     let sin_gh = |viejo: &Option<String>| match viejo {
         Some(v) => std::env::set_var("PATH", v),
@@ -920,14 +922,17 @@ fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
     };
     let dos_fases = |out: &Path, marca: bool| {
         let toca = if marca {
-            format!(" && touch {}", out.join("mergeada.txt").display())
+            format!(
+                " && touch {}",
+                relay_core::testkit::bin::shell_path(&out.join("mergeada.txt"))
+            )
         } else {
             String::new()
         };
         format!(
             "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml{toca}\", \
              \"echo fase2 >> {}\"]\njunit = \"r/a.xml\"\n",
-            out.join("segunda.txt").display()
+            relay_core::testkit::bin::shell_path(&out.join("segunda.txt"))
         )
     };
 

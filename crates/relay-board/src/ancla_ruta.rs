@@ -181,7 +181,7 @@ fn gestion_declarada(base: &Path) -> Result<Option<String>, Error> {
 pub fn raiz_gestion(ent: &dyn Entorno, repo: &Path) -> Result<PathBuf, Error> {
     let base = norma(repo);
     let mut crudo = ent
-        .var("SCRUM_GESTION")
+        .var("AGENT_RELAY_GESTION")
         .filter(|v| !v.trim().is_empty())
         .or_else(|| ent.var("GESTION").filter(|v| !v.trim().is_empty()));
     if crudo.is_none() {
