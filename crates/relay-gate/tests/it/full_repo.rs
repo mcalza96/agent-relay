@@ -1658,6 +1658,50 @@ fn a_broken_deposit_falls_back_to_the_plain_copy_and_never_blocks() {
     assert!(!second.join("deps").exists(), "piloto=false seeds nothing");
 }
 
+#[test]
+fn seeding_brings_dependencies_and_caches_together() {
+    let _guard = deps_guard();
+    let (r, g, head) = repo("", &[("lock", "v1\n"), (".gitignore", "deps/\ncache/\n")]);
+    std::env::set_var("AGENT_RELAY_DIR", r.path().join(".agent-relay"));
+    let project = r.app().to_path_buf();
+    std::fs::create_dir_all(project.join("deps/pkg")).unwrap();
+    std::fs::write(project.join("deps/pkg/x.js"), "x").unwrap();
+    let state = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["deps"], "caches": ["cache"], "clave": ["lock"]
+    })))
+    .unwrap();
+    // Publish a cache: a run whose phase fills `cache/` stores it under the
+    // lock key, exactly as a gate run does.
+    let first = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "mkdir -p cache && printf cached > cache/marker",
+            state.clone(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+
+    let tree = deps_tree(r.path(), "t1", "v1\n");
+    std::fs::write(tree.join(".gitignore"), "deps/\ncache/\n").unwrap();
+    let seeded = relay_gate::tree::seed_worktree(&project, &tree, &state, 4);
+    assert!(seeded);
+    assert_eq!(
+        std::fs::read_to_string(tree.join("deps/pkg/x.js")).unwrap(),
+        "x",
+        "the dependency arrived"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("cache/marker")).unwrap(),
+        "cached",
+        "the cache arrived too"
+    );
+}
+
 #[cfg(unix)] // real symlinks: on Windows `enlazar` copies, so "a link is not a dependency" cannot arise
 #[test]
 fn a_missing_or_linked_dependency_needs_the_install() {

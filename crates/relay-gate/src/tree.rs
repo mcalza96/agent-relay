@@ -1157,10 +1157,23 @@ fn depth(path: &str) -> usize {
     path.split('/').filter(|p| !p.is_empty()).count()
 }
 
-/// Whether `current` still matches `saved` entry by entry. Directory
-/// sizes are not compared (filesystems grow them on entry churn that a
-/// removal does not shrink back); directory mtimes are compared only
-/// when `dir_mtime` holds, i.e. after a return restored them.
+/// Whether one saved entry still matches its current counterpart.
+/// Directory sizes are not compared (filesystems grow them on entry
+/// churn that a removal does not shrink back); directory mtimes are
+/// compared only when `dir_mtime` holds, i.e. after a return restored
+/// them.
+fn print_entry_matches(saved: &PrintEntry, current: &PrintEntry, dir_mtime: bool) -> bool {
+    current.kind == saved.kind
+        && if saved.kind == "dir" {
+            !dir_mtime || current.mtime_nanos == saved.mtime_nanos
+        } else {
+            current.size == saved.size
+                && current.mtime_nanos == saved.mtime_nanos
+                && current.link == saved.link
+        }
+}
+
+/// Whether `current` still matches `saved` entry by entry.
 fn fingerprint_matches(saved: &[PrintEntry], current: &[PrintEntry], dir_mtime: bool) -> bool {
     if saved.len() != current.len() {
         return false;
@@ -1168,14 +1181,9 @@ fn fingerprint_matches(saved: &[PrintEntry], current: &[PrintEntry], dir_mtime: 
     let by_path: BTreeMap<&str, &PrintEntry> =
         current.iter().map(|e| (e.path.as_str(), e)).collect();
     saved.iter().all(|s| {
-        by_path.get(s.path.as_str()).is_some_and(|c| {
-            c.kind == s.kind
-                && if s.kind == "dir" {
-                    !dir_mtime || c.mtime_nanos == s.mtime_nanos
-                } else {
-                    c.size == s.size && c.mtime_nanos == s.mtime_nanos && c.link == s.link
-                }
-        })
+        by_path
+            .get(s.path.as_str())
+            .is_some_and(|c| print_entry_matches(s, c, dir_mtime))
     })
 }
 
@@ -1379,7 +1387,8 @@ pub fn seed_worktree(project: &Path, tree: &Path, state: &State, max_entries: us
         keys: state.keys.clone(),
         install: state.install.clone(),
     };
-    seeded || clone_state(project, tree, &caches_only)
+    let caches_seeded = clone_state(project, tree, &caches_only);
+    seeded || caches_seeded
 }
 
 /// Make the folder at `dest` ready to hand back: entries the fingerprint
@@ -1395,15 +1404,14 @@ fn clean_for_return(dest: &Path, item: &DepositItem) -> bool {
         return false;
     };
     let saved_paths: BTreeSet<&str> = item.fingerprint.iter().map(|e| e.path.as_str()).collect();
+    let current_by_path: BTreeMap<&str, &PrintEntry> =
+        current.iter().map(|e| (e.path.as_str(), e)).collect();
     // Every original must still be there untouched (directory mtimes may
     // have churned from additions alone; they are restored below).
     let intact = item.fingerprint.iter().all(|s| {
-        current.iter().any(|c| {
-            c.path == s.path
-                && c.kind == s.kind
-                && (s.kind == "dir"
-                    || (c.size == s.size && c.mtime_nanos == s.mtime_nanos && c.link == s.link))
-        })
+        current_by_path
+            .get(s.path.as_str())
+            .is_some_and(|c| print_entry_matches(s, c, false))
     });
     if !intact {
         return false;
