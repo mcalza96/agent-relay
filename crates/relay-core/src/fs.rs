@@ -528,6 +528,29 @@ pub fn skill_dir() -> PathBuf {
         .join(".agents/skills/agent-relay")
 }
 
+/// Installed program of `skill` for a platform name (`os` as in
+/// `std::env::consts::OS`): `bin/relay.exe` on Windows, `bin/relay`
+/// elsewhere. The single path every caller that checks for or runs
+/// the installed program uses, so the `.exe` suffix lives in one
+/// place. Pure over (`skill`, `os`) so both platforms are testable
+/// on any host.
+#[must_use]
+pub fn ruta_programa_instalado_para(skill: &Path, os: &str) -> PathBuf {
+    let nombre = if os == "windows" {
+        "relay.exe"
+    } else {
+        "relay"
+    };
+    skill.join("bin").join(nombre)
+}
+
+/// Installed program of `skill` on this platform:
+/// [`ruta_programa_instalado_para`] with this process's `os`.
+#[must_use]
+pub fn ruta_programa_instalado(skill: &Path) -> PathBuf {
+    ruta_programa_instalado_para(skill, std::env::consts::OS)
+}
+
 /// Name of the legacy directory, beside each repository, that held its
 /// managed worktrees: the single owner of the legacy folder name.
 /// New worktrees are born under [`WORKTREES_HOME`]; this name

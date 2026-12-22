@@ -222,7 +222,7 @@ pub fn inbox_de_plazo(id: &str) -> Option<PathBuf> {
 /// itself refuses to spawn there); without an installed `relay` binary it
 /// fires nothing and the motor's own tick still takes the queue.
 pub fn disparar(root: &Path) {
-    let relay = relay_core::fs::skill_dir().join("bin/relay");
+    let relay = relay_core::fs::ruta_programa_instalado(&relay_core::fs::skill_dir());
     let env = crate::consumidor::entorno_sin_identidad(&relay);
     let mut criador = crate::consumidor::CriadorReal {
         env: &env,

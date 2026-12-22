@@ -606,8 +606,7 @@ fn migracion_ajena(ruta: &Path, version: i64) -> Error {
         ruta: ruta.display().to_string(),
         version,
         esperada: VERSION_ESQUEMA,
-        instalado: relay_core::fs::skill_dir()
-            .join("bin/relay")
+        instalado: relay_core::fs::ruta_programa_instalado(&relay_core::fs::skill_dir())
             .display()
             .to_string(),
         exe: relay_core::entorno::exe_actual()

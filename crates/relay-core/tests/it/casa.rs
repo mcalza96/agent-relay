@@ -121,3 +121,33 @@ fn isolated_home_pins_the_real_toolchain_dirs_and_restores_on_drop() {
         None => std::env::remove_var("CARGO_HOME"),
     }
 }
+
+#[test]
+fn installed_program_path_follows_the_platform_name() {
+    let skill = Path::new("una-skill");
+    let bin_de = |ruta: &Path| {
+        (
+            ruta.parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            ruta.file_name().map(|n| n.to_string_lossy().into_owned()),
+        )
+    };
+    assert_eq!(
+        bin_de(&relay_core::fs::ruta_programa_instalado_para(
+            skill, "windows"
+        )),
+        (Some("bin".to_string()), Some("relay.exe".to_string()))
+    );
+    for os in ["linux", "macos", "freebsd"] {
+        assert_eq!(
+            bin_de(&relay_core::fs::ruta_programa_instalado_para(skill, os)),
+            (Some("bin".to_string()), Some("relay".to_string())),
+            "{os}"
+        );
+    }
+    assert_eq!(
+        relay_core::fs::ruta_programa_instalado(skill),
+        relay_core::fs::ruta_programa_instalado_para(skill, std::env::consts::OS)
+    );
+}

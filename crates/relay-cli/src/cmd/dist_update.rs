@@ -29,7 +29,8 @@ fn skill_implicita() -> Result<PathBuf, String> {
                 anc.display()
             ));
         }
-        if anc.join("SKILL.md").is_file() && anc.join("bin").join("relay").is_file() {
+        if anc.join("SKILL.md").is_file() && relay_core::fs::ruta_programa_instalado(anc).is_file()
+        {
             return Ok(anc.to_path_buf());
         }
     }
@@ -46,7 +47,9 @@ fn skill_destino(args: &[String]) -> Result<PathBuf, String> {
     if ruta.is_dir() {
         return Ok(ruta);
     }
-    let es_bin_relay = ruta.file_name().is_some_and(|n| n == "relay")
+    let nombre_instalado =
+        relay_core::fs::ruta_programa_instalado_para(Path::new(""), std::env::consts::OS);
+    let es_bin_relay = ruta.file_name() == nombre_instalado.file_name()
         && ruta
             .parent()
             .and_then(|b| b.file_name())
@@ -97,7 +100,7 @@ fn version_db_registrada(reg: &relay_config::Registro) -> Result<Option<i64>, St
 /// `<skill>.anterior`, so only the child writes the new entries.
 /// `RELAY_REPO` is not inherited.
 fn corre_instalado(skill: &Path, args: &[&str]) -> i32 {
-    let binario = skill.join("bin").join("relay");
+    let binario = relay_core::fs::ruta_programa_instalado(skill);
     match std::process::Command::new(&binario)
         .args(args)
         .env_remove("RELAY_REPO")
@@ -135,7 +138,7 @@ fn refresca_entradas(skill: &Path, reg: &relay_config::Registro) -> Vec<String> 
 fn reinicia_motor(skill: &Path) -> Result<(), String> {
     use relay_engine_base::instalacion;
     let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
-    let binario = skill.join("bin").join("relay");
+    let binario = relay_core::fs::ruta_programa_instalado(skill);
     let spec = instalacion::motor_spec(
         &binario.to_string_lossy(),
         &casa_registro().to_string_lossy(),

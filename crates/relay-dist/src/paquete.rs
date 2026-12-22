@@ -113,6 +113,18 @@ pub fn nombre_paquete(plataforma: &str) -> Result<String, Error> {
     Ok(format!("relay-{plataforma}.tar.gz"))
 }
 
+/// Tar entry of the installed program for `plataforma`
+/// (`windows-x86_64` → `bin/relay.exe`, every other platform →
+/// `bin/relay`): the one installed-program path
+/// ([`relay_core::fs::ruta_programa_instalado_para`]) over the
+/// platform's `os`, normalized to `/` separators for the archive.
+fn ruta_en_paquete(plataforma: &str) -> String {
+    let os = plataforma.split('-').next().unwrap_or("");
+    relay_core::fs::ruta_programa_instalado_para(Path::new(""), os)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 /// The built release package and its sidecar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SalidaPaquete {
@@ -177,7 +189,9 @@ pub fn validar_armado(rutas: &[String], binario: &Path, plataforma: &str) -> Res
 
 /// Builds `relay-<plataforma>.tar.gz` plus its `.sha256` in `salida`.
 ///
-/// `binario` is staged as `bin/relay` (mode [`MODO_BINARIO`]); the rest
+/// `binario` is staged as the platform's installed program
+/// (`bin/relay.exe` for `windows-x86_64`, `bin/relay` elsewhere; mode
+/// [`MODO_BINARIO`]); the rest
 /// comes from the tracked files of `repo`, whose tree [`build::prepara`]
 /// already proved clean, so worktree bytes equal `HEAD`.
 pub fn construye(
@@ -192,7 +206,7 @@ pub fn construye(
     let nombre = validar_armado(&rutas, binario, plataforma)?;
     let bytes_binario = std::fs::read(binario).map_err(|e| fs("package", e))?;
     let mut archivos: Vec<(String, Vec<u8>, u32)> =
-        vec![("bin/relay".to_string(), bytes_binario, MODO_BINARIO)];
+        vec![(ruta_en_paquete(plataforma), bytes_binario, MODO_BINARIO)];
     for ruta in &rutas {
         let contenido = std::fs::read(repo.join(ruta)).map_err(|e| fs("package", e))?;
         archivos.push((ruta.clone(), contenido, MODO_FICHERO));
@@ -235,8 +249,10 @@ pub fn informe(salida: &SalidaPaquete) -> String {
 pub fn manifiesto(rutas: &[String], version: &build::Version, plataforma: &str) -> String {
     let nombre = nombre_paquete(plataforma).unwrap_or_else(|_| "relay-?.tar.gz".to_string());
     let mut texto = format!(
-        "paquete: {nombre} {} (commit {})\n  bin/relay\n",
-        version.corta, version.larga
+        "paquete: {nombre} {} (commit {})\n  {}\n",
+        version.corta,
+        version.larga,
+        ruta_en_paquete(plataforma)
     );
     for ruta in rutas {
         texto.push_str(&format!("  {ruta}\n"));

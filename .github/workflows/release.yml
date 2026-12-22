@@ -84,10 +84,39 @@ jobs:
             relay-linux-x86_64.tar.gz.sha256
             install.sh
 
+  build-windows:
+    name: build Windows x86_64 (experimental)
+    runs-on: windows-latest
+    needs: version-check
+    # Experimental: a failure here never blocks the macOS/Linux release.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: build x86_64
+        shell: bash
+        run: cargo build --release -p relay-cli --bin relay
+      - name: stage asset
+        shell: bash
+        run: |
+          cp target/release/relay.exe relay-windows-x86_64.exe
+          cp relay-windows-x86_64.exe relay-windows-x86_64
+          sha256sum relay-windows-x86_64 > relay-windows-x86_64.sha256
+      - name: release package tarball
+        shell: bash
+        run: ./relay-windows-x86_64.exe dist build --repo . --salida . --binario ./relay-windows-x86_64.exe --plataforma windows-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-windows-x86_64
+          path: |
+            relay-windows-x86_64
+            relay-windows-x86_64.sha256
+            relay-windows-x86_64.tar.gz
+            relay-windows-x86_64.tar.gz.sha256
+
   release:
     name: publish GitHub release
     runs-on: ubuntu-latest
-    needs: [build-macos, build-linux]
+    needs: [build-macos, build-linux, build-windows]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -106,3 +135,14 @@ jobs:
             dist/relay-linux-x86_64.tar.gz.sha256
             dist/install.sh
           generate_release_notes: true
+      # The Windows assets ride along only when the experimental job
+      # produced them; a missing package never fails the release.
+      - name: upload experimental Windows assets when built
+        if: ${{ hashFiles('dist/relay-windows-x86_64.tar.gz') != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/relay-windows-x86_64
+            dist/relay-windows-x86_64.sha256
+            dist/relay-windows-x86_64.tar.gz
+            dist/relay-windows-x86_64.tar.gz.sha256

@@ -540,10 +540,35 @@ fn tabla_linux_solo_x86_64() {
 }
 
 #[test]
-fn tabla_windows_sin_binario() {
-    assert_eq!(update::activo_para("windows", "x86_64"), None);
+fn tabla_windows_solo_x86_64() {
+    assert_eq!(
+        update::activo_para("windows", "x86_64"),
+        Some("relay-windows-x86_64")
+    );
+    assert_eq!(
+        update::paquete_para("windows", "x86_64").as_deref(),
+        Some("relay-windows-x86_64.tar.gz")
+    );
     assert_eq!(update::activo_para("windows", "aarch64"), None);
-    assert_eq!(update::paquete_para("windows", "x86_64"), None);
+    assert_eq!(update::activo_para("windows", "arm"), None);
+    assert_eq!(update::paquete_para("windows", "aarch64"), None);
+}
+
+#[test]
+fn update_on_windows_fails_before_writing_and_names_install_ps1() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("skill");
+    skill_instalada(&skill, "0.1.0");
+    let antes = arbol(tmp.path());
+    let forge = FakeForge::default();
+    let err =
+        update::actualiza_con_puerta_en("windows", &forge, RELEASES, API, &skill, None, &|| Ok(()))
+            .expect_err("an update on Windows must fail");
+    assert!(err.contains("install.ps1"), "{err}");
+    assert_eq!(arbol(tmp.path()), antes, "no file was written");
+    assert!(update::actualizacion_rechazada_para("windows").is_some());
+    assert_eq!(update::actualizacion_rechazada_para("linux"), None);
+    assert_eq!(update::actualizacion_rechazada_para("macos"), None);
 }
 
 #[test]

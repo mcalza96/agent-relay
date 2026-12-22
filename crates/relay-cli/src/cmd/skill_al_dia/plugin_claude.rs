@@ -61,7 +61,7 @@ fn shared_settings_path(project: &Path) -> PathBuf {
 
 /// The native binary the plugin must invoke (`<skill>/bin/relay`).
 fn relay_binary(skill: &Path) -> PathBuf {
-    skill.join("bin/relay")
+    relay_core::fs::ruta_programa_instalado(skill)
 }
 
 /// Tokens of a stored relay value: a JSON-array string (what the writer

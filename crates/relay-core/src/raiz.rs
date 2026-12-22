@@ -31,7 +31,7 @@ fn es_raiz(dir: &Path) -> bool {
         return true;
     }
     dir.join("SKILL.md").is_file()
-        && (dir.join("bin").join("relay").is_file() || dir.join("adapters").is_dir())
+        && (crate::fs::ruta_programa_instalado(dir).is_file() || dir.join("adapters").is_dir())
 }
 
 /// Pinned root, or `None` when it names no checkout.
