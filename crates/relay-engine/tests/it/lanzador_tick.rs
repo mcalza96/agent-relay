@@ -384,7 +384,10 @@ fn an_all_waiting_pass_probes_no_quota() {
     );
     m.esperando.clear();
     assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P0".into()));
-    assert!(m.cupo_sondeos > 0, "a released order probes the quota again");
+    assert!(
+        m.cupo_sondeos > 0,
+        "a released order probes the quota again"
+    );
 }
 
 /// COLA-QUIETA-CON-MOTIVO punto 1: a claim error on the first pedido is
