@@ -350,11 +350,10 @@ fn stub_editado_que_importa_el_loader_viejo_lo_conserva() {
         "loader not written/deleted: {hecho:?}"
     );
     assert!(
-        hecho
-            .warnings
-            .iter()
-            .any(|w| w.contains(&loader_viejo) && w.contains("guard.js")),
-        "warning names both files: {hecho:?}"
+        hecho.warnings.iter().any(|w| w.contains(&loader_viejo)
+            && w.contains("guard.js")
+            && w.contains("was kept because")),
+        "warning names both files, in English: {hecho:?}"
     );
     let informe = instalar::informe(&hecho, false);
     assert!(informe.contains(&loader_viejo), "{informe}");

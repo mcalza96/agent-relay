@@ -472,15 +472,62 @@ fn sesion_en_curso(
     Some((sesion, harness))
 }
 
+/// Lexically normalizes an absolute path (`.`/`..` resolved without
+/// touching the disk), so two spellings of one folder compare equal.
+fn normalizar_absoluta(ruta: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut salida = PathBuf::new();
+    for comp in ruta.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                salida.pop();
+            }
+            otro => salida.push(otro.as_os_str()),
+        }
+    }
+    salida
+}
+
+/// The `gestion` value to declare for `destino`: relative to `proyecto`
+/// when both share a root (the portable spelling), else absolute.
+fn clave_relativa(proyecto: &Path, destino: &Path) -> String {
+    let partes = |ruta: &Path| -> Vec<String> {
+        normalizar_absoluta(ruta)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect()
+    };
+    let desde = partes(proyecto);
+    let hasta = partes(destino);
+    let comun = desde.iter().zip(&hasta).take_while(|(a, b)| a == b).count();
+    let mut clave = String::new();
+    for _ in comun..desde.len() {
+        clave.push_str("../");
+    }
+    clave.push_str(&hasta[comun..].join("/"));
+    if clave.is_empty() {
+        ".".to_string()
+    } else if let Some(sin_barra) = clave.strip_suffix('/') {
+        sin_barra.to_string()
+    } else {
+        clave
+    }
+}
+
 /// Management root and the `gestion` config value to write for it, when
 /// it still has to be declared: `--gestion`, the declared one (env or
-/// config), else the `<project>-gestion` sibling by default.
+/// config), else the `<project>-gestion` sibling by default. An explicit
+/// `--gestion` the config does not declare yet is returned for writing,
+/// so a later run without the flag resolves the same folder; one that
+/// contradicts the declared gestion is rejected naming both, before
+/// anything is touched.
 fn resolver_gestion(
     proyecto: &Path,
     sistema: &impl Entorno,
     flag: Option<&str>,
     existente: &Existente,
-) -> (PathBuf, Option<String>) {
+) -> Result<(PathBuf, Option<String>), String> {
     let absoluta = |ruta: &Path| -> PathBuf {
         if ruta.is_absolute() {
             ruta.to_path_buf()
@@ -489,18 +536,38 @@ fn resolver_gestion(
         }
     };
     if let Some(flag) = flag.filter(|f| !f.trim().is_empty()) {
-        return (absoluta(Path::new(flag)), None);
+        let destino = absoluta(Path::new(flag));
+        if let Some(declarada) = existente.gestion.as_deref() {
+            let recortada = declarada.trim();
+            let declarada_ruta = if recortada.is_empty() || recortada == "." || recortada == "./" {
+                proyecto.to_path_buf()
+            } else {
+                absoluta(Path::new(recortada))
+            };
+            if normalizar_absoluta(&declarada_ruta) != normalizar_absoluta(&destino) {
+                return Err(format!(
+                    "`--gestion {flag}` ({}) conflicts with the gestion already declared in \
+                     .agent-relay/proyecto.toml (`gestion = \"{declarada}\"`, {}): remove one \
+                     of the two declarations, then re-run `relay setup`",
+                    destino.display(),
+                    declarada_ruta.display()
+                ));
+            }
+            return Ok((destino, None));
+        }
+        let clave = clave_relativa(proyecto, &destino);
+        return Ok((destino, Some(clave)));
     }
     if let Some(env) = sistema
         .var("AGENT_RELAY_GESTION")
         .or_else(|| sistema.var("GESTION"))
         .filter(|g| !g.trim().is_empty())
     {
-        return (absoluta(Path::new(&env)), None);
+        return Ok((absoluta(Path::new(&env)), None));
     }
     match existente.gestion.as_deref() {
-        Some("" | "." | "./") => return (proyecto.to_path_buf(), None),
-        Some(g) if !g.trim().is_empty() => return (absoluta(Path::new(g)), None),
+        Some("" | "." | "./") => return Ok((proyecto.to_path_buf(), None)),
+        Some(g) if !g.trim().is_empty() => return Ok((absoluta(Path::new(g)), None)),
         _ => {}
     }
     let nombre = proyecto
@@ -509,7 +576,7 @@ fn resolver_gestion(
         .unwrap_or_else(|| "project".to_string());
     let hermano = format!("{nombre}-gestion");
     let padre = proyecto.parent().unwrap_or(proyecto);
-    (padre.join(&hermano), Some(format!("../{hermano}")))
+    Ok((padre.join(&hermano), Some(format!("../{hermano}"))))
 }
 
 /// Whether the root keys of `texto` (before the first table) declare `clave`.
@@ -582,6 +649,13 @@ fn completar_config_minima(
         if let Some(modelo) = &respuestas.modelo {
             texto.push_str(&format!("modelo = {}\n", toml_texto(modelo)));
         }
+        relay_config::proyecto::desde_texto_tolerante(&texto, &ruta).map_err(|e| {
+            format!(
+                "generated {} does not parse ({e}); nothing was written — create it \
+                 manually with `gestion`, `gate` and a `[roles.dev]` harness/modelo",
+                ruta.display()
+            )
+        })?;
         std::fs::write(&ruta, texto)
             .map_err(|e| format!("cannot write {}: {e}", ruta.display()))?;
         return Ok(true);
@@ -600,10 +674,13 @@ fn completar_config_minima(
     let salida = insertar_raiz(&texto, &raices);
 
     let lineas: Vec<String> = salida.lines().map(str::to_string).collect();
-    // A table header tolerates inner spacing (`[ roles.dev ]` is TOML).
-    let cabecera = lineas
-        .iter()
-        .position(|l| l.trim().replace(' ', "") == "[roles.dev]");
+    // A table header tolerates inner spacing (`[ roles.dev ]` is TOML)
+    // and a trailing comment (`[roles.dev] # nota`): only the text before
+    // `#` names the table.
+    let cabecera = lineas.iter().position(|l| {
+        let sin_comentario = l.split('#').next().unwrap_or("");
+        sin_comentario.trim().replace([' ', '\t'], "") == "[roles.dev]"
+    });
     let mut nuevas_rol: Vec<String> = Vec::new();
     if existente.harness_dev.is_none() {
         nuevas_rol.push(format!("harness = {}", toml_texto(&respuestas.harness)));
@@ -614,6 +691,7 @@ fn completar_config_minima(
         }
     }
     let mut salida_lineas: Vec<String> = salida.lines().map(str::to_string).collect();
+    let mut tabla_agregada = false;
     match cabecera {
         Some(ini) => {
             let punto = ini + 1;
@@ -623,6 +701,7 @@ fn completar_config_minima(
         }
         None if existente.harness_dev.is_none() && existente.modelo_dev.is_none() => {
             // No dev role declared in any shape: append the whole table.
+            tabla_agregada = true;
             salida_lineas.push(String::new());
             salida_lineas.push("[roles.dev]".to_string());
             let mut bloque = vec![format!("harness = {}", toml_texto(&respuestas.harness))];
@@ -639,6 +718,22 @@ fn completar_config_minima(
     if resultado == texto {
         Ok(false)
     } else {
+        // Validate the edited text with the config reader before writing:
+        // a role declared some way this completion did not recognize can
+        // turn the edit into a duplicate table, and a config that does not
+        // parse must be completed by hand, never overwritten blind.
+        relay_config::proyecto::desde_texto_tolerante(&resultado, &ruta).map_err(|e| {
+            let mut claves: Vec<String> = raices.clone();
+            if tabla_agregada {
+                claves.push("[roles.dev]".to_string());
+            }
+            claves.extend(nuevas_rol.iter().cloned());
+            format!(
+                "edited {} does not parse ({e}); nothing was written — add manually: {}",
+                ruta.display(),
+                claves.join("; ")
+            )
+        })?;
         std::fs::write(&ruta, resultado)
             .map_err(|e| format!("cannot write {}: {e}", ruta.display()))?;
         Ok(true)
@@ -681,6 +776,22 @@ fn lista_para_commit(antes: &[String], despues: &[String]) -> Vec<String> {
 fn paso_fallido(paso: &str, codigo: i32, primer_arreglo: &str) -> i32 {
     eprintln!("relay setup: step `{paso}` failed (exit {codigo}); first fix: {primer_arreglo}");
     1
+}
+
+/// First fix when `verificar` rejects with `mensaje` (the exact text it
+/// already printed): registration causes go back to `registrar`; any
+/// other cause remits to the fix verificar itself named.
+fn primer_arreglo_verificar(mensaje: &str) -> String {
+    if mensaje.contains("no registrada")
+        || mensaje.contains("no session detected")
+        || mensaje.contains("hash viejo")
+    {
+        "run `relay registrar --rol po` from the project inside your agent session, \
+         then re-run `relay verificar`"
+            .to_string()
+    } else {
+        format!("fix what `relay verificar` named above ({mensaje}), then re-run `relay setup`")
+    }
 }
 
 /// The PO registration: from inside an agent session it registers this
@@ -803,7 +914,8 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             .or_else(|| existente.modelo_dev.clone()),
         modelo_declarado: opciones.modelo_declarado || existente.modelo_dev.is_some(),
     };
-    let defecto_gate = gate_deducido(&proyecto).unwrap_or("true").to_string();
+    let gate_deducido_op = gate_deducido(&proyecto);
+    let defecto_gate = gate_deducido_op.unwrap_or("true").to_string();
     let preferido = preferido(sistema, &lectura.harness_instalados, &soportados);
     let interactivo = !opciones.yes && std::io::stdin().is_terminal();
     let mut pedir = |pregunta: &str| -> String {
@@ -835,8 +947,23 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         }
     };
 
+    // An undeduced `true` gate passes every run saying nothing: keep the
+    // default, but say so on stderr now and again in the next step.
+    let avisar_gate =
+        base.gate.is_none() && gate_deducido_op.is_none() && respuestas.gate == "true";
+    if avisar_gate {
+        eprintln!(
+            "relay setup: warning: no gate command could be deduced for this project \
+             layout; defaulting to `true`, which proves nothing — declare a real gate \
+             with --gate CMD or the `gate` key in .agent-relay/proyecto.toml"
+        );
+    }
+
     let (gestion, gestion_clave) =
-        resolver_gestion(&proyecto, sistema, opciones.gestion.as_deref(), &existente);
+        match resolver_gestion(&proyecto, sistema, opciones.gestion.as_deref(), &existente) {
+            Ok(par) => par,
+            Err(motivo) => return paso_fallido("resolve management", 1, &motivo),
+        };
     let antes = estado_git(&proyecto);
 
     let codigo = super::init::run(&[gestion.to_string_lossy().into_owned()]);
@@ -865,7 +992,12 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             &format!("re-run `relay generar {}`", proyecto.display()),
         );
     }
-    let codigo = super::dist::alias("install", &[proyecto.to_string_lossy().into_owned()]);
+    let mut install_args: Vec<String> = vec![proyecto.to_string_lossy().into_owned()];
+    if let Some(dir) = &opciones.adapters_dir {
+        install_args.push("--adapters-dir".to_string());
+        install_args.push(dir.to_string_lossy().into_owned());
+    }
+    let codigo = super::dist::alias("install", &install_args);
     if codigo != 0 {
         return paso_fallido(
             "install",
@@ -890,8 +1022,14 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         return codigo;
     }
 
-    let codigo_verificar =
-        super::verificar::ejecutar(&[proyecto.to_string_lossy().into_owned()], sistema);
+    let rechazo_verificar =
+        match super::verificar::evaluar(&[proyecto.to_string_lossy().into_owned()], sistema) {
+            Ok(()) => None,
+            Err(mensaje) => {
+                eprintln!("relay verificar: {mensaje}");
+                Some(mensaje)
+            }
+        };
     let despues = estado_git(&proyecto);
     let para_commit = lista_para_commit(&antes, &despues);
     if para_commit.is_empty() {
@@ -902,11 +1040,19 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             println!("  {ruta}");
         }
     }
-    if codigo_verificar != 0 {
-        let primer_arreglo = "run `relay registrar --rol po` from the project inside your agent session, then re-run `relay verificar`";
-        return paso_fallido("verificar", codigo_verificar, primer_arreglo);
+    if let Some(mensaje) = &rechazo_verificar {
+        return paso_fallido("verificar", 1, &primer_arreglo_verificar(mensaje));
     }
-    println!("relay setup: ready. Next step: open your agent session in the project and run `relay registrar --rol po` if setup did not register it above.");
+    let mut siguiente = "relay setup: ready. Next step: open your agent session in the \
+         project and run `relay registrar --rol po` if setup did not register it above."
+        .to_string();
+    if avisar_gate {
+        siguiente.push_str(
+            " Declare a real gate command (--gate CMD or the `gate` key in \
+             .agent-relay/proyecto.toml): the default `true` proves nothing.",
+        );
+    }
+    println!("{siguiente}");
     0
 }
 
@@ -1114,6 +1260,140 @@ mod pruebas {
         let texto2 =
             std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee2");
         assert_eq!(texto2, conservada);
+    }
+
+    struct Vars(std::collections::HashMap<String, String>);
+
+    impl Entorno for Vars {
+        fn var(&self, nombre: &str) -> Option<String> {
+            self.0.get(nombre).cloned()
+        }
+    }
+
+    fn vars_sin_env() -> Vars {
+        Vars(std::collections::HashMap::new())
+    }
+
+    #[test]
+    fn gestion_flag_sin_declarar_devuelve_la_clave_a_escribir() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let (destino, clave) = resolver_gestion(
+            proyecto,
+            &vars_sin_env(),
+            Some("../mi-gestion"),
+            &Existente::default(),
+        )
+        .expect("sin declarada no hay conflicto");
+        assert_eq!(destino, Path::new("/tmp/raiz/app/../mi-gestion"));
+        assert_eq!(clave.as_deref(), Some("../mi-gestion"));
+    }
+
+    #[test]
+    fn gestion_flag_en_conflicto_nombra_ambas_y_rechaza() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gestion: Some("/tmp/raiz/otra".to_string()),
+            ..Existente::default()
+        };
+        let motivo = resolver_gestion(
+            proyecto,
+            &vars_sin_env(),
+            Some("/tmp/raiz/nueva"),
+            &existente,
+        )
+        .expect_err("declarada otra gestion debe rechazar");
+        assert!(motivo.contains("/tmp/raiz/nueva"), "{motivo}");
+        assert!(motivo.contains("/tmp/raiz/otra"), "{motivo}");
+    }
+
+    #[test]
+    fn gestion_flag_igual_a_la_declarada_no_reescribe() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gestion: Some("../mi-gestion".to_string()),
+            ..Existente::default()
+        };
+        let (destino, clave) = resolver_gestion(
+            proyecto,
+            &vars_sin_env(),
+            Some("/tmp/raiz/mi-gestion"),
+            &existente,
+        )
+        .expect("la misma carpeta declarada no conflicta");
+        assert_eq!(destino, Path::new("/tmp/raiz/mi-gestion"));
+        assert_eq!(clave, None);
+    }
+
+    #[test]
+    fn cabecera_con_comentario_no_duplica_la_tabla_del_rol() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        let original =
+            "gate = \"make check\"\n\n[roles.dev] # nota del equipo\nharness = \"claude\"\n";
+        std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), original).expect("escribe");
+        let existente = Existente {
+            gate: Some("make check".to_string()),
+            harness_dev: Some("claude".to_string()),
+            modelo_dev: None,
+            gestion: None,
+        };
+        let respuestas = Respuestas {
+            gate: "make check".to_string(),
+            harness: "claude".to_string(),
+            modelo: Some("m1".to_string()),
+        };
+        completar_config_minima(proyecto, &respuestas, None, &existente)
+            .expect("completa bajo la cabecera comentada");
+        let texto =
+            std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee");
+        assert_eq!(texto.matches("[roles.dev]").count(), 1, "{texto}");
+        assert!(texto.contains("# nota del equipo"), "{texto}");
+        assert!(texto.contains("modelo = \"m1\""), "{texto}");
+        relay_config::proyecto::leer(proyecto).expect("la config resultante se lee");
+    }
+
+    #[test]
+    fn resultado_invalido_no_se_escribe_y_nombra_la_clave_a_mano() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        // El rol existe como tabla inline vacia: anexar `[roles.dev]`
+        // duplicaria la tabla y dejaria el TOML invalido.
+        let original = "roles = { dev = {} }\ngate = \"make check\"\n";
+        std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), original).expect("escribe");
+        let existente = leer_existente(proyecto).expect("lee");
+        let respuestas = Respuestas {
+            gate: "cargo test".to_string(),
+            harness: "opencode".to_string(),
+            modelo: Some("m1".to_string()),
+        };
+        let motivo = completar_config_minima(proyecto, &respuestas, None, &existente)
+            .expect_err("el resultado duplicaria la tabla");
+        assert!(motivo.contains("add manually"), "{motivo}");
+        assert!(motivo.contains("harness"), "{motivo}");
+        let texto =
+            std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee");
+        assert_eq!(texto, original, "nada se escribio");
+    }
+
+    #[test]
+    fn primer_arreglo_verificar_segun_la_causa() {
+        let registro = primer_arreglo_verificar(
+            "sesión no registrada con esta versión de `.agent-relay/`: regístrate",
+        );
+        assert!(registro.contains("relay registrar --rol po"), "{registro}");
+        let sin_sesion =
+            primer_arreglo_verificar("no session detected (declare AGENT_RELAY_SESION)");
+        assert!(
+            sin_sesion.contains("relay registrar --rol po"),
+            "{sin_sesion}"
+        );
+        let skill = "skill 0.0.0 is older than skill_min 99.0.0: update with `relay update`";
+        let otro = primer_arreglo_verificar(skill);
+        assert!(otro.contains("named above"), "{otro}");
+        assert!(otro.contains(skill), "{otro}");
+        assert!(!otro.starts_with("run `relay registrar"), "{otro}");
     }
 
     #[test]

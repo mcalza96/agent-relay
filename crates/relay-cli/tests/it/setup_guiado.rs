@@ -355,3 +355,151 @@ fn setup_sin_terminal_falla_y_en_sesion_registra_al_po() {
     assert!(t.contains("registered"), "{t}");
     assert!(!t.contains("not inside an agent session"), "{t}");
 }
+
+/// Ronda 2: `--gestion DIR` queda declarado en `proyecto.toml`; una
+/// segunda corrida sin la opcion usa esa misma carpeta y no crea el
+/// `<proyecto>-gestion` por defecto.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn setup_gestion_flag_queda_declarada_y_se_reusa() {
+    let mundo = mundo(true);
+    let mia = mundo.base.join("mi-gestion");
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--yes",
+            "--gestion",
+            mia.to_str().unwrap(),
+            mundo.repo.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(
+        mia.join("inbox/.relay/eventos.db").is_file(),
+        "flag gestion created"
+    );
+    assert!(
+        !mundo.base.join("app-gestion").exists(),
+        "default sibling not created"
+    );
+    let config =
+        std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gestion = \"../mi-gestion\""), "{config}");
+
+    let antes = foto(&mundo.repo);
+    let o2 = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t2 = texto(&o2);
+    assert!(o2.status.success(), "{t2}");
+    assert!(
+        !mundo.base.join("app-gestion").exists(),
+        "second run without the flag still does not create the default sibling"
+    );
+    assert_eq!(foto(&mundo.repo), antes, "second run changed files");
+}
+
+/// Ronda 2: `--gestion` contradiciendo la declarada rechaza antes de
+/// tocar nada, nombrando ambas.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn setup_gestion_flag_en_conflicto_no_toca_nada() {
+    let mundo = mundo(true);
+    let declarada = mundo.base.join("gestion-declarada");
+    let otra = mundo.base.join("otra-gestion");
+    std::fs::create_dir_all(mundo.repo.join(".agent-relay")).expect("mkdir");
+    let config = format!(
+        "skill_min = \"0.10.0\"\ngestion = \"{}\"\ngate = \"make check\"\n\n\
+         [roles.dev]\nharness = \"opencode\"\nmodelo = \"m-fixed\"\n",
+        declarada.to_string_lossy()
+    );
+    std::fs::write(mundo.repo.join(".agent-relay/proyecto.toml"), &config).expect("config");
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--yes",
+            "--gestion",
+            otra.to_str().unwrap(),
+            mundo.repo.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains(&declarada.to_string_lossy().to_string()), "{t}");
+    assert!(t.contains(&otra.to_string_lossy().to_string()), "{t}");
+    assert_eq!(
+        std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("relee"),
+        config,
+        "config untouched"
+    );
+    assert!(!otra.exists(), "conflicting gestion untouched");
+    assert!(!declarada.exists(), "declared gestion untouched");
+}
+
+/// Ronda 2: sin layout reconocible el defecto `true` queda escrito pero
+/// avisado en stderr y en el paso siguiente; con layout deducible no hay
+/// aviso.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn setup_gate_true_sin_deducir_avisa_y_con_layout_no() {
+    let mundo1 = mundo(true);
+    let o = relay(
+        &mundo1,
+        &["setup", "--yes", mundo1.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    let config =
+        std::fs::read_to_string(mundo1.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gate = \"true\""), "{config}");
+    assert!(t.matches("proves nothing").count() >= 2, "{t}");
+    assert!(t.contains("--gate"), "{t}");
+
+    let mundo2 = mundo(true);
+    std::fs::write(mundo2.repo.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("cargo");
+    let o = relay(
+        &mundo2,
+        &["setup", "--yes", mundo2.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    let config =
+        std::fs::read_to_string(mundo2.repo.join(".agent-relay/proyecto.toml")).expect("config");
+    assert!(config.contains("gate = \"cargo test\""), "{config}");
+    assert!(!t.contains("proves nothing"), "{t}");
+}
+
+/// Ronda 2: si `verificar` falla por una causa que no es el registro
+/// (skill vieja), el primer arreglo remite al que verificar ya imprimio
+/// en vez de mandar siempre a registrar.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn setup_verificar_falla_por_skill_remite_al_arreglo_impreso() {
+    let mundo = mundo(true);
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[
+            ("RELAY_SKILL_VERSION", "0.0.0"),
+            ("RELAY_SKILL_MIN", "99.0.0"),
+        ],
+    );
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains("step `verificar` failed"), "{t}");
+    assert!(t.contains("is older than skill_min"), "{t}");
+    assert!(t.contains("named above"), "{t}");
+    assert!(
+        !t.contains("first fix: run `relay registrar --rol po`"),
+        "{t}"
+    );
+}

@@ -214,29 +214,40 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         eprintln!("uso: relay verificar [proyecto]");
         return 2;
     }
+    match evaluar(args, sistema) {
+        Ok(()) => 0,
+        Err(mensaje) => rechazo(&mensaje),
+    }
+}
+
+/// The gate evaluation without printing the rejection: `Err` carries the
+/// exact message [`ejecutar`] prints, so a composing caller (`relay
+/// setup`) can name the first fix verificar itself named. The `Ok` paths
+/// print their OK line here, as before.
+pub(crate) fn evaluar(args: &[String], sistema: &impl Entorno) -> Result<(), String> {
     let partida = args
         .first()
         .filter(|a| !a.starts_with('-'))
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let Some(arbol) = arbol_vigente(&partida) else {
         println!("OK: sesión registrada con `.agent-relay/` vigente");
-        return 0;
+        return Ok(());
     };
     if es_gestion_ajena(sistema, &arbol) {
         println!("OK: sesión registrada con `.agent-relay/` vigente");
-        return 0;
+        return Ok(());
     }
     let pasos = pasos(sistema);
     if let Some(motivo) = skill_vieja(sistema) {
-        return rechazo(&motivo);
+        return Err(motivo);
     }
     let actual = match relay_gate::arbol_generado::verificar(&arbol) {
         Ok(hash) => hash,
-        Err(_) => return rechazo(&format!("sin `.agent-relay/` vigente: {pasos}")),
+        Err(_) => return Err(format!("sin `.agent-relay/` vigente: {pasos}")),
     };
     let raiz = match raiz_gestion(sistema, &arbol) {
         Ok(raiz) => raiz,
-        Err(motivo) => return rechazo(&motivo),
+        Err(motivo) => return Err(motivo),
     };
     let muertas = archivadas(&raiz);
     let filas: Vec<Fila> = registrados(&raiz)
@@ -249,14 +260,14 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         .collect();
     if filas.is_empty() {
         println!("OK: sesión registrada con `.agent-relay/` vigente");
-        return 0;
+        return Ok(());
     }
     let sesion = sistema
         .var("AGENT_RELAY_SESION")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let Some(sesion) = sesion else {
-        return rechazo(&format!(
+        return Err(format!(
             "no session detected (declare AGENT_RELAY_SESION): {pasos}"
         ));
     };
@@ -267,7 +278,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         })
         .collect();
     if mias.is_empty() {
-        return rechazo(&format!(
+        return Err(format!(
             "sesión no registrada con esta versión de `.agent-relay/`: {pasos}"
         ));
     }
@@ -275,14 +286,14 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         .iter()
         .any(|f| f.hash.as_deref() != Some(actual.as_str()))
     {
-        return rechazo(&format!(
+        return Err(format!(
             "hash viejo de `.agent-relay/` (regenerado): {pasos}; \
              vuelve a registrarte con `relay registrar --rol <rol>` para seguir actuando"
         ));
     }
     let _ = actual;
     println!("OK: sesión registrada con `.agent-relay/` vigente");
-    0
+    Ok(())
 }
 
 /// CLI entry: the real environment.

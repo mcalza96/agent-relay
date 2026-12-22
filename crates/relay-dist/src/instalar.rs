@@ -180,8 +180,8 @@ fn cleanup_legacy_loader(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(), Er
             }
             if !referenciadores.is_empty() {
                 hecho.warnings.push(format!(
-                    "{vieja} se conservó porque {} todavía importa {import_viejo}; \
-                     actualízalo a ../lib/relay.js para poder borrarlo",
+                    "{vieja} was kept because {} still imports {import_viejo}; \
+                     update it to ../lib/relay.js so it can be removed",
                     referenciadores.join(", ")
                 ));
             } else if p.check {
