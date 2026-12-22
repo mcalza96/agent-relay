@@ -270,10 +270,7 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
             root: root.clone(),
             tool: tool.to_path_buf(),
         },
-        sellos: sellos
-            .iter()
-            .map(|(id, n, _, c)| (id.clone(), *n, c.clone()))
-            .collect(),
+        sellos: sellos.clone(),
     };
     let salida = match fusionar_lote(&GitCli, &project, gestion, base, &miembros, &mundo) {
         Ok(s) => s,
@@ -359,12 +356,13 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
     Some(LoteEjecutado { cierres, lider })
 }
 
-/// The world of a batch (MERGE-EN-LOTE): the full suite per Fi,
-/// attributed to the Fi's own PR.
+/// The world of a batch (MERGE-EN-LOTE): one merge gate per tested Fi,
+/// measured from the main of the batch and attributed to the Fi's own PR.
 struct MundoLoteProd {
     lugar: Place,
-    /// `(fila, pr, candados_ok)` of every attempted member, in queue order.
-    sellos: Vec<(String, u64, Option<String>)>,
+    /// `(fila, pr, head, candados_ok)` of every attempted member, in queue
+    /// order.
+    sellos: Vec<(String, u64, String, Option<String>)>,
 }
 
 impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
@@ -373,15 +371,24 @@ impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
         numero: u64,
         fusion: &str,
         base: &str,
+        origen: &str,
     ) -> relay_engine_merge::merge_cadena::Puerta {
         let candados_ok = self
             .sellos
             .iter()
-            .find(|(_, n, _)| *n == numero)
-            .and_then(|(_, _, c)| c.clone());
+            .find(|(_, n, _, _)| *n == numero)
+            .and_then(|(_, _, _, c)| c.clone());
+        let lote = delivery::Lote {
+            origen: origen.to_string(),
+            sellos: self
+                .sellos
+                .iter()
+                .filter_map(|(_, _, head, c)| Some((head.clone(), c.clone()?)))
+                .collect(),
+        };
         // The batch carries no per-row wait in `sellos`: 0.0.
         self.lugar
-            .gate(numero, candados_ok, 0.0, (fusion, base, None))
+            .gate(numero, candados_ok, 0.0, (fusion, base, None), Some(lote))
     }
 
     fn head_actual(&self, numero: u64) -> Option<String> {

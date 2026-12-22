@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::{escaped_path, init, Builder, Repo};
-use relay_gate::delivery::{deliver, full, FullRequest, Outcome, Request, NO_GATE, NO_JUNIT};
+use relay_gate::delivery::{deliver, full, FullRequest, Lote, Outcome, Request, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -959,6 +959,58 @@ fn a_main_side_change_carried_by_f_selects_its_dependents() {
         "the dependent of the main-side change enters: {}",
         report.output
     );
+}
+
+// A batch F2 = (main + PR1) + PR2: the selection starts at the main of the
+// batch, so the crate only PR1 touches is tested too. An origin that does
+// not read runs the complete suite, never the last PR's selection.
+#[test]
+fn a_batch_selects_what_every_pr_changes_and_an_unreadable_origin_runs_everything() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None, None);
+    let (r, g, origen) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    let mut fusiones = Vec::new();
+    for (branch, unit) in [("pr1", "nucleo"), ("pr2", "hoja")] {
+        r.git(&["checkout", "-q", "-b", branch, &origen]).unwrap();
+        tocar(&r, &format!("crates/{unit}/src/lib.rs"), "// x\n");
+        r.git(&["add", "."]).unwrap();
+        r.git(&["commit", "-q", "-m", branch]).unwrap();
+        fusiones.push(fusionar(&r, branch));
+    }
+    let lote = |origen: &str| FullRequest {
+        gate_base: Some(fusiones[0].clone()),
+        lote: Some(Lote {
+            origen: origen.to_string(),
+            ..Lote::default()
+        }),
+        ..request(r.path(), g.path(), &fusiones[1])
+    };
+    let report = full(&lote(&origen), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(
+        report.output.contains("SEL=-p hoja -p motor -p nucleo"),
+        "both PRs of the batch are selected: {}",
+        report.output
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["seleccion_desde"], origen.as_str());
+    assert_eq!(row["gate_base"], fusiones[0].as_str(), "the base stays");
+    assert!(!runs.exists(), "the full suite never ran");
+
+    let ilegible = "0123456789abcdef0123456789abcdef01234567";
+    let report = full(&lote(ilegible), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(book(g.path())[1]["modo"], "completa");
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
 }
 
 // A head with no readable first parent (a plain commit, not a merge F)

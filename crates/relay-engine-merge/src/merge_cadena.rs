@@ -250,6 +250,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         stage: Some("mergear".to_string()),
         seleccion_desde: desde.map(str::to_string),
         candados_ok: g.candados_ok.clone(),
+        lote: g.lote.clone(),
         ..FullRequest::default()
     };
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
@@ -417,6 +418,8 @@ pub struct PuertaMerge<'a> {
     /// The `candados-ok` seal over this head, when enqueued/authorized
     /// with one: a merge changing gate keys against main needs it.
     pub candados_ok: Option<String>,
+    /// The batch F belongs to; `None` for a single merge.
+    pub lote: Option<relay_gate::delivery::Lote>,
     /// Queue wait in seconds the book row carries (0.0 outside the queue).
     pub espera_s: f64,
 }
@@ -499,6 +502,7 @@ mod tests {
             numero: 538,
             ticket: None,
             candados_ok: None,
+            lote: None,
             espera_s: 0.0,
         };
         sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()], &[], false, true);

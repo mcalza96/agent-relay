@@ -8,7 +8,7 @@
 
 use relay_gate::delivery::{
     claves_gate_cambiadas, deliver, full, rechazo_candado, rechazo_candado_gate,
-    rechazo_candado_pr, FullRequest, Outcome, Request, NO_JUNIT,
+    rechazo_candado_pr, FullRequest, Lote, Outcome, Request, NO_JUNIT,
 };
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -123,6 +123,45 @@ fn a_pr_without_gate_keys_needs_no_seal() {
     let report = full(&full_req(&p, g.path(), &f, None), &GitCli, r.path()).unwrap();
     assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
     assert_eq!(book(g.path())[0]["tests"]["corridos"], 2);
+}
+
+/// A batch whose first PR changes `gate` is refused unless that very PR
+/// carries the seal: the last PR's seal does not cover it.
+#[test]
+fn a_batch_needs_the_seal_of_the_pr_that_changes_the_gate() {
+    let junit = "junit = \"r/a.xml\"\n";
+    let (r, g, p, origen) = repo(&format!(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\n{junit}"
+    ));
+    let (pr1, f1) = pr_con_config(
+        &p,
+        &format!("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && true\"\n{junit}"),
+    );
+    git(&p, &["checkout", "-q", "-b", "pr2", &origen]);
+    std::fs::write(p.join("dev.txt"), "d\n").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "pr2"]);
+    let pr2 = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", &f1]);
+    git(&p, &["merge", "-q", "--no-ff", "-m", "F2", "pr2"]);
+    let f2 = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", &origen]);
+    let gate = |sealed: &str, last: Option<&str>| {
+        let req = FullRequest {
+            gate_base: Some(f1.clone()),
+            lote: Some(Lote {
+                origen: origen.clone(),
+                sellos: [(sealed.to_string(), "owner OK M-1".to_string())].into(),
+            }),
+            ..full_req(&p, g.path(), &f2, last)
+        };
+        full(&req, &GitCli, r.path())
+    };
+    let err = gate(&pr2, Some("owner OK M-1")).unwrap_err().to_string();
+    assert!(err.contains("gate config changed vs main (gate)"), "{err}");
+    assert!(book(g.path()).is_empty(), "a refused batch runs nothing");
+    let report = gate(&pr1, None).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
 }
 
 /// Delivery reads the config of the judged tree too: main declares no

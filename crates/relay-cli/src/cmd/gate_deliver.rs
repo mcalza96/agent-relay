@@ -58,6 +58,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             sha_dev: option(args, "--sha-dev"),
             candados_ok: option(args, "--candados-ok"),
             seleccion_desde: None,
+            lote: None,
             complete_suite: false,
             disco: relay_gate::tree::Disco::Maquina,
         };

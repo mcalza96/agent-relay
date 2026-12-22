@@ -1,20 +1,24 @@
-//! Queued merges tested together with one full suite (MERGE-EN-LOTE).
+//! Queued merges tested together with one gate run (MERGE-EN-LOTE).
 //!
 //! When the merge lane takes a turn and 2 or more signed merge rows of the
 //! same project are waiting, the turn builds one chain F1 = main + PR1,
-//! F2 = F1 + PR2, … Fn in queue order (cap [`TOPE_LOTE`]) and gates Fn once:
+//! F2 = F1 + PR2, … Fn in queue order (cap [`TOPE_LOTE`]) and gates Fn once.
+//! That run is the declared selection over `main..Fn`, so it covers what
+//! every PR of the batch changes; the whole suite runs when the selection
+//! does not apply. The gate-key lock covers the same range, each PR under
+//! its own seal.
 //!
 //! - **Green:** F1..Fn are pushed to main in order (fast-forward; each Fi
 //!   keeps its own `fusion` GitHub message). Every PR is recorded as merged
-//!   with its own Fi. The invariant holds: Fn contains every Fi, and the
-//!   tree that passed is the one that lands.
+//!   with its own Fi. Fn contains every Fi, and the tree that passed is the
+//!   one that lands.
 //! - **Red:** nobody is returned yet. Bisect tests F⌈n/2⌉ and recurses to
 //!   find the first red Fi. The PRs before it merge as a batch over the
 //!   last green Fi; the red PR is returned with its own result; the rest go
-//!   back to the queue. With n ≤ 4 this is at most 2 extra suites.
-//! - A red the base already has is not blamed on the batch: the gate behind
-//!   [`MundoLote::puerta`] lets inherited red through, as `puerta_completa`
-//!   does for one PR.
+//!   back to the queue. With n ≤ 4 this is at most 2 extra runs.
+//! - **No verdict** ([`Puerta::Tope`]) on Fn: the batch ends in an error and
+//!   the caller takes the single path. A failing test ends here when Fn sits
+//!   on another fusion, because only a base already in main can lend its red.
 //!
 //! No second implementation: the chain reuses `fusion`, the row runner's
 //! gate and the push path. A batch of 1 is the caller's single path, not
@@ -56,8 +60,10 @@ pub struct Miembro<'a> {
 /// The world of a batch: the gate over a fusion, the forge head per PR,
 /// the merge veto and F publication per row.
 pub trait MundoLote {
-    /// Gate Fi (the fusion over `base` that completes `numero`'s PR) .
-    fn puerta(&self, numero: u64, fusion: &str, base: &str) -> Puerta;
+    /// Gate Fi (the fusion over `base` that completes `numero`'s PR).
+    /// `origen` is the main the batch was built from: the gate selects its
+    /// tests and checks the gate keys over `origen..fusion`.
+    fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta;
     /// Current forge head of `numero`; `None` skips the moved-head check.
     fn head_actual(&self, numero: u64) -> Option<String>;
     /// The merge veto over one member's row (`merge_veto::veto_merge`):
@@ -163,13 +169,14 @@ pub fn fusionar_lote(
     }
     let mut suites = 0usize;
     let mut bisect = Vec::new();
-    // One suite over Fn.
+    // One gate run over Fn.
     let ultima = fusiones.len() - 1;
     suites += 1;
     match m.puerta(
         miembros[activos[ultima]].numero,
         &fusiones[ultima],
         &base_de(&base, &fusiones, ultima),
+        &base,
     ) {
         Puerta::Verde => {
             bisect.push(format!("F{}: verde", fusiones.len()));
@@ -284,6 +291,7 @@ fn primera_roja(
             miembros[activos[medio]].numero,
             &fusiones[medio],
             &base_de(base, fusiones, medio),
+            base,
         ) {
             Puerta::Verde => {
                 bisect.push(format!("F{}: verde", medio + 1));

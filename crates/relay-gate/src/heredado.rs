@@ -90,6 +90,7 @@ pub fn fallan_en_base(p: &Pedido, git: &dyn Git) -> Option<BTreeSet<String>> {
         // The base run judges main's own tree; no merge seal applies.
         candados_ok: None,
         seleccion_desde: None,
+        lote: None,
         complete_suite: true,
         disco: p.disco,
     };
