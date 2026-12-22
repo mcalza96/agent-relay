@@ -94,7 +94,7 @@ pub fn require_inbox_arg(raw: Option<&str>, usage: &str) -> Result<PathBuf, Stri
     if raw.starts_with('-') || !Path::new(raw).is_dir() {
         return Err(format!("{raw} no es un buzón de agent-relay\n{usage}"));
     }
-    let base = crate::fs::canonical(Path::new(raw)).unwrap_or_else(|_| PathBuf::from(raw));
+    let base = crate::fs::absolute_as_typed(Path::new(raw)).unwrap_or_else(|_| PathBuf::from(raw));
     let resolved = resolve_inbox(&base);
     if not_inbox_reason(&resolved).is_some() || !has_mailbox_markers(&resolved) {
         return Err(format!("{raw} no es un buzón de agent-relay\n{usage}"));
@@ -109,7 +109,7 @@ pub fn require_inbox_arg(raw: Option<&str>, usage: &str) -> Result<PathBuf, Stri
 /// mailbox that reads an empty registry keeps today's errors, only the
 /// wrong-root case changes.
 pub fn require_inbox(root: &Path) -> Result<PathBuf, String> {
-    let base = crate::fs::canonical(root)
+    let base = crate::fs::absolute_as_typed(root)
         .or_else(|_| std::path::absolute(root))
         .unwrap_or_else(|_| root.to_path_buf());
     let resuelto = resolve_inbox(&base);
@@ -154,7 +154,7 @@ mod positional {
     }
 
     fn canonical(s: &str) -> PathBuf {
-        crate::fs::canonical(std::path::Path::new(s)).unwrap_or_else(|_| PathBuf::from(s))
+        crate::fs::absolute_as_typed(std::path::Path::new(s)).unwrap_or_else(|_| PathBuf::from(s))
     }
 
     #[test]

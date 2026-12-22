@@ -1068,6 +1068,17 @@ fn uso_de(quien: nix::sys::resource::UsageWho) -> Uso {
     )
 }
 
+/// The kernel resolves a cwd on unix; Windows reports it as the process was
+/// given it (`RUNNER~1`), so it is resolved here to compare with
+/// [`crate::fs::canonical`] paths. A directory in use must never read as free.
+fn cwd_resuelto(cwd: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(windows) {
+        crate::fs::canonical(cwd).unwrap_or_else(|_| cwd.to_path_buf())
+    } else {
+        cwd.to_path_buf()
+    }
+}
+
 /// One process row of a [`listar`] snapshot. Fields the platform or the
 /// owning user does not expose read as empty/zero (a foreign process's cwd
 /// or environ on macOS, for instance): the row exists, that field does not.
@@ -1083,7 +1094,7 @@ pub struct ProcesoInfo {
     pub exe: std::path::PathBuf,
     /// Argument vector as the platform hands it over (argv[0] first).
     pub cmdline: Vec<String>,
-    /// Working directory; empty when unreadable.
+    /// Working directory, resolved; empty when unreadable.
     pub cwd: std::path::PathBuf,
     /// Environment entries (`KEY=value`); empty when the platform or the
     /// owning user does not expose them.
@@ -1179,9 +1190,7 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
                     .exe()
                     .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
                 cmdline: p.cmd().iter().map(|a| texto(a)).collect(),
-                cwd: p
-                    .cwd()
-                    .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
+                cwd: p.cwd().map_or_else(std::path::PathBuf::new, cwd_resuelto),
                 environ: p.environ().iter().map(|a| texto(a)).collect(),
                 cpu_percent: p.cpu_usage(),
                 rss_bytes: p.memory(),
