@@ -2,7 +2,29 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_gate::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como, try_take_slot};
+use std::path::Path;
 use std::time::{Duration, Instant};
+
+fn contar_marcas(dir: &Path, prefix: &str) -> usize {
+    std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn esperar_marcas(dir: &Path, prefix: &str, n: usize) {
+    let limite = Instant::now() + Duration::from_secs(10);
+    while contar_marcas(dir, prefix) < n {
+        assert!(
+            Instant::now() < limite,
+            "markers {prefix} never reached {n}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 fn prefijos(p: &[&str]) -> Vec<String> {
     p.iter().map(|s| (*s).to_string()).collect()
@@ -183,6 +205,114 @@ fn a_stale_gate_marker_never_blocks_a_dev() {
     assert!(
         !dir.path().join(format!(".espera-gate-{pid}-0")).exists(),
         "the stale marker is swept"
+    );
+}
+
+// RANURA-POR-LLEGADA: with one slot and two devs waiting, the freed slot
+// goes to the one that arrived first, and a newcomer queues behind both.
+#[test]
+fn devs_take_the_freed_slot_in_arrival_order_and_a_newcomer_queues_behind() {
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let holder = take_slot(dir.path(), 1, Duration::from_millis(10), &mut |_| {}).unwrap();
+    let ruta = dir.path().to_path_buf();
+    let orden: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let esperar = |nombre: &'static str, orden: Arc<Mutex<Vec<&'static str>>>| {
+        let ruta = ruta.clone();
+        std::thread::spawn(move || {
+            let r =
+                take_slot_como(&ruta, 1, false, Duration::from_millis(10), &mut |_| {}).unwrap();
+            orden.lock().unwrap().push(nombre);
+            drop(r);
+        })
+    };
+    let first = esperar("first", Arc::clone(&orden));
+    esperar_marcas(dir.path(), ".espera-dev-", 1);
+    let second = esperar("second", Arc::clone(&orden));
+    esperar_marcas(dir.path(), ".espera-dev-", 2);
+    drop(holder);
+    let third = esperar("third", Arc::clone(&orden));
+    first.join().unwrap();
+    second.join().unwrap();
+    third.join().unwrap();
+    assert_eq!(
+        orden.lock().unwrap().as_slice(),
+        ["first", "second", "third"],
+        "the freed slot follows arrival order"
+    );
+}
+
+// RANURA-POR-LLEGADA: a dead dev waiter that arrived first is swept and
+// never blocks the next dev.
+#[test]
+fn a_dead_dev_marker_from_an_earlier_waiter_never_blocks_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid: i32 = 2_000_000_000;
+    assert!(
+        !relay_core::proceso::viva(pid),
+        "the stale-marker pid must be dead"
+    );
+    let marca = dir.path().join(format!(".espera-dev-{pid}-1-0"));
+    std::fs::write(&marca, "").unwrap();
+    let mut espero = false;
+    let r = take_slot_como(dir.path(), 1, false, Duration::from_millis(10), &mut |_| {
+        espero = true;
+    })
+    .unwrap();
+    assert!(
+        !espero,
+        "no live waiter ahead, the dev takes the slot at once"
+    );
+    assert_eq!(r.indice, 0);
+    assert!(!marca.exists(), "the stale marker is swept");
+}
+
+// RANURA-POR-LLEGADA: a waiter whose marker cannot be written still waits,
+// only without order: it queues behind the marked waiter ahead of it.
+#[cfg(unix)]
+#[test]
+fn a_waiter_whose_marker_cannot_be_written_waits_without_order() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+    let dir = tempfile::tempdir().unwrap();
+    let holder = take_slot(dir.path(), 1, Duration::from_millis(10), &mut |_| {}).unwrap();
+    let marca = dir
+        .path()
+        .join(format!(".espera-dev-{}-1-99", std::process::id()));
+    std::fs::write(&marca, "").unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    drop(holder);
+    let ruta = dir.path().to_path_buf();
+    let (tx, rx) = mpsc::channel();
+    let hilo = std::thread::spawn(move || {
+        let r = take_slot_como(&ruta, 1, false, Duration::from_millis(10), &mut |_| {}).unwrap();
+        let _ = tx.send(r.indice);
+    });
+    let temprano = rx.recv_timeout(Duration::from_millis(300));
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        temprano.is_err(),
+        "the unmarked waiter must queue behind the marked one"
+    );
+    std::fs::remove_file(&marca).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), 0);
+    hilo.join().unwrap();
+}
+
+// RANURA-POR-LLEGADA: the wait marker is removed on an error return too.
+#[test]
+fn wait_marker_is_removed_on_the_error_return() {
+    let dir = tempfile::tempdir().unwrap();
+    // Slot 0 cannot be opened as a file, so the first attempt errors.
+    std::fs::create_dir(dir.path().join("slot-0.lock")).unwrap();
+    let r = take_slot_como(dir.path(), 2, false, Duration::from_millis(10), &mut |_| {
+        panic!("no wait")
+    });
+    assert!(r.is_err());
+    assert_eq!(
+        contar_marcas(dir.path(), ".espera-dev-"),
+        0,
+        "no wait marker survives the error return"
     );
 }
 
