@@ -184,3 +184,34 @@ fn a_request_that_cannot_launch_does_not_hold_the_line() {
     let (pausada, motivo) = puede(&a, 5);
     assert!(pausada, "a paused project launches nothing: {motivo:?}");
 }
+
+/// A returned request keeps its place: requeued last, it still goes before
+/// the requests made after it, in its own queue and against other projects.
+#[test]
+fn a_returned_request_keeps_the_time_it_was_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—"), ("A-2", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    // Asked at 20:59:30 -0300 (23:59:30Z the day before), requeued at :50.
+    encolar(
+        &a,
+        "A-2",
+        50,
+        serde_json::json!({
+            "id": "A-2--20261220205930-7",
+            "retry": true,
+            "created": "2026-12-20 21:00 -0300",
+        }),
+    );
+    let cola: Vec<String> = relay_engine::lanzador::elegir::cola_pendiente(&a.join("inbox"))
+        .iter()
+        .map(|c| c.campo("ticket").unwrap().to_string())
+        .collect();
+    assert_eq!(cola, ["A-2", "A-1"], "the rework goes first");
+    let (pasa, motivo) = puede(&b, 5);
+    assert!(!pasa, "b arrived after the rework was asked");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-2 de a"));
+}
