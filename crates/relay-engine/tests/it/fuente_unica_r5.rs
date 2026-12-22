@@ -53,48 +53,8 @@ fn stage_row(root: &Path, id: &str, status: &str, suffix: &str, ts: &str, extra:
 /// document goes to the destination `ruta` through `registrar_recibo`, so
 /// the row suffix tracks the file it lands on.
 fn escribir_real(root: &Path, ruta: &Path, datos: &Value, n: &mut u64) {
-    let nombre = ruta.file_name().unwrap().to_string_lossy().into_owned();
-    let id = nombre
-        .split(".json")
-        .next()
-        .unwrap_or("")
-        .split(".delivery")
-        .next()
-        .unwrap_or("");
-    let pid = PedidoId::nuevo(id).unwrap();
-    let mut carga: serde_json::Map<String, Value> = datos
-        .as_object()
-        .unwrap()
-        .iter()
-        .filter(|(k, _)| !k.starts_with('_'))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    for sufijo in [
-        ".json.claim",
-        ".json.blocked",
-        ".json.discarded",
-        ".json",
-        ".delivery",
-    ] {
-        if nombre.ends_with(sufijo) {
-            carga.insert("_sufijo".into(), json!(sufijo));
-            break;
-        }
-    }
-    carga.insert("id".into(), json!(id));
-    carga.insert("_ruta".into(), json!(ruta.to_string_lossy().to_string()));
     *n += 1;
-    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
-    relay_log::registrar_recibo(
-        &mut base,
-        root,
-        &pid,
-        &Value::Object(carga),
-        "2026-12-10T01:00:00Z",
-        "lanzador",
-        &format!("fuente-unica-r5-write/{id}#{n}"),
-    )
-    .unwrap();
+    relay_engine::lanzador::reserva::escribir(root, ruta, datos, "2026-12-10T01:00:00Z").unwrap();
 }
 
 fn inbox() -> (tempfile::TempDir, PathBuf) {
@@ -223,7 +183,7 @@ fn a_fileless_orphan_claim_returns_to_the_queue_as_a_transition() {
         ".json.claim",
         "2026-12-10T00:00:00Z",
         json!({"ticket": "T-1", "pm": "PM-x", "launcher_pid": 999_999,
-               "fase": "reservado", "intentos": 0}),
+               "fase": "reservado", "cli_desde": 1_700_000_000_i64, "intentos": 0}),
     );
     let mut r = Doble {
         root: root.clone(),
@@ -239,6 +199,15 @@ fn a_fileless_orphan_claim_returns_to_the_queue_as_a_transition() {
         .expect("returned claim row");
     assert_eq!(devuelto["status"], json!("pending"));
     assert_eq!(devuelto["intentos"], json!(1));
+    // RECIBO-QUITA-CAMPOS: returning the claim to the queue names the full
+    // document without the claim keys, so none of them resurrects from the
+    // stored row through the merge.
+    for clave in ["launcher_pid", "fase", "cli_desde"] {
+        assert!(
+            devuelto.get(clave).is_none(),
+            "{clave} en la fila devuelta: {devuelto}"
+        );
+    }
     assert!(
         !root
             .join(".lanzar")

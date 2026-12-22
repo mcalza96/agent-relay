@@ -156,6 +156,108 @@ fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_s
     );
 }
 
+/// RECIBO-QUITA-CAMPOS: the quota branch of `lanzar` removes `launcher_pid`
+/// from its copy and writes through `escribir` + `mover`; with the real
+/// writer over a real base, the pid claimed by `reclamar` must not survive
+/// in the stored row the pending request comes back with.
+#[test]
+fn quota_requeue_drops_launcher_pid_from_the_stored_row() {
+    use relay_core::evento::CausaCaida;
+    use relay_engine_base::lanzador::lanzar::{lanzar, FallaCli, Mundo};
+    use serde_json::{json, Value};
+    use std::path::{Path, PathBuf};
+
+    struct MundoBaseReal {
+        root: PathBuf,
+    }
+    impl MundoBaseReal {
+        fn ruta(entry: &Value) -> PathBuf {
+            PathBuf::from(entry["_path"].as_str().unwrap_or(""))
+        }
+        fn escribir_real(&self, ruta: &Path, entry: &Value) {
+            relay_engine::lanzador::reserva::escribir(
+                &self.root,
+                ruta,
+                entry,
+                "2026-12-10T01:00:00Z",
+            )
+            .unwrap();
+        }
+    }
+    impl Mundo for MundoBaseReal {
+        fn preparar(&mut self, _: &Value) -> Result<Value, String> {
+            Ok(json!({"directory": "/wt"}))
+        }
+        fn reintentar_preparacion(&mut self, _: &mut Value, _: &str) -> bool {
+            false
+        }
+        fn escribir(&mut self, entry: &Value) -> Result<(), String> {
+            let ruta = Self::ruta(entry);
+            self.escribir_real(&ruta, entry);
+            Ok(())
+        }
+        fn arrancar(&mut self, _: &Value, _: &str) -> Result<String, FallaCli> {
+            Err(FallaCli::Cuota {
+                harness: "opencode".into(),
+                reanudar: None,
+            })
+        }
+        fn sesion_recuperada(&mut self, _: &Value) -> Option<String> {
+            None
+        }
+        fn registrar(&mut self, _: &Value, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn registrada(&mut self, _: &str) -> Option<String> {
+            None
+        }
+        fn mover(&mut self, entry: &mut Value, sufijo: &str) -> Result<(), String> {
+            let origen = Self::ruta(entry);
+            let base = origen.to_string_lossy();
+            let raiz = base.trim_end_matches(".claim").trim_end_matches(".json");
+            let destino = format!("{raiz}.json{sufijo}");
+            let destino_ruta = PathBuf::from(&destino);
+            self.escribir_real(&destino_ruta, entry);
+            if origen != destino_ruta {
+                let _ = std::fs::remove_file(&origen);
+            }
+            if let Some(m) = entry.as_object_mut() {
+                m.insert("_path".into(), json!(destino));
+            }
+            Ok(())
+        }
+        fn pausar_harness(&mut self, _: &str, _: Option<&str>) {}
+        fn sin_sesion(&mut self, _: &mut Value, _: CausaCaida, _: &str, _: Option<&str>) {}
+        fn avisar(&mut self, _: &Value, _: &str) {}
+        fn omitir_tick(&mut self, _: &str) {}
+        fn prompt(&mut self, _: &Value) -> String {
+            "p".into()
+        }
+    }
+
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("inbox");
+    let q = root.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let id = "T-1--PM-x--1";
+    let claim = q.join(format!("{id}.json.claim"));
+    let mut entry = json!({
+        "id": id, "ticket": "T-1", "pm": "PM-x", "status": "launching",
+        "launcher_pid": 999_999, "fase": "reservado", "intentos": 0,
+        "_path": claim.to_string_lossy(),
+    });
+    relay_engine::lanzador::reserva::escribir(&root, &claim, &entry, "2026-12-10T00:00:00Z")
+        .unwrap();
+    let mut m = MundoBaseReal { root: root.clone() };
+    assert_eq!(lanzar(&mut m, &mut entry, 9), None);
+    let fila = relay_log::receipt_at(&root, id).expect("la fila guardada");
+    assert_eq!(fila["status"], json!("pending"), "{fila}");
+    assert!(
+        fila.get("launcher_pid").is_none(),
+        "launcher_pid sobrevive en la fila reencolada por cuota: {fila}"
+    );
+}
+
 /// A git fetch the network did not answer is not a request defect: the
 /// launch goes back to the queue behind the retry deadline with no blocked
 /// notice, and the next try (fetch healed) launches.

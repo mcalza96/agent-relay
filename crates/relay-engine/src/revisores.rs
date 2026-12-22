@@ -2654,6 +2654,47 @@ mod pruebas {
         );
     }
 
+    // RECIBO-QUITA-CAMPOS: requeueing a discarded review (same deterministic
+    // id) writes a fresh document that does not name the dead attempt's
+    // session/fase/dev/motivo, so none of them is inherited from the
+    // discarded row through the merge.
+    #[test]
+    fn reencolar_una_revision_descartada_nace_sin_los_campos_del_intento() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let rid = id("P-1", &h, LENTE_INVERSO);
+        let descartada = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "status": "descartado", "motivo": "head nuevo registrado",
+            "session": "ses_vieja", "fase": "revisando",
+            "dev": {"pid": 4242, "inicio": "2026-12-19T00:00:00Z"},
+        });
+        let destino = qdir(&c.root).join(format!("{rid}{}", relay_log::DISCARDED_SUFFIX));
+        reserva::escribir(&c.root, &destino, &descartada, "2026-12-19T00:00:00Z").unwrap();
+        encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
+        let fila = cola(&c)
+            .into_iter()
+            .find(|x| x.data["id"].as_str() == Some(rid.as_str()))
+            .expect("la revisión reencolada");
+        assert_eq!(fila.suffix, ".json", "{}", fila.data);
+        for clave in ["session", "fase", "dev", "motivo"] {
+            assert!(
+                fila.data.get(clave).is_none(),
+                "{clave} heredado del intento descartado: {}",
+                fila.data
+            );
+        }
+        let guardada = relay_log::receipt_at(&c.root, &rid).expect("la fila guardada");
+        for clave in ["session", "fase", "dev", "motivo"] {
+            assert!(
+                guardada.get(clave).is_none(),
+                "{clave} en la fila: {guardada}"
+            );
+        }
+    }
+
     // LENTE-NUCLEO (a): un head que toca una zona [firma] suma la lente
     // nucleo, más allá de `n`, marcada en sombra.
     #[test]

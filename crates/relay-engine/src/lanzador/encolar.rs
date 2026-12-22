@@ -656,26 +656,13 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["expected"] = json!(e);
         }
         let ruta = qd.join(format!("{uniq}.json"));
-        // RECIBO-QUITA-CAMPOS: `data` is a fresh queue document. On a rework
-        // the order id is reused, so the stored attempt's keys this document
-        // does not name (session, commit, base, …) leave through the
-        // explicit removal — the same wholesale drop the pre-merge writer
-        // made, now named instead of carried by `_ruta`.
-        let quitar: Vec<String> = relay_log::receipt_at(&root, &uniq)
-            .and_then(|d| d.as_object().cloned())
-            .map(|guardado| {
-                guardado
-                    .keys()
-                    .filter(|c| !c.starts_with('_') && data.get(*c).is_none())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        crate::lanzador::reserva::escribir_quitando(
+        // RECIBO-QUITA-CAMPOS: `data` is a fresh queue document, so the
+        // stored attempt's un-named keys leave through `reserva::escribir`,
+        // which computes that removal once for every queue write.
+        crate::lanzador::reserva::escribir(
             &root,
             &ruta,
             &data,
-            &quitar.iter().map(String::as_str).collect::<Vec<&str>>(),
             &relay_engine_base::consumidor::ahora_iso(),
         )?;
         // C1: a relaunch supersedes every earlier non-terminal request of the
