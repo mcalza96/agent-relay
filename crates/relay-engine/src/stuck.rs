@@ -568,7 +568,7 @@ mod pruebas {
         let relanzamiento = Relanzamiento {
             prompt: "/g/prompts/T-1.md",
             project: "/repo",
-            harness: "opencode",
+            harness: "harness-x",
             modelo: "modelo-x",
         };
         let texto = mensaje_escalamiento(
@@ -581,7 +581,7 @@ mod pruebas {
         assert!(
             texto.contains(
                 "relay inbox lanzar /g/inbox --ticket T-1 --prompt /g/prompts/T-1.md \
-                 --repo /repo --harness opencode --modelo modelo-x \
+                 --repo /repo --harness harness-x --modelo modelo-x \
                  --retry --causa sin-avance"
             ),
             "{texto}"
