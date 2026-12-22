@@ -633,9 +633,7 @@ fn plan_readers_read_base_rows() {
 /// (the `leftover_lines` half died with the bridge module in PUENTE).
 #[test]
 fn reconciliar_reads_base_rows() {
-    use relay_engine_motor::reconciliar::{
-        pasar_con_memoria, Efecto, Ejecutor, MemoriaFallos, Vista,
-    };
+    use relay_engine_motor::reconciliar::{pasar_en, Efecto, Ejecutor, MemoriaFallos, Vista};
     #[derive(Default)]
     struct Doble {
         en_main: BTreeSet<String>,
@@ -693,12 +691,13 @@ fn reconciliar_reads_base_rows() {
         en_main: [sha.clone()].into_iter().collect(),
     };
     let mut ejecutor = Registro::default();
-    let _ = pasar_con_memoria(
+    let _ = pasar_en(
         &root,
         &doble,
         &mut ejecutor,
         1_765_000_000.0,
         &mut MemoriaFallos::nuevo(),
+        None,
     );
     assert_eq!(
         ejecutor.aplicados,

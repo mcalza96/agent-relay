@@ -523,19 +523,10 @@ fn duenos_del_registro(inbox: &Path) -> BTreeMap<String, String> {
 /// line per effect for the motor log, and the notices for failed effects.
 /// An effect that already failed over the current receipt contents counts
 /// as `omitidos` in [`MemoriaFallos`] instead of running again.
-pub fn pasar_con_memoria(
-    inbox: &Path,
-    vista: &dyn Vista,
-    ejecutor: &mut dyn Ejecutor,
-    ahora: f64,
-    memoria: &mut MemoriaFallos,
-) -> SalidaPaso {
-    pasar_en(inbox, vista, ejecutor, ahora, memoria, None)
-}
-
-/// [`pasar_con_memoria`] over the receipts of `alcance` only, or every
-/// receipt with `None`. A scoped pass skips the orphan sweep: orphans have
-/// no new event by definition, the periodic pass finds them.
+///
+/// Runs over the receipts of `alcance` only, or every receipt with `None`. A
+/// scoped pass skips the orphan sweep: orphans have no new event by
+/// definition, the periodic pass finds them.
 pub fn pasar_en(
     inbox: &Path,
     vista: &dyn Vista,
