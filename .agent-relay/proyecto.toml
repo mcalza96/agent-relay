@@ -66,6 +66,14 @@ gate_entrega = [
   "CARGO_BUILD_JOBS=4 cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
+# MERGE-SELECCION-WINDOWS: when a merge runs the delivery selection over F
+# instead of the full `gate` above, the core appends this phase at the end
+# of the selection, so a Windows-only break cannot reach main behind a
+# green selection. Same guarded command as `gate`; the full suite carries
+# it there, so it never runs twice, and delivery (`entregar`) never runs it.
+gate_fusion = [
+  'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
+]
 # TESTS-ARBOL (SELECCION-ARBOL): tests que leen todo el árbol (`crates/`) y
 # juzgan cualquier crate. El núcleo los antepone a `gate_entrega` en la
 # selección de entrega (siempre, sin importar qué crates toque el diff) y

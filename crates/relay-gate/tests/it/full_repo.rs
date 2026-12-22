@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::{escaped_path, init, Builder, Repo};
-use relay_gate::delivery::{full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
+use relay_gate::delivery::{deliver, full, FullRequest, Outcome, Request, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -718,13 +718,17 @@ fn repo_con_unidades(config: &str, units: &[(&str, &[&str])]) -> (Repo, tempfile
 /// Selection config for the tests below: the full `gate` writes its pass
 /// JUnit and leaves a sentinel in `runs`; the delivery selection copies
 /// the same JUnit and echoes the selectors it got.
-fn config_con_seleccion(runs: &Path, arbol: Option<&str>) -> String {
+fn config_con_seleccion(runs: &Path, arbol: Option<&str>, fusion: Option<&str>) -> String {
     let arbol_linea = arbol
         .map(|a| format!("tests_arbol = [\"{a}\"]\n"))
+        .unwrap_or_default();
+    let fusion_linea = fusion
+        .map(|f| format!("gate_fusion = [\"{f}\"]\n"))
         .unwrap_or_default();
     format!(
         "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo suite >> {runs}\"\n\
          gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"echo SEL={{seleccion}}\"]\n\
+         {fusion_linea}\
          {arbol_linea}\
          junit = \"r/a.xml\"\n\
          [seleccion]\n\
@@ -777,7 +781,7 @@ fn cargo_falso(bin: &Path) {
 fn without_a_green_base_the_merge_runs_the_selection_over_f_with_dependents_and_tree_tests() {
     let out = tempfile::tempdir().unwrap();
     let runs = out.path().join("suite.txt");
-    let config = config_con_seleccion(runs.as_path(), Some("-p hoja --test it"));
+    let config = config_con_seleccion(runs.as_path(), Some("-p hoja --test it"), None);
     let (r, g, base) = repo_con_unidades(
         &config,
         &[
@@ -857,7 +861,7 @@ fn without_a_green_base_the_merge_runs_the_selection_over_f_with_dependents_and_
 fn a_main_side_change_carried_by_f_selects_its_dependents() {
     let out = tempfile::tempdir().unwrap();
     let runs = out.path().join("suite.txt");
-    let config = config_con_seleccion(runs.as_path(), None);
+    let config = config_con_seleccion(runs.as_path(), None, None);
     let (r, g, _base) = repo_con_unidades(
         &config,
         &[
@@ -898,7 +902,7 @@ fn a_main_side_change_carried_by_f_selects_its_dependents() {
 fn an_unreadable_base_runs_the_complete_suite() {
     let out = tempfile::tempdir().unwrap();
     let runs = out.path().join("suite.txt");
-    let config = config_con_seleccion(runs.as_path(), None);
+    let config = config_con_seleccion(runs.as_path(), None, None);
     let (mut r, g, _base) = repo_con_unidades(
         &config,
         &[
@@ -927,7 +931,7 @@ fn an_unreadable_base_runs_the_complete_suite() {
 fn a_broad_selection_over_f_runs_the_complete_suite() {
     let out = tempfile::tempdir().unwrap();
     let runs = out.path().join("suite.txt");
-    let config = config_con_seleccion(runs.as_path(), None);
+    let config = config_con_seleccion(runs.as_path(), None, None);
     let nombres: Vec<String> = (0..10).map(|i| format!("u{i}")).collect();
     let units: Vec<(&str, &[&str])> = nombres.iter().map(|n| (n.as_str(), &[][..])).collect();
     let (r, g, _base) = repo_con_unidades(&config, &units);
@@ -986,6 +990,241 @@ fn without_gate_entrega_the_merge_runs_the_complete_suite() {
     assert_eq!(row["modo"], "completa");
     assert_eq!(row["sin"], serde_json::json!(["afectados"]));
     assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
+}
+
+// MERGE-SELECCION-WINDOWS: a selection that replaces the full suite over
+// the merge (green-base or over-F path) runs the declared `gate_fusion`
+// phases last; a red one rejects; the full suite and delivery never run
+// them; without the key the selection phases are today's.
+#[test]
+fn after_an_outside_advance_the_selection_runs_gate_fusion_last() {
+    let out = tempfile::tempdir().unwrap();
+    let orden = out.path().join("orden.txt");
+    let (r, g, base) = repo(
+        &format!(
+            "gate = \"exit 7\"\ngate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo sel >> {orden}\"\ngate_fusion = [\"echo fusion >> {orden}\"]\njunit = \"r/a.xml\"\n",
+            orden = escaped_path(&orden)
+        ),
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("otro"), "x").unwrap();
+    r.git(&["add", "otro"]).unwrap();
+    r.git(&["commit", "-q", "-m", "outside advance"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let req = FullRequest {
+        seleccion_desde: Some(base.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "the suite (exit 7) never ran");
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "incremental");
+    assert_eq!(
+        std::fs::read_to_string(&orden).unwrap(),
+        "sel\nfusion\n",
+        "the fusion phase runs after the selection phases"
+    );
+}
+
+#[test]
+fn a_red_gate_fusion_phase_rejects_a_selection_since_the_green_base() {
+    let (r, g, base) = repo(
+        "gate = \"exit 7\"\ngate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\ngate_fusion = [\"if [ -f malo.txt ]; then echo fusion-roja; exit 1; fi\"]\njunit = \"r/a.xml\"\n",
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("malo.txt"), "x").unwrap();
+    r.git(&["add", "malo.txt"]).unwrap();
+    r.git(&["commit", "-q", "-m", "outside advance"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let req = FullRequest {
+        seleccion_desde: Some(base),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "a red fusion phase rejects: {:?} {}",
+        report.outcome,
+        report.output
+    );
+    assert!(report.output.contains("fusion-roja"), "{}", report.output);
+}
+
+#[test]
+fn without_gate_fusion_a_selection_since_runs_only_its_declared_phases() {
+    let out = tempfile::tempdir().unwrap();
+    let orden = out.path().join("orden.txt");
+    let (r, g, base) = repo(
+        &format!(
+            "gate = \"exit 7\"\ngate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo sel >> {orden}\"\njunit = \"r/a.xml\"\n",
+            orden = escaped_path(&orden)
+        ),
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("otro"), "x").unwrap();
+    r.git(&["add", "otro"]).unwrap();
+    r.git(&["commit", "-q", "-m", "outside advance"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let req = FullRequest {
+        seleccion_desde: Some(base),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "the suite (exit 7) never ran");
+    assert_eq!(book(g.path())[0]["modo"], "incremental");
+    assert_eq!(std::fs::read_to_string(&orden).unwrap(), "sel\n");
+}
+
+#[test]
+fn without_a_green_base_the_merge_selection_over_f_runs_gate_fusion() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let extra = out.path().join("extra.txt");
+    let fusion = format!("echo extra >> {}", escaped_path(&extra));
+    let config = config_con_seleccion(runs.as_path(), None, Some(&fusion));
+    let (r, g, base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "incremental");
+    assert_eq!(row["seleccion_desde"], base.as_str());
+    assert!(
+        std::fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .is_empty(),
+        "the full suite never ran"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&extra).unwrap(),
+        "extra\n",
+        "the fusion phase ran once"
+    );
+}
+
+#[test]
+fn a_red_gate_fusion_phase_rejects_the_selection_over_f() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(
+        runs.as_path(),
+        None,
+        Some("if [ -f malo.txt ]; then echo fusion-roja; exit 1; fi"),
+    );
+    let (r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    std::fs::write(r.path().join("app/malo.txt"), "x").unwrap();
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "a red fusion phase rejects: {:?} {}",
+        report.outcome,
+        report.output
+    );
+    assert!(report.output.contains("fusion-roja"), "{}", report.output);
+    assert!(
+        std::fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .is_empty(),
+        "the full suite never ran"
+    );
+}
+
+#[test]
+fn a_complete_suite_request_does_not_run_gate_fusion() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let extra = out.path().join("extra.txt");
+    let fusion = format!("echo extra >> {}", escaped_path(&extra));
+    let config = config_con_seleccion(runs.as_path(), None, Some(&fusion));
+    let (r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let req = FullRequest {
+        complete_suite: true,
+        ..request(r.path(), g.path(), &f)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert_eq!(book(g.path())[0]["modo"], "completa");
+    assert_eq!(
+        std::fs::read_to_string(&runs).unwrap().trim(),
+        "suite",
+        "the full suite ran"
+    );
+    assert!(
+        std::fs::read_to_string(&extra)
+            .unwrap_or_default()
+            .is_empty(),
+        "gate_fusion never runs alongside the full suite"
+    );
+}
+
+#[test]
+fn delivery_never_runs_gate_fusion() {
+    let out = tempfile::tempdir().unwrap();
+    let extra = out.path().join("extra.txt");
+    let (r, g, head) = repo(
+        &format!(
+            "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\ngate_fusion = [\"echo extra >> {extra}\"]\njunit = \"r/a.xml\"\n",
+            extra = escaped_path(&extra)
+        ),
+        &[],
+    );
+    let req = Request {
+        project: r.path().join("app"),
+        gestion: g.path().to_path_buf(),
+        head: head.clone(),
+        class: "mejora".to_string(),
+        sha_dev: Some(head),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert!(
+        std::fs::read_to_string(&extra)
+            .unwrap_or_default()
+            .is_empty(),
+        "delivery never runs a fusion phase"
+    );
 }
 
 /// A dependency is never a link into the project (costos 2026-12-14: a
