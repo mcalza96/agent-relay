@@ -347,8 +347,10 @@ fn en_zona(p: &Previo, head: &str) -> bool {
 
 /// Whether every order of the PR already stands queued at `head` (with
 /// its approval of that head recorded): queueing it again would only
-/// write a second `EncoladaMerge` fact over the same queue row.
-fn todos_encolados(root: &Path, pr: u64, head: &str) -> bool {
+/// write a second `EncoladaMerge` fact over the same queue row, and a merge
+/// batch may take it as approved. An unreadable order answers `false`.
+#[must_use]
+pub fn todos_encolados(root: &Path, pr: u64, head: &str) -> bool {
     let pedidos = recibos::pedidos_de_pr(root, pr);
     if pedidos.is_empty() {
         return false;

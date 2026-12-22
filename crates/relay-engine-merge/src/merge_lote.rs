@@ -1,7 +1,7 @@
 //! Queued merges tested together with one gate run (MERGE-EN-LOTE).
 //!
-//! When the merge lane takes a turn and 2 or more signed merge rows of the
-//! same project are waiting, the turn builds one chain F1 = main + PR1,
+//! When the merge lane takes a turn and 2 or more waiting merge rows of the
+//! same project could each merge alone, the turn builds one chain F1 = main + PR1,
 //! F2 = F1 + PR2, … Fn in queue order (cap [`TOPE_LOTE`]) and gates Fn once.
 //! That run is the declared selection over `main..Fn`, so it covers what
 //! every PR of the batch changes; the whole suite runs when the selection
