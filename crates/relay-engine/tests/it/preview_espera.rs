@@ -380,7 +380,6 @@ fn registrar(c: &Caso, statuses: &str) -> Value {
         reciente_head: &c.head,
         base: Some("b4se"),
         cupo: json!({"estado": "ok"}),
-        cambia_matriz: false,
         excepcion: None,
         git: &GitCli,
         forja: &f,

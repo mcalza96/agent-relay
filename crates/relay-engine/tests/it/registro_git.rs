@@ -1,5 +1,4 @@
-//! Git facts of `registrar-pr` and the BORRA-PYTHON net. Replaces the
-//! Python tests of `_previa_fusion`, `_ancestor` and `_exigir_neto_python`.
+//! Git facts of `registrar-pr`: ancestry and the merge precheck.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::merge_previo::previa_fusion;
@@ -43,38 +42,4 @@ fn ancestry_and_the_merge_precheck_name_the_conflict() {
         previa_fusion(&GitCli, p, &main, &limpia).unwrap(),
         (true, vec![])
     );
-}
-
-#[test]
-fn the_d41_gate_reads_port_and_adapters_from_git() {
-    use relay_engine_servicio::capacidades_harness::{
-        cambia_matriz, es_de_adapter, exigir_capacidades_harness,
-    };
-    assert!(es_de_adapter("scripts/harness.py") && es_de_adapter("adapters/x/adapter.toml"));
-    assert!(
-        !es_de_adapter("adapters/x/harness.py")
-            && !es_de_adapter("adapters/x/y/adapter.toml")
-            && !es_de_adapter("scripts/otro.py")
-    );
-    for r in ",adapters//adapter.toml,adapters/x/adapter.toml/,/adapters/x/adapter.toml".split(',')
-    {
-        assert!(!es_de_adapter(r) && !es_de_adapter(&format!("o{r}")), "{r}");
-    }
-    let d = repo();
-    let p = d.app();
-    let puerto = "def exigir_capacidades_nuevas(): pass\nBASICA = \"basica\"\nCONOCIDAS = frozenset({BASICA})\n";
-    commit(p, "scripts/harness.py", puerto);
-    let marca = "[matriz]\n\"basica\" = { estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }\n";
-    let base = commit(p, "adapters/x/adapter.toml", marca);
-    let nuevo = format!("{puerto}NUEVA = \"nueva\"\nCONOCIDAS = frozenset({{BASICA, NUEVA}})\n");
-    commit(p, "scripts/harness.py", &nuevo);
-    let pendiente =
-        format!("{marca}\"nueva\" = {{ estado = \"pendiente\", ticket = \"T-NUEVA\" }}\n");
-    let head = commit(p, "adapters/x/adapter.toml", &pendiente);
-    assert!(cambia_matriz(&GitCli, p, &base, &head).unwrap());
-    let e = exigir_capacidades_harness(&GitCli, p, &base, &head).unwrap_err();
-    assert!(e.contains("x: nueva"), "{e}");
-    let completa = format!("{marca}\"nueva\" = {{ estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }}\n");
-    let ok = commit(p, "adapters/x/adapter.toml", &completa);
-    assert!(exigir_capacidades_harness(&GitCli, p, &base, &ok).is_ok());
 }

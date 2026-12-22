@@ -1,7 +1,7 @@
 //! Phase 1 of `registrar-pr` (RUST-66 B): ports `register.register_pr`.
 //! Observes the PR, rejects what cannot be registered (other request,
-//! parts, freeze, net Python, harness matrix, tree checks, conflict, red
-//! without fix) and hands the photo to phase 2 (`registro_completar`).
+//! parts, freeze, tree checks, conflict) and hands the photo to phase 2
+//! (`registro_completar`).
 //! No suite runs here: `mergear` runs it over the merged tree.
 
 use crate::motor_real::Objetivo;
@@ -132,15 +132,6 @@ fn unica(r: &mut Registro<'_>, entry: &Value, recibos: &[(String, Value)]) -> Re
         relay_engine::avanzar::Falla::Error(m)
         | relay_engine::avanzar::Falla::Espera { motivo: m, .. } => m,
     })
-}
-
-/// Body of the PR as the forge serves it (empty when it has none).
-fn reemplazo_cuerpo(forja: &dyn GitHub, project: &Path, pr: u64) -> Result<String, String> {
-    let repo = project.to_string_lossy();
-    let nombre = forja.nombre_forja(&repo)?;
-    let crudo = forja.api(&repo, &format!("repos/{nombre}/pulls/{pr}"))?;
-    let v: Value = serde_json::from_str(&crudo).map_err(|_| "respuesta de PR inválida")?;
-    Ok(texto(&v, "body").to_string())
 }
 
 /// Phase 1; answers the receipt as phase 2 wrote it.
@@ -279,8 +270,6 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         .map_err(|e| e.to_string())?
         .trim()
         .to_string();
-    let cambia_matriz =
-        relay_engine_servicio::capacidades_harness::cambia_matriz(r.git, project, &main, &head)?;
     let via = format!("--pedido {id}");
     let rango = format!("{main}...{head}");
     let diff = r
@@ -301,22 +290,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
             ));
         }
     }
-    if !ticket.is_empty()
-        && !gestion_entry.as_os_str().is_empty()
-        && relay_engine_servicio::registro_git::es_epic_rust(gestion_entry, ticket)
-    {
-        let cuerpo = reemplazo_cuerpo(&*r.forja, project, pr)?;
-        relay_engine_servicio::registro_reemplazo::exigir_reemplazos(
-            r.git, project, &main, &head, &cuerpo,
-        )
-        .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}; no se corre el gate"))?;
-    }
     observado.insert("archivos_diff".into(), json!(archivos));
-    if cambia_matriz {
-        relay_engine_servicio::capacidades_harness::exigir_capacidades_harness(
-            r.git, project, &main, &head,
-        )?;
-    }
     if let Some(motivo) = no_vacio(r.candados_ok) {
         let firma_val = r.firma.map(firma_json);
         let fijado = Some(head.as_str())
@@ -397,7 +371,6 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         reciente_head: reciente.head.as_str(),
         base: Some(&main),
         cupo: r.cupo.clone(),
-        cambia_matriz,
         excepcion: excepcion.as_deref(),
         git: r.git,
         forja: &*r.forja,

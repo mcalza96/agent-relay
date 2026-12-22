@@ -1050,7 +1050,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-engine/tests/it/registro_git.rs",
         "relay-engine/tests/it/registro_pr.rs",
         "relay-engine/tests/it/registro_preview.rs",
-        "relay-engine/tests/it/registro_reemplazo.rs",
         "relay-engine/tests/it/registro_rework_hereda.rs",
         "relay-engine/tests/it/request_states_clean.rs",
         "relay-engine/tests/it/resuelto_paridad.rs",
