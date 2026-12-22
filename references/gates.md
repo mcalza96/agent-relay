@@ -61,17 +61,17 @@ reports. The dev does not change it.
 ### A test assertion is a gate
 
 Rewriting an assertion so that one's own change passes is changing a gate, and a commit message
-that says «gates intact» is a claim, not evidence. Before closing, the supervisor runs
-`relay candados <repo> <ticket's shas>`: it prints every assertion line the commits removed
-from a test file (a modified assertion counts, since its old line is gone), and exits 1 if there
-is any. The inverse lens classifies each one: either it is justified in the report (a rewrite that
-keeps what the test blocks) or it goes to the human for the OK above. The motor seals the
-justified ones and escalates the rest (`CANDADOS-POR-LENTE`).
+that says «gates intact» is a claim, not evidence. Before closing, la prefirma de `entregar`
+lista cada assertion que los commits del ticket quitaron de un archivo de test (un assert
+modificado cuenta, porque su línea vieja ya no está). La lente inverso clasifica cada uno:
+o queda justificado en el reporte (una reescritura que mantiene lo que el test bloquea) o va
+al humano por el OK de arriba. El sello `mergear --candados-ok` lo cierra y el resto escala
+(`CANDADOS-POR-LENTE`); sin ese sello, `mergear` no pasa.
 
 In opencode the launcher does it on its own: when a dev it started finishes, the motor
 runs the check over the dev's commits and hands the list to the inverse lens, even if the dev already
 reported. Commits the supervisor makes itself after the dev finishes are only caught by the
-supervisor's own run. Why: in one project, 13 of the 21 commits that touched tests on one day removed assertions,
+prefirma de la próxima `entregar` o por `mergear` al cerrar. Why: in one project, 13 of the 21 commits that touched tests on one day removed assertions,
 several under a message saying the gates were intact, and nobody looked.
 
 ## A red trunk: the ratchet

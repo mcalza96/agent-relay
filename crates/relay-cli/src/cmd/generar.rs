@@ -65,6 +65,58 @@ fn escribir_extracto_dev(proyecto: &Path, cambios: &mut Vec<String>) {
     }
 }
 
+/// Writes `texto` at `ruta` only when it differs, announcing `nombre`.
+fn escribir_si_cambia(ruta: &Path, texto: &str, nombre: &str, cambios: &mut Vec<String>) {
+    if std::fs::read_to_string(ruta).ok().as_deref() == Some(texto) {
+        return;
+    }
+    match std::fs::write(ruta, texto) {
+        Ok(()) => cambios.push(nombre.to_string()),
+        Err(e) => eprintln!("relay generar: no se escribe {}: {e}", ruta.display()),
+    }
+}
+
+/// Writes the generated command docs in the skill root
+/// (SKILL-COMANDOS-GENERADOS): `references/commands.md` complete and the
+/// daily block between marks in `SKILL.md`, both from the one command
+/// table the binary itself is built from. A missing marker leaves a note,
+/// never a failed `generar`.
+fn sincronizar_comandos(skill: &Path, cambios: &mut Vec<String>) {
+    escribir_si_cambia(
+        &skill.join("references/commands.md"),
+        &relay_dist::comandos::referencia(),
+        "references/commands.md",
+        cambios,
+    );
+    let ruta = skill.join("SKILL.md");
+    let texto = match std::fs::read_to_string(&ruta) {
+        Ok(texto) => texto,
+        Err(e) => {
+            eprintln!("relay generar: no se lee {}: {e}", ruta.display());
+            return;
+        }
+    };
+    match relay_dist::comandos::con_bloque_diario(&texto) {
+        Ok(nuevo) => escribir_si_cambia(&ruta, &nuevo, "SKILL.md", cambios),
+        Err(motivo) => eprintln!("relay generar: {motivo}"),
+    }
+}
+
+/// The command docs belong to the skill repo, not to each generated
+/// project: only a `generar` run on the skill root itself rewrites them.
+fn escribir_comandos_skill(proyecto: &Path, cambios: &mut Vec<String>) {
+    let Some(skill) = skill() else {
+        return;
+    };
+    fn canonica(ruta: &Path) -> PathBuf {
+        std::fs::canonicalize(ruta).unwrap_or_else(|_| ruta.to_path_buf())
+    }
+    if canonica(proyecto) != canonica(&skill) {
+        return;
+    }
+    sincronizar_comandos(&skill, cambios);
+}
+
 /// Adds the missing root keys before the first table, like
 /// `_completar_config`; never touches private paths.
 fn completar_config(proyecto: &Path, valor: &toml::map::Map<String, toml::Value>) -> Vec<String> {
@@ -336,6 +388,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     escribir_extracto_dev(&proyecto, &mut cambios);
+    escribir_comandos_skill(&proyecto, &mut cambios);
     let podar = args.iter().any(|a| a == "--podar-base");
     sincronizar_primitivas(&proyecto, podar, &mut cambios);
     let detalle = if cambios.is_empty() {
@@ -434,6 +487,42 @@ mod pruebas {
             ["mcview.toml"],
             "el retiro se anuncia: {cambios:?}"
         );
+        Ok(())
+    }
+
+    /// SKILL-COMANDOS-GENERADOS: `generar` on the skill root writes
+    /// `references/commands.md` complete and replaces only the daily
+    /// block between marks in `SKILL.md`; a second run changes nothing.
+    #[test]
+    fn generar_sincroniza_comandos_en_la_skill() -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        std::fs::create_dir_all(d.path().join("references"))?;
+        let ruta = d.path().join("SKILL.md");
+        std::fs::write(
+            &ruta,
+            format!(
+                "## Comandos de `relay`\n\n{}\nrelay viejo\n{}\n\nfin\n",
+                relay_dist::comandos::MARCA_INI,
+                relay_dist::comandos::MARCA_FIN
+            ),
+        )?;
+        let mut cambios = Vec::new();
+        sincronizar_comandos(d.path(), &mut cambios);
+        assert_eq!(
+            cambios,
+            ["references/commands.md", "SKILL.md"],
+            "{cambios:?}"
+        );
+        let referencia = std::fs::read_to_string(d.path().join("references/commands.md"))?;
+        assert_eq!(referencia, relay_dist::comandos::referencia());
+        assert!(referencia.contains("## Internos"), "{referencia}");
+        let skill = std::fs::read_to_string(&ruta)?;
+        assert!(skill.contains("- `relay panel`"), "{skill}");
+        assert!(!skill.contains("- `relay motor`"), "{skill}");
+        assert!(skill.ends_with("fin\n"), "{skill}");
+        let mut cambios = Vec::new();
+        sincronizar_comandos(d.path(), &mut cambios);
+        assert!(cambios.is_empty(), "idempotente: {cambios:?}");
         Ok(())
     }
 }

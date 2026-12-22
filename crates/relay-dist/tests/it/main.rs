@@ -5,6 +5,7 @@
 //! adding a file instead of hand-editing).
 
 mod canonicas;
+mod comandos;
 mod dist_build;
 mod dist_publish;
 mod dist_respaldo;
