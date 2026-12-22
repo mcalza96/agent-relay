@@ -2239,6 +2239,7 @@ const PERMITIDOS_NOMBRE_VIEJO: &[(&str, usize)] = &[
     ("crates/relay-core/src/fs.rs", 1),
     ("crates/relay-dist/src/instalar.rs", 2),
     ("crates/relay-dist/src/skill.rs", 6),
+    ("crates/relay-dist/tests/it/canonicas.rs", 2),
     ("crates/relay-dist/tests/it/instalar.rs", 4),
     ("crates/relay-dist/tests/it/install_sin_atajos_py.rs", 1),
     ("crates/relay-dist/tests/it/nombre_skill.rs", 20),

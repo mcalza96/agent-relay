@@ -61,7 +61,7 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
     let d = adapters();
     let project = tempfile::tempdir().expect("tempdir");
     let mut builder = relay_core::testkit::repo::Builder::new();
-    let loader = ".opencode/lib/scrum.js";
+    let loader = ".opencode/lib/relay.js";
     for (rel, contenido) in canonicas::entradas(d.path()) {
         let texto = if rel == loader {
             contenido.replace("skills/agent-relay", "skills/scrum-kanban-agents")
