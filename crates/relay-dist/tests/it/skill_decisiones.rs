@@ -242,13 +242,38 @@ fn direct_merge_without_a_row_never_counts() {
 }
 
 #[test]
-fn inherited_reds_pass_with_the_total_row() {
+fn incremental_merge_advances_to_that_commit_without_hold() {
+    let f = "f".repeat(40);
+    let filas = vec![fila(&f, "mergear", "ok-incremental", "T-1", 1)];
+    let (dest, retenida) = destino(&"a".repeat(40), &f, false, std::slice::from_ref(&f), &filas);
+    assert_eq!((dest, retenida), (f, None));
+}
+
+#[test]
+fn red_merge_row_still_holds() {
+    let f = "f".repeat(40);
+    let filas = vec![fila(&f, "mergear", "rojo", "T-1", 1)];
+    let (dest, retenida) = destino(&"a".repeat(40), &f, false, std::slice::from_ref(&f), &filas);
+    assert_eq!((dest, retenida), ("a".repeat(40), Some("a".repeat(40))));
+}
+
+#[test]
+fn delivery_stage_row_does_not_enable_the_skill() {
+    let f = "f".repeat(40);
+    let filas = vec![fila(&f, "entrega", "ok-incremental", "T-1", 1)];
+    assert!(!merge_ok(&filas, &f));
+    let (dest, retenida) = destino(&"a".repeat(40), &f, false, std::slice::from_ref(&f), &filas);
+    assert_eq!((dest, retenida), ("a".repeat(40), Some("a".repeat(40))));
+}
+
+#[test]
+fn inherited_reds_do_not_pass_on_a_total_row() {
     let b = "b".repeat(40);
     let filas = vec![
         fila(&b, "mergear", "rojo", "T-1", 7),
         json!({"sha": "x", "etapa": "mergear-total", "resultado": "ok", "ticket": "T-1", "pr": 7}),
     ];
-    assert!(merge_ok(&filas, &b));
+    assert!(!merge_ok(&filas, &b));
 }
 
 #[test]
@@ -277,8 +302,8 @@ fn failed_advance_names_the_detail_once() {
 }
 
 #[test]
-fn total_row_advances_newest_green_tree() {
-    // SKILL-SIGUE-MERGE-1: la F con rojo heredado pasa por la total ok.
+fn total_row_does_not_advance_newest_green_tree() {
+    // No production code writes `mergear-total` any more: the row is ignored.
     let (nuevo, viejo) = ("c".repeat(40), "b".repeat(40));
     let filas = vec![
         fila(&nuevo, "mergear", "rojo", "RUST-22A", 1024),
@@ -292,7 +317,7 @@ fn total_row_advances_newest_green_tree() {
         &[nuevo.clone(), viejo.clone()],
         &filas,
     );
-    assert_eq!((dest, retenida), (nuevo, None));
+    assert_eq!((dest, retenida), ("a".repeat(40), Some("a".repeat(40))));
 }
 
 #[test]
