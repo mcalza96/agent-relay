@@ -214,13 +214,11 @@ pub(crate) fn tiene_trabajo(
     inbox: &std::path::Path,
     objeto: &str,
 ) -> bool {
+    if let Some((_, pr, _)) = relay_log::compromiso::pr_de_objeto(objeto) {
+        return trabajo_para_pr(base, inbox.parent().unwrap_or(inbox), pr);
+    }
     match objeto.split_once(':') {
         Some(("ticket", id)) if !id.is_empty() => trabajo_para_ticket(base, inbox, id),
-        Some(("pr", n)) => {
-            let gestion = inbox.parent().unwrap_or(inbox);
-            n.parse::<u64>()
-                .is_ok_and(|pr| trabajo_para_pr(base, gestion, pr))
-        }
         _ => false,
     }
 }
@@ -650,24 +648,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_live_gate_row_is_running_work_for_its_pr() {
+    /// `por_compromiso` of `PM-x` owing `objeto`, with one gate row of PR `pr`
+    /// in `estado`. The inbox lives under the gestion, which holds the queue.
+    fn block_with_gate_row(objeto: &str, pr: u64, estado: &str) -> Option<String> {
         let dir = tempfile::tempdir().expect("tempdir");
         let gestion = dir.path().join("gestion");
         std::fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
+        let row = serde_json::json!({"id": "G-1", "seq": 1, "proyecto": "p", "tipo": "entrega",
+            "estado": estado, "encolado_ts": 0, "pr": pr});
         std::fs::write(
             gestion.join(".sesiones").join("gate-cola.jsonl"),
-            r#"{"id":"G-1","seq":1,"proyecto":"p","tipo":"entrega","estado":"corriendo","encolado_ts":0,"pr":1288}"#,
+            row.to_string(),
         )
         .expect("gate queue");
-        // The inbox lives under the gestion; `por_compromiso` reads the gate
-        // from the inbox parent.
         let inbox = gestion.join("inbox");
         std::fs::create_dir_all(&inbox).expect("inbox");
         let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
-        asegurar_fixture(&base, "PM-x", "M-7", Some("pr:1288"));
+        asegurar_fixture(&base, "PM-x", "M-7", Some(objeto));
         drop(base);
-        assert_eq!(por_compromiso(&inbox, "PM-x", false), None);
+        por_compromiso(&inbox, "PM-x", false)
+    }
+
+    #[test]
+    fn a_live_gate_row_is_running_work_for_its_pr() {
+        assert_eq!(block_with_gate_row("pr:1288", 1288, "corriendo"), None);
+    }
+
+    /// TURNO-VE-GATE-DE-PR: the object producers write today names the repo
+    /// and the head; its running gate lets the turn close.
+    #[test]
+    fn a_live_gate_row_is_running_work_for_a_pr_object_with_repo_and_head() {
+        let objeto = "pr:mcalza96/agent-relay#2392@cad23f5";
+        assert_eq!(block_with_gate_row(objeto, 2392, "corriendo"), None);
+    }
+
+    #[test]
+    fn an_ended_gate_row_holds_the_turn_of_a_pr_object_with_repo_and_head() {
+        let objeto = "pr:mcalza96/agent-relay#2392@cad23f5";
+        let r = block_with_gate_row(objeto, 2392, "verde");
+        assert!(r.is_some_and(|t| t.starts_with("[compromiso abierto]")));
     }
 
     #[test]

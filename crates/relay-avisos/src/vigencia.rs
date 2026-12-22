@@ -38,21 +38,12 @@ fn tickets(envio: &Envio<'_>) -> Vec<String> {
     out
 }
 
-/// PR number the notice names: its `pr` field or a `pr:<repo>#<N>@<head>` /
-/// `pr:<N>@<head>` object.
+/// PR number the notice names: its `pr` field or its `pr:` object.
 fn pr_de(envio: &Envio<'_>) -> Option<u64> {
     if let Some(pr) = envio.pr.filter(|p| *p > 0) {
         return Some(pr);
     }
-    let resto = envio.objeto?.strip_prefix("pr:")?;
-    resto
-        .split('@')
-        .next()?
-        .rsplit('#')
-        .next()?
-        .parse()
-        .ok()
-        .filter(|p| *p > 0)
+    relay_log::compromiso::pr_de_objeto(envio.objeto?).map(|(_, pr, _)| pr)
 }
 
 /// Adds the ticket of every order the PR names, when the notice names no
