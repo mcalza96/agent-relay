@@ -4,7 +4,7 @@
 //! stale. Paths that depend on the config (the `relay.pyz` of a binary
 //! project, the gestion folder) come from the caller.
 
-use crate::entradas::entrada_vigente;
+use crate::entradas::{entrada_vigente, entrada_vigente_loader_viejo, ruta_loader_vieja};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -35,13 +35,19 @@ pub struct Instalacion<'a> {
 pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
     let mut errores = Vec::new();
     for (rel, contenido) in entradas(i.adapters) {
-        let viejo = std::fs::read_to_string(project.join(&rel)).ok();
-        if entrada_vigente(
-            viejo.as_deref(),
-            &contenido,
-            DEL_PROYECTO.contains(&rel.as_str()),
-            PUNTERO,
-        ) {
+        let es_proyecto = DEL_PROYECTO.contains(&rel.as_str());
+        let mut rutas = vec![project.join(&rel)];
+        if let Some(vieja) = ruta_loader_vieja(&rel) {
+            rutas.push(project.join(vieja));
+        }
+        let vigente = rutas.iter().any(|ruta| {
+            let Ok(texto) = std::fs::read_to_string(ruta) else {
+                return false;
+            };
+            entrada_vigente(Some(&texto), &contenido, es_proyecto, PUNTERO)
+                || entrada_vigente_loader_viejo(&texto, &contenido, es_proyecto, PUNTERO)
+        });
+        if vigente {
             continue;
         }
         errores.push(rel);
@@ -96,13 +102,19 @@ fn commiteada(rel: &str) -> String {
 /// `_validar_base_consumidor`: every canonical entry committed in `main`.
 pub fn validar_consumidor(project: &Path, main: &str, adapters: &Path) -> Result<(), String> {
     for (rel, contenido) in entradas(adapters) {
-        let texto = en_commit(project, main, &rel).ok_or_else(|| commiteada(&rel))?;
-        if !entrada_vigente(
-            Some(&texto),
-            &contenido,
-            DEL_PROYECTO.contains(&rel.as_str()),
-            PUNTERO,
-        ) {
+        let es_proyecto = DEL_PROYECTO.contains(&rel.as_str());
+        let mut rutas = vec![rel.clone()];
+        if let Some(vieja) = ruta_loader_vieja(&rel) {
+            rutas.push(vieja);
+        }
+        let vigente = rutas.iter().any(|ruta| {
+            let Some(texto) = en_commit(project, main, ruta) else {
+                return false;
+            };
+            entrada_vigente(Some(&texto), &contenido, es_proyecto, PUNTERO)
+                || entrada_vigente_loader_viejo(&texto, &contenido, es_proyecto, PUNTERO)
+        });
+        if !vigente {
             return Err(commiteada(&rel));
         }
     }

@@ -278,6 +278,45 @@ fn legado_solo_sale_con_replace() {
 }
 
 #[test]
+fn el_install_reemplaza_el_juego_del_loader_viejo_y_borra_el_generado() {
+    let tmp = proyecto();
+    let adapters = adapters_vacios();
+    let escribir = |rel: &str, texto: &str| {
+        let ruta = tmp.path().join(rel);
+        std::fs::create_dir_all(ruta.parent().expect("padre")).expect("mkdir");
+        std::fs::write(&ruta, texto).expect("escribe");
+    };
+    let loader_viejo = entradas::ruta_loader_vieja(".opencode/lib/relay.js").expect("loader");
+    let import_viejo = format!("../lib/{}", entradas::LOADER_VIEJO);
+    let skill_vieja = format!("skills/{}", relay_dist::skill::SKILL_NAME_VIEJA);
+    for (rel, contenido) in entradas::entries(adapters.path(), adapters.path()) {
+        if let Some(vieja) = entradas::ruta_loader_vieja(&rel) {
+            let texto = contenido.replace("skills/agent-relay", &skill_vieja);
+            escribir(&vieja, &texto);
+        } else {
+            escribir(&rel, &contenido.replace("../lib/relay.js", &import_viejo));
+        }
+    }
+    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let hecho = instalar::instalar(&p).expect("instala");
+    assert!(!tmp.path().join(&loader_viejo).exists());
+    assert!(tmp.path().join(".opencode/lib/relay.js").exists());
+    assert!(hecho.escritos.contains(&loader_viejo), "{hecho:?}");
+    let stub = std::fs::read_to_string(tmp.path().join(".opencode/plugin/guard.js"))
+        .expect("stub");
+    assert!(stub.contains("../lib/relay.js"), "{stub}");
+
+    // A hand-edited old loader is left in place and said so.
+    escribir(&loader_viejo, "// mío\n");
+    let hecho = instalar::instalar(&p).expect("reinstala");
+    assert!(tmp.path().join(&loader_viejo).exists());
+    assert!(
+        hecho.warnings.iter().any(|w| w.contains(&loader_viejo)),
+        "{hecho:?}"
+    );
+}
+
+#[test]
 fn replicas_en_la_gestion_son_error() {
     let tmp = proyecto();
     let gestion = tempfile::tempdir().expect("gestion");

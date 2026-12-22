@@ -96,4 +96,30 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
     repo.commit("edit").expect("commit");
     assert_eq!(faltan(repo.app()), [loader]);
     assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
+
+    // The complete set under the old loader filename also counts: the
+    // loader file itself and the stubs importing it by its old path.
+    let loader_viejo = relay_dist::entradas::ruta_loader_vieja(loader).expect("old loader");
+    let import_viejo = format!("../lib/{}", relay_dist::entradas::LOADER_VIEJO);
+    let skill_vieja = format!("skills/{}", relay_dist::skill::SKILL_NAME_VIEJA);
+    let mut builder = relay_core::testkit::repo::Builder::new();
+    for (rel, contenido) in canonicas::entradas(d.path()) {
+        if rel == loader {
+            let texto = contenido.replace("skills/agent-relay", &skill_vieja);
+            builder = builder.file(&loader_viejo, texto);
+        } else {
+            builder = builder.file(rel, contenido.replace("../lib/relay.js", &import_viejo));
+        }
+    }
+    let mut repo = builder.build().expect("repo");
+    assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+    assert_eq!(
+        canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+        Ok(())
+    );
+    // Any other difference in the old set is still refused.
+    repo.write(&loader_viejo, "// edited by hand\n").expect("write");
+    repo.commit("edit").expect("commit");
+    assert_eq!(faltan(repo.app()), [loader]);
+    assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
 }

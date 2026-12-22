@@ -152,6 +152,34 @@ pub fn entrada_vigente(
         || texto.replace(&vieja, super::skill::SKILL_DIR_REL).trim() == contenido.trim()
 }
 
+/// Filename of the shared loader before it was renamed to `relay.js`.
+/// Only the entry check below knows it, so a project installed with
+/// the old filename keeps launching until the next install.
+pub const LOADER_VIEJO: &str = "scrum.js";
+
+/// Old relative path of a canonical loader entry (`<family>/lib/relay.js`).
+#[must_use]
+pub fn ruta_loader_vieja(rel: &str) -> Option<String> {
+    rel.strip_suffix("/lib/relay.js")
+        .map(|base| format!("{base}/lib/{LOADER_VIEJO}"))
+}
+
+/// Whether an entry written under the old loader filename still counts:
+/// its content compares after undoing the old loader import path (the
+/// old skill path is [`entrada_vigente`]'s own undo). Any other
+/// difference still fails.
+#[must_use]
+pub fn entrada_vigente_loader_viejo(
+    texto: &str,
+    contenido: &str,
+    es_proyecto: bool,
+    puntero: &str,
+) -> bool {
+    let import_viejo = format!("../lib/{LOADER_VIEJO}");
+    let normalizado = texto.replace(&import_viejo, "../lib/relay.js");
+    entrada_vigente(Some(&normalizado), contenido, es_proyecto, puntero)
+}
+
 /// Serves the `skill.vigentes` bridge call; `Err` is a usage error.
 pub fn atender(payload: &Value) -> Result<Value, String> {
     let op = payload
