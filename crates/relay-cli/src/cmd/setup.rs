@@ -304,7 +304,7 @@ enum EstadoCheck {
 }
 
 impl EstadoCheck {
-    fn texto(self) -> &'static str {
+    fn nombre(self) -> &'static str {
         match self {
             EstadoCheck::Ready => "ready",
             EstadoCheck::Pending => "pending",
@@ -973,7 +973,7 @@ fn render_texto_check(proyecto: &Path, filas: &[FilaCheck]) -> String {
         } else {
             salida.push_str(&format!(
                 "[{}] {}: {}; fix: {}; actor: {}\n",
-                fila.estado.texto(),
+                fila.estado.nombre(),
                 fila.id,
                 fila.observado,
                 fila.arreglo,
@@ -995,7 +995,7 @@ fn render_json_check(proyecto: &Path, filas: &[FilaCheck]) -> String {
         .map(|f| {
             serde_json::json!({
                 "id": f.id,
-                "status": f.estado.texto(),
+                "status": f.estado.nombre(),
                 "observed": f.observado,
                 "fix": f.arreglo,
                 "actor": f.actor,
