@@ -6,7 +6,7 @@
 
 use relay_git::arbol::FalsoGit;
 use relay_observe::metricas::despliegue::LectorTokens;
-use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh, Informe, Medida};
+use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh, Informe, Medida, Releases};
 use relay_observe::observar::tokens::{FilaMensaje, Puerto, ResumenTurnos, Totales};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -23,9 +23,12 @@ struct FakeGh {
 }
 
 impl Gh for FakeGh {
-    fn releases(&self) -> Option<String> {
+    fn releases(&self, _project: Option<&Path>) -> Releases {
         self.llamadas.set(self.llamadas.get() + 1);
-        self.salida.clone()
+        Releases {
+            repo: "acme/app".to_string(),
+            list: self.salida.clone(),
+        }
     }
 }
 

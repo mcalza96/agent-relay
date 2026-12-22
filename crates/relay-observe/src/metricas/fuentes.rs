@@ -81,6 +81,8 @@ pub struct Fuentes {
     pub gates: Vec<Gate>,
     pub mensajes: Vec<Mensaje>,
     pub releases: Option<Vec<Value>>,
+    /// Repository `releases` was read from.
+    pub releases_repo: String,
     pub rollback: usize,
     pub head: Option<String>,
     pub cambios: Vec<(Option<Ts>, String)>,
@@ -571,6 +573,7 @@ impl Fuentes {
             .map(|(ts, asunto)| (Ts::parse(ts), asunto.to_string()))
             .collect();
         let (typed_events, typed_events_db) = read_typed_events(gestion);
+        let releases = gh.releases(rep);
         Fuentes {
             typed_events,
             typed_events_db,
@@ -585,7 +588,8 @@ impl Fuentes {
             commits: leer_commits(git, rep, &entregas),
             gates,
             mensajes: leer_mensajes(gestion),
-            releases: gh.releases().and_then(|t| {
+            releases_repo: releases.repo,
+            releases: releases.list.and_then(|t| {
                 let t = if t.is_empty() { "[]".to_string() } else { t };
                 serde_json::from_str::<Value>(&t).ok()?.as_array().cloned()
             }),

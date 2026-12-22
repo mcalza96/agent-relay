@@ -444,3 +444,45 @@ fn install_migra_la_skill_vieja_y_reescribe_los_configs() {
     );
     assert!(err.contains("migrada"), "migration said: {err}");
 }
+
+/// Every `relay <command> <action>` a gate template runs must exist: a new
+/// project copies the template as is. Asked without the other arguments, a
+/// known action answers with its usage and an unknown one is unrecognized.
+#[test]
+fn gate_templates_only_run_relay_commands_that_exist() {
+    fn commands(value: &toml::Value, found: &mut Vec<Vec<String>>) {
+        match value {
+            toml::Value::String(text) => {
+                let words: Vec<&str> = text.split_whitespace().collect();
+                for (i, _) in words.iter().enumerate().filter(|(_, w)| **w == "relay") {
+                    let call = words[i + 1..].iter().take(2);
+                    found.push(call.map(ToString::to_string).collect());
+                }
+            }
+            toml::Value::Array(items) => items.iter().for_each(|v| commands(v, found)),
+            toml::Value::Table(table) => table.values().for_each(|v| commands(v, found)),
+            _ => {}
+        }
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/gate");
+    let mut read = 0;
+    for entry in std::fs::read_dir(&dir).expect("templates/gate") {
+        let path = entry.expect("entry").path();
+        let text = std::fs::read_to_string(&path).expect("template");
+        let table: toml::Table = text.parse().expect("template is TOML");
+        read += 1;
+        let mut found = Vec::new();
+        commands(&toml::Value::Table(table), &mut found);
+        for call in found {
+            let args: Vec<&str> = call.iter().map(String::as_str).collect();
+            let (_, _, err) = relay(&args, &[]);
+            assert!(
+                !err.contains("unrecognized subcommand"),
+                "{}: `relay {}`: {err}",
+                path.display(),
+                args.join(" ")
+            );
+        }
+    }
+    assert!(read > 0, "no templates in {}", dir.display());
+}

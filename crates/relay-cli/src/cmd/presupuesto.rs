@@ -8,15 +8,15 @@ use relay_core::entorno::{Reloj, Sistema};
 use relay_git::GitCli;
 use relay_harness::sesion::Opencode;
 use relay_observe::metricas::fuentes::Fuentes;
-use relay_observe::metricas::{despliegue, fecha::Ts, presupuesto, Gh, Ventana};
+use relay_observe::metricas::{despliegue, fecha::Ts, presupuesto, Gh, Releases, Ventana};
 use std::path::Path;
 
 /// No network: the budget never reads releases.
 struct SinGh;
 
 impl Gh for SinGh {
-    fn releases(&self) -> Option<String> {
-        None
+    fn releases(&self, _project: Option<&Path>) -> Releases {
+        Releases::default()
     }
 }
 
