@@ -4,7 +4,9 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::lanzador::encolar::Puerto;
-use relay_engine::reacciones::{ociosa, resume, viveza_de, Entrada, Razon, Resume, Viveza};
+use relay_engine::reacciones::{
+    ociosa, resume, trabajando, viveza_de, Entrada, Razon, Resume, Viveza,
+};
 use serde_json::{json, Value};
 
 const TOPE: f64 = 600.0;
@@ -503,7 +505,71 @@ fn el_idle_de_opencode_decide_sin_leer_la_tienda() {
         viveza_de(&opencode, Some(&ocioso), |_| true, |_, _| true),
         Viveza::Viva
     );
-    assert!(ociosa(&opencode, Some(&ocioso)));
+}
+
+/// The agent's report beside what its store answers (`None`: unreadable).
+struct ReporteYTienda(&'static str, Option<&'static str>);
+
+impl Puerto for ReporteYTienda {
+    fn corriendo(&self, _entry: &Value) -> Option<bool> {
+        None
+    }
+    fn estado(&self, _sid: &str) -> Option<&'static str> {
+        self.1
+    }
+    fn turno_ok(&self, _sid: &str) -> bool {
+        false
+    }
+    fn reporte(&self, _sid: &str) -> Option<relay_log::estado_agente::Reporte> {
+        Some(relay_log::estado_agente::Reporte {
+            estado: self.0.into(),
+            proceso: Some(yo()),
+            ts: "t".into(),
+        })
+    }
+}
+
+// OCIOSA-EXIGE-TIENDA: opencode reports the end of a turn and never the
+// start of the next one, so an `idle` report stays there while a later turn
+// runs. The store must show no open turn too.
+#[test]
+fn an_idle_report_is_idle_only_when_the_store_agrees() {
+    let opencode = json!({"session": "ses_d7f0aa3d8ffelWLN0lOQKBI8uP"});
+    let idle = |tienda| ReporteYTienda("idle", tienda);
+    assert!(
+        !ociosa(&opencode, Some(&idle(Some("ocupada")))),
+        "a turn runs in the store: the report is older than it"
+    );
+    assert!(ociosa(&opencode, Some(&idle(Some("inactiva")))));
+    assert!(
+        !ociosa(&opencode, Some(&idle(None))),
+        "an unreadable store proves no idleness"
+    );
+    assert!(
+        ociosa(&opencode, Some(&idle(Some("muerta")))),
+        "a session gone from the store holds no turn: its process can stop"
+    );
+}
+
+// The count of the panel and the load sample: a turn or an unreadable store
+// holds the slot; idle, or an orphaned turn (the store reads it `inactiva`)
+// whose process ended, frees it.
+#[test]
+fn trabajando_counts_a_turn_and_frees_an_idle_or_dead_dev() {
+    let dev = json!({"session": "ses_d7f0aa3d8ffelWLN0lOQKBI8uP"});
+    for (tienda, espera) in [
+        (Some("ocupada"), true),
+        (None, true),
+        (Some("inactiva"), false),
+        (Some("muerta"), false),
+    ] {
+        let p = ReporteYTienda("idle", tienda);
+        assert_eq!(trabajando(&dev, Some(&p)), espera, "{tienda:?}");
+    }
+    assert!(trabajando(&dev, Some(&ocupada())));
+    assert!(trabajando(&dev, Some(&sin_puerto())));
+    assert!(!trabajando(&dev, Some(&inactiva())));
+    assert!(!trabajando(&dev, Some(&muerta())));
 }
 
 // ESTADO-POR-HOOKS-OPENCODE (b): SessionEnd of claude is a terminal fact:

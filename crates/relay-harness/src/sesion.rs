@@ -188,35 +188,6 @@ impl Opencode {
     }
 }
 
-impl Opencode {
-    /// Is any live session whose title carries `[request]` running a turn?
-    /// Devs are titled `dev <ticket> [<request id>]`, so the request finds
-    /// its session without the receipt naming it.
-    ///
-    /// # Errors
-    /// [`NoObservada`] when the store is missing or unreadable.
-    pub fn pedido_ocupado(&self, pedido: &str) -> Result<bool, NoObservada> {
-        if !self.db.is_file() {
-            return Err(NoObservada(format!(
-                "sin base de opencode en {}",
-                self.db.display()
-            )));
-        }
-        let db = abrir_lectura(&self.db)
-            .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
-        let _ = db.busy_timeout(std::time::Duration::from_secs(60));
-        let patron = format!("%[{pedido}]%");
-        db.query_row(
-            "select count(*) from session_v2 where title like ?1 and time_archived is null \
-             and coalesce(time_busy, 0) > coalesce(time_idle, 0)",
-            [patron],
-            |f| f.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))
-    }
-}
-
 /// A failed turn's `data` is parsed only under this cap (the queue tick log can grow unbounded).
 const DATA_MAX_BYTES: usize = 256 * 1024;
 
@@ -963,12 +934,15 @@ impl Opencode {
         let Ok(mut consulta) = db.prepare(&sql) else {
             return out;
         };
-        let filas: Vec<FilaEstado> = consulta
+        // A failed read is no answer: skipping the row would read `Muerta`.
+        let Ok(filas) = consulta
             .query_map(rusqlite::params_from_iter(sesiones.iter()), |f| {
                 Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?, f.get(4)?))
             })
-            .map(|rs| rs.filter_map(Result::ok).collect())
-            .unwrap_or_default();
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<FilaEstado>>>)
+        else {
+            return out;
+        };
         // One `session.active` call per pass, only if a row needs it.
         let mut respuesta: Option<Option<Vec<String>>> = None;
         let mut activas = || {

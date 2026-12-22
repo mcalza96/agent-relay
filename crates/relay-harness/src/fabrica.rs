@@ -161,14 +161,6 @@ pub fn tienda() -> Option<Tienda> {
     Opencode::del_entorno(&relay_core::entorno::Sistema)
 }
 
-/// This machine's session store without a process snapshot: for readers
-/// that never judge an orphaned dev turn (receipt slots, totals), so they
-/// pay no extra `ps`.
-#[must_use]
-pub fn tienda_sin_procesos() -> Option<Tienda> {
-    Opencode::ruta_del_entorno(&relay_core::entorno::Sistema).map(Opencode::en)
-}
-
 /// Whether [`Tienda`] observes `sesion` of a launch run by `harness` (empty
 /// or missing is the default harness). Any other harness, or a session id
 /// not of the store's shape, is not the store's to answer.
