@@ -22,7 +22,7 @@ fn cita(args: &[&str]) -> String {
 pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
     let ticket = campo(entry, "ticket");
     if campo(entry, "status") != "blocked" {
-        return ("resultado", format!("[bloqueo] {ticket}: {msg}"));
+        return ("bloqueo", format!("[bloqueo] {ticket}: {msg}"));
     }
     let r = root.to_string_lossy();
     let prompt = Some(campo(entry, "prompt"))

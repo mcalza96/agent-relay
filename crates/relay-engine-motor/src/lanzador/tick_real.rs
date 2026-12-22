@@ -572,7 +572,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
                 "lanzador",
             );
             self.enviar(
-                "resultado",
+                relay_engine_entrega::lanzador::reap::Muerto::CLASE,
                 &json!({"ticket": m.ticket, "pm": m.pm}),
                 &m.aviso(),
             );
