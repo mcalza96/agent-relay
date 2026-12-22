@@ -245,10 +245,7 @@ pub(crate) fn evaluar(args: &[String], sistema: &impl Entorno) -> Result<(), Str
         Ok(hash) => hash,
         Err(_) => return Err(format!("sin `.agent-relay/` vigente: {pasos}")),
     };
-    let raiz = match raiz_gestion(sistema, &arbol) {
-        Ok(raiz) => raiz,
-        Err(motivo) => return Err(motivo),
-    };
+    let raiz = raiz_gestion(sistema, &arbol)?;
     let muertas = archivadas(&raiz);
     let filas: Vec<Fila> = registrados(&raiz)
         .into_iter()
