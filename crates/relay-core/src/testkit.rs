@@ -6,7 +6,10 @@
 
 pub mod bin;
 pub mod github;
+pub mod home;
 pub mod repo;
+
+pub use home::IsolatedHome;
 
 pub use repo::git;
 
