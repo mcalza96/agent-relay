@@ -392,21 +392,31 @@ fn a_timed_out_build_ends_its_whole_tree() {
     )
     .expect("fake cargo");
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    // 10 s: under a loaded machine `nice sh` may take a while to fork the
-    // grandchild; the bound must come after it exists (#1997: the cap is
-    // raised, the assertions stay).
-    let err = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(10))
-        .expect_err("past the bound");
-    assert!(err.to_string().contains("past"), "{err}");
-    let nieto = std::fs::read_to_string(&pidfile).expect("grandchild pid");
+    // 1 s at normal priority: `sin_nice` keeps the fake cargo from
+    // starving behind `nice -n 10` on a loaded machine, which is what
+    // once forced this bound to 10 s (#1997). The bound still has to
+    // land after the grandchild exists; if it fires before `sh` forks
+    // it (no pidfile), the attempt retries rather than the test
+    // betting once on the schedule.
+    firma::sin_nice();
+    let mut nieto = None;
+    for _ in 0..3 {
+        let _ = std::fs::remove_file(&pidfile);
+        let err = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(1))
+            .expect_err("past the bound");
+        assert!(err.to_string().contains("past"), "{err}");
+        if let Ok(texto) = std::fs::read_to_string(&pidfile) {
+            nieto = texto.trim().parse::<i32>().ok();
+        }
+        if nieto.is_some() {
+            break;
+        }
+    }
+    let nieto = nieto.expect("the grandchild pid was recorded");
     // The product's own rule: a killed process its new parent has not reaped
     // yet still answers `kill -0`, but it no longer runs.
-    let vivo = relay_core::proceso::viva(nieto.trim().parse().expect("numeric pid"));
-    assert!(
-        !vivo,
-        "the grandchild {} outlived the timeout: {err}",
-        nieto.trim()
-    );
+    let vivo = relay_core::proceso::viva(nieto);
+    assert!(!vivo, "the grandchild {nieto} outlived the timeout");
 }
 
 #[cfg(unix)]

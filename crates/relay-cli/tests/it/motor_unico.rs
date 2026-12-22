@@ -67,6 +67,36 @@ where
     }
 }
 
+/// Seeds the macOS sleep-source cache (`reposo`) with the machine's
+/// current waketime, so the first pass takes the `sysctl` fast path
+/// instead of parsing a fresh `pmset -g log` — seconds under load,
+/// and the only real wait before the first pass lands in
+/// `motor.log`. Empty intervals suffice: this casa has no projects
+/// or leases for a deadline discount to read. A wake between the
+/// seeding and the motor's own `sysctl` only reopens the slow path
+/// (the pass still lands, just later): a bound, not a bet.
+#[cfg(target_os = "macos")]
+fn seed_sleep_cache(casa: &Path) {
+    let salida = std::process::Command::new("sysctl")
+        .args(["-n", "kern.waketime"])
+        .output();
+    let Some(salida) = salida.ok().filter(|s| s.status.success()) else {
+        return;
+    };
+    let Some(wake) = relay_core::tiempo::waketime_de(&String::from_utf8_lossy(&salida.stdout))
+    else {
+        return;
+    };
+    let _ = relay_log::estado::guardar(
+        casa,
+        relay_engine_servicio::reposo_macos::CLAVE_CACHE,
+        &relay_engine_servicio::reposo_macos::valor_cache(&wake, &[]),
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+fn seed_sleep_cache(_casa: &Path) {}
+
 fn pid_del_candado(casa: &Path) -> Option<String> {
     // The pid lives beside the lock: Windows locks are mandatory, so the
     // locked file itself cannot be read by the contender.
@@ -144,6 +174,7 @@ fn help_prints_usage_on_stdout_without_lock() {
 fn second_run_on_live_casa_exits_without_a_pass() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let casa = tmp.path().join("casa");
+    seed_sleep_cache(&casa);
 
     let primero = spawn("motor", &["run", "--cada", "3600"], tmp.path(), &casa);
     let pid_primero = primero.id().to_string();
@@ -167,7 +198,9 @@ fn second_run_on_live_casa_exits_without_a_pass() {
         stderr.contains(&pid_primero),
         "names the live pid: {stderr}"
     );
-    std::thread::sleep(Duration::from_secs(2));
+    // No settling sleep: the second run already exited, and its lock
+    // refusal precedes any pass; the live motor's next pass is
+    // `--cada 3600` away, so nothing can append to the log from here.
     let log_despues = std::fs::read(casa.join("motor.log")).expect("motor.log");
     assert_eq!(
         log_antes, log_despues,
