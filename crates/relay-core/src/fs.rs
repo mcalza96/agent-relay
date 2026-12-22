@@ -1059,7 +1059,7 @@ mod pruebas {
         let casa = guard.path().unwrap().join(".agent-relay");
         let project = Path::new("/x/app");
         assert_eq!(
-            worktrees_root(&project),
+            worktrees_root(project),
             casa.join("worktrees").join("app"),
             "new worktrees are born under the registry dir"
         );
