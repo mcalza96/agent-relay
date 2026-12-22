@@ -91,112 +91,153 @@ These are checked in code (architecture tests in the gate), not by review:
 
 ## Quick start
 
-A new install starts from a checkout: clone the repo and run `relay install`:
+From an empty machine to your first integrated ticket, in order. Each step shows the
+command to run and what you should see.
 
-```sh
-git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/agent-relay
-~/.agents/skills/agent-relay/bin/relay install /path/to/project
-```
+### 1. Requirements
 
-`relay install` also installs the `buzon-relay` Claude Code plugin, which wakes an
-interactive Claude session when its mailbox gets mail. It writes to the project's
-`.claude/settings.local.json`, because the values are paths on this machine, and keeps that
-file git-ignored. The first time you open Claude Code in the project, accept the
-`agent-relay` marketplace when it asks. To check a machine:
+- macOS, or Linux on `x86_64` (Windows is not supported).
+- `git`, and your project inside a git repository.
+- `gh` (the GitHub CLI), installed and logged in: run `gh auth login` if it is not.
+- A supported agent harness on your `PATH` (see `adapters/` — for example opencode or
+  Claude Code).
+- For the installer in step 2: `curl`, `tar` and a SHA-256 tool (`sha256sum` or `shasum`).
 
-```sh
-~/.agents/skills/agent-relay/bin/relay install /path/to/project --check
-```
+`relay setup` (step 3) checks these and names the fix for each missing one; it never
+installs programs for you.
 
-It prints `plugin buzon-relay: instalado`, or the first problem it finds and the command
-that fixes it. If your Claude Code refuses the marketplace, load the plugin for one session
-with `claude --plugin-dir ~/.agents/skills/agent-relay/adapters/claude/buzon-relay`.
+### 2. Install `relay`
 
-## Upgrading an existing install
-
-A package install (the skill folder with `SKILL.md` + `bin/relay`, no `.git`) updates whole —
-program, skill and plugins together — with one command, no `gh` and no token:
-
-```sh
-relay update           # download the latest package, verify its .sha256, swap the folder
-relay update --check   # only compare the installed version with the latest release
-relay update --rollback  # restore the previous package (kept beside the install), offline
-```
-
-After the swap, every registered project's entries are refreshed through the same
-`relay install` path, and the motor service is reloaded. If a merge is in course, the
-update stops before changing anything. Rollback refuses when an `eventos.db` schema newer
-than the previous package's schema is present, instead of opening the store with the older
-program. A development clone is never updated this way: `skill_al_dia` / `git pull` keeps
-those current.
-
-Coming from a v0.2.1 binary-only install (a lone `relay` binary, no package folder to swap):
-run the one-line installer once to land the package install — move the old folder aside
-first if it sits at `~/.agents/skills/agent-relay` — and from then on `relay update` above
-is the path:
+Install the release package — do not clone first: a checkout on its own has no `bin/relay`
+to run.
 
 ```sh
 curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh
+relay --version
 ```
 
-If your v0.2.1 install is a git clone at that path, keep updating it with `git pull` /
-`skill_al_dia` instead; the installer refuses to touch a clone.
+You should see `Installed agent-relay (...) at ~/.agents/skills/agent-relay` and
+`Next step: relay setup`. The installer links `relay` into `~/.local/bin`; if it prints a
+line telling you to extend your `PATH`, add it and open a new terminal before continuing.
 
-Once installed:
+### 3. Set up your project
 
 ```sh
-relay verificar                     # the session gate: is this install healthy?
-relay estado                        # the board: what each role has in flight
-relay lanzar <root>                 # launch the queued devs
-relay motor run                    # the motor: deadlines, launches, gates, merges
-relay pendientes                   # the pending projection
-relay panel                        # the live swarm view
+cd /path/to/project
+relay setup
 ```
 
-The release packages (`relay-macos-universal.tar.gz`, `relay-linux-x86_64.tar.gz`, each
-with its `.sha256`) are what `relay dist update` downloads — no `gh`, no token — to
-bring an installed package up to date: binary, skill and adapters travel together in
-the one package, and the folder is swapped whole. It refuses development clones and
-checkouts outright; `skill_al_dia` / `git pull` keeps those current.
+You should see `relay setup: management at <project>-gestion; minimal config ready`, then
+`relay setup: files to commit (no commit made):` followed by the files it created — commit
+those yourself; setup never commits. It creates the management directory (by default the
+`<project>-gestion` sibling), writes the minimal `.agent-relay/proyecto.toml`, generates
+the project tree, installs the entries and the motor, and ends with
+`relay setup: ready. Next step: open your agent session ...`. Running it again changes
+nothing.
+
+### 4. Open the PO session and register it
+
+Open your agent session (the harness from step 1) inside the project, and register that
+session as the PO (supervisor):
 
 ```sh
-relay dist update
+relay registrar --rol po
 ```
+
+You should see `registered <session-id> as po (<harness>)`. If `relay setup` already ran
+inside an agent session, it registered the PO for you and said so; this step is the one
+its `Next step` line prints when it did not.
+
+### 5. Write your first ticket
+
+Create a small example prompt in the management directory, for instance
+`<project>-gestion/prompts/EXAMPLE-1.md`:
+
+```text
+TO: dev EXAMPLE-1
+
+Implement ticket EXAMPLE-1: add `hello.txt` at the repository root containing
+the single line `hello`, run the project's gate over your change, and stop.
+```
+
+Any real ticket works the same way: it states the task, the files to read first, what is
+forbidden, and where to stop (see `templates/TICKET.md`).
+
+### 6. Launch it
+
+```sh
+relay inbox lanzar <project>-gestion/inbox --ticket EXAMPLE-1 --prompt <project>-gestion/prompts/EXAMPLE-1.md --repo /path/to/project
+```
+
+You should see the request queued. The motor launches a fresh dev session for it in its
+own worktree; never launch a dev by hand, and never queue the same ticket twice.
+
+### 7. Watch it move
+
+```sh
+relay panel
+relay estado
+```
+
+`relay panel` is the live view of sessions, gates and requests; `relay estado` is the
+board described in words. The EXAMPLE-1 row moves `pending → in progress → reported`
+as the dev works and delivers, then through PR, lens review, signature and the merge
+queue — the motor carries it through those states, and nobody edits the row by hand.
+
+### 8. See it integrated
+
+Keep watching with the same two commands from step 7. When the merge finishes, the row
+reads `closed` and the dev's commit is on `main`. That is the whole loop: a ticket you
+wrote became a commit on `main` without you pushing or merging anything by hand.
+
+## Updating
+
+A package install (the skill folder with `SKILL.md` + `bin/relay`) updates whole —
+program, skill and plugins together — with one command, no `gh` and no token:
+
+```sh
+relay update             # download the latest package, verify its .sha256, swap the folder
+relay update --check     # only compare the installed version with the latest release
+relay update --rollback  # restore the previous package (kept beside the install), offline
+```
+
+After the swap, every registered project's entries are refreshed and the motor service is
+reloaded. If a merge is in course, the update stops before changing anything, and rollback
+refuses when a newer `eventos.db` schema is present. A development clone is never updated
+this way — keep a clone current with `git pull` instead. Coming from a lone `relay` binary
+with no package folder to swap, run the one-line installer from step 2 once to land the
+package install, and use `relay update` from then on.
+
+## If something fails
+
+Start with the session gate, in the project:
+
+```sh
+relay verificar
+```
+
+It names the first problem it finds and the command that fixes it. Fix that one thing,
+re-run `relay verificar`, and continue from there. Two other checks cover the cases it
+does not:
+
+- **Setup named a missing requirement or stopped at a step.** Fix what it named, then run
+  `relay setup /path/to/project` again — it is repeatable and changes nothing on a second
+  run.
+- **The project entries or the Claude plugin look wrong.** Run
+  `relay install /path/to/project --check`. You should see `plugin buzon-relay: instalado`,
+  or the first problem and the command that fixes it. If Claude Code refuses the
+  `agent-relay` marketplace, load the plugin for one session with
+  `claude --plugin-dir ~/.agents/skills/agent-relay/adapters/claude/buzon-relay`.
+
+A request that is not advancing shows why in `relay panel` and `relay estado` (the last
+state it reached names the blocker). And if a gate run makes the machine crawl on macOS
+(`syspolicyd` or `mds_stores` near the top of `top -o cpu`), follow
+[`references/macos.md`](references/macos.md): it keeps the system scanners out of the
+build loop.
 
 A bare binary on the `PATH` is not enough to run the skill: only the package install
 above carries `adapters/`, `SKILL.md` and `references/` beside `bin/relay`. The skill
-id is `agent-relay`. `bin/relay` is the only entry point.
-
-### macOS: keep system scanners out of the build loop
-
-A swarm compiles and runs tests all day, and every build writes thousands of new files and
-fresh executables. Two macOS services react to each of them and can end up using more CPU
-than the work itself. Measured on one machine with a gate, six `rustc` and three devs
-running: `syspolicyd` went from 163 % CPU to under 2 % after step 1.
-
-1. **Developer Tools permission.** Gatekeeper (`syspolicyd`) checks every new executable a
-   build or a test run produces. Open *System Settings → Privacy & Security → Developer
-   Tools* and add, with the switch on:
-   - your terminal app;
-   - the agent harness binary that launches the devs (for opencode, the real binary,
-     e.g. `~/.opencode/bin/opencode-real`, not a shell wrapper);
-   - `bin/relay` of the installed skill, which runs the motor and the gate.
-
-   In the file picker, press `Cmd+Shift+G` to type a hidden path. The permission is per
-   process tree: allowing only the terminal does not cover gates and devs, because the motor
-   and the harness start them.
-
-2. **Spotlight.** `mds_stores` indexes every file the builds write. Add these folders under
-   *System Settings → Spotlight → Search Privacy* (or *Siri & Spotlight → Spotlight
-   Privacy*):
-   - the dev worktrees (default `~/.agent-relay/worktrees`);
-   - the build caches (`~/.cache/agent-relay`, and `target/` if you build in the project
-     checkout);
-   - the management folder (`<project>-gestion`).
-
-To check: run `top -o cpu` while a gate runs. `syspolicyd` or `mds_stores` near the top
-means a folder or a binary is still missing. After `relay dist update` replaces `bin/relay`,
-check again: if `syspolicyd` climbs, add the binary once more.
+id is `agent-relay`; `bin/relay` is the only entry point.
 
 ## Current results
 

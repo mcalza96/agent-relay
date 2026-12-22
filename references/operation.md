@@ -7,15 +7,10 @@ duplicated in the skill; where a section already had a detail reference
 
 ## Equipo nuevo
 
-1. Clona la skill y corre `relay install <proyecto>`. Ese comando instala las entradas del
-   proyecto y el plugin `buzon-relay` de Claude Code, en `.claude/settings.local.json`.
-2. Abre Claude Code en el proyecto y acepta el marketplace `agent-relay` cuando lo pida.
-3. Comprueba con `relay install <proyecto> --check`. Debe decir `plugin buzon-relay: instalado`;
-   si no, dice el primer problema que encuentra.
-
-Si Claude Code no acepta el marketplace, el respaldo es
-`claude --plugin-dir <skill>/adapters/claude/buzon-relay`. Sin el plugin, una sesión de Claude
-no despierta sola cuando le llega correo. Detalle en `references/inbox.md`.
+Installation lives in one place only: the *Quick start* in
+[`README.md`](../README.md#quick-start) — requirements, install, `relay setup`, opening
+and registering the PO session, and the first ticket through to integration. This section
+is only a pointer to that guide; do not repeat its commands here.
 
 ## When to use
 

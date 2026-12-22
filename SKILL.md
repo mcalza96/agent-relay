@@ -68,7 +68,7 @@ derivation itself is in `references/operation.md`, «Ticket lifecycle»).
 | 4 | Gate | Motor, inside `entregar` | the affected selection over the dev commit; the full suite runs once, in `mergear`, over the merge commit | `ARevision`: a green gate over the exact delivered tree |
 | 5 | Pull request | Motor | `relay dev_worktree registrar-pr --pedido` pushes the branch, opens the PR and registers its real head; the PO is notified | `PrAbierta` |
 | 6 | Lenses | Motor launches one fresh lens session per lens and head; the lens writes the verdict | the lens writes ONE JSON verdict file at the exact path its prompt gives it — it never edits the head, never merges and never runs `revisar`; the motor records the file | `Revisado` per lens (`RevisionCaida`, with one motor retry, if a lens fell); the combined round then decides |
-| 7 | Signature | Supervisor (PO) signs the exact registered head; the owner decides escalations and authorizations (and signs by `/merge` where that applies) | `relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>` | `Approved`; with the motor on, the signature enqueues the merge |
+| 7 | Signature | Motor or supervisor (PO): when both deciding lenses approve a PR outside every `[firma]` zone and with no deleted assertions, the motor records `Approved` itself (`source: reviewers`); the supervisor signs the others; the owner decides escalations and authorizations (and signs by `/merge` where that applies) | motor automatic in that case, otherwise `relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>` | `Approved`; with the motor on, the signature enqueues the merge |
 | 8 | Merge | Motor (merge row) | `relay dev_worktree mergear <inbox> (--pedido <ID> \| --pr <N>)` merges main into the PR (F), runs the full gate once over F and pushes F to main | `Mergeada` (after `EncoladaMerge`); a red gate or a conflict returns the PR |
 | 9 | Close | Motor / supervisor | after the merge, `relay dev_worktree cerrar <inbox> --pedido <ID> --integrado <SHA> --sincronizar` verifies an idle session, the integrated delivery and a green gate on the current SHA, then removes preview, worktree and branch | `Cerrado`; the board row derives `closed` |
 
@@ -86,7 +86,7 @@ repeated in this table.
 | Dev silent (no mail, no progress) | Do not poll it and do not wait on it: read `relay estado` and `relay db pedido <ID> --inbox <inbox>` — the last transition names the blocker. An idle session that must hear something gets `relay wake <inbox> <buzon>`; the supervisor acts only on the escalation |
 | Dev dead (the session fell, `Caido`/`RevisionCaida` style) | The motor retries before round 3 (`Reintentado`, with its own base; never relaunch by hand) and escalates at round 3: the supervisor then resolves from `Escalated` with `relay resolve <inbox> <pedido> approve \| return "<motivo>" \| discard "<motivo>"`. If the fall is infrastructure, fix that cause first (row above) |
 | No quota slot (sin cupo) | Leave the pedido queued: the launcher and the motor give each free slot to the oldest queued request (a lens uses the same queue and machine quota as a dev, never a dev's place). Never launch a dev by hand; `relay panel` shows who holds the slots |
-| Waiting for the heavy / gate slot (espera de ranura) | Leave it in its row: one heavy job at a time, and the full suite runs once there — never run the suite by hand in the shared checkout, never poll with `sleep`, never raise a timeout to wait it out. The motor advances it when the slot frees; `relay panel` shows the gate row over its exact commit |
+| Waiting for the heavy / gate slot (espera de ranura) | Leave it in its row: up to `heavy_slots` heavy jobs run at once (the machine config's `[resources] heavy_slots` in `~/.agent-relay/config.toml` by default, else half the cores, at least 1), and the full suite runs once there — never run the suite by hand in the shared checkout, never poll with `sleep`, never raise a timeout to wait it out. The motor advances it when a slot frees; `relay panel` shows the gate row over its exact commit |
 
 ## When to run what
 
@@ -193,7 +193,7 @@ Full text in `references/rules.md`; each rule there points at its detail referen
 
 ## References
 
-- `references/rules.md` — the thirteen rules in full; `references/operation.md` — roles, board lifecycle, project config, definition of done, ceremonies, metrics, new-team setup, index and history.
+- `references/rules.md` — the thirteen rules in full; `references/operation.md` — roles, board lifecycle, project config, definition of done, ceremonies, metrics, new-team pointer to the README quick start, index and history.
 - Flow detail: `references/file-mode.md`, `references/board-mode.md`, `references/hermes-kanban/`.
 - Evidence, gates and tests: `references/evidence.md`, `references/gates.md`, `references/test-speed.md`, `references/test-health.md`.
 - Coordination: `references/inbox.md`, `references/prompts.md`, `references/traceability.md`, `references/focus-log.md`, `references/parent-focus.md`, `references/plan-attack.md`, `references/closing.md`, `references/lessons.md`, `references/pr-preview.md`.
