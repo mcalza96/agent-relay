@@ -3,10 +3,10 @@
 //! them all.
 #![allow(clippy::unwrap_used)]
 
-use relay_config::proyecto::SeleccionCfg;
+use relay_config::proyecto::{ProyectoConfig, SeleccionCfg};
 use relay_core::testkit::repo::git::run as git;
 use relay_core::testkit::repo::Repo;
-use relay_gate::seleccion::{alcance, Alcance};
+use relay_gate::seleccion::{alcance, expandir_entrega, Alcance};
 use relay_git::arbol::GitCli;
 use std::path::Path;
 
@@ -76,4 +76,73 @@ fn selects_the_touched_crate_and_its_dependents_and_every_crate_from_the_root() 
         alcance(&cfg(), &GitCli, p, "no-existe", &lock),
         Alcance::Todas
     );
+}
+
+/// SELECCION-ARCHIVOS-RAIZ: a crate plus a file that shapes the workspace
+/// build runs every test, at delivery too (`amplia` must not skip it); a
+/// crate plus any other root file stays a selection.
+#[test]
+fn a_root_build_file_next_to_a_crate_selects_every_unit() {
+    let d = Repo::new().unwrap();
+    let p = d.app();
+    manifiesto(p, "core", &[]);
+    manifiesto(p, "log", &["core"]);
+    manifiesto(p, "hoja", &[]);
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "base"]);
+    let base = git(p, &["rev-parse", "HEAD"]);
+    let with_core = |root_file: &str| {
+        git(p, &["reset", "-q", "--hard", &base]);
+        let file = p.join(root_file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x\n").unwrap();
+        git(p, &["add", "."]);
+        tocar(p, "core")
+    };
+
+    let head = with_core("README.md");
+    let selection = Alcance::Unidades(["core", "log"].map(String::from).into());
+    assert_eq!(alcance(&cfg(), &GitCli, p, &base, &head), selection);
+
+    for root_file in [
+        "Cargo.lock",
+        "Cargo.toml",
+        "clippy.toml",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        ".config/nextest.toml",
+    ] {
+        let head = with_core(root_file);
+        assert_eq!(
+            alcance(&cfg(), &GitCli, p, &base, &head),
+            Alcance::Todas,
+            "{root_file}"
+        );
+        // Another `grafo` keeps judging only its units.
+        let plain = SeleccionCfg {
+            grafo: "ninguno".into(),
+            ..cfg()
+        };
+        assert_eq!(
+            alcance(&plain, &GitCli, p, &base, &head),
+            Alcance::Unidades(["core".to_string()].into()),
+            "{root_file}"
+        );
+        let config = ProyectoConfig {
+            seleccion: Some(SeleccionCfg {
+                amplia: Some(0.8),
+                ..cfg()
+            }),
+            ..ProyectoConfig::default()
+        };
+        let env = [("GATE_BASE", &base), ("GATE_HEAD", &head)]
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .into();
+        let steps = vec!["nextest {seleccion}".to_string()];
+        assert_eq!(
+            expandir_entrega(steps, &config, &GitCli, p, &env).unwrap(),
+            (vec!["nextest --workspace".to_string()], None),
+            "{root_file}"
+        );
+    }
 }
