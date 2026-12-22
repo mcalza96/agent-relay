@@ -66,38 +66,6 @@ pub fn razones(payload: &Value, foto: &Value) -> Value {
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(d, t)| json!([d, t]))
         .unwrap_or(Value::Null);
-    let cpu = &foto["ventanas"]["1h"]["fondo"]["cpu"];
-    let cubierto = cpu
-        .get("cubierto")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let total = cpu.get("total").and_then(num);
-    out["cpu"] = match (cubierto, total) {
-        (true, Some(t)) => {
-            let mayor = cpu
-                .get("por_tarea")
-                .and_then(Value::as_object)
-                .map(|o| {
-                    o.iter()
-                        .max_by(|a, b| {
-                            num(a.1)
-                                .partial_cmp(&num(b.1))
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .map(|(k, v)| (k.clone(), num(v).unwrap_or(0.0)))
-                })
-                .unwrap_or(None);
-            match mayor {
-                Some((k, v)) => json!([
-                    (t / 36000.0).round() as i64,
-                    k,
-                    (v / t * 100.0).round() as i64
-                ]),
-                None => Value::Null,
-            }
-        }
-        _ => Value::Null,
-    };
     out
 }
 

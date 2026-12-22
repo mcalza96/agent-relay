@@ -250,13 +250,6 @@ fn ventana(
                 .count()
         })
         .unwrap_or(0);
-    let mut cpu: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-    for (_, ev) in en_ventana(&pares(payload, "costo"), desde, hasta) {
-        let tarea = ev.get("tarea").and_then(Value::as_str).unwrap_or("?");
-        if let Some(c) = ev.get("cpu_ms").and_then(num) {
-            *cpu.entry(format!("cpu:{tarea}")).or_default() += c;
-        }
-    }
     let cubre = |fuente: &str| {
         let cob = payload.get("cobertura_fuentes").and_then(|c| c.get(fuente));
         let ciego = cob
@@ -268,16 +261,8 @@ fn ventana(
         let desde_cob = cob.and_then(|c| c.get("desde")).and_then(num);
         !ciego && desde_cob.is_some_and(|d| d <= desde)
     };
-    let cubre_cpu = cubre("costo-fondo");
     let cubre_wakes = cubre("wakes");
     let cubre_ticks = cubre("ticks");
-    let cpu_total = cpu.values().sum::<f64>();
-    let mut por_tarea = json!({});
-    let mut tareas: Vec<String> = cpu.keys().cloned().collect();
-    tareas.sort();
-    for k in tareas {
-        por_tarea[k.clone()] = Value::from(redondea3(cpu[&k]));
-    }
     let mut por_causa = serde_json::Map::new();
     for causa in CAUSAS {
         por_causa.insert((*causa).to_string(), Value::from(en_causa(causa)));
@@ -329,12 +314,6 @@ fn ventana(
                 "total": if cubre_ticks { Value::from(ticks) } else { Value::Null },
                 "cubierto": cubre_ticks,
                 "registro": if cubre_ticks { Value::Null } else { Value::from("ticks") },
-            },
-            "cpu": {
-                "total": if cubre_cpu { Value::from(redondea3(cpu_total)) } else { Value::Null },
-                "por_tarea": if cubre_cpu { por_tarea } else { json!({}) },
-                "cubierto": cubre_cpu,
-                "registro": if cubre_cpu { Value::Null } else { Value::from("costo-fondo") },
             },
         },
         "devs": {

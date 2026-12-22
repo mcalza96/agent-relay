@@ -80,7 +80,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "borde", uso: "inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]", grupo: Grupo::Interno },
     Comando { nombre: "build", uso: "dist alias (native)", grupo: Grupo::Diario },
     Comando { nombre: "config", uso: "project config (native): show|env-cache|cache-arbol", grupo: Grupo::Diario },
-    Comando { nombre: "costo_fondo", uso: "background cost ledger (native)", grupo: Grupo::Interno },
     Comando { nombre: "despertar", uso: "wake core (native)", grupo: Grupo::Interno },
     Comando { nombre: "despliegue", uso: "deploy (native)", grupo: Grupo::Interno },
     Comando { nombre: "dev_worktree", uso: "native actions plus the native help", grupo: Grupo::Diario },

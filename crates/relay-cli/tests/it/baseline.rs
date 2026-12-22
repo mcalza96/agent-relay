@@ -56,7 +56,6 @@ fn comandos() -> Vec<&'static str> {
         "barrido_maquina",
         "build",
         "check_report",
-        "costo_fondo",
         "despertar",
         "despliegue",
         "dev_worktree",
@@ -109,7 +108,6 @@ fn codigos_de_help_no_cambian() {
     barrido_maquina 2
     build 0
     check_report 0
-    costo_fondo 0
     despertar 0
     despliegue 0
     dev_worktree 0

@@ -107,11 +107,17 @@ fn foto_schema_and_returns_deduped() {
     red["ticket"] = json!("T1");
     red["fallos"] = json!(["FAIL: a"]);
     p["gates"] = json!([[hoy + 100.0, red.clone()], [hoy + 110.0, red]]);
+    // A retired-ledger row and its coverage entry change nothing.
+    p["costo"] = json!([[hoy + 50.0, {"tarea": "skill", "cpu_ms": 10.0}]]);
+    p["cobertura_fuentes"] = json!({"costo-fondo": {"ausente": false, "desde": hoy}});
     let f = foto::foto(&p);
     assert_eq!(f["esquema"], 1);
     assert!(f["ventanas"]["1h"].is_object() && f["ventanas"]["hoy"].is_object());
     let d = &f["ventanas"]["hoy"]["flujo"]["devoluciones"];
     assert_eq!(d["total"], 1);
+    let fondo = &f["ventanas"]["hoy"]["fondo"];
+    assert!(fondo.get("cpu").is_none(), "{fondo:?}");
+    assert!(fondo.get("despertares").is_some() && fondo.get("ticks_omitidos").is_some());
 }
 
 #[test]
@@ -472,6 +478,7 @@ fn reasons_null_without_queue_today_else_percentages() {
     let r = abierta::razones(&p, &f2);
     assert!(r["1h"]["rojas"].is_array() && r["1h"]["cache"].is_array());
     assert!(r["larga"].is_array());
+    assert!(r.get("cpu").is_none(), "{r:?}");
 }
 
 #[test]

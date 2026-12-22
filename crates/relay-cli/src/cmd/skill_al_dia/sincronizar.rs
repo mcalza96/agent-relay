@@ -1,6 +1,6 @@
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use super::origen::merge_locked;
 use super::puerta::{dir_git, git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
@@ -174,121 +174,6 @@ pub(crate) fn recompile(skill: &str) -> Result<String, String> {
     publish(skill, &viejo)
 }
 
-/// One background cost row (`costo_fondo anotar "skill"`); best-effort.
-fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
-    let (Some(root), Some(t0)) = (raiz, started_ms) else {
-        return;
-    };
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64() * 1000.0)
-        .unwrap_or(t0);
-    let mut row = serde_json::json!({
-        "tarea": "skill",
-        "inicio_s": t0 / 1000.0,
-        "duracion_ms": ((now_ms - t0) * 1000.0).round() / 1000.0,
-        "resultado": resultado,
-        "ppid": relay_core::proceso::padre(),
-    });
-    if let Some((cpu, rss)) = self_usage() {
-        row["cpu_ms"] = cpu.into();
-        row["rss_max_mb"] = rss.into();
-        if let Some(d) = row.get("duracion_ms").and_then(|v| v.as_f64()) {
-            row["espera_ms"] = (((d - cpu).max(0.0) * 1000.0).round() / 1000.0).into();
-        }
-    }
-    let path = crate::costo_fondo::ruta(Path::new(root));
-    if std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).is_err() {
-        return;
-    }
-    if resultado.starts_with("omitido") && merge_omitted(&path, &row) {
-        return;
-    }
-    use std::io::Write as _;
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(f, "{row}");
-    }
-    trim_cost(&path);
-}
-
-fn self_usage() -> Option<(f64, f64)> {
-    let propio = relay_core::proceso::uso_propio();
-    let hijos = relay_core::proceso::uso_hijos();
-    let cpu = propio.cpu_ms + hijos.cpu_ms;
-    let rss = propio
-        .rss_mb
-        .unwrap_or(0.0)
-        .max(hijos.rss_mb.unwrap_or(0.0));
-    let cpu_ms: f64 = ((cpu * 1000.0).round()) / 1000.0;
-    let mb: f64 = (rss * 1000.0).round() / 1000.0;
-    Some((cpu_ms, mb))
-}
-
-/// Fold a repeated omission into the last row of the same minute.
-fn merge_omitted(path: &Path, row: &serde_json::Value) -> bool {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let Some(last) = lines.last().cloned() else {
-        return false;
-    };
-    let Ok(mut prev) = serde_json::from_str::<serde_json::Value>(&last) else {
-        return false;
-    };
-    let same_minute = |v: &serde_json::Value| {
-        v.get("inicio_s").and_then(|x| x.as_f64()).unwrap_or(-1.0) as i64 / 60
-    };
-    let same = prev.get("tarea") == row.get("tarea")
-        && prev.get("resultado") == row.get("resultado")
-        && prev.get("ppid") == row.get("ppid")
-        && prev.get("buzon") == row.get("buzon")
-        && same_minute(&prev) == same_minute(row);
-    if !same {
-        return false;
-    }
-    let n = prev.get("n").and_then(|v| v.as_u64()).unwrap_or(1) + 1;
-    prev["n"] = n.into();
-    let sum = prev
-        .get("duracion_ms")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0)
-        + row
-            .get("duracion_ms")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-    prev["duracion_ms"] = (((sum * 1000.0).round()) / 1000.0).into();
-    if let (Some(a), Some(b)) = (
-        prev.get("cpu_ms").and_then(|v| v.as_f64()),
-        row.get("cpu_ms").and_then(|v| v.as_f64()),
-    ) {
-        prev["cpu_ms"] = ((((a + b) * 1000.0).round()) / 1000.0).into();
-    }
-    if let (Some(a), Some(b)) = (
-        prev.get("rss_max_mb").and_then(|v| v.as_f64()),
-        row.get("rss_max_mb").and_then(|v| v.as_f64()),
-    ) {
-        prev["rss_max_mb"] = a.max(b).into();
-    }
-    lines.pop();
-    lines.push(prev.to_string());
-    if std::fs::write(path, lines.join("\n") + "\n").is_err() {
-        return false;
-    }
-    trim_cost(path);
-    true
-}
-
-/// Keep the cost log bounded.
-fn trim_cost(path: &Path) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return;
-    };
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() > 2000 {
-        let keep = lines[lines.len() - 2000..].join("\n") + "\n";
-        let _ = std::fs::write(path, keep);
-    }
-}
-
 /// Background flag: `relay skill_al_dia --fondo <buzon>`.
 const BACKGROUND_FLAG: &str = "--fondo";
 
@@ -308,7 +193,6 @@ pub fn synchronize(
     mailbox: Option<&str>,
     force: bool,
     consumer: bool,
-    started_ms: Option<f64>,
 ) -> Verdict {
     let skill = match skill.map(str::to_string).or_else(|| skill_dir().ok()) {
         Some(s) => s,
@@ -316,58 +200,26 @@ pub fn synchronize(
             return unset();
         }
     };
-    let root = if consumer {
-        mailbox.map(str::to_string)
-    } else {
-        None
-    };
     if consumer && merge_locked() {
-        let verdict = unset();
-        note_cost(root.as_deref(), started_ms, "omitido: merge en curso");
-        return verdict;
+        return unset();
     }
     // The lock is already held: the gate below must not take it again.
     let _held = take_lock(&skill);
-    advance_once(
-        &skill,
-        mailbox,
-        root.as_deref(),
-        force,
-        consumer,
-        started_ms,
-    )
+    advance_once(&skill, mailbox, force)
 }
 
 /// One fetch plus gate without taking the clone lock: the caller holds it
 /// (blocking `synchronize` above or the background loop below).
-fn advance_once(
-    skill: &str,
-    mailbox: Option<&str>,
-    root: Option<&str>,
-    force: bool,
-    consumer: bool,
-    started_ms: Option<f64>,
-) -> Verdict {
+fn advance_once(skill: &str, mailbox: Option<&str>, force: bool) -> Verdict {
     if let Err(detail) = git(skill, &["fetch", "origin", EXPECTED_BRANCH]) {
         let message = format!("skill sin sincronizar: fetch de origin/main falló ({detail})");
-        if consumer {
-            note_cost(root, started_ms, &message);
-        }
         return Verdict {
             rejection: Some(message),
             cost: "al día".to_string(),
             row_set: false,
         };
     }
-    let verdict = verify_inner(skill, mailbox, force);
-    if consumer {
-        note_cost(
-            root,
-            started_ms,
-            verdict.rejection.as_deref().unwrap_or(&verdict.cost),
-        );
-    }
-    verdict
+    verify_inner(skill, mailbox, force)
 }
 
 /// Background log of the detached advance, next to the other gate logs.
@@ -437,10 +289,9 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
 /// Background advance of the installed skill (`--fondo`): single-flight
 /// through the clone lock, then fetch plus gate until the skill stops
 /// moving, so a merge landing mid-build is taken by this same run and no
-/// second build queues up. One line out, one `tarea=skill` row, exit 0
-/// either way: the settle passes only confirm the checkout stopped moving,
-/// so the row below records the decisive line and a merge still yields a
-/// single row, like the old in-process advance.
+/// second build queues up. One line out, exit 0 either way: the settle
+/// passes only confirm the checkout stopped moving, so the decisive line
+/// stands, like the old in-process advance.
 fn run_background(root: &str) -> i32 {
     let Ok(skill) = skill_dir() else {
         println!("skill al día");
@@ -455,12 +306,10 @@ fn run_background_in(skill: &str, root: &str) -> i32 {
         println!("{BUSY_LINE}");
         return 0;
     };
-    let started = now_ms();
     let mut line = "skill al día".to_string();
     for i in 0..BACKGROUND_PASSES {
         let before = git(skill, &["rev-parse", "HEAD"]).ok();
-        // No per-pass row: one run notes one row (see below).
-        let verdict = advance_once(skill, Some(root), Some(root), false, false, started);
+        let verdict = advance_once(skill, Some(root), false);
         super::plugin_claude::install_for_mailbox(root);
         let after = git(skill, &["rev-parse", "HEAD"]).ok();
         if i == 0 || before != after {
@@ -473,17 +322,8 @@ fn run_background_in(skill: &str, root: &str) -> i32 {
     if let Some(notice) = super::plugin_claude::update_installed() {
         line = format!("{line}; {notice}");
     }
-    note_cost(Some(root), started, &line);
     println!("{line}");
     0
-}
-
-/// Milliseconds since the epoch, for the cost row clock.
-fn now_ms() -> Option<f64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64() * 1000.0)
-        .ok()
 }
 
 /// The one line a verdict prints or returns: the rejection when there is
@@ -537,8 +377,7 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     // The mailbox root goes through the single chokepoint: a flag or an
-    // id answers the exact usage (exit 2) and the cost row is never
-    // written under an unchecked path.
+    // id answers the exact usage (exit 2).
     let root = match relay_core::inbox::require_inbox_arg(Some(&root), USO) {
         Ok(resuelto) => resuelto.to_string_lossy().into_owned(),
         Err(texto) => {
@@ -549,7 +388,7 @@ pub fn run(args: &[String]) -> i32 {
     if fondo {
         return run_background(&root);
     }
-    let verdict = synchronize(None, Some(&root), force, true, now_ms());
+    let verdict = synchronize(None, Some(&root), force, true);
     // Installer side: fuse the buzon-relay plugin settings into the owning
     // project, adding the relay argv when missing. The startup check
     // (puerta) already repaired a broken argv.
@@ -836,24 +675,6 @@ mod pruebas {
             );
         });
     }
-
-    #[test]
-    fn merge_omitted_folds_same_minute() {
-        let dir = std::env::temp_dir().join(format!("skill-cost-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("costo-fondo.jsonl");
-        let row = serde_json::json!({
-            "tarea": "skill", "inicio_s": 1700000000.0, "duracion_ms": 10.0,
-            "resultado": "omitido: merge en curso", "ppid": 1,
-        });
-        assert!(!merge_omitted(&path, &row));
-        std::fs::write(&path, row.to_string() + "\n").unwrap();
-        assert!(merge_omitted(&path, &row));
-        let folded: serde_json::Value =
-            serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
-        assert_eq!(folded.get("n").and_then(|v| v.as_u64()), Some(2));
-        std::fs::remove_dir_all(&dir).ok();
-    }
 }
 
 #[cfg(test)]
@@ -867,7 +688,7 @@ mod positional_guard {
     #[test]
     fn flag_or_id_as_buzon_answers_usage_and_creates_nothing() {
         // Rejected by the flag check or the inbox chokepoint, before any
-        // fetch or cost row: no network, no directories.
+        // fetch: no network, no directories.
         for argv in [args(&["--no-existe"]), args(&["G-1"]), args(&["--fondo"])] {
             assert_eq!(run(&argv), 2);
         }

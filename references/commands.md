@@ -53,7 +53,6 @@ Los comandos internos los corre el motor, un hook o el lanzador: nadie los corre
 - `relay sesiones` — session registry (native): show|migrate <inbox> [--json]
 - `relay archivar` — archive (native)
 - `relay borde` — inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]
-- `relay costo_fondo` — background cost ledger (native)
 - `relay despertar` — wake core (native)
 - `relay despliegue` — deploy (native)
 - `relay gate` — native gate: deliver|tree-run|full|inherited
