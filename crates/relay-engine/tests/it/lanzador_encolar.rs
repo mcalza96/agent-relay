@@ -175,6 +175,23 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
     );
 }
 
+/// A stored receipt keeps the harness and the profile it was launched with,
+/// even when neither exists anymore.
+#[test]
+fn a_stored_receipt_of_a_retired_harness_and_profile_is_still_read() {
+    let m = mundo();
+    let id = "T-1--PM-x--20261201000000-1";
+    let ruta = relay_log::live_receipt_path(&m.root, id);
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    let guardado = json!({"id": id, "ticket": "T-1", "status": "lanzado",
+                          "harness": "codex", "perfil": "solo_lectura"});
+    std::fs::write(&ruta, guardado.to_string()).unwrap();
+    let recibo = relay_engine_base::receipt_base::show(&m.root, id).unwrap();
+    assert_eq!(recibo["status"], "lanzado", "{recibo}");
+    assert_eq!(recibo["harness"], "codex", "{recibo}");
+    assert_eq!(recibo["perfil"], "solo_lectura", "{recibo}");
+}
+
 #[test]
 fn refuses_a_missing_prompt_and_the_project_as_mailbox() {
     let m = mundo();

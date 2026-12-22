@@ -1,9 +1,7 @@
 //! The opencode launch command and its session id (RUST-91A-LANZADOR).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_harness::lanzar_opencode::{
-    comando, sesion_de_linea, Arranque, Lanzar, LanzarOpencode, SOLO_LECTURA,
-};
+use relay_harness::lanzar_opencode::{sesion_de_linea, Arranque, Lanzar, LanzarOpencode};
 
 #[test]
 fn a_plain_request_runs_with_its_title_and_json_output() {
@@ -34,8 +32,7 @@ fn a_plain_request_runs_with_its_title_and_json_output() {
 /// process's env is the service's, so a shell there would not see the
 /// dev's `TMPDIR` inside its worktree (`recursos::dev_tmpdir`): that is
 /// how test leftovers ended up under the shared temp store, outliving
-/// every request. The read-only profile already launched this way; now
-/// every launch does, and `sesion::es_corrida` still recognizes the run.
+/// every request. `sesion::es_corrida` still recognizes the run.
 #[test]
 fn a_plain_request_runs_on_a_private_server_so_its_shell_sees_its_env() {
     let a = Arranque {
@@ -110,20 +107,6 @@ fn declared_map_tools_become_mcp_servers_of_the_launch() {
         cmd[1],
         "OPENCODE_CONFIG_CONTENT={\"compaction\":{\"buffer\":100000}}"
     );
-}
-
-#[test]
-fn the_read_only_profile_denies_all_but_its_output_and_needs_one() {
-    assert!(comando("oc", "t", Some(SOLO_LECTURA), None, &[]).is_err());
-    let cmd = comando("oc", "t", Some(SOLO_LECTURA), Some("/r/out.md"), &[]).unwrap();
-    assert_eq!(&cmd[2..6], ["oc", "--standalone", "run", "--agent"]);
-    let config: serde_json::Value =
-        serde_json::from_str(cmd[1].strip_prefix("OPENCODE_CONFIG_CONTENT=").unwrap()).unwrap();
-    let reglas = config["agents"]["caza-solo-lectura"]["permissions"]
-        .as_array()
-        .unwrap();
-    assert_eq!(reglas.last().unwrap()["resource"], "/r/out.md");
-    assert!(reglas[..5].iter().all(|r| r["effect"] == "deny"));
 }
 
 #[test]

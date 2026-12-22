@@ -1,13 +1,8 @@
 //! How the launcher starts an opencode dev (RUST-91A-LANZADOR): ports the
-//! command of `adapters/opencode/lanzar.py::lanzar`, its read-only profile and
-//! `harness._session_id`. Running the process lives with the launcher.
+//! command of `adapters/opencode/lanzar.py::lanzar` and `harness._session_id`.
+//! Running the process lives with the launcher.
 
 use serde_json::{json, Value};
-
-/// Agent of the read-only profile: no tool but writing its declared output.
-pub const AGENTE_SOLO_LECTURA: &str = "caza-solo-lectura";
-/// Profile name a request carries to get [`AGENTE_SOLO_LECTURA`].
-pub const SOLO_LECTURA: &str = "solo_lectura";
 
 /// Tokens of conversation kept free below the model's window before
 /// automatic compaction (TURNOS-AGRUPADOS): opencode compacts once the
@@ -56,23 +51,6 @@ pub fn config_lanzamiento(herramientas: &[String]) -> String {
     config.to_string()
 }
 
-/// `OPENCODE_CONFIG_CONTENT` of the read-only profile: every action denied
-/// but editing `expected`.
-#[must_use]
-pub fn config_solo_lectura(expected: &str) -> String {
-    let regla = |accion: &str, recurso: &str, efecto: &str| json!({"action": accion, "resource": recurso, "effect": efecto});
-    let reglas = vec![
-        regla("edit", "*", "deny"),
-        regla("shell", "*", "deny"),
-        regla("webfetch", "*", "deny"),
-        regla("websearch", "*", "deny"),
-        regla("subagent", "*", "deny"),
-        regla("edit", expected, "allow"),
-    ];
-    let agente = json!({"description": "Caza bugs de solo lectura", "mode": "primary", "permissions": reglas});
-    json!({"agents": {AGENTE_SOLO_LECTURA: agente}, "compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
-}
-
 /// The argv (without the prompt) that starts the dev titled `titulo`, with
 /// the MCP servers of `herramientas` in its config.
 ///
@@ -84,52 +62,22 @@ pub fn config_solo_lectura(expected: &str) -> String {
 /// private server the client process the launcher spawned — `env_clear`
 /// plus exactly that env — is the server, so its env is the shell's by
 /// construction.
-///
-/// With the read-only `perfil`, `expected` (the output path) is required and
-/// no MCP server is added: that profile allows nothing but its output.
-pub fn comando(
-    binario: &str,
-    titulo: &str,
-    perfil: Option<&str>,
-    expected: Option<&str>,
-    herramientas: &[String],
-) -> Result<Vec<String>, String> {
-    let banderas = ["--title", titulo, "--format", "json"].map(str::to_string);
-    if perfil != Some(SOLO_LECTURA) {
-        return Ok([
-            vec![
-                "env".to_string(),
-                format!(
-                    "OPENCODE_CONFIG_CONTENT={}",
-                    config_lanzamiento(herramientas)
-                ),
-                binario.to_string(),
-                "--standalone".to_string(),
-                "run".into(),
-            ],
-            banderas.to_vec(),
-        ]
-        .concat());
-    }
-    let expected = expected
-        .filter(|e| !e.is_empty())
-        .ok_or("the solo_lectura profile needs its expected output path")?;
-    let mut cmd = vec![
-        "env".to_string(),
-        format!("OPENCODE_CONFIG_CONTENT={}", config_solo_lectura(expected)),
-    ];
-    cmd.extend(
-        [
-            binario,
-            "--standalone",
-            "run",
-            "--agent",
-            AGENTE_SOLO_LECTURA,
-        ]
-        .map(str::to_string),
-    );
-    cmd.extend(banderas);
-    Ok(cmd)
+#[must_use]
+pub fn comando(binario: &str, titulo: &str, herramientas: &[String]) -> Vec<String> {
+    let config = config_lanzamiento(herramientas);
+    [
+        "env",
+        &format!("OPENCODE_CONFIG_CONTENT={config}"),
+        binario,
+        "--standalone",
+        "run",
+        "--title",
+        titulo,
+        "--format",
+        "json",
+    ]
+    .map(str::to_string)
+    .to_vec()
 }
 
 /// Whether `sid` is an opencode session id (`ses_…`): the one rule that
@@ -165,8 +113,6 @@ pub fn modelos_contiene(salida: &str, modelo: &str) -> bool {
 pub struct Arranque<'a> {
     pub binario: &'a str,
     pub titulo: &'a str,
-    pub perfil: Option<&'a str>,
-    pub expected: Option<&'a str>,
     /// Mailbox the dev reports to (claude: `AGENT_RELAY_BUZON`).
     pub buzon: &'a str,
     /// Project model, if it pins one (claude: `--model`; grok: `-m`).
@@ -234,7 +180,7 @@ pub struct LanzarOpencode;
 
 impl Lanzar for LanzarOpencode {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
-        let mut cmd = comando(a.binario, a.titulo, a.perfil, a.expected, a.herramientas)?;
+        let mut cmd = comando(a.binario, a.titulo, a.herramientas);
         if let Some(modelo) = a.modelo.filter(|m| !m.is_empty()) {
             cmd.push("--model".to_string());
             cmd.push(modelo.to_string());
