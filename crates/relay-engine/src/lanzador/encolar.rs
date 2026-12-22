@@ -70,7 +70,7 @@ fn local(fmt: &str) -> String {
 }
 
 pub(crate) fn real(p: &Path) -> PathBuf {
-    relay_core::fs::canonical(&p).unwrap_or_else(|_| p.to_path_buf())
+    relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// `_infer_expected`: `<epic>/reports/<T>.md` from the prompt's epic folder.

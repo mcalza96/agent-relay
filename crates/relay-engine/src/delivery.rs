@@ -125,7 +125,7 @@ pub fn validate(
     let entry = live_entry(entry)?;
     let dir = PathBuf::from(text(&entry, "directory"));
     let same = |a: &Path, b: &Path| {
-        relay_core::fs::canonical(&a).ok() == relay_core::fs::canonical(&b).ok()
+        relay_core::fs::canonical(a).ok() == relay_core::fs::canonical(b).ok()
     };
     if !same(cwd, &dir) {
         return Err(format!(

@@ -120,7 +120,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
 }
 
 fn real(p: &Path) -> PathBuf {
-    relay_core::fs::canonical(&p).unwrap_or_else(|_| p.to_path_buf())
+    relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 fn temporal(ruta: &str) -> bool {
