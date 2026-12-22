@@ -7,6 +7,7 @@
 use crate::lanzador::elegir::Candidato;
 use crate::lanzador::vivos::tipo_de;
 use relay_engine_base::cupo::Tipo;
+use relay_engine_base::lanzador::tick::{MotivoFallo, Omitido};
 use std::collections::BTreeSet;
 
 /// What the tick did.
@@ -47,7 +48,7 @@ pub trait Tick {
     /// Notes a quiet queue once per episode: pending requests in a lane
     /// with room that none launched, each with its skip reason
     /// (`COLA-QUIETA-CON-MOTIVO`). The consumer deduplicates the signature.
-    fn cola_quieta(&mut self, _omitidos: &[(String, String)]) {}
+    fn cola_quieta(&mut self, _omitidos: &[Omitido]) {}
     /// A launch closed the quiet episode: the next one is noted again.
     fn cola_activa(&mut self) {}
     fn cola(&mut self) -> Vec<Candidato>;
@@ -93,10 +94,10 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
         // The service/fetch wait exits before the quota is asked, and
         // asking would clear the retry deadline the wait runs on: every
         // pending request is noted with this reason instead.
-        let omitidos: Vec<(String, String)> = t
+        let omitidos: Vec<Omitido> = t
             .cola()
             .iter()
-            .map(|c| (id_de(c), format!("espera de servicio o red: {motivo}")))
+            .map(|c| Omitido::con_fallo(id_de(c), MotivoFallo::EsperaDeServicioORed, &motivo))
             .collect();
         if !omitidos.is_empty() {
             t.cola_quieta(&omitidos);
@@ -137,8 +138,8 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     let mut cambios: Vec<(String, &str)> = Vec::new();
     // Pending requests in a lane with room that this tick did not launch,
     // with the reason each was skipped (COLA-QUIETA-CON-MOTIVO).
-    let mut omitidos: Vec<(String, String)> = Vec::new();
-    let mut errores_reclamar: Vec<(String, String)> = Vec::new();
+    let mut omitidos: Vec<Omitido> = Vec::new();
+    let mut errores_reclamar: Vec<Omitido> = Vec::new();
     let mut elegido = None;
     for mut c in cola {
         let id = c.campo("id").unwrap_or("").to_string();
@@ -151,7 +152,7 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
                     Some(dueno) => format!("pausa de {dueno}"),
                     None => "pausa: nadie lanza".to_string(),
                 };
-                omitidos.push((id_de(&c), motivo));
+                omitidos.push(Omitido::new(id_de(&c), motivo));
                 continue;
             }
         }
@@ -160,11 +161,11 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
             if vista.insert(nombre.clone()) {
                 t.omitir(&format!("cuota {nombre} agotada; se omite el harness"));
             }
-            omitidos.push((id_de(&c), format!("cuota {nombre} agotada")));
+            omitidos.push(Omitido::new(id_de(&c), format!("cuota {nombre} agotada")));
             continue;
         }
         if t.waiting(&mut c) {
-            omitidos.push((id_de(&c), "predecesor abierto".to_string()));
+            omitidos.push(Omitido::new(id_de(&c), "predecesor abierto"));
             continue;
         }
         if let Some(error) = t.rechazo(&mut c, &nombre) {
@@ -184,9 +185,9 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
             // The error carries the pedido's id and the walk goes on with
             // the next one; this pedido stays queued for the next pass.
             Err(error) => {
-                let motivo = format!("error al reservar: {error}");
-                errores_reclamar.push((id_de(&c), motivo.clone()));
-                omitidos.push((id_de(&c), motivo));
+                let omitido = Omitido::con_fallo(id_de(&c), MotivoFallo::ErrorAlReservar, &error);
+                errores_reclamar.push(omitido.clone());
+                omitidos.push(omitido);
             }
         }
     }

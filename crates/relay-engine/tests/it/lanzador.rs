@@ -266,17 +266,17 @@ fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
 /// and a launch (`cola_activa`) re-arms the same signature.
 #[test]
 fn una_cola_quieta_se_anota_una_vez_por_firma() {
-    use relay_engine_base::lanzador::tick::{cola_activa, cola_quieta, TICK_LOG};
+    use relay_engine_base::lanzador::tick::{cola_activa, cola_quieta, Omitido, TICK_LOG};
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let omitidos = vec![("P0".to_string(), "predecesor abierto".to_string())];
+    let omitidos = vec![Omitido::new("P0", "predecesor abierto")];
     let l = cola_quieta(r, &omitidos).unwrap();
     assert!(
         l.ends_with(" tick omitido: cola quieta: P0: predecesor abierto"),
         "{l}"
     );
     assert_eq!(cola_quieta(r, &omitidos), None, "same firma: one line");
-    let otro = vec![("P0".to_string(), "pausa: nadie lanza".to_string())];
+    let otro = vec![Omitido::new("P0", "pausa: nadie lanza")];
     assert!(cola_quieta(r, &otro).is_some(), "a distinct motivo writes");
     cola_activa(r);
     assert!(

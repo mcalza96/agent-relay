@@ -50,10 +50,10 @@ impl Tick for Mundo {
     fn espera_servicio(&mut self) -> Option<String> {
         self.espera.clone()
     }
-    fn cola_quieta(&mut self, omitidos: &[(String, String)]) {
+    fn cola_quieta(&mut self, omitidos: &[relay_engine_base::lanzador::tick::Omitido]) {
         let firma = omitidos
             .iter()
-            .map(|(id, motivo)| format!("{id}: {motivo}"))
+            .map(|o| format!("{}: {}", o.id, o.motivo))
             .collect::<Vec<_>>()
             .join("; ");
         self.log.push(format!("quieta {firma}"));

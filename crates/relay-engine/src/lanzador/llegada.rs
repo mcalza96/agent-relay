@@ -12,6 +12,9 @@ use super::elegir::{cola_pendiente, default_dev_harness, Candidato};
 struct Esperando {
     llegada: f64,
     ticket: String,
+    /// The pedido's own id (`id`, its ticket when it has none): the key
+    /// of its failure account in `tick` (`uno::id_de`).
+    pedido: String,
     gestion: PathBuf,
 }
 
@@ -19,27 +22,16 @@ struct Esperando {
 /// launcher would skip or refuse (a paused project, a blocked request, an
 /// open dependency, an exhausted harness) never holds the line for others.
 ///
-/// TURNO-NO-RETENIDO: a project whose launcher tried and could not launch
-/// (an open quiet-queue episode, `COLA-QUIETA-CON-MOTIVO`) holds the line
-/// only for the episode's first minutes. Once the episode crosses
-/// [`relay_engine_base::lanzador::tick::COLA_QUIETA_TOPE_S`] — judged here,
-/// in the pass that asks, with no clock of its own — its requests stop
-/// counting and its supervisor hears once. A launch closes the episode
-/// (`cola_activa`), and the requests count again by their original
-/// arrival time, untouched below.
+/// TURNO-NO-RETENIDO: expiry is not judged here. This list answers
+/// «would launch with a free slot» for the asking project itself, and
+/// for its own turn nothing changes. Only [`turno`] drops, from the
+/// others' `antes`, the individual pedidos whose own failure account
+/// (`tick::EpisodioQuieto::fallo_vencido`, judged in the asking pass)
+/// crossed the tope — and only those that would have counted there.
 fn esperando(gestion: &Path) -> Vec<Esperando> {
     let inbox = gestion.join("inbox");
     if pausado(gestion) {
         return Vec::new();
-    }
-    if let Some(ep) = relay_engine_base::lanzador::tick::episodio_quieto(&inbox) {
-        if relay_engine_base::lanzador::tick::cola_quieta_vencida(
-            &ep,
-            relay_core::entorno::epoch_now(),
-        ) {
-            avisar_cola_quieta_vencida(gestion, &inbox, &ep);
-            return Vec::new();
-        }
     }
     let pausa = relay_engine_base::despertar_cuota::pausa(&inbox);
     let marcas = relay_engine_base::despertar_cuota::marcas(&inbox);
@@ -69,6 +61,11 @@ fn esperando(gestion: &Path) -> Vec<Esperando> {
         .map(|c| Esperando {
             llegada: c.llegada(),
             ticket: c.campo("ticket").unwrap_or("").to_string(),
+            pedido: c
+                .campo("id")
+                .or_else(|| c.campo("ticket"))
+                .unwrap_or("")
+                .to_string(),
             gestion: gestion.to_path_buf(),
         })
         .collect()
@@ -84,12 +81,36 @@ pub fn turno(yo: &Path, gestiones: &[PathBuf], libres: usize) -> Option<String> 
         .iter()
         .map(|e| e.llegada)
         .min_by(f64::total_cmp)?;
-    let mut antes: Vec<Esperando> = gestiones
-        .iter()
-        .filter(|g| g.as_path() != yo)
-        .flat_map(|g| esperando(g))
-        .filter(|e| e.llegada < propia)
-        .collect();
+    let ahora = relay_core::entorno::epoch_now();
+    let mut antes: Vec<Esperando> = Vec::new();
+    for g in gestiones.iter().filter(|g| g.as_path() != yo) {
+        let inbox = g.join("inbox");
+        let ep = relay_engine_base::lanzador::tick::episodio_quieto(&inbox);
+        let mut ya_avise = ep.as_ref().is_some_and(|e| e.avisado);
+        for e in esperando(g) {
+            if e.llegada >= propia {
+                continue;
+            }
+            // TURNO-NO-RETENIDO: a pedido that would have counted in
+            // `antes` and whose own failure account crossed the tope
+            // stops counting here, and only that pedido. The crossing
+            // notices its supervisor once per episode; a pedido that
+            // never reaches `antes` (not launchable, or younger than
+            // the asker's own) triggers no notice.
+            if let Some(ep) = &ep {
+                if ep.fallo_vencido(&e.pedido, ahora) {
+                    if !ya_avise {
+                        if let Some(fallo) = ep.fallos.get(&e.pedido) {
+                            avisar_cola_quieta_vencida(g, &inbox, ep, fallo);
+                        }
+                        ya_avise = true;
+                    }
+                    continue;
+                }
+            }
+            antes.push(e);
+        }
+    }
     if antes.len() < libres {
         return None;
     }
@@ -104,17 +125,19 @@ pub fn turno(yo: &Path, gestiones: &[PathBuf], libres: usize) -> Option<String> 
     })
 }
 
-/// One notice to the supervisor of `gestion` when its quiet episode
-/// crosses the tope, with the recorded motivo (the episode signature in
-/// `tick.log`). The class decides the mailbox: `decision` lands on the
-/// supervisor (the role that merges, per `[hechos] supervisor` in
-/// `proyecto.toml`), and the `(objeto, head)` key — the episode start —
-/// dedups the send itself; the episode mark is flipped only once the
-/// send landed, so a failed send retries on the next pass.
+/// One notice to the supervisor of `gestion` when one of its pedidos
+/// that would have counted in `antes` crosses its own 5 minutes, with
+/// that pedido's recorded failure motivo. The class decides the
+/// mailbox: `decision` lands on the supervisor (the role that merges,
+/// per `[hechos] supervisor` in `proyecto.toml`), and the
+/// `(objeto, head)` key — the episode start — dedups the send itself;
+/// the episode mark is flipped only once the send landed, so a failed
+/// send retries on the next pass.
 fn avisar_cola_quieta_vencida(
     gestion: &Path,
     inbox: &Path,
     ep: &relay_engine_base::lanzador::tick::EpisodioQuieto,
+    fallo: &relay_engine_base::lanzador::tick::FalloPedido,
 ) {
     if ep.avisado {
         return;
@@ -122,9 +145,9 @@ fn avisar_cola_quieta_vencida(
     let nombre = gestion.file_name().unwrap_or_default().to_string_lossy();
     let nombre = nombre.strip_suffix("-gestion").unwrap_or(&nombre);
     let texto = format!(
-        "[decisión] cola quieta de {nombre} hace más de 5 minutos: {}; sus pedidos \
-         dejan de retener el turno hasta que el proyecto lance algo.",
-        ep.firma
+        "[decisión] cola quieta de {nombre} hace más de 5 minutos: {}; el pedido \
+         deja de retener el turno hasta que el proyecto lance algo.",
+        fallo.texto
     );
     let desde = (ep.desde as i64).to_string();
     let envio = relay_avisos::envio::Envio {

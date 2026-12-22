@@ -185,16 +185,36 @@ fn a_request_that_cannot_launch_does_not_hold_the_line() {
     assert!(pausada, "a paused project launches nothing: {motivo:?}");
 }
 
-/// Opens a quiet-queue episode in `gestion` that began `hace_s` seconds
-/// ago, with the recorded firma (`pedido: motivo`).
-fn episodio_quieto(gestion: &Path, hace_s: f64, firma: &str) {
+/// Opens a quiet-queue episode in `gestion` whose pedido `id` first
+/// failed (`fallo`, with `detalle`) `hace_s` seconds ago, through the
+/// same `cola_quieta_en` the tick writes.
+fn episodio_quieto(
+    gestion: &Path,
+    hace_s: f64,
+    id: &str,
+    fallo: relay_engine_base::lanzador::tick::MotivoFallo,
+    detalle: &str,
+) {
+    use relay_engine_base::lanzador::tick::{cola_activa, cola_quieta_en, Omitido};
+    let inbox = gestion.join("inbox");
+    cola_activa(&inbox);
     let desde = relay_core::entorno::epoch_now() - hace_s;
-    std::fs::write(
-        gestion.join("inbox/.lanzar/.cola-quieta"),
-        format!("{desde}\t0\t{firma}"),
-    )
-    .unwrap();
+    cola_quieta_en(&inbox, &[Omitido::con_fallo(id, fallo, detalle)], desde).expect("episode note");
 }
+
+/// Opens a quiet episode whose only skip is a normal one (`motivo`):
+/// no failure account, however long it has been open.
+fn episodio_sin_fallo(gestion: &Path, hace_s: f64, id: &str, motivo: &str) {
+    use relay_engine_base::lanzador::tick::{cola_activa, cola_quieta_en, Omitido};
+    let inbox = gestion.join("inbox");
+    cola_activa(&inbox);
+    let desde = relay_core::entorno::epoch_now() - hace_s;
+    cola_quieta_en(&inbox, &[Omitido::new(id, motivo)], desde).expect("episode note");
+}
+
+const FALLO_RESERVA: relay_engine_base::lanzador::tick::MotivoFallo =
+    relay_engine_base::lanzador::tick::MotivoFallo::ErrorAlReservar;
+const ID_A1: &str = "A-1--20261221000000-1";
 
 /// TURNO-NO-RETENIDO punto 1: with a young quiet episode the older
 /// request still holds the line; past 5 minutes it stops counting in
@@ -207,12 +227,11 @@ fn a_quiet_project_stops_holding_the_line_after_five_minutes() {
     tablero(&b, &[("B-1", "pending", "—")]);
     encolar(&a, "A-1", 10, serde_json::json!({}));
     encolar(&b, "B-1", 20, serde_json::json!({}));
-    let firma = "A-1--20261221000000-1: predecesor abierto";
-    episodio_quieto(&a, 60.0, firma);
+    episodio_quieto(&a, 60.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
     let (espera, motivo) = puede(&b, 5);
     assert!(!espera, "before 5 minutes b waits: {motivo:?}");
     assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-1 de a"));
-    episodio_quieto(&a, 301.0, firma);
+    episodio_quieto(&a, 301.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
     let (pasa, motivo) = puede(&b, 5);
     assert!(pasa, "after 5 minutes b launches: {motivo:?}");
 }
@@ -228,7 +247,7 @@ fn on_launch_the_quiet_episode_closes_and_the_oldest_counts_again() {
     tablero(&b, &[("B-1", "pending", "—")]);
     encolar(&a, "A-1", 10, serde_json::json!({}));
     encolar(&b, "B-1", 20, serde_json::json!({}));
-    episodio_quieto(&a, 301.0, "A-1--20261221000000-1: predecesor abierto");
+    episodio_quieto(&a, 301.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
     assert!(puede(&b, 5).0, "the stale episode lets b through");
     relay_engine_base::lanzador::tick::cola_activa(&a.join("inbox"));
     let (espera, motivo) = puede(&b, 5);
@@ -256,10 +275,10 @@ fn one_notice_per_quiet_episode_at_the_five_minute_crossing() {
             .filter(|m| m.text.contains("cola quieta"))
             .collect::<Vec<_>>()
     };
-    episodio_quieto(&a, 60.0, "A-1--20261221000000-1: predecesor abierto");
+    episodio_quieto(&a, 60.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
     assert!(!puede(&b, 5).0, "before the crossing b waits");
     assert!(avisos(&a).is_empty(), "no notice before 5 minutes");
-    episodio_quieto(&a, 301.0, "A-1--20261221000000-1: predecesor abierto");
+    episodio_quieto(&a, 301.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
     assert!(puede(&b, 5).0, "at the crossing b launches");
     assert!(puede(&b, 5).0, "later passes still let b through");
     assert!(puede(&a, 5).0, "a's own pass does not renotify either");
@@ -271,10 +290,96 @@ fn one_notice_per_quiet_episode_at_the_five_minute_crossing() {
         avisos.iter().map(|m| &m.text).collect::<Vec<_>>()
     );
     assert!(
-        avisos[0].text.contains("predecesor abierto"),
+        avisos[0]
+            .text
+            .contains("error al reservar: reserva ocupada"),
         "the notice carries the recorded motivo: {}",
         avisos[0].text
     );
+}
+
+/// TURNO-NO-RETENIDO punto 1 (precisado): only the expired pedido stops
+/// counting. A sibling pedido of the same project, with no failure of
+/// its own, still holds the line by its arrival.
+#[test]
+fn only_the_expired_request_stops_counting_its_siblings_still_hold() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—"), ("A-2", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&a, "A-2", 15, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    episodio_quieto(&a, 301.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
+    let (espera, motivo) = puede(&b, 5);
+    assert!(!espera, "a-2 never failed: b still waits: {motivo:?}");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-2 de a"));
+}
+
+/// TURNO-NO-RETENIDO punto 1 (precisado): an expired pedido does not
+/// jump its own project's turn — with an older launchable request of
+/// another project ahead of it, its own project still waits.
+#[test]
+fn an_expired_request_still_waits_for_an_older_launchable_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&b, "B-1", 5, serde_json::json!({}));
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    episodio_quieto(&a, 301.0, ID_A1, FALLO_RESERVA, "reserva ocupada");
+    let (espera, motivo) = puede(&a, 5);
+    assert!(!espera, "a's expired pedido does not jump b: {motivo:?}");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó B-1 de b"));
+    assert!(puede(&b, 5).0, "b, the oldest, goes first");
+}
+
+/// TURNO-NO-RETENIDO puntos 1 y 3 (precisados): a project whose only
+/// pedidos wait on an open predecessor for over 5 minutes sends no
+/// notice (a normal wait opens no account), and a launchable pedido
+/// arriving later still holds the line by its arrival.
+#[test]
+fn an_open_predecessor_episode_never_notifies_nor_silences_the_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(
+        &a,
+        &[("A-0", "pending", "—"), ("A-1", "pending", "depende: A-0")],
+    );
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    episodio_sin_fallo(&a, 301.0, ID_A1, "predecesor abierto");
+    let avisos = relay_notify::mailbox::Mailbox::new(&a.join("inbox"), "PO")
+        .unwrap()
+        .messages()
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.text.contains("cola quieta"))
+        .count();
+    assert!(puede(&b, 5).0, "the predecessor-blocked pedido never held");
+    assert_eq!(avisos, 0, "no notice for a normal wait");
+    // A launchable pedido of a, older than b's, arrives: b waits again.
+    tablero(
+        &a,
+        &[
+            ("A-0", "pending", "—"),
+            ("A-1", "pending", "depende: A-0"),
+            ("A-2", "pending", "—"),
+        ],
+    );
+    encolar(&a, "A-2", 15, serde_json::json!({}));
+    let (espera, motivo) = puede(&b, 5);
+    assert!(!espera, "the launchable a-2 holds the line: {motivo:?}");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-2 de a"));
+    let avisos = relay_notify::mailbox::Mailbox::new(&a.join("inbox"), "PO")
+        .unwrap()
+        .messages()
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.text.contains("cola quieta"))
+        .count();
+    assert_eq!(avisos, 0, "still no notice: nothing expired");
 }
 
 /// A returned request keeps its place: requeued last, it still goes before

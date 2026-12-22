@@ -355,7 +355,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         relay_engine_base::lanzador::tick::disco_ok(self.root);
         relay_engine_base::lanzador::reintento::limpiar(self.root);
     }
-    fn cola_quieta(&mut self, omitidos: &[(String, String)]) {
+    fn cola_quieta(&mut self, omitidos: &[relay_engine_base::lanzador::tick::Omitido]) {
         relay_engine_base::lanzador::tick::cola_quieta(self.root, omitidos);
     }
     fn cola_activa(&mut self) {
