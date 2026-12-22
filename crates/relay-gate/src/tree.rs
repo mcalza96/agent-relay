@@ -137,14 +137,17 @@ fn is_windows_path_text(text: &str) -> bool {
 /// prefix, no trailing slash, and lowercased when the text is a Windows
 /// path (that family compares case-insensitively).
 fn normalized_path_text(text: &str) -> String {
-    let windows = is_windows_path_text(text);
+    let mut windows = is_windows_path_text(text);
     let mut normalized = text.replace('\\', "/");
     if let Some(rest) = normalized.strip_prefix("//?/UNC/") {
         normalized = format!("//{rest}");
     } else if let Some(rest) = normalized.strip_prefix("//?/") {
-        normalized = format!("/{rest}");
+        normalized = rest.to_string();
     } else if let Some(rest) = normalized.strip_prefix("//./") {
-        normalized = format!("/{rest}");
+        normalized = rest.to_string();
+    }
+    if is_windows_path_text(&normalized) {
+        windows = true;
     }
     while normalized.len() > 1 && normalized.ends_with('/') {
         normalized.pop();
@@ -652,16 +655,32 @@ fn dep_info_inputs(text: &str) -> Vec<PathBuf> {
 /// A drive colon (`C:`) belongs to the path, never to the rule, so the
 /// first colon that is not a drive colon separates the rule.
 fn dep_info_deps(line: &str) -> &str {
+    // A drive colon belongs to the path, never to the rule: at index 1
+    // (`C:\...`), or right after a verbatim/device prefix (`\\?\C:\...`,
+    // `\\.\C:\...`, `//?/C:/...`, `//./C:/...`), whose drive letter sits
+    // after the four-char prefix.
+    let drive_colon = (|| {
+        let bytes = line.as_bytes();
+        let drive_at = |at: usize| {
+            (bytes.get(at).is_some_and(|b| b.is_ascii_alphabetic())
+                && bytes.get(at + 1) == Some(&b':'))
+            .then_some(at + 1)
+        };
+        if let Some(at) = drive_at(0) {
+            return Some(at);
+        }
+        for prefix in [r"\\?\", r"\\.\", "//?/", "//./"] {
+            if line.starts_with(prefix) {
+                return drive_at(prefix.len());
+            }
+        }
+        None
+    })();
     for (index, ch) in line.char_indices() {
         if ch != ':' {
             continue;
         }
-        let drive = index == 1
-            && line
-                .as_bytes()
-                .first()
-                .is_some_and(|b| b.is_ascii_alphabetic());
-        if !drive {
+        if Some(index) != drive_colon {
             return &line[index + 1..];
         }
     }
@@ -801,18 +820,6 @@ fn shared_roots() -> (Option<PathBuf>, Option<PathBuf>) {
 /// (`C:\...`, `C:/...`) reads the same on every platform: on Windows a
 /// `Path` built from `/otro` is rooted but not absolute, and a token that
 /// never starts with `/` would never be classified at all.
-#[cfg(test)]
-fn shared_input_with_roots(
-    input: &Path,
-    cargo_home: Option<&Path>,
-    rustup_home: Option<&Path>,
-) -> bool {
-    let text = input.to_string_lossy().into_owned();
-    let cargo = cargo_home.map(|p| p.to_string_lossy().into_owned());
-    let rustup = rustup_home.map(|p| p.to_string_lossy().into_owned());
-    shared_input_text_with_roots(&text, cargo.as_deref(), rustup.as_deref())
-}
-
 fn shared_input_text_with_roots(
     text: &str,
     cargo_home: Option<&str>,
@@ -2186,11 +2193,19 @@ mod tests {
         let tree = Path::new("/este-arbol");
         // No casa and no CARGO_HOME/RUSTUP_HOME: the roots are None, so
         // nothing outside this tree counts as shared.
-        assert!(!shared_input_with_roots(other, None, None));
+        assert!(!shared_input_text_with_roots(
+            "/otro-arbol/src/lib.rs",
+            None,
+            None
+        ));
         assert!(foreign_input_with_roots(other, tree, None, None));
         // An empty root (e.g. an empty variable) is not shared either.
         let empty = Path::new("");
-        assert!(!shared_input_with_roots(other, Some(empty), Some(empty)));
+        assert!(!shared_input_text_with_roots(
+            "/otro-arbol/src/lib.rs",
+            Some(""),
+            Some("")
+        ));
         assert!(foreign_input_with_roots(
             other,
             tree,
@@ -2200,7 +2215,11 @@ mod tests {
         // A present root still marks its own inputs shared.
         let cargo = Path::new("/compartido/registry");
         let shared = Path::new("/compartido/registry/src/lib.rs");
-        assert!(shared_input_with_roots(shared, Some(cargo), None));
+        assert!(shared_input_text_with_roots(
+            "/compartido/registry/src/lib.rs",
+            Some("/compartido/registry"),
+            None
+        ));
         assert!(!foreign_input_with_roots(shared, tree, Some(cargo), None));
     }
 
@@ -2253,6 +2272,61 @@ mod tests {
         ));
         assert!(shared_input_text_with_roots(shared_src, Some(cargo), None));
         assert!(!shared_input_text_with_roots(alpha_src, Some(cargo), None));
+        // Verbatim-prefixed spellings (`\\?\C:\...`) classify exactly like
+        // the same path without the prefix: foreign stays foreign, shared
+        // stays shared, and this tree's own sources stay inside the tree.
+        let alpha_verbatim = r"\\?\C:\Users\synthetic\trees\alpha\src\lib.rs";
+        assert_eq!(
+            foreign_input_text_with_roots(alpha_verbatim, beta, Some(cargo), None),
+            foreign_input_text_with_roots(alpha_src, beta, Some(cargo), None)
+        );
+        assert!(foreign_input_text_with_roots(
+            alpha_verbatim,
+            beta,
+            Some(cargo),
+            None
+        ));
+        let shared_verbatim = r"\\?\C:\Users\Synthetic\.cargo\registry\src\libsynthetic\lib.rs";
+        assert_eq!(
+            shared_input_text_with_roots(shared_verbatim, Some(cargo), None),
+            shared_input_text_with_roots(shared_src, Some(cargo), None)
+        );
+        assert!(!foreign_input_text_with_roots(
+            shared_verbatim,
+            beta,
+            Some(cargo),
+            None
+        ));
+        assert!(!foreign_input_text_with_roots(
+            r"\\?\C:\Users\synthetic\trees\beta\src\lib.rs",
+            beta,
+            Some(cargo),
+            None
+        ));
+        // A verbatim-prefixed target: the colon after its drive letter is
+        // not the rule separator, so the rule yields only its deps.
+        let verbatim_text = concat!(
+            r"\\?\C:\Users\synthetic\trees\alpha\target\debug\deps\libsynthetic-1abc.rlib: ",
+            r"\\?\C:\Users\synthetic\trees\alpha\src\lib.rs ",
+            r"C:\Users\synthetic\trees\alpha\src\other.rs",
+            "\n",
+        );
+        assert_eq!(
+            dep_info_deps(verbatim_text.trim()),
+            concat!(
+                " ",
+                r"\\?\C:\Users\synthetic\trees\alpha\src\lib.rs ",
+                r"C:\Users\synthetic\trees\alpha\src\other.rs"
+            )
+        );
+        assert_eq!(
+            dep_info_tokens(verbatim_text),
+            vec![
+                alpha_verbatim.to_string(),
+                r"C:\Users\synthetic\trees\alpha\src\other.rs".to_string(),
+            ]
+        );
+        assert_eq!(dep_info_inputs(verbatim_text).len(), 2);
     }
 
     #[test]
