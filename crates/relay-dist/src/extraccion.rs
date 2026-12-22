@@ -130,17 +130,14 @@ fn ruta_segura(base: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(salida)
 }
 
-#[cfg(unix)]
+/// Executable entries (the package's `bin/relay`) go through the one
+/// exec-bit primitive (`relay_core::fs::make_executable`); other files
+/// keep the write default.
 fn aplicar_modo(ruta: &Path, modo: u64) {
-    use std::os::unix::fs::PermissionsExt;
-    if modo != 0 {
-        let _ =
-            std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(modo as u32 & 0o777));
+    if modo & 0o111 != 0 {
+        let _ = relay_core::fs::make_executable(ruta);
     }
 }
-
-#[cfg(not(unix))]
-fn aplicar_modo(_ruta: &Path, _modo: u64) {}
 
 /// Ustar walk: directory and file entries only, end blocks required.
 fn extrae_tar(tar: &[u8], destino: &Path) -> Result<(), String> {
