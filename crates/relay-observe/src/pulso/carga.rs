@@ -1,4 +1,4 @@
-//! Current load, stuck queues and source coverage (RUST-81).
+//! Current load and stuck queues (RUST-81).
 #![forbid(unsafe_code)]
 
 use relay_core::proceso::{duenos, Duenos};
@@ -171,37 +171,4 @@ pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
             "cubierto": true, "registro": Value::Null, "gates": gates,
         }),
     }
-}
-
-/// Final coverage report over the drained sources.
-pub fn cobertura_final(payload: &Value, hoy: f64) -> Value {
-    let mut out = json!({});
-    if let Some(obj) = payload.get("cobertura_fuentes").and_then(Value::as_object) {
-        let mut fuentes: Vec<&String> = obj.keys().collect();
-        fuentes.sort();
-        for fuente in fuentes {
-            let c = &obj[fuente];
-            let ausente = c.get("ausente").and_then(Value::as_bool).unwrap_or(true);
-            let desde = c.get("desde").and_then(num);
-            let ciego = ausente || desde.is_none();
-            let cubre_hoy = !ciego && desde.is_some_and(|d| d <= hoy);
-            out[fuente] = json!({
-                "desde": desde.map(Value::from).unwrap_or(Value::Null),
-                "rotas": c.get("rotas").and_then(Value::as_u64).unwrap_or(0),
-                "ausente": ausente,
-                "ciego": ciego,
-                "cubre_hoy": cubre_hoy,
-                "motivo": if ciego {
-                    Value::from(format!("falta registro: {fuente}"))
-                } else if !cubre_hoy {
-                    let d = c.get("desde").map(|v| v.to_string()).unwrap_or_default();
-                    Value::from(format!("retención no cubre hoy (desde {d})"))
-                } else {
-                    Value::Null
-                },
-                "registro": if ciego || !cubre_hoy { Value::from(fuente.as_str()) } else { Value::Null },
-            });
-        }
-    }
-    out
 }

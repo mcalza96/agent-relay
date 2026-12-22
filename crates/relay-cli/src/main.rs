@@ -147,8 +147,6 @@ mod pendientes_secciones;
 mod presupuesto;
 #[path = "cmd/pulso.rs"]
 mod pulso;
-#[path = "cmd/pulso_vistas.rs"]
-mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
 #[path = "cmd/tests.rs"]

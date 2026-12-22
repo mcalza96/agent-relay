@@ -162,20 +162,6 @@ fn blind_gate_queue_keeps_the_table_up() {
     assert!(texto.contains("CIEGO:gates"), "{texto}");
 }
 
-#[test]
-fn global_never_draws_today_lines() {
-    let foto = json!({
-        "maquina": Value::Null,
-        "proyectos": [],
-        "roles": [],
-        "lineas": {"hoy": [{"pm": "PM-uno"}]},
-        "gates": {},
-    });
-    let texto = render_global(&foto, 120, plain(), &foto["gates"]);
-    assert!(!texto.contains("LÍNEAS hoy"));
-    assert!(!texto.contains("PM-uno"));
-}
-
 // --- Compact roles ---
 
 #[test]
