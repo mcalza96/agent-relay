@@ -43,6 +43,34 @@ impl Ejecutor for Tecnica {
     }
 }
 
+/// The PO and the technical role share `claude`; the owner's mailbox is
+/// `dueno`, distinct from both.
+#[derive(Default)]
+struct PoYDueno(std::cell::RefCell<Vec<String>>);
+
+impl Ejecutor for PoYDueno {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn dueno(&self) -> Option<String> {
+        Some("dueno".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, buzon: &str) {
+        self.0.borrow_mut().push(buzon.to_string());
+    }
+}
+
+/// Config whose PO mailbox is `claude`, with a PM role beside it.
+fn cfg_con_po_claude() -> relay_config::ProyectoConfig {
+    cfg_de_roles(&[("po", "claude"), ("pm-rust", "PM-rust")])
+}
+
 fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
     Mailbox::new(inbox, buzon)
         .and_then(|m| m.messages())
@@ -151,6 +179,119 @@ fn the_term_decides_reminder_then_escalation() {
     assert!(abre("[encargo] x", "lanzador", "PM-rust", true, &cfg));
     assert!(!abre("[aviso] x", "lanzador", "PM-rust", true, &cfg));
     assert!(!abre("[encargo] x", "lanzador", "claude", true, &cfg));
+}
+
+/// ENCARGO-ENTRE-PO-COMPROMISO 1: a person's `[encargo]` to the PO
+/// mailbox opens a commitment with or without `--objeto`.
+#[test]
+fn a_person_encargo_to_the_po_opens_with_or_without_objeto() {
+    let cfg = cfg_con_po_claude();
+    assert!(abre("[encargo] x", "PO-otro", "claude", false, &cfg));
+    assert!(abre("[encargo] x", "PO-otro", "claude", true, &cfg));
+    assert!(abre("[encargo] x", "dev-T", "claude", false, &cfg));
+}
+
+/// ENCARGO-ENTRE-PO-COMPROMISO 2: a system sender's `[encargo]` to the PO
+/// opens nothing, object or not (the historical assertion is kept in
+/// `the_term_decides_reminder_then_escalation`).
+#[test]
+fn a_system_encargo_to_the_po_opens_nothing() {
+    let cfg = cfg_con_po_claude();
+    assert!(!abre("[encargo] x", "lanzador", "claude", true, &cfg));
+    assert!(!abre("[encargo] x", "lanzador", "claude", false, &cfg));
+    assert!(!abre("[encargo] x", "motor", "claude", true, &cfg));
+    assert!(!abre("[encargo] x", "motor", "claude", false, &cfg));
+    // A system sender to a non-PO role mailbox still opens with an object.
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true, &cfg));
+}
+
+/// ENCARGO-ENTRE-PO-COMPROMISO 3: oneself opens nothing; a differently
+/// named sender (another project's PO) is not oneself.
+#[test]
+fn a_message_to_oneself_opens_nothing() {
+    let cfg = cfg_con_po_claude();
+    assert!(!abre("[encargo] x", "claude", "claude", false, &cfg));
+    assert!(!abre("[encargo] x", "claude", "claude", true, &cfg));
+    assert!(!abre("[bloqueo] x", "claude", "claude", false, &cfg));
+    assert!(abre("[encargo] x", "PO-otro", "claude", false, &cfg));
+}
+
+/// ENCARGO-ENTRE-PO-COMPROMISO 5: `[bloqueo]` and `[decisión]` keep their
+/// rules, PO included on both sides.
+#[test]
+fn bloqueo_and_decision_rules_are_unchanged() {
+    let cfg = cfg_con_po_claude();
+    // A person's [bloqueo] opens, a system's does not, to any mailbox.
+    assert!(abre("[bloqueo] x", "PO-otro", "claude", false, &cfg));
+    assert!(abre("[bloqueo] x", "claude", "PM-rust", false, &cfg));
+    assert!(!abre("[bloqueo] x", "motor", "claude", false, &cfg));
+    assert!(!abre("[bloqueo] x", "motor", "claude", true, &cfg));
+    // A PM's [decisión] to the PO is a question and opens; the PO's to a
+    // PM is a directive and opens nothing.
+    assert!(abre("[decisión] ¿A o B?", "PM-rust", "claude", false, &cfg));
+    assert!(abre("[decision] A o B", "PM-rust", "claude", false, &cfg));
+    assert!(!abre("[decisión] hazlo", "claude", "PM-rust", false, &cfg));
+}
+
+/// ENCARGO-ENTRE-PO-COMPROMISO 4: a quiet commitment held by the PO
+/// reminds the PO once, then escalates to the owner once — never a
+/// `[bloqueo]` escalation to the PO itself or to a PM.
+#[test]
+fn a_quiet_po_commitment_reminds_the_po_then_escalates_to_the_owner_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let ejecutor = PoYDueno::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(
+        &base,
+        "claude",
+        "M-7",
+        "PO-otro",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| {
+        pasar(&base, inbox, t, &ejecutor, &|_: &str| false).expect("pass");
+    };
+
+    pasa(t0 + PLAZO_SECS);
+    let po = textos(inbox, "claude");
+    assert_eq!(po.len(), 1, "one reminder to the PO: {po:?}");
+    assert!(po[0].starts_with("[encargo] M-7 de PO-otro"), "{}", po[0]);
+    assert!(textos(inbox, "dueno").is_empty(), "owner heard at one term");
+
+    pasa(t0 + 2 * PLAZO_SECS);
+    let dueno = textos(inbox, "dueno");
+    assert_eq!(dueno.len(), 1, "one owner escalation: {dueno:?}");
+    assert!(dueno[0].starts_with("[al-dueño]"), "{}", dueno[0]);
+    assert!(
+        dueno[0].contains("claude no respondió M-7 de PO-otro"),
+        "{}",
+        dueno[0]
+    );
+    let po = textos(inbox, "claude");
+    assert_eq!(
+        po.len(),
+        1,
+        "escalated to the PO itself a second time: {po:?}"
+    );
+    assert!(
+        po.iter().all(|t| !t.starts_with("[bloqueo]")),
+        "a PM-style escalation landed on the PO: {po:?}"
+    );
+
+    pasa(t0 + 4 * PLAZO_SECS);
+    pasa(t0 + 5 * PLAZO_SECS);
+    assert_eq!(textos(inbox, "dueno").len(), 1, "owner escalation repeated");
+    assert_eq!(textos(inbox, "claude").len(), 1, "PO reminder repeated");
+    assert_eq!(
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1,
+        "the PO commitment stays open until answered"
+    );
 }
 
 #[test]

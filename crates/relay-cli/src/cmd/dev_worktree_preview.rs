@@ -18,11 +18,13 @@ fn registrar(root: &Path, args: &[String]) -> Result<Value, String> {
     registrar_sin_preview(root, id, pr, &GitCli, &GhCli)
 }
 
+pub const USO: &str = "uso: relay dev_worktree registrar-preview <root> --pedido ID";
+
 /// `args` start at `registrar-preview`.
 pub fn run(args: &[String]) -> i32 {
     let root = posicional(&args[1..], &["--pedido", "--pr"]);
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree registrar-preview <root> --pedido ID");
+        eprintln!("{USO}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {

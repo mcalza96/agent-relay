@@ -247,15 +247,21 @@ fn nombres_con_fallo(dato: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Tree a run tested: the gated tree, else the commit. Display key only:
-/// ancestry checks use [`commit_of`], because the tree is a git tree
-/// object and `merge-base --is-ancestor` rejects it.
+/// Tree a run tested: the fusion tree when the run tested a fusion
+/// (`fusion_tree`, the tree actually proven — the same commit over a
+/// changed main is a different tested tree), else the gated tree, else
+/// the commit. Grouping key only: ancestry checks use [`commit_of`],
+/// because the tree is a git tree object and `merge-base --is-ancestor`
+/// rejects it. `tree` keeps its meaning (the commit's own tree) for the
+/// other readers that look rows up by it.
 fn tree_of(row: &Value) -> String {
-    let tree = as_str(row.get("tree"));
-    if !tree.is_empty() {
-        return tree.to_string();
+    for key in ["fusion_tree", "tree", "sha"] {
+        let value = as_str(row.get(key));
+        if !value.is_empty() {
+            return value.to_string();
+        }
     }
-    as_str(row.get("sha")).to_string()
+    String::new()
 }
 
 /// Commit a run tested: the row's head (`sha`, else `commit`). Empty when
@@ -987,6 +993,15 @@ mod tests {
         json!({"id": id, "seconds": seconds, "status": status, "flaky": flaky})
     }
 
+    /// A row that tested a fusion: same commit tree, `fusion_tree` set.
+    fn con_fusion(mut fila: Value, fusion_tree: &str) -> Value {
+        fila.as_object_mut().expect("row is an object").insert(
+            "fusion_tree".to_string(),
+            Value::from(fusion_tree.to_string()),
+        );
+        fila
+    }
+
     fn window() -> Ventana {
         Ventana::nueva(
             7,
@@ -1066,6 +1081,83 @@ mod tests {
         assert_eq!(report.flaky[0].failures, 1);
         assert_eq!(report.flaky[0].trees, vec!["tree-a".to_string()]);
         assert!(report.no_data.is_none());
+    }
+
+    /// FLAKY-ARBOL-PROBADO: same commit tree, different fusion trees
+    /// (main moved between deliveries), red then green is NOT flaky:
+    /// the code proven was different.
+    #[test]
+    fn same_commit_tree_different_fusion_trees_is_not_flaky() {
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                con_fusion(
+                    row(
+                        "tree-a",
+                        1.0,
+                        &[("suite", 10.0)],
+                        json!([case("m::wobbly", 1.0, "failed", false)]),
+                    ),
+                    "fusion-tree-1",
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                con_fusion(
+                    row(
+                        "tree-a",
+                        1.0,
+                        &[("suite", 8.0)],
+                        json!([case("m::wobbly", 1.0, "passed", false)]),
+                    ),
+                    "fusion-tree-2",
+                ),
+            ),
+        ];
+        let reports = analyze(&gates, &window(), &|_, _| true);
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].runs, 2);
+        assert!(
+            reports[0].flaky.is_empty(),
+            "different fusion trees are different tested code: {:?}",
+            reports[0].flaky
+        );
+    }
+
+    /// FLAKY-ARBOL-PROBADO: same fusion tree, red then green IS flaky.
+    #[test]
+    fn same_fusion_tree_fail_then_pass_is_flaky() {
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                con_fusion(
+                    row(
+                        "tree-a",
+                        1.0,
+                        &[("suite", 10.0)],
+                        json!([case("m::wobbly", 1.0, "failed", false)]),
+                    ),
+                    "fusion-tree-1",
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                con_fusion(
+                    row(
+                        "tree-a",
+                        1.0,
+                        &[("suite", 8.0)],
+                        json!([case("m::wobbly", 1.0, "passed", false)]),
+                    ),
+                    "fusion-tree-1",
+                ),
+            ),
+        ];
+        let reports = analyze(&gates, &window(), &|_, _| true);
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].flaky.len(), 1);
+        assert_eq!(reports[0].flaky[0].name, "m::wobbly");
+        assert_eq!(reports[0].flaky[0].trees, vec!["fusion-tree-1".to_string()]);
     }
 
     #[test]

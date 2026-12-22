@@ -170,6 +170,35 @@ impl<'a> Registrar<'a> {
         false
     }
 
+    /// A registered PR whose delivered commit its head does not carry yet:
+    /// a relocation (`reubicada`) or a fresh correction over an open PR.
+    /// Both take the single push path (`asegurar`) as soon as the delivery
+    /// is in, with no quiet wait. A commit the head already contains (main
+    /// synced on top) is never pushed again. An ancestry read that fails
+    /// is an error: nothing is pushed on a guess.
+    fn push_pending(&self, entry: &Value, datos: &Value) -> Result<bool, Falla> {
+        if !verdadero(datos, "pr_head") || !verdadero(datos, "pr") || verdadero(datos, "reubicando")
+        {
+            return Ok(false);
+        }
+        if datos.get("commit") == datos.get("pr_head") {
+            return Ok(false);
+        }
+        if verdadero(datos, "reubicada") {
+            return Ok(true);
+        }
+        let (Some(commit), Some(head)) =
+            (texto_lleno(datos, "commit"), texto_lleno(datos, "pr_head"))
+        else {
+            return Ok(false);
+        };
+        let proyecto = Self::proyecto(entry, datos);
+        Ok(!self
+            .mundo
+            .borrow()
+            .commit_contained_in(proyecto, commit, head)?)
+    }
+
     fn quieta(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
         texto_lleno(datos, "status") == Some("delivered")
             && verdadero(datos, "pr")
@@ -345,13 +374,10 @@ impl Regla for Registrar<'_> {
             self.comentario = Some(url);
             return Ok(true);
         }
-        // RE-REGISTRA-REUBICADA: a registered PR whose head changed.
-        if verdadero(datos, "pr")
-            && verdadero(datos, "pr_head")
-            && verdadero(datos, "reubicada")
-            && datos.get("commit") != datos.get("pr_head")
-            && !verdadero(datos, "reubicando")
-        {
+        // RE-REGISTRA-REUBICADA, and a correction over an open PR whose head
+        // does not carry the delivered commit yet: one push path, entered
+        // as soon as the delivery is in, with no quiet wait.
+        if self.push_pending(entry, datos)? {
             return Ok(true);
         }
         if self.quieta(entry, datos, ctx.ahora) {
@@ -416,8 +442,9 @@ impl Regla for Registrar<'_> {
             return Ok(());
         }
         let quieta = self.quieta(entry, datos, ctx.ahora);
+        let push = self.push_pending(entry, datos)?;
         let resultado = (|| {
-            let (pr, sha) = if quieta {
+            let (pr, sha) = if quieta && !push {
                 let pr = entero(datos, "pr").unwrap_or(0);
                 (
                     pr,
@@ -473,7 +500,7 @@ impl Regla for Registrar<'_> {
         match resultado {
             Ok(pr) => {
                 self.cerrar_superseded(ctx, entry, datos, pr);
-                if quieta {
+                if quieta && !push {
                     *datos = ctx.proyectar(datos, json!({MARCA_REGISTRO: ctx.ahora}), &[]);
                 }
                 Ok(())

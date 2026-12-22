@@ -62,43 +62,20 @@ pub fn help() -> &'static str {
 pub fn usage(args: &[String]) -> Option<String> {
     let accion = args.first().map(String::as_str)?;
     let texto = match accion {
-        "aprobar" => "uso: relay dev_worktree aprobar <root> --pr N --sha SHA".to_string(),
-        "cerrar" => {
-            "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]"
-                .to_string()
-        }
-        "cerrar_tras_merge" => {
-            "uso: relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]"
-                .to_string()
-        }
+        "aprobar" => crate::dev_worktree_aprobar::USO.to_string(),
+        "cerrar" => crate::dev_worktree_cerrar::USO.to_string(),
+        "cerrar_tras_merge" => crate::dev_worktree_tras_merge::USO.to_string(),
         "descartar" => relay_log::discard_usage(),
-        "detener" => "uso: relay dev_worktree detener <root> --pedido ID".to_string(),
-        "entregar" => {
-            "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-             [--regate MOTIVO] [--revisar] [--probar] [--completo]"
-                .to_string()
-        }
-        "mergear" => "uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)".to_string(),
-        "registrar-pr" => {
-            "uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio [--ticket ID]) --pr N --sha SHA"
-                .to_string()
-        }
-        "registrar-preview" => {
-            "uso: relay dev_worktree registrar-preview <root> --pedido ID".to_string()
-        }
-        "reubicar" => {
-            "uso: relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]"
-                .to_string()
-        }
-        "retener" | "soltar" => format!("uso: relay dev_worktree {accion} <root> ..."),
-        "retirar_ticket" | "retirar_restos" => format!(
-            "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",
-            relay_log::revision_choice_syntax()
-        ),
-        "revisar" => format!(
-            "uso: relay dev_worktree revisar <id> ok|devuelve|anula [--motivo M] [--causa {}] [--root R]",
-            relay_log::revision_choice_syntax()
-        ),
+        "detener" => crate::dev_worktree_descartar::USO_DETENER.to_string(),
+        "entregar" => crate::dev_worktree_entregar::USO.to_string(),
+        "mergear" => crate::dev_worktree_mergear::USO.to_string(),
+        "migrar-descartes" => crate::dev_worktree_migrar_descartes::USO.to_string(),
+        "registrar-pr" => crate::dev_worktree_registrar::USO.to_string(),
+        "registrar-preview" => crate::dev_worktree_preview::USO.to_string(),
+        "reubicar" => crate::dev_worktree_reubicar::USO.to_string(),
+        "retener" | "soltar" => crate::dev_worktree::uso(accion),
+        "retirar_ticket" | "retirar_restos" => crate::dev_worktree_retirar_ticket::uso(),
+        "revisar" => crate::dev_worktree_revisar::uso(),
         _ => return None,
     };
     Some(texto)

@@ -108,7 +108,7 @@ impl Mundo {
             app.join(".git")
                 .join("worktrees")
                 .join(ID)
-                .join("scrum-dev.json"),
+                .join("relay-dev.json"),
             entry.to_string(),
         )
         .map_err(|e| e.to_string())?;
@@ -687,7 +687,7 @@ fn entregar_never_writes_the_po_box() -> Result<(), String> {
         .join(".git")
         .join("worktrees")
         .join(ID)
-        .join("scrum-dev.json");
+        .join("relay-dev.json");
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&dev).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     std::fs::write(&dev, como_po(v).to_string()).map_err(|e| e.to_string())?;

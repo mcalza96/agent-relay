@@ -236,6 +236,8 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
     cambiar(root, id, &data, datos, true)
 }
 
+pub const USO: &str = "uso: relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]";
+
 /// `args` start at `reubicar`.
 pub fn run(args: &[String]) -> i32 {
     let root = args
@@ -250,7 +252,7 @@ pub fn run(args: &[String]) -> i32 {
     let continuar = args.iter().any(|a| a == "--continuar");
     let abortar = args.iter().any(|a| a == "--abortar");
     let (Some(root), Some(id), false) = (root, pedido, continuar && abortar) else {
-        eprintln!("uso: relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]");
+        eprintln!("{USO}");
         return 2;
     };
     let modo = match (continuar, abortar) {

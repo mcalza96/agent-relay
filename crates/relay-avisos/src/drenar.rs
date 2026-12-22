@@ -470,6 +470,17 @@ fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
 /// Sender of pass messages: a system sender never escalates and gets no reply.
 const REMITENTE: &str = "motor";
 
+/// Destination of the owner rung for a holder that already is the top
+/// role (the technical role, or the PO itself): the owner's mailbox when
+/// the executor names one distinct from the holder, else the technical
+/// mailbox as before. Escalating the PO to itself would tell nobody.
+fn destino_dueno(ejecutor: &dyn Ejecutor, para: &str, tecnica: &str) -> String {
+    ejecutor
+        .dueno()
+        .filter(|d| !d.is_empty() && d != para)
+        .unwrap_or_else(|| tecnica.to_string())
+}
+
 /// Deliver one message through the mailbox, counting only new rows.
 fn enviar(
     raiz: &Path,
@@ -1225,11 +1236,12 @@ fn pasar_compromisos(
             cfg.n_arriba > 0 && u64::try_from(n_huella.max(0)).unwrap_or(u64::MAX) >= cfg.n_arriba;
         if sube {
             let tecnica = buzon_de("tecnica", "", ejecutor);
-            if e.para == tecnica {
+            if e.para == tecnica || e.para == po {
                 let texto_dueno = escalamiento_al_dueno(&e);
+                let destino = destino_dueno(ejecutor, &e.para, &tecnica);
                 enviar(
                     raiz,
-                    &tecnica,
+                    &destino,
                     &texto_dueno,
                     cuando,
                     "",
@@ -1252,12 +1264,15 @@ fn pasar_compromisos(
         }
         if paso != Paso::Recordar {
             let tecnica = buzon_de("tecnica", "", ejecutor);
-            if e.para == tecnica {
-                // The technical role's own obligation goes to the owner.
+            if e.para == tecnica || e.para == po {
+                // The technical role's (or the PO's) own obligation goes
+                // to the owner: no rung above them to escalate to, and
+                // never a PM in between.
                 let texto = escalamiento_al_dueno(&e);
+                let destino = destino_dueno(ejecutor, &e.para, &tecnica);
                 enviar(
                     raiz,
-                    &tecnica,
+                    &destino,
                     &texto,
                     cuando,
                     "",

@@ -11,6 +11,8 @@ use relay_core::json::texto;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+pub const USO: &str = "uso: relay dev_worktree migrar-descartes <root> [--seco]";
+
 /// Motive when the queue record carries none.
 const MOTIVO_POR_DEFECTO: &str = "migración: pedido descartado con recibo activo";
 
@@ -102,7 +104,7 @@ pub fn migrar(root: &Path, seco: bool) -> Value {
 pub fn run(args: &[String]) -> i32 {
     let root = posicional(&args[1..], &["--motivo"]);
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree migrar-descartes <root> [--seco]");
+        eprintln!("{USO}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {

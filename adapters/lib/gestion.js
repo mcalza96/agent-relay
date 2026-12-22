@@ -40,7 +40,7 @@ export function devWorktree(base) {
     const pointer = readFileSync(join(base, ".git"), "utf8").trim();
     if (!pointer.startsWith("gitdir: ")) return null;
     const gitdir = resolve(base, pointer.slice(8));
-    return JSON.parse(readFileSync(join(gitdir, "scrum-dev.json"), "utf8"));
+    return JSON.parse(readFileSync(join(gitdir, "relay-dev.json"), "utf8"));
   } catch { return null; }
 }
 

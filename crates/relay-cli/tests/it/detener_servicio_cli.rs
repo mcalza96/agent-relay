@@ -130,7 +130,7 @@ impl Mundo {
         let marcador = json!({"id": id, "project": app, "branch": rama, "base": base_sha,
             "gestion": base.join("gestion"), "directory": dir_s});
         let gitdir = app.join(".git").join("worktrees").join(id);
-        std::fs::write(gitdir.join("scrum-dev.json"), marcador.to_string()).unwrap();
+        std::fs::write(gitdir.join("relay-dev.json"), marcador.to_string()).unwrap();
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
         std::fs::write(
             root.join(".lanzar").join(".aviso-dev"),

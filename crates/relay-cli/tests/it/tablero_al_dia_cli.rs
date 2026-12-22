@@ -74,7 +74,7 @@ impl Mundo {
             "gestion": gestion, "directory": dir_s, "session": "ses-1",
             "harness": "sin-lector", "ticket": TICKET, "pm": "PM-t"});
         let gitdir = app.join(".git").join("worktrees").join(ID);
-        std::fs::write(gitdir.join("scrum-dev.json"), entry.to_string()).unwrap();
+        std::fs::write(gitdir.join("relay-dev.json"), entry.to_string()).unwrap();
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
         relay_log::notice::mark_dev(
             &relay_log::conectar(&relay_log::ruta_db(&root)).unwrap(),

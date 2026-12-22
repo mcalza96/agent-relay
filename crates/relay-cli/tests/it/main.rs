@@ -7,6 +7,7 @@
 mod alarma;
 mod ancla;
 mod away;
+mod ayuda_un_solo_texto;
 mod baseline;
 mod bases_sueltas_cli;
 mod borde_spool;

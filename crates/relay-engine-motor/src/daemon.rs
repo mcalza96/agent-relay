@@ -1217,6 +1217,65 @@ mod pasada_compartida {
             "outside a pass every read gathers"
         );
     }
+
+    /// LANZAMIENTOS-UNA-LECTURA: the readers of one pass (the gather, then a
+    /// direct launch read like the motor rules make) share a single reading
+    /// of the launch records; a launch written inside the pass renews it, so
+    /// the next reader sees the new dev; outside the pass reads are fresh.
+    #[test]
+    fn one_pass_reads_launches_once_and_a_launch_renews() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, g) = proyecto(tmp.path(), "a");
+        let inbox = g.join("inbox");
+        let entrada = relay_engine::proyeccion::armar::Entrada {
+            gestion: &g,
+            casa: None,
+            ahora_min: None,
+            estados: None,
+        };
+        relay_log::reset_launch_read_counts();
+        let _pasada = relay_engine::proyeccion::diffs::Pasada::abrir();
+        let _ = relay_engine::proyeccion::armar::lanzables(&entrada);
+        let _ = relay_log::launches_at(&inbox);
+        let _ = relay_engine::proyeccion::armar::lanzables(&entrada);
+        assert_eq!(
+            relay_log::launch_read_count(&inbox),
+            1,
+            "one launch reading for the whole pass"
+        );
+        // A launch inside the pass: a receipt carrying a session.
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(\
+             'S-1--PM-a--1', ?1, 'h-lanzamiento', '.delivery', '2026-12-01T00:00:00Z')",
+            rusqlite::params![
+                r#"{"id":"S-1--PM-a--1","ticket":"S-1","session":"sess-nuevo","status":"lanzado"}"#
+            ],
+        )
+        .unwrap();
+        drop(base);
+        let entradas = relay_log::launches_at(&inbox);
+        assert!(
+            entradas
+                .iter()
+                .any(|e| e.get("session").and_then(|v| v.as_str()) == Some("sess-nuevo")),
+            "the next reader sees the new dev: {entradas:?}"
+        );
+        assert_eq!(
+            relay_log::launch_read_count(&inbox),
+            2,
+            "the launch renews the shared reading"
+        );
+        let _ = relay_log::launches_at(&inbox);
+        assert_eq!(relay_log::launch_read_count(&inbox), 2);
+        drop(_pasada);
+        let _ = relay_log::launches_at(&inbox);
+        assert_eq!(
+            relay_log::launch_read_count(&inbox),
+            3,
+            "outside the pass every read is fresh"
+        );
+    }
 }
 
 #[cfg(test)]

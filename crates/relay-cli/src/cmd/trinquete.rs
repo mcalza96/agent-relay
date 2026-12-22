@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use relay_gate::ratchet;
 
-const USO: &str = "usage: relay trinquete <list|suite> ...\n\
+pub const USO: &str = "usage: relay trinquete <list|suite> ...\n\
     relay trinquete list <list> <parent>\n\
     relay trinquete suite <log> <list> [--fail-re RE] [--summary-re RE]\n\
     relay trinquete suite --junit <report> <list>";
@@ -44,10 +44,6 @@ pub fn run(args: &[String]) -> i32 {
     if args.is_empty() {
         eprintln!("{USO}");
         return 2;
-    }
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{USO}");
-        return 0;
     }
     match args.first().map(String::as_str) {
         Some("list") => {
