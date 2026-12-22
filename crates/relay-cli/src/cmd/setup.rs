@@ -1318,7 +1318,7 @@ fn tmp_en_memoria_en(ruta: &Path, montajes: &str) -> Option<bool> {
 #[cfg(target_os = "linux")]
 fn tmp_en_memoria(ruta: &Path) -> Option<bool> {
     let montajes = std::fs::read_to_string("/proc/mounts").ok()?;
-    let canonica = ruta.canonicalize().ok()?;
+    let canonica = relay_core::fs::canonical(ruta).ok()?;
     tmp_en_memoria_en(&canonica, &montajes)
 }
 
