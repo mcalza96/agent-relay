@@ -417,3 +417,81 @@ pub fn arrancar_en(
         superficie: Some(registro),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::esperar_sesion;
+    use crate::lanzar_opencode::sesion_de_linea;
+    use relay_core::evento::CausaCaida;
+    use std::time::Duration;
+
+    /// A watched process whose end state is fixed from the start, so a test
+    /// never races a real child against the clock.
+    struct VigiladoDePrueba {
+        terminado: Option<Option<i32>>,
+    }
+
+    impl super::Vigilado for VigiladoDePrueba {
+        fn terminado(&mut self) -> Option<Option<i32>> {
+            self.terminado
+        }
+        fn matar(&mut self) {
+            panic!("a process with its session already readable is never killed");
+        }
+        fn soltar(self) -> u32 {
+            4242
+        }
+    }
+
+    /// An output file that already holds the session line, and its empty
+    /// stderr companion.
+    fn salida_con_sesion() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let salida = dir.path().join("dev.out");
+        std::fs::write(&salida, "{\"sessionID\":\"ses_efimera\"}\n").unwrap();
+        let err = dir.path().join("dev.out.err");
+        std::fs::write(&err, "").unwrap();
+        (dir, salida, err)
+    }
+
+    /// LANZAMIENTO-SIN-DEV: a session printed by a process that already ended
+    /// opened and died without a first message: the failure keeps the session
+    /// and the exit code instead of trusting an id nobody will use.
+    #[test]
+    fn a_session_from_an_ended_process_reports_the_session_without_a_message() {
+        let (_dir, salida, err) = salida_con_sesion();
+        let fallo = esperar_sesion(
+            VigiladoDePrueba {
+                terminado: Some(Some(4)),
+            },
+            &salida,
+            &err,
+            &sesion_de_linea,
+            Duration::from_secs(10),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (fallo.sesion.as_deref(), fallo.codigo),
+            (Some("ses_efimera"), Some(4))
+        );
+        assert_eq!(fallo.causa(), CausaCaida::SesionSinMensaje);
+    }
+
+    /// The other side: with the process still running, the same session line
+    /// is handed back with its pid, ready to be watched.
+    #[test]
+    fn a_session_from_a_running_process_returns_ok_with_the_session() {
+        let (_dir, salida, err) = salida_con_sesion();
+        let (sid, pid) = esperar_sesion(
+            VigiladoDePrueba { terminado: None },
+            &salida,
+            &err,
+            &sesion_de_linea,
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!((sid.as_str(), pid), ("ses_efimera", 4242));
+    }
+}
