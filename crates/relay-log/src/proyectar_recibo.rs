@@ -615,7 +615,8 @@ fn mtime_iso(ruta: &Path) -> String {
 /// path (the file's suffix is the current stage; a rename after projection
 /// lags the row suffix by construction), and takes the row document only
 /// when the row tracks that exact file. An id with only a row (file gone)
-/// answers the row. Without a base the files alone answer. Sorted by name.
+/// answers the row. Without a base the files alone answer. A file without
+/// a row that names no request `id` is not an entry. Sorted by name.
 pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
     let mut rows: BTreeMap<String, crate::consultas::QueueRow> = BTreeMap::new();
     if let Some(base) = base {
@@ -648,6 +649,12 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
                 continue;
             };
             let id = nombre.strip_suffix(sufijo).unwrap_or(&nombre).to_string();
+            // Launcher state kept beside the queue (`reintento.json`) has
+            // no request id: it is not an entry.
+            let named = datos.get("id").and_then(Value::as_str);
+            if !rows.contains_key(&id) && named.is_none_or(str::is_empty) {
+                continue;
+            }
             file_ids.insert(id.clone());
             let datos = match rows.get(&id) {
                 Some(row) if row.suffix == *sufijo => row.data.clone(),
