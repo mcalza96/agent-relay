@@ -738,6 +738,12 @@ fn escribir_prompt(
         gestion.to_string_lossy().to_string(),
         directorio.to_string_lossy().to_string(),
     );
+    // A rework's report already exists, filled by the previous delivery:
+    // name it (via `report_of`, its single path owner) so the prompt
+    // orders updating what changed instead of writing from scratch.
+    let reporte = crate::delivery_check::report_of(gestion, &d.ticket)
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().to_string());
     let texto = armar(
         &crudo,
         &Contexto {
@@ -754,6 +760,8 @@ fn escribir_prompt(
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: reporte.as_deref(),
+            report_is_filled: true,
             devoluciones: &vistas,
         },
     );

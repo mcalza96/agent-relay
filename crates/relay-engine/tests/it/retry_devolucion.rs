@@ -196,6 +196,79 @@ fn mergea(root: &Path, pid: &str) {
     .unwrap();
 }
 
+fn ticket_en(m: &Montaje) {
+    let dir = m.gestion.join("epic-x").join("tickets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{TICKET}.md")),
+        "# T-9 · demo\n\n## Qué hacer\n\n1. **Primera cosa.** Hacer algo.\n",
+    )
+    .unwrap();
+}
+
+/// PROMPT-REPORTE-YA-CREADO: en un lanzamiento real el reporte se crea
+/// antes de armar el prompt, y el prompt trae su ruta absoluta con la
+/// orden de completarlo en sitio, no de escribirlo de nuevo.
+#[test]
+fn el_prompt_real_trae_la_ruta_del_reporte_ya_creado() {
+    let m = montaje();
+    ticket_en(&m);
+    let ruta = relay_engine::delivery_check::report_of(&m.gestion, TICKET).unwrap();
+    assert!(
+        !ruta.exists(),
+        "sin lanzamiento aún no hay reporte: {ruta:?}"
+    );
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", false));
+    assert!(ruta.is_file(), "el lanzamiento creó el reporte antes: {p}");
+    let ruta_txt = ruta.to_string_lossy();
+    assert!(p.contains(&format!("ya está creado en {ruta_txt}")), "{p}");
+    assert!(
+        p.contains("léelo y edita solo las celdas y marcas pendientes"),
+        "{p}"
+    );
+    assert!(p.contains("sin reescribir el archivo"), "{p}");
+    assert!(!p.contains("escribe el reporte"), "{p}");
+}
+
+/// PROMPT-REPORTE-YA-CREADO: en un rework el reporte ya existe, lleno:
+/// el prompt pide actualizar lo que cambió y el archivo previo queda
+/// intacto (no se empieza de nuevo).
+#[test]
+fn el_prompt_real_de_un_rework_pide_actualizar_el_reporte_lleno() {
+    let m = montaje();
+    ticket_en(&m);
+    devuelve(&m.root, "T-9--PM-x--viejo", MOTIVO, SHA_VIEJO);
+    let ruta = relay_engine::delivery_check::report_of(&m.gestion, TICKET).unwrap();
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    std::fs::write(&ruta, "reporte lleno previo\n").unwrap();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", true));
+    let ruta_txt = ruta.to_string_lossy();
+    assert!(
+        p.contains(&format!("ya está creado y lleno en {ruta_txt}")),
+        "{p}"
+    );
+    assert!(p.contains("actualiza lo que cambió"), "{p}");
+    assert!(p.contains("no empieces de nuevo"), "{p}");
+    assert!(!p.contains("escribe el reporte"), "{p}");
+    assert_eq!(
+        std::fs::read_to_string(&ruta).unwrap(),
+        "reporte lleno previo\n"
+    );
+}
+
+/// PROMPT-REPORTE-YA-CREADO: sin reporte (no se pudo crear: el ticket
+/// no existe en gestión) el prompt conserva el texto actual.
+#[test]
+fn sin_reporte_el_prompt_real_conserva_el_texto_de_escribirlo() {
+    let m = montaje();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", false));
+    assert!(
+        p.contains("escribe el reporte en gestión citando ese SHA"),
+        "{p}"
+    );
+    assert!(!p.contains("ya está creado"), "{p}");
+}
+
 /// LANZAR-TRAE-DEVOLUCION criterio 2: la devolución anterior a un pedido
 /// `Mergeada` posterior del mismo ticket no se trae.
 #[test]
