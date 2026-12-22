@@ -13,9 +13,10 @@
 #
 # windows runs when GATE_BASE is missing or the diff touches a manifest,
 # the lockfile, a build script, the toolchain or cargo config, or a `.rs`
-# under crates/ that at GATE_HEAD names a platform marker (`cfg(windows`,
-# `cfg(unix`, their `not(...)` / `any(...)` / `all(...)` and `cfg_attr(...)`
-# forms, `os::windows`, `os::unix`, `target_os`, `target_family`):
+# under crates/ that at GATE_HEAD names a platform marker: `unix` or
+# `windows` anywhere inside a `cfg(...)`, `cfg!(...)` or `cfg_attr(...)`
+# (including nested `not(...)` / `any(...)` / `all(...)` positions), or
+# `os::windows`, `os::unix`, `target_os`, `target_family`:
 # only such a file can hide a cross-platform break the host suite misses.
 # clippy runs when GATE_BASE is missing or the diff touches a `.rs` under
 # crates/ or any of those manifests.
@@ -67,17 +68,10 @@ while IFS= read -r f; do
       fi
       # No pipe: with pipefail, `git show | grep -q` dies of SIGPIPE on a
       # large file whose marker comes first and would skip the phase.
-      git grep -qF \
-        -e 'cfg(windows' -e 'cfg(unix' \
-        -e 'cfg(not(windows' -e 'cfg(not(unix' \
-        -e 'cfg(any(windows' -e 'cfg(any(unix' \
-        -e 'cfg(all(windows' -e 'cfg(all(unix' \
-        -e 'cfg_attr(windows' -e 'cfg_attr(unix' \
-        -e 'cfg_attr(not(windows' -e 'cfg_attr(not(unix' \
-        -e 'cfg_attr(any(windows' -e 'cfg_attr(any(unix' \
-        -e 'cfg_attr(all(windows' -e 'cfg_attr(all(unix' \
-        -e 'os::windows' -e 'os::unix' \
-        -e 'target_os' -e 'target_family' \
+      git grep -qE \
+        -e 'cfg(_attr)?!?[(]([^)]|[(][^)]*[)])*(unix|windows)' \
+        -e 'os::(windows|unix)' \
+        -e 'target_(os|family)' \
         "$head" -- "$f" 2>/dev/null
       code=$?
       if [[ $code -ne 1 ]]; then

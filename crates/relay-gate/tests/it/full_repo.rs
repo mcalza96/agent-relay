@@ -554,6 +554,40 @@ fn a_full_gate_without_selection_exports_gate_base_and_head() {
     );
 }
 
+// GATE-FASES-POR-DIFF round 2: a gate_base resolved to the tip itself
+// (the inherited-red rerun of the base tree, heredado.rs) must not export
+// the pair: an empty base..tip diff would let every guarded phase skip
+// and read the base tree as a complete green. With both absent the
+// guards fail closed and run, as they did before the pair existed.
+#[cfg(unix)]
+#[test]
+fn a_full_gate_with_gate_base_equal_to_head_leaves_guards_to_run() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("guardas.txt");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let (r, g, head) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && if bash {} clippy; then echo clippy >> {}; fi && if bash {} windows; then echo windows >> {}; fi\"\njunit = \"r/a.xml\"\n",
+            script.display(),
+            runs.display(),
+            script.display(),
+            runs.display(),
+        ),
+        &[],
+    );
+    let req = FullRequest {
+        gate_base: Some(head.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(
+        std::fs::read_to_string(&runs).unwrap(),
+        "clippy\nwindows\n",
+        "both guards fail closed when gate_base resolves to the tip"
+    );
+}
+
 #[cfg(unix)] // the guard is the bash script the POSIX merge gate runs
 fn gate_phase_runs(app: &Path, phase: &str, base: Option<&str>, head: &str) -> bool {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
@@ -618,6 +652,30 @@ fn gate_phases_script_skips_only_what_the_diff_cannot_change() {
     )
     .unwrap();
     let head = r.commit("cfg not windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub const W: bool = cfg!(windows);\n")
+        .unwrap();
+    let head = r.commit("cfg bang windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub const U: bool = cfg!(unix);\n")
+        .unwrap();
+    let head = r.commit("cfg bang unix rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write(
+        "crates/demo/lib.rs",
+        "#[cfg(not(any(unix, windows)))]\npub fn n() {}\n",
+    )
+    .unwrap();
+    let head = r.commit("cfg not any unix windows rs").unwrap();
     assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
     assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
 

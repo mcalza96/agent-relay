@@ -2248,11 +2248,16 @@ pub fn full(
             row.insert("seleccion_desde".to_string(), Value::from(base.clone()));
         }
     } else if let Some(base) = &gate_base {
-        // The full branch exports the same pair (the base resolved above
-        // and the tip), so a phase guard can read the diff it must judge;
-        // without a resolved base both stay absent and guards fail closed.
-        extra.insert("GATE_BASE".to_string(), base.clone());
-        extra.insert("GATE_HEAD".to_string(), tip.clone());
+        if base != &tip {
+            // The full branch exports the same pair (the base resolved above
+            // and the tip), so a phase guard can read the diff it must judge;
+            // without a resolved base both stay absent and guards fail closed.
+            // A base resolved to the tip itself (the inherited-red rerun asks
+            // for the base tree alone) would export an empty diff and let
+            // every guard skip, so that case also leaves both absent.
+            extra.insert("GATE_BASE".to_string(), base.clone());
+            extra.insert("GATE_HEAD".to_string(), tip.clone());
+        }
     }
     let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
         .map_err(Error::Payload)?;
