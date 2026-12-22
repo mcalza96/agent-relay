@@ -172,6 +172,12 @@ impl Ojos for OjosReales {
         };
         matches!(o.estado(&self.sid), Ok(Estado::Inactiva))
     }
+    fn actividad(&self) -> Option<i64> {
+        // After a wake the dev's turn runs in the shared service: the
+        // store is its only progress signal (the CLI output is over).
+        let o = self.opencode.as_ref().filter(|_| self.es_opencode())?;
+        o.ultima_actividad(&self.sid)
+    }
     fn pedido_cerrado(&self) -> bool {
         self.pedido_ya_no_espera() || relay_engine::recursos::delivery_in_flight(&self.pedido, 0)
     }

@@ -9,6 +9,7 @@ use relay_core::testkit::FakeProcess;
 use relay_engine_lanzador::lanzador::vigia::{Fondo, Ojos, Vigia};
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -22,6 +23,17 @@ struct Falso {
     proceso: bool,
     /// The store sees the session's turn closed (`inactiva`).
     cerrado: bool,
+    /// Last store activity (epoch ms) of the session, when observable.
+    actividad: Option<i64>,
+    /// When > 0 and the clock reaches it, the store activity jumps: the
+    /// session moved again (a wake-resumed turn writing in the service).
+    actividad_en: i64,
+    /// When > 0 and the clock reaches it, the pedido stops waiting.
+    cierra_pedido_en: i64,
+    /// Whether the watched CLI still ran, shared with its process fake:
+    /// what `reanudar` saw is recorded in `vivo_al_reanudar`.
+    cli_vivo: Rc<Cell<bool>>,
+    vivo_al_reanudar: Vec<bool>,
     /// The pedido no longer waits (delivered, stopped, lens done).
     pedido_ya_cerrado: bool,
     /// The dev's last text, for the `[bloqueo]`.
@@ -56,6 +68,9 @@ impl Ojos for Falso {
     fn turno_cerrado(&self) -> bool {
         self.cerrado
     }
+    fn actividad(&self) -> Option<i64> {
+        self.actividad
+    }
     fn pedido_cerrado(&self) -> bool {
         self.pedido_ya_cerrado
     }
@@ -69,6 +84,7 @@ impl Ojos for Falso {
         self.fondo.clone()
     }
     fn reanudar(&mut self, mensaje: &str) -> bool {
+        self.vivo_al_reanudar.push(self.cli_vivo.get());
         if self.rehusar {
             return false;
         }
@@ -100,6 +116,14 @@ impl Ojos for Falso {
             self.escribe_hasta = self.reloj + 1;
             self.reanuda_en = 0;
         }
+        if self.actividad_en > 0 && self.reloj >= self.actividad_en {
+            self.actividad = Some(999_000);
+            self.actividad_en = 0;
+        }
+        if self.cierra_pedido_en > 0 && self.reloj >= self.cierra_pedido_en {
+            self.pedido_ya_cerrado = true;
+            self.cierra_pedido_en = 0;
+        }
     }
 }
 
@@ -112,6 +136,43 @@ fn dormido(fin_ms: i64) -> FakeProcess {
 /// Advances the fake sleep to the eyes' clock.
 fn sincronizar(o: &Falso, p: &mut FakeProcess) {
     p.fijar_ahora(o.reloj as f64 / 1000.0);
+}
+
+/// Watched CLI whose liveness the eyes share (`cli_vivo`): `matar` ends it
+/// unless `mata` is false (the CLI that does not end). `intentos` counts
+/// the close requests.
+struct ProcesoFalso {
+    vivo: Rc<Cell<bool>>,
+    mata: bool,
+    intentos: Cell<u32>,
+}
+
+impl Proceso for ProcesoFalso {
+    fn pid(&self) -> u32 {
+        7
+    }
+    fn viva(&self) -> bool {
+        self.vivo.get()
+    }
+    fn matar(&mut self) {
+        self.intentos.set(self.intentos.get() + 1);
+        if self.mata {
+            self.vivo.set(false);
+        }
+    }
+}
+
+/// `(vivo, proceso)`: a watched CLI still running, sharing the eyes' cell.
+fn cli_vigilado(mata: bool) -> (Rc<Cell<bool>>, ProcesoFalso) {
+    let vivo = Rc::new(Cell::new(true));
+    (
+        vivo.clone(),
+        ProcesoFalso {
+            vivo,
+            mata,
+            intentos: Cell::new(0),
+        },
+    )
 }
 
 #[test]
@@ -340,22 +401,31 @@ fn a_refused_resume_is_not_marked() {
 }
 
 /// A closed turn (store `inactiva`), no tool, no live work and the plazo
-/// met: the watcher wakes that same session once, through the same
-/// `reanudar` door, telling it to read its background output and go on.
-/// A second equal silence after the wake raises one `[bloqueo]` naming
-/// the pedido and the dev's last text, and never repeats.
+/// met: the watcher ends the watched CLI first (its own server attends
+/// the session too) and only then wakes that same session once, through
+/// the same `reanudar` door, telling it to read its background output
+/// and go on. A second equal silence after the wake raises one
+/// `[bloqueo]` naming the pedido and the dev's last text, and never
+/// repeats.
 #[test]
 fn closed_turn_silence_wakes_once_then_blocks_once() {
+    let (vivo, mut p) = cli_vigilado(true);
     let mut o = Falso {
         cerrado: true,
+        cli_vivo: vivo,
         texto_dev: "el clippy ya terminó, espero el aviso".into(),
         pedido_id: "DEV-PRUEBA--20261222000000-9".into(),
         ..Falso::default()
     };
-    let mut p = dormido(i64::MAX / 1000);
-    sincronizar(&o, &mut p);
     let mut v = Vigia::nuevo("ses_j", "T", "PM-x", 60, 30.0, 1.0, false);
     v.silencio(&mut o, &mut p);
+    assert_eq!(p.intentos.get(), 1, "se pidió el cierre del CLI una vez");
+    assert_eq!(
+        o.vivo_al_reanudar,
+        vec![false],
+        "el CLI terminó antes de reanudar: {:?}",
+        o.vivo_al_reanudar
+    );
     assert_eq!(o.reanudado.len(), 1, "{:?}", o.reanudado);
     assert!(
         o.reanudado[0].contains("Lee la salida"),
@@ -387,21 +457,28 @@ fn closed_turn_silence_wakes_once_then_blocks_once() {
 }
 
 /// If the harness cannot resume the closed-turn session, the one
-/// `[bloqueo]` goes out at once instead of the wake.
+/// `[bloqueo]` goes out at once instead of the wake; the CLI was still
+/// ended first.
 #[test]
 fn a_refused_wake_of_a_closed_turn_blocks_once() {
+    let (vivo, mut p) = cli_vigilado(true);
     let mut o = Falso {
         cerrado: true,
+        cli_vivo: vivo,
         rehusar: true,
         texto_dev: "esperando el aviso del harness".into(),
         pedido_id: "DEV-PRUEBA--20261222000000-9".into(),
         ..Falso::default()
     };
-    let mut p = dormido(i64::MAX / 1000);
-    sincronizar(&o, &mut p);
     let mut v = Vigia::nuevo("ses_k", "T", "PM-x", 60, 30.0, 1.0, false);
     v.silencio(&mut o, &mut p);
     v.silencio(&mut o, &mut p);
+    assert_eq!(
+        o.vivo_al_reanudar,
+        vec![false],
+        "el CLI terminó antes del intento de reanudar: {:?}",
+        o.vivo_al_reanudar
+    );
     assert!(o.reanudado.is_empty());
     assert_eq!(o.avisos.len(), 1, "{:?}", o.avisos);
     assert!(
@@ -414,25 +491,74 @@ fn a_refused_wake_of_a_closed_turn_blocks_once() {
     );
 }
 
-/// The dev retakes and writes (output grows): no `[bloqueo]`, and a later
-/// silence wakes it once more. Driven through `vigilar`: awake at 60 s,
-/// one more byte at 70 s starts a new stretch, awake again at 130 s.
+/// A watched CLI that does not end when asked: the session is never
+/// woken around it (two servers could each open a turn), and the one
+/// `[bloqueo]` goes out instead.
 #[test]
-fn a_dev_that_retakes_and_writes_may_be_woken_again() {
+fn a_cli_that_does_not_end_is_not_woken_and_blocks_once() {
+    let (vivo, mut p) = cli_vigilado(false);
     let mut o = Falso {
         cerrado: true,
-        reanuda_en: 70_000,
+        cli_vivo: vivo,
+        texto_dev: "esperando el aviso que nunca llegó".into(),
+        pedido_id: "DEV-PRUEBA--20261222000000-9".into(),
         ..Falso::default()
     };
-    let mut p = dormido(180_000);
-    sincronizar(&o, &mut p);
+    let mut v = Vigia::nuevo("ses_p", "T", "PM-x", 60, 30.0, 1.0, false);
+    v.silencio(&mut o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(p.intentos.get(), 1, "un solo intento de cierre por tramo");
+    assert!(
+        o.vivo_al_reanudar.is_empty() && o.reanudado.is_empty(),
+        "sin fin del CLI no hay reanudar: {:?}",
+        o.vivo_al_reanudar
+    );
+    assert_eq!(o.avisos.len(), 1, "{:?}", o.avisos);
+    assert!(
+        o.textos[0].contains("[bloqueo]")
+            && o.textos[0].contains("DEV-PRUEBA--20261222000000-9")
+            && o.textos[0].contains("no terminó"),
+        "{}",
+        o.textos[0]
+    );
+}
+
+/// After the wake the turn runs in the service: progress is the session's
+/// store activity, not the dead CLI's output file. The dev retakes and
+/// writes to the store at 70 s: the stretch restarts, no `[bloqueo]`, and
+/// a later silence wakes it once more. Driven through `vigilar`: awake
+/// at 60 s, store activity at 70 s starts a new stretch, awake again at
+/// 180 s, and the pedido closing at 200 s ends the watch.
+#[test]
+fn a_dev_that_retakes_and_writes_may_be_woken_again() {
+    let (vivo, mut p) = cli_vigilado(true);
+    let mut o = Falso {
+        cerrado: true,
+        cli_vivo: vivo,
+        actividad: Some(1_000),
+        actividad_en: 70_000,
+        cierra_pedido_en: 200_000,
+        ..Falso::default()
+    };
     Vigia::nuevo("ses_l", "T", "PM-x", 60, 30.0, 1.0, false).vigilar(
         &mut o,
         &mut p,
         Duration::from_secs(1),
     );
     assert_eq!(o.reanudado.len(), 2, "{:?}", o.reanudado);
+    assert_eq!(
+        o.vivo_al_reanudar,
+        vec![false, false],
+        "cada despertar termina el CLI antes de reanudar: {:?}",
+        o.vivo_al_reanudar
+    );
     assert!(o.avisos.is_empty(), "{:?}", o.avisos);
+    assert_eq!(
+        o.registro,
+        vec!["despertado 60", "despertado 60"],
+        "{:?}",
+        o.registro
+    );
 }
 
 /// A closed turn with the dev's own `cargo` alive is only waiting: no

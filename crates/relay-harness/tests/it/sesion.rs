@@ -406,37 +406,51 @@ fn tool_calls_in_session_part_count_as_running_and_as_work() {
 
 /// The last dev text the watcher names in its `[bloqueo]`: the newest
 /// assistant message's text parts; when that content is empty (current
-/// stores), the newest text part.
+/// stores), the newest text part of an assistant message — a newer user
+/// text part (the prompt itself) never reads as the dev's last text.
 #[test]
 fn ultimo_texto_asistente_reads_message_content_then_text_parts() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("opencode.db");
     let db = Connection::open(&path).unwrap();
     db.execute_batch(
-        "create table session_message (session_id text, type text, data text, time_created integer);
+        "create table session_message (id text primary key, session_id text, type text, \
+         data text, time_created integer);
          create table session_part (message_id text, session_id text, ordinal integer, type text, \
          call_id text, time_created integer, time_updated integer, data text);",
     )
     .unwrap();
     db.execute(
-        "insert into session_message values ('con-contenido', 'assistant', ?1, 10)",
+        "insert into session_message values ('m1', 'con-contenido', 'assistant', ?1, 10)",
         rusqlite::params![r#"{"content":[{"type":"text","text":"primero"},{"type":"tool","text":"no"},{"type":"text","text":"segundo"}]}"#],
     )
     .unwrap();
     db.execute(
-        "insert into session_message values ('con-contenido', 'assistant', \
+        "insert into session_message values ('m2', 'con-contenido', 'assistant', \
          '{\"content\":[{\"type\":\"text\",\"text\":\"más nuevo\"}]}', 20)",
         rusqlite::params![],
     )
     .unwrap();
     db.execute(
-        "insert into session_message values ('solo-partes', 'assistant', '{\"content\":[]}', 10)",
+        "insert into session_message values ('m3', 'solo-partes', 'assistant', '{\"content\":[]}', 10)",
         rusqlite::params![],
     )
     .unwrap();
     db.execute(
-        "insert into session_part values ('m', 'solo-partes', 0, 'text', null, 11, 11, \
+        "insert into session_part values ('m3', 'solo-partes', 0, 'text', null, 11, 11, \
          '{\"type\":\"text\",\"text\":\"texto en la parte\"}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    // A newer user prompt: its text part must not win the fallback.
+    db.execute(
+        "insert into session_message values ('m4', 'solo-partes', 'user', '{}', 30)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m4', 'solo-partes', 0, 'text', null, 31, 31, \
+         '{\"type\":\"text\",\"text\":\"el prompt del usuario\"}')",
         rusqlite::params![],
     )
     .unwrap();
@@ -450,4 +464,38 @@ fn ultimo_texto_asistente_reads_message_content_then_text_parts() {
         Some("texto en la parte")
     );
     assert_eq!(o.ultimo_texto_asistente("sin-sesion"), None);
+}
+
+/// The watcher measures a wake-resumed turn by the store: the newest
+/// write across the session's messages and parts.
+#[test]
+fn ultima_actividad_reads_the_latest_store_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_message (id text primary key, session_id text, type text, \
+         data text, time_created integer, time_updated integer);
+         create table session_part (message_id text, session_id text, ordinal integer, type text, \
+         call_id text, time_created integer, time_updated integer, data text);",
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m1', 'con-actividad', 'assistant', '{}', 10, 15)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_part values ('m1', 'con-actividad', 0, 'text', null, 20, 25, '{}')",
+        rusqlite::params![],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values ('m2', 'ajena', 'assistant', '{}', 99, 99)",
+        rusqlite::params![],
+    )
+    .unwrap();
+    let o = Opencode::en(&path);
+    assert_eq!(o.ultima_actividad("con-actividad"), Some(25));
+    assert_eq!(o.ultima_actividad("sin-sesion"), None);
 }

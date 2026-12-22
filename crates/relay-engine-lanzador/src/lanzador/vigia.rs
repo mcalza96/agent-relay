@@ -13,13 +13,20 @@
 //! A dev whose turn already closed — the store sees its session inactive,
 //! no tool running, no live work of its own, its pedido not delivered or
 //! stopped — and who then stays silent past `silencio_min` is most likely
-//! waiting on a harness notice that never arrived: the watcher wakes that
-//! same session once per stretch through the same `reanudar` door
-//! [`Vigia::tras_fin`] uses (no second process ever attends the session).
-//! A second equal silence after the wake, or a wake the harness refuses,
-//! raises one `[bloqueo]` to the supervisor naming the pedido and the
-//! dev's last text. A turn still open (the model is generating) is never
-//! woken: there the silence is not a lost wake.
+//! waiting on a harness notice that never arrived: the watcher first ends
+//! the watched CLI through the shared process owner and proves it ended
+//! (its own standalone server would otherwise attend the same session a
+//! second time), and only then wakes that same session once per stretch
+//! through the same `reanudar` door [`Vigia::tras_fin`] uses. A CLI that
+//! does not end is never woken around: one `[bloqueo]`. After the wake the
+//! turn runs in the shared service, so progress and a second silence are
+//! measured by the session's store activity, not by the dead CLI's output
+//! file, and the watcher stays with the session until the pedido closes
+//! or the one `[bloqueo]` goes out. A second equal silence after the
+//! wake, or a wake the harness refuses, raises that one `[bloqueo]` to
+//! the supervisor naming the pedido and the dev's last text. A turn still
+//! open (the model is generating) is never woken: there the silence is
+//! not a lost wake.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -46,6 +53,12 @@ pub trait Ojos {
     /// never woken.
     fn turno_cerrado(&self) -> bool {
         false
+    }
+    /// Last store activity of the session (epoch ms): what a wake-resumed
+    /// turn writes while it runs in the shared service, where the watched
+    /// CLI's output file never grows. `None` when the store cannot tell.
+    fn actividad(&self) -> Option<i64> {
+        None
     }
     /// Whether this pedido no longer waits on the dev: already delivered
     /// or final, proven stopped, or a lens whose verdict is written.
@@ -150,6 +163,12 @@ pub struct Vigia {
     /// This stretch already woke the closed turn once: a second equal
     /// silence escalates to `[bloqueo]` instead of waking again.
     despertado_silencio: bool,
+    /// Store activity last seen: a newer write is the dev moving again,
+    /// so the stretch (and its one wake / one `[bloqueo]`) starts over.
+    actividad_vista: Option<i64>,
+    /// The watched CLI was ended to wake the session: the watcher stays
+    /// on the store after it, instead of reading the end as a death.
+    cli_cerrado_por_despertar: bool,
     /// The one `[bloqueo]` of this stretch already went out.
     bloqueado_silencio: bool,
 }
@@ -178,6 +197,8 @@ impl Vigia {
             avisado_silencio: false,
             espera_proceso: false,
             despertado_silencio: false,
+            actividad_vista: None,
+            cli_cerrado_por_despertar: false,
             bloqueado_silencio: false,
         }
     }
@@ -226,13 +247,27 @@ impl Vigia {
     }
 
     /// One more quiet period. The watched process rides `p`: liveness is
-    /// the shared handle, everything else `o`. Silence never interrupts:
-    /// a dead process is the reaper's fact, not this watcher's.
+    /// the shared handle, everything else `o`. Silence never interrupts a
+    /// turn that is still open; the one interruption is ending the
+    /// watched CLI before waking a closed turn, proven ended first.
     pub fn silencio(&mut self, o: &mut impl Ojos, p: &mut impl Proceso) {
         self.callado += 1;
         let Some(herramienta) = o.herramienta() else {
             return;
         };
+        if let Some(actividad) = o.actividad() {
+            // A newer store write is the session moving (after a wake it
+            // runs in the service, beyond the CLI output file): a new
+            // stretch starts, so a later silence may wake it once more.
+            let nueva = self.actividad_vista.is_some_and(|vista| actividad > vista);
+            self.actividad_vista = Some(
+                self.actividad_vista
+                    .map_or(actividad, |vista| vista.max(actividad)),
+            );
+            if nueva {
+                self.reiniciar_tramo();
+            }
+        }
         if let Some((tool, inicio)) = herramienta {
             // A running tool is activity, not model silence: the silence
             // clock starts again when it ends.
@@ -284,10 +319,24 @@ impl Vigia {
         if !self.despertado_silencio {
             // Turn closed, no tool, no live work of its own (held above)
             // and the pedido still waits: the dev is most likely parked
-            // on a lost harness notice. Wake this same session once per
-            // stretch through the `reanudar` door `tras_fin` uses — the
-            // prompt queues into the session the harness already owns, so
-            // no second process attends it.
+            // on a lost harness notice. The watched CLI still attends the
+            // session from its own standalone server, so end that one
+            // process (and its private server) through the shared process
+            // owner and prove it ended before waking the same session
+            // through the `reanudar` door `tras_fin` uses: only then is a
+            // single process attending it. A CLI that does not end is
+            // never woken around — two servers could open a turn each.
+            p.matar();
+            if p.viva() {
+                self.avisar_bloqueo_silencio(
+                    o,
+                    sin_s,
+                    "el CLI vigilado no terminó al pedirle el cierre: no se reanudó \
+                     la sesión para no atenderla dos veces",
+                );
+                return;
+            }
+            self.cli_cerrado_por_despertar = true;
             let texto = "[reanudar] Tu turno quedó cerrado esperando un aviso y tu \
                  trabajo en segundo plano ya terminó. Lee la salida de ese trabajo \
                  y sigue: entrega con dev_worktree entregar o escribe [bloqueo] \
@@ -316,14 +365,30 @@ impl Vigia {
 
     /// Watches until the CLI ends, checking every `paso`. The fake clock of
     /// a double advances with the eyes: the live handle ignores `fijar_ahora`
-    /// and the fake sleep ends exactly when the test says.
+    /// and the fake sleep ends exactly when the test says. When a wake ends
+    /// the CLI on purpose, the watch does not read that end as the dev's
+    /// death: it stays on the session's store activity (the resumed turn
+    /// runs in the shared service, beyond the output file) until the
+    /// pedido no longer waits or the one `[bloqueo]` goes out.
     pub fn vigilar(&mut self, o: &mut impl Ojos, p: &mut impl Proceso, paso: Duration) {
         let vigilado = p.pid();
         let mut tamano = o.tamano();
         let mut desde = o.ahora_ms();
-        while p.viva() {
+        while p.viva() || (self.cli_cerrado_por_despertar && !self.bloqueado_silencio) {
             o.dormir(paso);
             p.fijar_ahora(o.ahora_ms() as f64 / 1000.0);
+            if !p.viva() {
+                // Post-wake: no output file grows; progress and a second
+                // silence are the store activity `silencio` reads.
+                if o.ahora_ms() - desde >= (self.plazo_s * 1000) as i64 {
+                    if o.pedido_cerrado() {
+                        break;
+                    }
+                    self.silencio(o, p);
+                    desde = o.ahora_ms();
+                }
+                continue;
+            }
             let ahora = o.tamano();
             if ahora != tamano {
                 tamano = ahora;
@@ -335,9 +400,14 @@ impl Vigia {
             } else if o.ahora_ms() - desde >= (self.plazo_s * 1000) as i64 {
                 self.silencio(o, p);
                 desde = o.ahora_ms();
+                if self.bloqueado_silencio {
+                    break;
+                }
             }
         }
-        self.tras_fin(o, vigilado);
+        if !self.cli_cerrado_por_despertar && !self.bloqueado_silencio {
+            self.tras_fin(o, vigilado);
+        }
     }
 
     /// After the CLI ended (DEV-NO-CIERRA-ESPERANDO): a turn that left its

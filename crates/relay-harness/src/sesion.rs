@@ -276,8 +276,10 @@ impl Opencode {
         }
         let parte: String = db
             .query_row(
-                "select data from session_part where session_id = ?1 and type = 'text' \
-                 order by time_created desc, ordinal desc limit 1",
+                "select p.data from session_part p \
+                 join session_message m on m.id = p.message_id \
+                 where p.session_id = ?1 and p.type = 'text' and m.type = 'assistant' \
+                 order by p.time_created desc, p.ordinal desc limit 1",
                 [sesion],
                 |f| f.get(0),
             )
@@ -290,6 +292,34 @@ impl Opencode {
                     .map(str::to_string)
             })
             .filter(|t| !t.trim().is_empty())
+    }
+
+    /// Last store activity (epoch ms) of a session: the newest write in
+    /// its messages or parts (`time_updated`, else `time_created`), from
+    /// whichever table the store keeps. `None` when the store has no such
+    /// write or cannot be read. The watcher reads a wake-resumed turn's
+    /// progress here: in the shared service no CLI output file grows.
+    #[must_use]
+    pub fn ultima_actividad(&self, sesion: &str) -> Option<i64> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let mut mejor: Option<i64> = None;
+        for (tabla, columna) in [
+            ("session_message", "time_updated"),
+            ("session_message", "time_created"),
+            ("session_part", "time_updated"),
+            ("session_part", "time_created"),
+        ] {
+            let consulta = format!("select max({columna}) from {tabla} where session_id = ?1");
+            if let Ok(Some(valor)) =
+                db.query_row(&consulta, [sesion], |f| f.get::<_, Option<i64>>(0))
+            {
+                mejor = Some(mejor.map_or(valor, |actual: i64| actual.max(valor)));
+            }
+        }
+        mejor
     }
 
     /// `ultimo_turno(sid).outcome` of the last idle turn (`succeeded`, ...).
