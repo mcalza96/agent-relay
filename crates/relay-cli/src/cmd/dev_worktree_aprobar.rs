@@ -15,6 +15,8 @@ use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+pub const USO: &str = "uso: relay dev_worktree aprobar <root> --pr N --sha SHA";
+
 fn falla(e: &str) -> i32 {
     eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
     2
@@ -33,7 +35,7 @@ pub fn run(args: &[String]) -> i32 {
         ],
     );
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree aprobar <root> --pr N --sha SHA");
+        eprintln!("{USO}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {

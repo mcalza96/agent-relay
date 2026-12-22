@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use crate::dev_worktree_entregar_pasos::{self as pasos, SUFIJO};
 use relay_core::json::texto;
 
+pub const USO: &str = "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
+     [--regate MOTIVO] [--revisar] [--probar] [--completo]";
+
 fn falla(motivo: &str) -> i32 {
     // ENTREGAR-UNA-VEZ: el trailer repite la regla, así `| tail` sigue
     // mostrando la causa en vez de una línea genérica.
@@ -220,25 +223,16 @@ pub fn run(args: &[String]) -> i32 {
             flag(args, "--commit"),
         ),
         _ => {
-            eprintln!(
-                "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-                 [--regate MOTIVO] [--revisar] [--probar] [--completo]"
-            );
+            eprintln!("{USO}");
             return 2;
         }
     };
     let (Some(id), Some(sha)) = (pedido, commit) else {
-        eprintln!(
-            "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-             [--regate MOTIVO] [--revisar] [--probar] [--completo]"
-        );
+        eprintln!("{USO}");
         return 2;
     };
     if root.trim().is_empty() || id.trim().is_empty() || sha.trim().is_empty() {
-        eprintln!(
-            "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-             [--regate MOTIVO] [--revisar] [--probar] [--completo]"
-        );
+        eprintln!("{USO}");
         return 2;
     }
     let root = match relay_core::inbox::require_inbox(Path::new(root)) {

@@ -122,8 +122,9 @@ fn malformed_cerrar_answers_the_native_usage() {
 
 #[test]
 fn entregar_help_is_native_usage() {
-    let (code, _, err) = relay(&["dev_worktree", "entregar", "--help"]);
-    assert_eq!(code, 2, "{err}");
+    let (code, out, err) = relay(&["dev_worktree", "entregar", "--help"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(err, "", "{err}");
     for flag in [
         "uso: relay dev_worktree entregar",
         "--pedido",
@@ -132,7 +133,7 @@ fn entregar_help_is_native_usage() {
         "--revisar",
         "--completo",
     ] {
-        assert!(err.contains(flag), "{err}");
+        assert!(out.contains(flag), "{out}");
     }
 }
 
@@ -155,7 +156,7 @@ fn arbol_de(dir: &std::path::Path, base: &std::path::Path, rutas: &mut Vec<Strin
 }
 
 /// `--help` con los argumentos completos nunca ejecuta: el despacho
-/// central responde el uso de la acción (stderr, salida 2) sin llegar al
+/// central responde el uso de la acción (stdout, salida 0) sin llegar al
 /// router, así que ninguna acción conocida crea ni cambia archivo alguno
 /// en el inbox.
 #[test]
@@ -215,14 +216,14 @@ fn help_con_argumentos_completos_no_ejecuta_ninguna_accion() {
             args.extend(accion_args.iter().copied());
             args.push(flag);
             let (code, out, err) = relay(&args);
-            assert_eq!(code, 2, "{args:?} {out}{err}");
+            assert_eq!(code, 0, "{args:?} {out}{err}");
             assert!(
-                err.contains(&format!("dev_worktree {accion}"))
-                    || err.contains(&format!("usage: {accion}"))
-                    || err.contains("retirar_ticket"),
-                "{args:?} {err}"
+                out.contains(&format!("dev_worktree {accion}"))
+                    || out.contains(&format!("usage: {accion}"))
+                    || out.contains("retirar_ticket"),
+                "{args:?} {out}"
             );
-            assert_eq!(out, "", "{args:?} {out}");
+            assert_eq!(err, "", "{args:?} {err}");
         }
     }
     let mut despues = Vec::new();

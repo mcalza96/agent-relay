@@ -7,6 +7,9 @@ use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
 
+pub const USO: &str =
+    "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]";
+
 /// `args` start at `cerrar`.
 pub fn run(args: &[String]) -> i32 {
     let con_valor = ["--pedido", "--integrado", "--reporte"];
@@ -33,9 +36,7 @@ pub fn run(args: &[String]) -> i32 {
         return terminar(args, &root, r);
     }
     let (Some(root), Some(id), Some(sha)) = (root, objetivo, flag(args, "--integrado")) else {
-        eprintln!(
-            "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]"
-        );
+        eprintln!("{USO}");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {

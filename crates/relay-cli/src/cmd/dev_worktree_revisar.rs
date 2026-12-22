@@ -8,6 +8,13 @@ use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};
 
+pub fn uso() -> String {
+    format!(
+        "uso: relay dev_worktree revisar <id> ok|devuelve|anula [--motivo M] [--causa {}] [--root R]",
+        relay_log::revision_choice_syntax()
+    )
+}
+
 /// `args` start at `revisar`.
 pub fn run(args: &[String]) -> i32 {
     let con_valor = ["--motivo", "--causa", "--root"];
@@ -24,10 +31,7 @@ pub fn run(args: &[String]) -> i32 {
         [id, veredicto] => (flag(args, "--root"), id, veredicto),
         [raiz, id, veredicto] => (Some(raiz), id, veredicto),
         _ => {
-            eprintln!(
-                "uso: relay dev_worktree revisar <id> ok|devuelve|anula [--motivo M] [--causa {}] [--root R]",
-                relay_log::revision_choice_syntax()
-            );
+            eprintln!("{}", uso());
             return 2;
         }
     };
