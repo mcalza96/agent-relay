@@ -356,7 +356,10 @@ pub fn gate_fusion_phases(config: &ProyectoConfig) -> Vec<String> {
 
 /// `steps` with the declared `gate_fusion` phases appended at the end:
 /// the phases a replacing merge selection still owes the full suite it
-/// skipped. A fusion phase naming `GATE_BASE`/`GATE_HEAD` without `$`
+/// skipped. A fusion phase the selection already carries is not appended
+/// again: a phase declared in both `gate_entrega` and `gate_fusion` (the
+/// Windows check, ENTREGA-CHEQUEO-WINDOWS) must run once per merge, not
+/// twice. A fusion phase naming `GATE_BASE`/`GATE_HEAD` without `$`
 /// refuses the selection (`None`): the full suite decides, as with a
 /// selection phase that does the same ([`bare_gate_var`]).
 fn with_gate_fusion(config: &ProyectoConfig, mut steps: Vec<String>) -> Option<Vec<String>> {
@@ -364,7 +367,11 @@ fn with_gate_fusion(config: &ProyectoConfig, mut steps: Vec<String>) -> Option<V
     if fusion.iter().any(|c| bare_gate_var(c).is_some()) {
         return None;
     }
-    steps.extend(fusion);
+    for phase in fusion {
+        if !steps.contains(&phase) {
+            steps.push(phase);
+        }
+    }
     Some(steps)
 }
 
@@ -2567,6 +2574,36 @@ mod tests {
             "a bare GATE_BASE in a fusion phase refuses the selection"
         );
         assert!(gate_fusion_phases(&ProyectoConfig::default()).is_empty());
+    }
+
+    // ENTREGA-CHEQUEO-WINDOWS: a phase declared in both `gate_entrega` and
+    // `gate_fusion` runs once in a replacing merge selection, never twice;
+    // a fusion-only phase still appends.
+    #[test]
+    fn gate_fusion_does_not_repeat_a_phase_the_selection_already_carries() {
+        let windows =
+            "if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi"
+                .to_string();
+        let config = ProyectoConfig {
+            gate_entrega: Some(relay_config::proyecto::ListaFases::Varias(vec![
+                relay_config::proyecto::FaseEntrega::Lenta(windows.clone()),
+                relay_config::proyecto::FaseEntrega::Lenta("echo clippy".to_string()),
+            ])),
+            gate_fusion: Some(relay_config::proyecto::StrOLista::Lista(vec![
+                windows.clone(),
+                "echo fusion-only".to_string(),
+            ])),
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(
+            with_gate_fusion(&config, phases(&selection(&config))),
+            Some(vec![
+                windows.clone(),
+                "echo clippy".to_string(),
+                "echo fusion-only".to_string(),
+            ]),
+            "the windows phase appears once, before the fusion-only phase"
+        );
     }
 
     #[test]

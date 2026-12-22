@@ -55,25 +55,26 @@ gate = [
 # mingw-w64 is missing, like mcview above (machine requirement in
 # CONTRIBUTING.md). It builds into the tree's own `target/` (freed by
 # `[resources] build_dirs`) through the shared sccache, like the other phases.
-# BUROCRACIA-DEV (dueño 2026-12-21): every delivery attempt repaid a
-# workspace clippy and the Windows check. The Windows check moves to the
-# merge gate (`gate`), once per merge and still before main; the delivery's
-# clippy covers only the selection's crates, the merge gate the workspace.
+# ENTREGA-CHEQUEO-WINDOWS (owner 2026-12-22): BUROCRACIA-DEV had moved the
+# Windows check to the merge gate only, so an unguarded `std::os::unix`
+# passed delivery and two lenses and bounced at merge (#2393). The guarded
+# check returns to `gate_entrega`, before clippy and not `quick`: the guard
+# (`scripts/gate-fases.sh windows`, fed by GATE_BASE/GATE_HEAD) runs it only
+# when the diff can break Windows, and fails closed when they are absent.
 gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
   { cmd = "salida=$(mcview --locks) && ! printf '%s' \"$salida\" | grep -q BROKEN", quick = true },
+  'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
   "CARGO_BUILD_JOBS=4 cargo clippy {seleccion} --all-targets -- -D warnings",
   "CARGO_BUILD_JOBS=4 cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
-# MERGE-SELECCION-WINDOWS: when a merge runs the delivery selection over F
-# instead of the full `gate` above, the core appends this phase at the end
-# of the selection, so a Windows-only break cannot reach main behind a
-# green selection. Same guarded command as `gate`; the full suite carries
-# it there, so it never runs twice, and delivery (`entregar`) never runs it.
-gate_fusion = [
-  'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
-]
+# ENTREGA-CHEQUEO-WINDOWS: no `gate_fusion` is declared here anymore. A
+# merge that runs the delivery selection over F instead of the full `gate`
+# already carries the Windows check through `gate_entrega` above, so
+# declaring the same phase again would run it twice. The core still
+# appends declared `gate_fusion` phases to such a selection and skips any
+# phase the selection already carries (`with_gate_fusion` in relay-gate).
 # TESTS-ARBOL (SELECCION-ARBOL): tests que leen todo el árbol (`crates/`) y
 # juzgan cualquier crate. El núcleo los antepone a `gate_entrega` en la
 # selección de entrega (siempre, sin importar qué crates toque el diff) y

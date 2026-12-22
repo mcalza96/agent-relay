@@ -34,6 +34,79 @@ fn el_proyecto_propio_parsea_en_estricto() {
     );
 }
 
+/// ENTREGA-CHEQUEO-WINDOWS: this repo's own `gate_entrega` declares the
+/// guarded Windows check before clippy and not `quick`, so a delivery is
+/// judged by it while the worktree pre-runs (quick phases only) are not.
+#[test]
+fn delivery_declares_windows_check_before_clippy_and_not_quick() {
+    let ruta = ruta_propio();
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    let config =
+        relay_config::proyecto::desde_texto(&texto, &ruta).expect("own proyecto.toml parses");
+    let fases = config
+        .gate_entrega
+        .expect("own gate_entrega declared")
+        .fases();
+    let windows = "if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi";
+    let pos_windows = fases
+        .iter()
+        .position(|(cmd, quick)| cmd == windows && !quick)
+        .expect("guarded windows check declared, not quick");
+    let pos_clippy = fases
+        .iter()
+        .position(|(cmd, _)| cmd.contains("cargo clippy"))
+        .expect("clippy phase declared");
+    assert!(
+        pos_windows < pos_clippy,
+        "windows check runs before clippy: {fases:?}"
+    );
+    // The full `gate` carries the same guarded command.
+    let gate = relay_config::proyecto::desde_texto(&texto, &ruta)
+        .expect("own proyecto.toml parses")
+        .gate
+        .expect("own gate declared");
+    let gate_cmds: Vec<String> = match gate {
+        relay_config::proyecto::StrOLista::Texto(s) => vec![s],
+        relay_config::proyecto::StrOLista::Lista(v) => v,
+    };
+    assert!(
+        gate_cmds.iter().any(|c| c == windows),
+        "gate carries the same guarded windows command"
+    );
+}
+
+/// ENTREGA-CHEQUEO-WINDOWS: the stale comments that said delivery never
+/// runs the Windows check are gone, and this repo declares no `gate_fusion`
+/// repeating a phase `gate_entrega` already carries.
+#[test]
+fn own_config_does_not_repeat_windows_check_via_gate_fusion() {
+    let ruta = ruta_propio();
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    assert!(
+        texto.contains("ENTREGA-CHEQUEO-WINDOWS"),
+        "the delivery windows-check section is documented"
+    );
+    assert!(
+        !texto.contains("The Windows check moves to the"),
+        "no stale comment moves the windows check away from delivery"
+    );
+    assert!(
+        !texto.contains("delivery (`entregar`) never runs it"),
+        "no stale comment says delivery never runs the windows check"
+    );
+    let config =
+        relay_config::proyecto::desde_texto(&texto, &ruta).expect("own proyecto.toml parses");
+    let fusion: Vec<String> = match &config.gate_fusion {
+        None => Vec::new(),
+        Some(relay_config::proyecto::StrOLista::Texto(s)) => vec![s.clone()],
+        Some(relay_config::proyecto::StrOLista::Lista(v)) => v.clone(),
+    };
+    assert!(
+        fusion.iter().all(|c| !c.contains("gate-fases.sh windows")),
+        "gate_fusion does not repeat the windows check: {fusion:?}"
+    );
+}
+
 /// HECHOS-REGISTRO: this repo declares its fact/source registry, and
 /// the rendered registry carries every declared owner.
 #[test]
