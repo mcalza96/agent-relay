@@ -18,9 +18,10 @@ pub const MAIN: &str = "refs/remotes/origin/main";
 pub enum Salida {
     /// No deleted assertion, or the reason that covers them (`None` = no reason needed).
     Pasa(Option<String>),
-    /// Deleted assertions without a reason: the exact rejection text. A
-    /// `candados_ok` seal covers this one.
-    Rechazo(String),
+    /// Deleted assertions without a reason: the exact rejection text and
+    /// every finding (`path`, removed line) behind it, so the caller can
+    /// show each one without rescanning. A `candados_ok` seal covers this.
+    Rechazo(String, Vec<candados::Hallazgo>),
     /// Test-type violations (D-334): no seal covers them.
     Tipos(String),
 }
@@ -77,7 +78,7 @@ pub fn revisar(
     let salida = match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
         Veredicto::Verde => Salida::Pasa(None),
         Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
-        Veredicto::Rechazo(texto) => Salida::Rechazo(texto),
+        Veredicto::Rechazo(texto) => Salida::Rechazo(texto, hallados),
     };
     Ok(salida)
 }

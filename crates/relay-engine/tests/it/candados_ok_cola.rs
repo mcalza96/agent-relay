@@ -106,6 +106,10 @@ fn caso() -> Caso {
 }
 
 fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
+    firmar_en(c, &c.head, candados_ok).unwrap()
+}
+
+fn firmar_en(c: &Caso, sha: &str, candados_ok: Option<&str>) -> Result<Value, String> {
     let s = Nadie;
     let f = Firmante {
         root: &c.root,
@@ -117,7 +121,7 @@ fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,
-        sha: &c.head,
+        sha,
         nota: None,
         candados_ok,
         sin_preview: false,
@@ -128,7 +132,33 @@ fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
         relay: Path::new("/no/existe/bin/relay"),
         sin_revisores: None,
     })
-    .unwrap()
+}
+
+/// Stages the signature directly in the event log, bypassing `aprobar`:
+/// the drainer tests below pin the merge gate over a head signed without
+/// `--candados-ok`, a signature APROBAR-VE-CANDADOS now refuses upfront.
+fn firmar_directo(c: &Caso) {
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &c.head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
+}
+
+/// `Approved` events recorded for this case's root.
+fn eventos_aprobada(c: &Caso) -> i64 {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&c.root)) else {
+        return 0;
+    };
+    base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE tipo = 'Approved'",
+        [],
+        |f| f.get(0),
+    )
+    .unwrap_or(0)
 }
 
 /// FLUJO-COLA-AL-MOTOR: `aprobar` records the signature and wakes the
@@ -223,7 +253,7 @@ fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
     let sin_motivo =
         relay_gate::borrados::revisar(&GitCli, &c.project, &c.head, None, "tests/*").unwrap();
     assert!(
-        matches!(sin_motivo, relay_gate::borrados::Salida::Rechazo(_)),
+        matches!(sin_motivo, relay_gate::borrados::Salida::Rechazo(_, _)),
         "{sin_motivo:?}"
     );
 
@@ -280,7 +310,7 @@ fn mergear_con_candados_ok_sella_el_head_y_el_siguiente_mergear_lo_respeta() {
     let c = caso();
     let f = FakeGitHub::default();
     // La firma del PO ya está; lo que falta es la autorización de candados.
-    let _ = firmar(&c, None);
+    firmar_directo(&c);
     // Sin el flag, el PR que borra asserts se rechaza.
     match encolar_con_candados(&c, &f, &GitCli, None) {
         Salida::Rechazado(m) => assert!(m.contains("candados"), "{m}"),
@@ -323,7 +353,7 @@ fn mergear_con_candados_ok_sella_el_head_y_el_siguiente_mergear_lo_respeta() {
 fn el_sello_que_llega_durante_el_prechequeo_encola_en_vez_de_rechazar() {
     let c = caso();
     // La firma ya está; el sello, todavía no.
-    let _ = firmar(&c, None);
+    firmar_directo(&c);
     let f = FakeGitHub::default();
     let hacer = || {
         let _ = firmar(&c, Some(MOTIVO));
@@ -368,7 +398,7 @@ fn el_sello_no_cubre_una_violacion_de_tipos_de_test() {
         &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
                 "project": c.project, "commit": "c1"}),
     );
-    let _ = firmar(&c, Some(MOTIVO));
+    firmar_directo(&c);
     let hechos = drenar(&c);
     let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
         panic!("{hechos:?}");
@@ -407,13 +437,9 @@ fn aprobar_con_candados_ok_sobre_base_preexistente_encola_con_el_motivo() {
 }
 
 #[test]
-fn aprobar_sin_candados_ok_rechaza_el_merge_automatico_por_borrados() {
+fn un_head_firmado_sin_sello_es_rechazado_por_el_drenador_por_borrados() {
     let c = caso();
-    let fila_firma = firmar(&c, None);
-    assert_eq!(
-        fila_firma["merge_auto"], "drenador-despertado",
-        "{fila_firma}"
-    );
+    firmar_directo(&c);
     let hechos = drenar(&c);
     let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
         panic!("{hechos:?}");
@@ -425,7 +451,6 @@ fn aprobar_sin_candados_ok_rechaza_el_merge_automatico_por_borrados() {
         candados_ok_vigente(&c.root, 7, None, Some(&c.head)).unwrap(),
         None
     );
-    let _ = GitCli.correr(&c.project, &["rev-parse", "HEAD"]).unwrap();
 }
 
 #[test]
@@ -476,7 +501,7 @@ fn una_espera_por_otro_motivo_no_se_reencola() {
     }))
     .unwrap();
     relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
-    let _ = firmar(&c, None);
+    firmar_directo(&c);
     assert!(drenar(&c).is_empty());
     let filas = filas(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
@@ -490,7 +515,7 @@ fn una_espera_por_otro_motivo_no_se_reencola() {
 #[test]
 fn el_sello_de_los_revisores_encola_el_merge() {
     let c = caso();
-    let _ = firmar(&c, None);
+    firmar_directo(&c);
     relay_engine::sello_candados::sellar(
         &c.root,
         7,
@@ -566,4 +591,82 @@ fn el_sello_de_los_revisores_se_hereda_por_la_misma_fusion() {
         Some(MOTIVO),
         "el sello se hereda por la misma fusión"
     );
+}
+
+/// APROBAR-VE-CANDADOS (points 1-2): signing a PR that deletes assertions
+/// without a motive fails before anything is recorded -- no `Approved`
+/// event and no drainer sweep to wake -- naming each deleted line with
+/// its file and the full retry command.
+#[test]
+fn aprobar_sin_motivo_no_firma_el_pr_que_borra_asserts() {
+    let c = caso();
+    let e = firmar_en(&c, &c.head, None).unwrap_err();
+    assert!(e.contains("candados: el PR borra"), "{e}");
+    assert!(e.contains("tests/test_x.py: assert uno"), "{e}");
+    assert!(e.contains("tests/test_x.py: assert dos"), "{e}");
+    assert!(e.contains("tests/test_x.py: assert tres"), "{e}");
+    assert!(
+        e.contains(&format!(
+            "relay dev_worktree aprobar {} --pr 7 --sha {} --candados-ok \"<motivo>\"",
+            c.root.display(),
+            c.head
+        )),
+        "{e}"
+    );
+    assert_eq!(eventos_aprobada(&c), 0, "ninguna firma registrada: {e}");
+    assert!(filas(&c).is_empty(), "{:?}", filas(&c));
+    assert!(
+        drenar(&c)
+            .iter()
+            .all(|(_, v)| !matches!(v, Veredicto::Procede(Resultado::Encolado(_)))),
+        "el drenador no encola nada sin la firma"
+    );
+}
+
+/// APROBAR-VE-CANDADOS (point 1): an authorization already in force for
+/// this head signs without asking for the motive again.
+#[test]
+fn aprobar_con_la_autorizacion_vigente_firma_sin_repetir_el_motivo() {
+    let c = caso();
+    relay_engine::sello_candados::sellar(&c.root, 7, &c.head, MOTIVO, None, None, "test").unwrap();
+    let fila = firmar(&c, None);
+    assert_eq!(fila["pr"], json!(7));
+    assert_eq!(fila["sha"], json!(c.head));
+    assert_eq!(eventos_aprobada(&c), 1, "{fila}");
+}
+
+/// APROBAR-VE-CANDADOS (point 4): a git failure signs nothing and names
+/// the failure.
+#[test]
+fn aprobar_con_un_fallo_de_git_no_firma_y_lo_dice() {
+    let c = caso();
+    let desconocido = "c".repeat(40);
+    let e = firmar_en(&c, &desconocido, None).unwrap_err();
+    assert!(e.contains("candados: fallo de git"), "{e}");
+    assert!(e.contains("rev-parse"), "{e}");
+    assert!(e.contains(&desconocido), "{e}");
+    assert_eq!(eventos_aprobada(&c), 0, "ninguna firma registrada: {e}");
+}
+
+/// APROBAR-VE-CANDADOS (point 3): test-type violations fail signing with
+/// their own text even when a motive is given; no motive covers them.
+#[test]
+fn aprobar_con_violacion_de_tipos_falla_con_ese_texto_aun_con_motivo() {
+    let mut c = caso();
+    c._repo
+        .write(
+            "tests/test_x.py",
+            "def test_x():\n    pass\n\ndef test_M-452():\n    pass\n",
+        )
+        .unwrap();
+    let head = c._repo.commit("tipos").unwrap();
+    c.head = head;
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                "project": c.project, "commit": "c1"}),
+    );
+    let e = firmar_en(&c, &c.head, Some(MOTIVO)).unwrap_err();
+    assert!(e.contains("test-types"), "{e}");
+    assert_eq!(eventos_aprobada(&c), 0, "ninguna firma registrada: {e}");
 }

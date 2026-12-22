@@ -157,7 +157,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
     use relay_core::testkit::github::FakeGitHub;
     use relay_engine_base::firmante::{Firmante, Sistema};
     use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
-    use relay_git::arbol::GitCli;
+    use relay_git::arbol::FalsoGit;
     use std::collections::HashMap;
 
     struct Nadie;
@@ -218,16 +218,26 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
         sistema: &nadir,
     };
     let forja = FakeGitHub::default();
+    // APROBAR-VE-CANDADOS: scripted git answers an empty diff for the
+    // lock judge, so the refusal this test pins is the preview one.
+    let sha = "a".repeat(40);
+    let main = "b".repeat(40);
+    let base = "c".repeat(40);
+    let git = FalsoGit::default()
+        .con("rev-parse refs/remotes/origin/main", Ok(main.as_str()))
+        .con(&format!("rev-parse {sha}^{{commit}}"), Ok(sha.as_str()))
+        .con(&format!("merge-base {main} {sha}"), Ok(base.as_str()))
+        .con(&format!("diff --unified=3 {base} {sha} --"), Ok(""));
     let e = aprobar(&Aprobacion {
         root: &root,
         pr: 7,
-        sha: &"a".repeat(40),
+        sha: &sha,
         nota: None,
         candados_ok: None,
         sin_preview: true,
         buzon: "claude",
         firmante: &firmante,
-        git: &GitCli,
+        git: &git,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
         sin_revisores: None,
