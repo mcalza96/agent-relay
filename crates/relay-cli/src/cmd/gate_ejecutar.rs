@@ -684,6 +684,101 @@ pub(crate) fn ejecutar_una(
     Ok(salida)
 }
 
+/// The re-queue effect of the one red reaction, for both gate lanes: the
+/// same head back through the one merge point.
+fn reencolar_mismo_head(
+    root: &Path,
+    pedido: &str,
+    r: &relay_engine::rework::Reencolo,
+    exe: &Path,
+) -> Result<String, String> {
+    relay_engine_entrega::merge_encolar::reencolar_mismo_head(
+        root, pedido, &r.project, &r.ticket, &r.pm, r.pr, &r.head, exe,
+    )
+}
+
+/// Whether the dev of `id` still lives, by the one liveness owner
+/// (`relay_engine::efectos_motor::sesion_viva`, declared in
+/// `proyecto.toml`): a receipt with no session, or an ended one, never
+/// lives; an unanswerable harness stays alive (fail closed).
+fn dev_vivo(root: &Path, id: &str) -> bool {
+    let doc = relay_log::receipt_at(root, id).unwrap_or(Value::Null);
+    relay_engine::efectos_motor::sesion_viva(root, &doc)
+}
+
+/// The projected state name of `id`, when a projection exists.
+fn estado_proyeccion(root: &Path, id: &str) -> Option<String> {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root))?;
+    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
+    relay_log::proyeccion::leer(&base, &pid)
+        .ok()?
+        .map(|p| p.estado().nombre().to_string())
+}
+
+/// Records the delivery gate's red as the order's return (`Devuelto` with
+/// the gate-red cause): the move from the delivered/review window
+/// (`Entregado`, `EnRevision`, `PrAbierta`, `Approved`) to `Devuelto`
+/// that the one reaction consumes, with the gate detail as its motive.
+fn registrar_devuelto_entrega(root: &Path, id: &str, motivo: &str) -> Result<usize, String> {
+    use relay_core::evento::{Evento, ReturnCause};
+    relay_engine_entrega::cohorte_eventos::registrar_pedidos(
+        root,
+        &[id.to_string()],
+        "gate-cola",
+        &relay_core::tiempo::ahora_iso(),
+        |pedido, actor, en| Evento::Devuelto {
+            pedido,
+            motivo: motivo.to_string(),
+            actor,
+            en,
+            cause: Some(ReturnCause::MergeRed),
+        },
+    )
+}
+
+/// A red delivery whose dev has ended: record the return once and run
+/// the one red reaction. A relaunched attempt already owning the order
+/// (`Encolado`/`Trabajando`) is the dedup: the same row processed twice
+/// leaves one rework. Taken or escalated, the reaction's own prompt /
+/// commitment is the notice; only an ignored or failed reaction falls
+/// back to the status line, always with the PO mailbox among its
+/// destinations (never silence).
+fn entrega_roja_al_dev(
+    gestion: &Path,
+    root: &Path,
+    fila: &Entrada,
+    causa: &str,
+    id: &str,
+) -> Option<String> {
+    let proyectado = estado_proyeccion(root, id);
+    if matches!(proyectado.as_deref(), Some("Encolado" | "Trabajando")) {
+        return None;
+    }
+    if matches!(
+        proyectado.as_deref(),
+        Some("Entregado" | "EnRevision" | "PrAbierta" | "Approved")
+    ) {
+        if let Err(e) = registrar_devuelto_entrega(root, id, causa) {
+            eprintln!("aviso: entrega {id}: {e}");
+        }
+    }
+    match relay_engine::rework::reaccionar_al_rojo(root, id, &reencolar_mismo_head) {
+        Ok(
+            relay_engine::rework::Obra::Relanzado { .. }
+            | relay_engine::rework::Obra::Retocado { .. }
+            | relay_engine::rework::Obra::Reencolado { .. }
+            | relay_engine::rework::Obra::Escalado,
+        ) => None,
+        Ok(relay_engine::rework::Obra::Ignorado) => {
+            aviso_linea(gestion, root, fila, "rojo", causa, true)
+        }
+        Err(e) => {
+            eprintln!("aviso: rework {id}: {e}");
+            aviso_linea(gestion, root, fila, "rojo", causa, true)
+        }
+    }
+}
+
 /// One notice per fact, and the delivery back to its PM on red: the native
 /// `_avisar` (infra alarm, red merge alarm, or the status line by mail).
 pub(crate) fn avisar_fila(
@@ -725,6 +820,21 @@ pub(crate) fn avisar_fila(
             best_effort_lanzado(&root, &id);
         }
     }
+    if estado == "rojo" && fila.tipo == "entrega" {
+        // ENTREGA-ROJA-AL-DEV: a red delivery whose dev has ended (it
+        // queued the delivery and closed its session) enters the one red
+        // reaction below instead of a status line to `quien` — empty
+        // since the PMs retired, so the red was silence. A dev still
+        // alive sees the red in its own `entregar` output and is never
+        // relaunched here. Only `rojo` enters: `interrumpido`,
+        // `rojo-base` (returned just below) and infrastructure `error`
+        // never spend a round nor relaunch the dev.
+        if let Some(id) = texto(fila, "request_id") {
+            if !dev_vivo(&root, &id) {
+                return entrega_roja_al_dev(gestion, &root, fila, &causa, &id);
+            }
+        }
+    }
     if estado == "rojo-base" && fila.tipo != "merge" {
         return None;
     }
@@ -742,11 +852,7 @@ pub(crate) fn avisar_fila(
                     match relay_engine::rework::reaccionar_al_rojo(
                         &root,
                         &id,
-                        &|root, pedido, r, exe| {
-                            relay_engine_entrega::merge_encolar::reencolar_mismo_head(
-                                root, pedido, &r.project, &r.ticket, &r.pm, r.pr, &r.head, exe,
-                            )
-                        },
+                        &reencolar_mismo_head,
                     ) {
                         Ok(
                             relay_engine::rework::Obra::Relanzado { .. }
@@ -775,7 +881,7 @@ pub(crate) fn avisar_fila(
             }
         };
     }
-    aviso_linea(gestion, &root, fila, estado, &causa)
+    aviso_linea(gestion, &root, fila, estado, &causa, false)
 }
 
 /// Whether the gate owns the write-back of `id` to `lanzado` after a
@@ -823,6 +929,7 @@ fn aviso_linea(
     fila: &Entrada,
     estado: &str,
     causa: &str,
+    al_po: bool,
 ) -> Option<String> {
     let filas = cola_io::leer(gestion).unwrap_or_default();
     let libro: Vec<Value> = relay_log::gate::rows_for(gestion);
@@ -855,7 +962,11 @@ fn aviso_linea(
     };
     let po = Some(relay_config::po_de_en(root)).filter(|b| !b.is_empty());
     let mut destinos = vec![fila.quien.clone().filter(|q| !q.is_empty())];
-    if fila.tipo == "merge" {
+    // A merge always reaches the PO box; `al_po` is the delivery lane's
+    // not-taken fallback (the reaction could not take the red), where
+    // `quien` is empty and the PO box is the only destination that
+    // cannot be silence.
+    if fila.tipo == "merge" || al_po {
         destinos.push(po.clone());
     }
     let mut destinos: Vec<String> = destinos.into_iter().flatten().collect();
@@ -1383,6 +1494,367 @@ mod tests {
         let po = std::fs::read_to_string(root.join("PO.md")).unwrap_or_default();
         assert!(po.contains("[encargo]"), "{po}");
         assert!(po.contains("{clase:bloqueo}"), "{po}");
+    }
+
+    // ---- ENTREGA-ROJA-AL-DEV -------------------------------------------
+    //
+    // A red delivery gate whose dev has ended relaunches through the one
+    // red reaction; a live dev, an interrupted run, a base red and an
+    // infrastructure error never spend a round. The seed mirrors the
+    // engine rework harness: a real git project, the launch log and
+    // receipt, and the events up to `Entregado` through the one writer.
+
+    const PEDIDO_EJ: &str = "EJ-1--PO-x--1";
+    const COMMIT_EJ: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const SESION_EJ: &str = "ses-ej-1";
+
+    struct SemillaEntrega {
+        _dir: tempfile::TempDir,
+        gestion: PathBuf,
+        root: PathBuf,
+        fila_id: String,
+    }
+
+    /// Seeds one delivered order whose dev is alive (`dev_vivo`: its
+    /// agent report is `working` under this test process) or ended
+    /// (`ended` report) — the two liveness answers the one owner reads.
+    fn sembrar_entrega(dev_vivo: bool) -> SemillaEntrega {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = gestion.join("inbox");
+        let project = dir.path().join("app");
+        std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+        std::fs::write(gestion.join("epic-x/STATUS.md"), "| EJ-1 | reported |\n").unwrap();
+        std::fs::write(
+            root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        relay_core::testkit::repo::git::init(
+            &project,
+            ".agent-relay/proyecto.toml",
+            &format!("gestion = '{}'\n", gestion.display()),
+        )
+        .unwrap();
+        let (directory, branch) = relay_engine_base::lanzamiento::ubicacion(&project, PEDIDO_EJ);
+        std::fs::write(
+            root.join(".lanzar/log"),
+            format!(
+                "{}\n",
+                json!({"id": PEDIDO_EJ, "ticket": "EJ-1", "pm": "PO", "project": project,
+                       "directory": directory, "branch": branch, "base": COMMIT_EJ,
+                       "rama_pr": "dev/EJ-1"})
+            ),
+        )
+        .unwrap();
+        let doc = |status: &str| {
+            json!({"id": PEDIDO_EJ, "ticket": "EJ-1", "branch": "dev/EJ-1",
+                   "base": COMMIT_EJ, "intento": "I-1", "session": SESION_EJ,
+                   "status": status, "commit": COMMIT_EJ, "por": "dev-x"})
+        };
+        {
+            let mut base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+            for (n, status) in [(0, "pending"), (1, "lanzado"), (2, "delivered")] {
+                relay_log::registrar_recibo(
+                    &mut base,
+                    &root,
+                    &relay_core::ids::PedidoId::nuevo(PEDIDO_EJ).unwrap(),
+                    &doc(status),
+                    "2026-12-08T00:00:00Z",
+                    "dev-x",
+                    &format!("semilla#{n}"),
+                )
+                .unwrap();
+            }
+            // The dev's own last report: working under this process (it
+            // lives), or ended (it queued the delivery and closed).
+            let (reporte, proceso) = if dev_vivo {
+                let pid = std::process::id();
+                let inicio = relay_core::proceso::inicio(pid).unwrap_or(0);
+                ("working", Some((pid, inicio)))
+            } else {
+                ("ended", None)
+            };
+            relay_log::estado_agente::reportar(
+                &base,
+                SESION_EJ,
+                reporte,
+                proceso,
+                "2026-12-08T00:00:00Z",
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            root.join(".lanzar").join(format!("{PEDIDO_EJ}.delivery")),
+            doc("delivered").to_string(),
+        )
+        .unwrap();
+        let dir_log = gestion.join(".sesiones/logs");
+        std::fs::create_dir_all(&dir_log).unwrap();
+        let ruta_log = dir_log.join("gate.log");
+        std::fs::write(
+            &ruta_log,
+            "[gate] fase 1/1: cargo test --lib\n\
+             [fase-roja] cargo test --lib\n\
+             test foo::bar ... FAILED\n",
+        )
+        .unwrap();
+        let mut nuevo = nuevo_entrega(&project.display().to_string(), COMMIT_EJ, &root);
+        // PMs retired: the row names nobody, so a status line alone
+        // would reach zero destinations.
+        nuevo.quien = None;
+        nuevo
+            .extra
+            .insert("request_id".to_string(), json!(PEDIDO_EJ));
+        nuevo
+            .extra
+            .insert("log".to_string(), json!(ruta_log.display().to_string()));
+        let fila_id = cola_io::enqueue(&gestion, nuevo, &iso_fija())
+            .expect("enqueue")
+            .fila
+            .id;
+        SemillaEntrega {
+            _dir: dir,
+            gestion,
+            root,
+            fila_id,
+        }
+    }
+
+    fn falsas_entrega(estado: &str, detalle: &str) -> Falsas {
+        Falsas {
+            forja: FakeGitHub::default(),
+            git: FalsoGit::default().con(
+                &format!("rev-parse --verify {COMMIT_EJ}^{{commit}}"),
+                Ok(COMMIT_EJ),
+            ),
+            entrega: (estado.to_string(), detalle.to_string()),
+            fusion: ("ok".to_string(), String::new()),
+        }
+    }
+
+    fn conteo_eventos(root: &Path, tipo: &str) -> i64 {
+        let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        base.query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = ?2",
+            rusqlite::params![PEDIDO_EJ, tipo],
+            |f| f.get(0),
+        )
+        .unwrap()
+    }
+
+    fn estado_semilla(root: &Path) -> String {
+        let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        relay_log::proyeccion::leer(&base, &relay_core::ids::PedidoId::nuevo(PEDIDO_EJ).unwrap())
+            .unwrap()
+            .expect("projection")
+            .estado()
+            .nombre()
+            .to_string()
+    }
+
+    fn prompts_rework(root: &Path) -> Vec<PathBuf> {
+        let dir = root.join(".lanzar/prompts-rework");
+        let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|d| {
+                d.filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "md"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    fn correr_entrega(s: &SemillaEntrega, falsas: &Falsas) -> (String, String) {
+        ejecutar_una(
+            &s.gestion,
+            &s.fila_id,
+            falsas,
+            None,
+            Path::new("/fake/tool"),
+        )
+        .expect("worker runs")
+    }
+
+    /// A red delivery whose dev ended (queued the delivery, closed the
+    /// session) relaunches through the one reaction, prompt carrying the
+    /// gate detail: failing test, red phase and the log path.
+    #[test]
+    fn entrega_roja_sin_dev_vivo_encola_rework_con_el_detalle() {
+        sin_despertar();
+        let s = sembrar_entrega(false);
+        assert_eq!(estado_semilla(&s.root), "Entregado");
+        let (estado, _) = correr_entrega(&s, &falsas_entrega("rojo", "tests fallidos: foo::bar"));
+        assert_eq!(estado, "rojo");
+        assert_eq!(conteo_eventos(&s.root, "Devuelto"), 1);
+        assert_eq!(conteo_eventos(&s.root, "Reintentado"), 1);
+        assert_eq!(estado_semilla(&s.root), "Encolado");
+        let prompts = prompts_rework(&s.root);
+        assert_eq!(prompts.len(), 1, "{prompts:?}");
+        let texto = std::fs::read_to_string(&prompts[0]).unwrap();
+        for esperado in [
+            "## Rojo del gate de entrega",
+            "foo::bar",
+            "cargo test --lib",
+            COMMIT_EJ,
+            "gate.log",
+            "test foo::bar ... FAILED",
+        ] {
+            assert!(texto.contains(esperado), "{esperado} missing in {texto}");
+        }
+    }
+
+    /// A dev still alive (`working` report under a running process)
+    /// sees the red in its `entregar` output: nothing is recorded,
+    /// nothing relaunches.
+    #[test]
+    fn entrega_roja_con_dev_vivo_no_relanza() {
+        sin_despertar();
+        let s = sembrar_entrega(true);
+        let (estado, _) = correr_entrega(&s, &falsas_entrega("rojo", "tests fallidos: foo::bar"));
+        assert_eq!(estado, "rojo");
+        assert_eq!(conteo_eventos(&s.root, "Devuelto"), 0);
+        assert_eq!(conteo_eventos(&s.root, "Reintentado"), 0);
+        assert!(prompts_rework(&s.root).is_empty());
+        assert_eq!(estado_semilla(&s.root), "Entregado");
+    }
+
+    /// `interrumpido`, `rojo-base` and infrastructure `error` never
+    /// spend a round nor relaunch the dev, even with the dev dead.
+    #[test]
+    fn entrega_no_roja_no_gasta_ronda_ni_relanza() {
+        sin_despertar();
+        for (estado, detalle) in [
+            ("interrumpido", "sin veredicto: el corredor murió"),
+            ("rojo-base", "rojo heredado de main"),
+            ("error", "fetch sin credenciales"),
+        ] {
+            let s = sembrar_entrega(false);
+            let _ = correr_entrega(&s, &falsas_entrega(estado, detalle));
+            assert_eq!(
+                conteo_eventos(&s.root, "Devuelto"),
+                0,
+                "{estado} recorded a return"
+            );
+            assert_eq!(
+                conteo_eventos(&s.root, "Reintentado"),
+                0,
+                "{estado} relaunched"
+            );
+            assert!(
+                prompts_rework(&s.root).is_empty(),
+                "{estado} left a rework prompt"
+            );
+        }
+    }
+
+    /// The same red row noticed twice leaves exactly one rework: the
+    /// relaunched attempt (`Encolado`) already owns the order.
+    #[test]
+    fn la_misma_fila_roja_dos_veces_deja_un_rework() {
+        sin_despertar();
+        let s = sembrar_entrega(false);
+        let (estado, _) = correr_entrega(&s, &falsas_entrega("rojo", "tests fallidos: foo::bar"));
+        assert_eq!(estado, "rojo");
+        let fresca = fila(&s.gestion, &s.fila_id);
+        avisar_fila(
+            &s.gestion,
+            &fresca,
+            &fresca.estado.clone(),
+            "tests fallidos: foo::bar",
+            Path::new("/fake/tool"),
+            None,
+        );
+        assert_eq!(conteo_eventos(&s.root, "Devuelto"), 1);
+        assert_eq!(conteo_eventos(&s.root, "Reintentado"), 1);
+        assert_eq!(prompts_rework(&s.root).len(), 1);
+    }
+
+    /// Round cap reached: the reaction escalates instead of relaunching
+    /// and the escalation's single commitment to the `po` role stands
+    /// in the outbox — never silence.
+    #[test]
+    fn entrega_roja_con_tope_alcanzado_escala_al_po() {
+        sin_despertar();
+        let s = sembrar_entrega(false);
+        // Two rounds already consumed through the one writer, as lived:
+        // return, retry attempt announced, started, delivered again.
+        {
+            use relay_core::evento::{Actor, Evento, Instante, ReturnCause};
+            use relay_core::ids::{IntentoId, PedidoId, SesionId, Sha};
+            let pedido = PedidoId::nuevo(PEDIDO_EJ).unwrap();
+            let actor = Actor::nuevo("motor").unwrap();
+            let en = Instante::nuevo("2026-12-20T00:00:00Z").unwrap();
+            let mut base = relay_log::conectar(&relay_log::ruta_db(&s.root)).unwrap();
+            for intento in ["I-2", "I-3"] {
+                let intento_id = IntentoId::nuevo(intento).unwrap();
+                for evento in [
+                    Evento::Devuelto {
+                        pedido: pedido.clone(),
+                        motivo: "tests fallidos: foo::bar".to_string(),
+                        actor: actor.clone(),
+                        en: en.clone(),
+                        cause: Some(ReturnCause::MergeRed),
+                    },
+                    Evento::Reintentado {
+                        pedido: pedido.clone(),
+                        intento: intento_id.clone(),
+                        base: Sha::nuevo(COMMIT_EJ).unwrap(),
+                        actor: actor.clone(),
+                        en: en.clone(),
+                    },
+                    Evento::Arrancado {
+                        pedido: pedido.clone(),
+                        intento: intento_id.clone(),
+                        sesion: SesionId::nuevo(format!("ses-{intento}")).unwrap(),
+                        actor: actor.clone(),
+                        en: en.clone(),
+                    },
+                    Evento::Entregado {
+                        pedido: pedido.clone(),
+                        intento: intento_id,
+                        head: Sha::nuevo(COMMIT_EJ).unwrap(),
+                        actor: actor.clone(),
+                        en: en.clone(),
+                    },
+                ] {
+                    relay_log::registrar(
+                        &mut base,
+                        &evento,
+                        relay_log::Origen::numerado("semilla"),
+                        None,
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        assert_eq!(estado_semilla(&s.root), "Entregado");
+        let (estado, _) = correr_entrega(&s, &falsas_entrega("rojo", "tests fallidos: foo::bar"));
+        assert_eq!(estado, "rojo");
+        assert_eq!(estado_semilla(&s.root), "Escalated");
+        assert_eq!(conteo_eventos(&s.root, "Escalated"), 1);
+        assert_eq!(
+            conteo_eventos(&s.root, "Reintentado"),
+            2,
+            "only the seeded rounds"
+        );
+        assert!(
+            prompts_rework(&s.root).is_empty(),
+            "no relaunch past the cap"
+        );
+        let base = relay_log::conectar(&relay_log::ruta_db(&s.root)).unwrap();
+        let al_po: i64 = base
+            .query_row(
+                "SELECT COUNT(*) FROM outbox WHERE destinatario = 'po' AND clave LIKE '%escalar%'",
+                [],
+                |f| f.get(0),
+            )
+            .unwrap();
+        assert_eq!(al_po, 1, "one escalation commitment to the po role");
     }
 
     /// The green twin: a delivery that passed asks for nothing, so the PO

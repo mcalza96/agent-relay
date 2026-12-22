@@ -593,6 +593,56 @@ fn gate_rojo(c: &Caso, detalle: &str, fallos: &[&str], log: Option<&str>) {
     );
 }
 
+/// One red delivery row for the order in the queue, plus its book row:
+/// the delivery gate's red over `COMMIT`, with no `GateTerminado` (the
+/// gate records this return as a `Devuelto` itself). Returns the log path.
+fn gate_rojo_entrega(c: &Caso, detalle: &str, fallos: &[&str], log: Option<&str>) -> String {
+    let ruta_log = log.map(|cuerpo| {
+        let dir = c.gestion.join(".sesiones/logs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ruta = dir.join("gate-entrega.log");
+        std::fs::write(&ruta, cuerpo).unwrap();
+        ruta
+    });
+    let log_txt = ruta_log
+        .as_ref()
+        .map(|r| r.display().to_string())
+        .unwrap_or_default();
+    let fila = json!({
+        "id": "G-9",
+        "proyecto": c.project.display().to_string(),
+        "tipo": "entrega",
+        "sha": COMMIT,
+        "estado": "rojo",
+        "veredicto": {"estado": "rojo", "detalle": detalle, "ts": 1.0},
+        "fallos": fallos,
+        "log": log_txt,
+        "request_id": "T-1",
+        "root": c.root.display().to_string(),
+    });
+    let dir = c.gestion.join(".sesiones");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ruta = dir.join("gate-cola.jsonl");
+    let mut texto = std::fs::read_to_string(&ruta).unwrap_or_default();
+    texto.push_str(&fila.to_string());
+    texto.push('\n');
+    std::fs::write(&ruta, texto).unwrap();
+    relay_log::gate::record_at(
+        &c.gestion,
+        &json!({
+            "inicio": "2026-12-20T00:00:00Z",
+            "proyecto": "app",
+            "sha": COMMIT,
+            "etapa": "entrega",
+            "resultado": "rojo",
+            "fallos": fallos,
+            "log": log_txt,
+        }),
+    )
+    .unwrap();
+    log_txt
+}
+
 /// A fake `relay` that records its argv, for the retouch's re-delivery.
 fn relay_falso(c: &Caso) -> (PathBuf, PathBuf) {
     let chivato = c._d.path().join("relay-falso.sh");
@@ -711,6 +761,49 @@ fn un_rojo_en_tests_relanza_con_el_test_que_falla() {
         FUSION,
         PR_HEAD,
         "## Rojo del gate de merge",
+        "test foo::bar ... FAILED",
+    ] {
+        assert!(texto.contains(esperado), "{esperado} missing in {texto}");
+    }
+    assert_eq!(estado(&c), "Encolado");
+}
+
+/// A delivery-gate red (no `GateTerminado`, the return recorded as a
+/// `Devuelto` with the gate-red cause) takes the one reaction minus the
+/// merge dictamen: the re-queue effect must never run, and the prompt
+/// carries the delivery red's tests, phase and log path.
+#[test]
+fn un_rojo_de_entrega_reacciona_sin_dictamen_de_merge() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    let ruta_log = gate_rojo_entrega(
+        &c,
+        "tests fallidos: foo::bar",
+        &["foo::bar"],
+        Some(
+            "[gate] fase 1/1: cargo test --lib\n\
+             [fase-roja] cargo test --lib\n\
+             test foo::bar ... FAILED\n",
+        ),
+    );
+    devuelto(&c, Some(ReturnCause::MergeRed), "tests fallidos: foo::bar");
+    assert_eq!(estado(&c), "Devuelto");
+    let (chivato, _registro) = relay_falso(&c);
+    let obra =
+        relay_engine::rework::reaccionar_al_rojo_con(&c.root, "T-1", &chivato, &|_, _, _, _| {
+            panic!("a delivery red must not requeue a merge head")
+        })
+        .unwrap();
+    let Obra::Relanzado { prompt, .. } = obra else {
+        panic!("{obra:?}");
+    };
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    for esperado in [
+        "## Rojo del gate de entrega",
+        "foo::bar",
+        "cargo test --lib",
+        COMMIT,
+        ruta_log.as_str(),
         "test foo::bar ... FAILED",
     ] {
         assert!(texto.contains(esperado), "{esperado} missing in {texto}");
