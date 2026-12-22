@@ -2666,7 +2666,7 @@ mod pruebas {
         let descartada = json!({
             "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
             "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
-            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "ticket": "T-1", "pm": "PM-1",
             "status": "descartado", "motivo": "head nuevo registrado",
             "session": "ses_vieja", "fase": "revisando",
             "dev": {"pid": 4242, "inicio": "2026-12-19T00:00:00Z"},
