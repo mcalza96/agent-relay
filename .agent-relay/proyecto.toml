@@ -266,6 +266,20 @@ CARGO_INCREMENTAL = "0"
 # the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.
 CARGO_BUILD_JOBS = "4"
 
+# GATE-TARGET-SEMBRADO pilot (owner 2026-12-21): seed each gate tree's
+# `target/` from the store keyed by Cargo.lock, so the registry units stop
+# recompiling cold in every gate. OFF by default: `piloto = false` reads
+# as no `[estado]` at all (nothing clones or publishes). The PO flips it
+# to true, measures 3 gates — the row records `sembrado` per run — and
+# compares suite results too (incident #1050: a seeded target carries the
+# origin tree's absolute paths; the gate sanitizes foreign dep-info and
+# build-script state on seeding, and this project keeps its own `target/`
+# per tree, never a shared one).
+[estado]
+caches = ["target"]
+clave = ["Cargo.lock"]
+piloto = false
+
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
 
