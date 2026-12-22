@@ -205,9 +205,10 @@ impl MundoReal<'_> {
             .get("retry")
             .is_some_and(|r| r.as_bool().unwrap_or(!r.is_null()))
         {
-            let lite: Vec<relay_request::register_pr::Recibo> =
+            let mut lite: Vec<relay_request::register_pr::Recibo> =
                 recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
             let ticket = texto_lleno(entry, "ticket").unwrap_or(nombre);
+            relay_request::recibos::fill_pr_from_projection(&self.inbox, ticket, &mut lite);
             if let Some((r, _)) = relay_request::register_pr::rama_de_recibos(
                 &lite,
                 &tickets_por_id(self.entradas),

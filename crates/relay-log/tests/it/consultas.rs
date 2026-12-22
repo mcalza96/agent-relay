@@ -590,3 +590,58 @@ fn version_esquema_en_lee_sin_migrar() {
     let err = relay_log::version_esquema_en(&rota).expect_err("base ilegible");
     assert!(err.to_string().contains("rota.db"), "{err}");
 }
+
+/// A projection row seeded directly: `pr` registers the PR on the order.
+fn pedido_proyectado(
+    id: &str,
+    ticket: &str,
+    rama: &str,
+    pr: Option<u64>,
+) -> relay_core::estado::Pedido {
+    let mut pedido = relay_core::estado::Pedido::nuevo(
+        valor(relay_core::ids::PedidoId::nuevo(id.to_string())),
+        valor(relay_core::ids::Ticket::nuevo(ticket.to_string())),
+        rama.to_string(),
+    );
+    if let Some(pr) = pr {
+        pedido.registrar_pr(valor(relay_core::ids::NumeroPr::nuevo(pr)));
+    }
+    pedido
+}
+
+#[test]
+fn prs_of_ticket_reads_the_registered_pr_and_branch_from_the_projection() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let mut base = valor(conectar(&ruta_db(&raiz)));
+    for pedido in [
+        pedido_proyectado("T-1--PM-x--1", "T-1", "dev/T-1--PM-x--1", Some(277)),
+        pedido_proyectado("T-1--PM-x--2", "T-1", "dev/T-1--PM-x--2", None),
+        pedido_proyectado("T-2--PM-x--1", "T-2", "dev/T-2--PM-x--1", Some(99)),
+    ] {
+        let tx = valor(base.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate));
+        valor(relay_log::guardar(&tx, &pedido, "2026-12-05T00:00:00Z"));
+        valor(tx.commit());
+    }
+    let hallados = valor(relay_log::consultas::prs_of_ticket(&base, "T-1"));
+    assert_eq!(
+        hallados,
+        vec![(
+            "T-1--PM-x--1".to_string(),
+            277,
+            "dev/T-1--PM-x--1".to_string(),
+            relay_core::estado::Estado::Alta,
+        )],
+        "only the order of the ticket that registers a PR"
+    );
+    assert_eq!(
+        relay_log::prs_of_ticket_at(&raiz, "T-1"),
+        hallados,
+        "the _at reader answers the same from the inbox root"
+    );
+    let vacio = valor(tempdir());
+    assert!(
+        relay_log::prs_of_ticket_at(vacio.path(), "T-1").is_empty(),
+        "without an event DB nothing is lent (and none is created)"
+    );
+}
