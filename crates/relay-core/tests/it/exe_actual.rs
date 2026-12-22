@@ -2,6 +2,7 @@
 //! resolves its own live path after the copy is replaced by rename —
 //! the install shape that made `current_exe()` end in ` (deleted)` for
 //! long-running processes.
+#![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

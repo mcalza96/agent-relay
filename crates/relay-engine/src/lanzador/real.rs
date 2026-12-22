@@ -606,6 +606,22 @@ impl<G: Git> Mundo for Real<'_, G> {
                 crate::delivery_check::puntos_para_prompt(Path::new(gestion), ticket)
             }
         };
+        // `crear_reporte_inicial` above already ran: when the report
+        // exists, its path (from `report_of`, the single path owner,
+        // never a second builder) travels with the prompt so the dev
+        // completes it in place. A launch carrying returns is a
+        // rework: the report there is already filled. No file (the
+        // creation failed) keeps the write-from-scratch wording.
+        let reporte = {
+            let gestion = texto(entry, "gestion");
+            if ticket.is_empty() || gestion.is_empty() {
+                None
+            } else {
+                crate::delivery_check::report_of(Path::new(gestion), ticket)
+                    .filter(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().to_string())
+            }
+        };
         let extracto = crate::lanzador::extracto::del_lanzamiento(
             (!project.is_empty()).then(|| Path::new(project)),
             &skill(),
@@ -640,6 +656,8 @@ impl<G: Git> Mundo for Real<'_, G> {
                 area: area.as_deref(),
                 puntos: puntos.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
+                report_path: reporte.as_deref(),
+                report_is_filled: !vistas.is_empty(),
                 devoluciones: &vistas,
             },
         );

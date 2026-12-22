@@ -16,6 +16,5 @@ mod retirar_worktree;
 mod siguiente;
 mod supervisor;
 mod terminados;
-mod trabados;
 mod traza;
 mod una_vez;

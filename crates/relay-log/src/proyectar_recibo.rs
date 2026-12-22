@@ -316,31 +316,6 @@ pub fn queue_entry_at(root: &Path, id: &str) -> Option<QueueEntry> {
         .find(|e| e.name.strip_suffix(&e.suffix).unwrap_or(&e.name) == id)
 }
 
-/// The discarded queue records of the inbox root `root`, as
-/// `(request id, queue note)` sorted by file name, so no caller walks
-/// `.lanzar` itself.
-#[must_use]
-pub fn discarded_queue_at(root: &Path) -> Vec<(String, String)> {
-    let qdir = root.join(".lanzar");
-    let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(&qdir) {
-        let mut nombres: Vec<String> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".json.discarded"))
-            .collect();
-        nombres.sort();
-        for nombre in nombres {
-            let id = nombre.trim_end_matches(".json.discarded").to_string();
-            let motivo = leer_json(&qdir.join(&nombre))
-                .and_then(|d| d.get("motivo").and_then(Value::as_str).map(str::to_string))
-                .unwrap_or_default();
-            out.push((id, motivo));
-        }
-    }
-    out
-}
-
 /// Every receipt document by id: the single enumeration behind the readers.
 /// With a base, the id set is the table plus the walked files (so a receipt
 /// written after the last import still answers) and each document is the
@@ -615,7 +590,8 @@ fn mtime_iso(ruta: &Path) -> String {
 /// path (the file's suffix is the current stage; a rename after projection
 /// lags the row suffix by construction), and takes the row document only
 /// when the row tracks that exact file. An id with only a row (file gone)
-/// answers the row. Without a base the files alone answer. Sorted by name.
+/// answers the row. Without a base the files alone answer. A file without
+/// a row that names no request `id` is not an entry. Sorted by name.
 pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
     let mut rows: BTreeMap<String, crate::consultas::QueueRow> = BTreeMap::new();
     if let Some(base) = base {
@@ -648,6 +624,12 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
                 continue;
             };
             let id = nombre.strip_suffix(sufijo).unwrap_or(&nombre).to_string();
+            // Launcher state kept beside the queue (`reintento.json`) has
+            // no request id: it is not an entry.
+            let named = datos.get("id").and_then(Value::as_str);
+            if !rows.contains_key(&id) && named.is_none_or(str::is_empty) {
+                continue;
+            }
             file_ids.insert(id.clone());
             let datos = match rows.get(&id) {
                 Some(row) if row.suffix == *sufijo => row.data.clone(),

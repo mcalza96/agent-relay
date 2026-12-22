@@ -4,9 +4,8 @@
 //! derives, for the PO or one PM, without writing anything.
 //!
 //! The `[pendientes]` drop hint reads `relay status marcar`; line-quiet
-//! rows and watchlist late rows are not projected (they stay in
-//! `relay pr_watch` and the wake notice); the caller bounds the call
-//! itself.
+//! rows and watchlist late rows are not projected (they stay in the
+//! wake notice); the caller bounds the call itself.
 
 use crate::args::tomar;
 use std::collections::{BTreeMap, BTreeSet};

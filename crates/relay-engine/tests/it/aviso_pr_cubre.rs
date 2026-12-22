@@ -9,7 +9,7 @@ use relay_core::testkit::github::FakeGitHub;
 use relay_engine_base::firmante::{Firmante, Sistema};
 use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
 use relay_engine_entrega::aviso_pr::{avisar, Aviso};
-use relay_git::arbol::GitCli;
+use relay_git::arbol::{FalsoGit, GitCli};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -286,6 +286,15 @@ fn signing_over_a_live_queue_row_does_not_write_it() {
         sistema: &system,
     };
     let forge = FakeGitHub::default();
+    // APROBAR-VE-CANDADOS: scripted git answers an empty diff for the
+    // lock judge (this fixture's head deletes nothing).
+    let main = "b".repeat(40);
+    let base = "c".repeat(40);
+    let git = FalsoGit::default()
+        .con("rev-parse refs/remotes/origin/main", Ok(main.as_str()))
+        .con(&format!("rev-parse {SIGN_SHA}^{{commit}}"), Ok(SIGN_SHA))
+        .con(&format!("merge-base {main} {SIGN_SHA}"), Ok(base.as_str()))
+        .con(&format!("diff --unified=3 {base} {SIGN_SHA} --"), Ok(""));
     let row = aprobar(&Aprobacion {
         root: &case.root,
         pr: 7,
@@ -295,7 +304,7 @@ fn signing_over_a_live_queue_row_does_not_write_it() {
         sin_preview: false,
         buzon: "claude",
         firmante: &signer,
-        git: &GitCli,
+        git: &git,
         forja: &forge,
         relay: Path::new("/nonexistent/bin/relay"),
         sin_revisores: None,

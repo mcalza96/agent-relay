@@ -51,7 +51,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "resolve", uso: "supervisor exit from an escalated order (native): <inbox> <pedido> approve | return \"<motivo>\" | discard \"<motivo>\"", grupo: Grupo::Diario },
     Comando { nombre: "inbox", uso: "buzones (native): send|leer|ack|check", grupo: Grupo::Diario },
     Comando { nombre: "turn-end", uso: "Stop hook (native): keep a turn that closes on a promise or with a live mandate and nothing running", grupo: Grupo::Interno },
-    Comando { nombre: "pr_watch", uso: "tell the PO about open PRs once per head (native): <repo>", grupo: Grupo::Interno },
     Comando { nombre: "control", uso: "auditor's check of the last N minutes, read-only (native): <repo> [minutes]", grupo: Grupo::Diario },
     // MAPA-COMPACTACION: asked by the opencode adapter on its context hook.
     Comando { nombre: "mapa-compactacion", uso: "post-compaction code map (native, MAPA-COMPACTACION): <inbox> --sesion <sid> --worktree <dir>", grupo: Grupo::Interno },
@@ -60,7 +59,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "mandate", uso: "mandates (native): open|close|show --inbox DIR", grupo: Grupo::Interno },
     Comando { nombre: "recursos", uso: "request resources (native): barrer [--dry-run] [--json]", grupo: Grupo::Interno },
     Comando { nombre: "avisos", uso: "notices from transitions (native): pasar", grupo: Grupo::Interno },
-    Comando { nombre: "alarma", uso: "production alarms (native): infra-interrumpida", grupo: Grupo::Interno },
     Comando { nombre: "motor", uso: "deadline daemon (native): [run] tick | instalar [--retirar-fondo] [--seco]", grupo: Grupo::Interno },
     Comando { nombre: "panel", uso: "panel: live global view (native)", grupo: Grupo::Diario },
     Comando { nombre: "ancla", uso: "session anchor (native): [<proyecto>]", grupo: Grupo::Interno },
@@ -102,7 +100,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "trinquete", uso: "ratchet (native)", grupo: Grupo::Diario },
     Comando { nombre: "update", uso: "dist alias (native)", grupo: Grupo::Diario },
     Comando { nombre: "generar", uso: "generated tree (native): [proyecto]", grupo: Grupo::Diario },
-    Comando { nombre: "fusionar-registro", uso: "git merge driver (native): BASE OURS THEIRS [PATH]", grupo: Grupo::Interno },
     Comando { nombre: "quien", uso: "session mailbox (native): [cwd] [--sesion SID]", grupo: Grupo::Diario },
     Comando { nombre: "init", uso: "create a management directory (native, idempotent): <gestion>", grupo: Grupo::Diario },
     Comando { nombre: "registrar", uso: "register this session (native): --rol <rol> [--harness H] [--sesion ID]", grupo: Grupo::Diario },

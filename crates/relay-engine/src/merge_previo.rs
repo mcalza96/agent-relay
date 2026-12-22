@@ -345,7 +345,7 @@ fn borrados_con_cache(p: &Previo, hechos: &mut Hechos, head: &str, globs: &str) 
     let (freno, sello) =
         match relay_gate::borrados::revisar(p.git, p.project, head, p.candados_ok, globs) {
             Ok(relay_gate::borrados::Salida::Pasa(_)) => (None, false),
-            Ok(relay_gate::borrados::Salida::Rechazo(t)) => (
+            Ok(relay_gate::borrados::Salida::Rechazo(t, _)) => (
                 Some(primera_linea(&t, "rechazado sin detalle").to_string()),
                 true,
             ),

@@ -85,6 +85,7 @@ fn correr(casa: &Path, salida: SalidaPaso) {
     tick(Tick {
         casa,
         ahora: 1_000.0,
+        scheduled_wait_s: 60.0,
         sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
         drenar: false,
         fuente: &fuente,

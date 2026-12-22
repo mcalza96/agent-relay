@@ -53,9 +53,12 @@ fn the_queue_is_fifo_by_mtime_and_skips_what_is_not_a_pending_request() {
             .unwrap();
     }
     std::fs::write(q.join("roto.json"), "{").unwrap();
+    // The launcher's own retry state is not a request: read as one, it
+    // sent the PO a launch error for an empty ticket.
+    std::fs::write(q.join("reintento.json"), r#"{"espera_s":600.0}"#).unwrap();
     let ids: Vec<_> = cola_pendiente(d.path())
         .iter()
-        .map(|c| c.campo("id").unwrap().to_string())
+        .map(|c| c.campo("id").unwrap_or("").to_string())
         .collect();
     assert_eq!(ids, ["a.json", "b.json"]);
 }

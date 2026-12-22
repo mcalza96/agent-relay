@@ -781,12 +781,7 @@ fn the_pass_closes_a_green_gate_test_commitment_without_a_message() {
 
 #[test]
 fn the_pass_lines_name_the_mailbox_to_wake() {
-    use relay_avisos::{terminados, trabados};
-    assert_eq!(
-        trabados::avisado("trabado T-1 (files) → PM-x: M-9"),
-        Some("PM-x")
-    );
-    assert_eq!(trabados::avisado("compromiso M-9 de PM-x: cerrado"), None);
+    use relay_avisos::terminados;
     assert_eq!(
         terminados::avisado("PM-x ses_1 dev T-1: aviso lanzador"),
         Some("PM-x")
@@ -1144,7 +1139,7 @@ fn an_integrated_ticket_with_a_stale_cell_owes_no_board_commitment() {
 
 /// A ticket waiting on others owes nothing to anyone: nobody is pushed on
 /// it (12-12: «S7 waits on S6» kept the PO owing S7), while the silent
-/// dependency fact of the trabados pass stays as the ticket's one row.
+/// dependency fact stays as the ticket's one row.
 #[test]
 fn a_waiting_ticket_keeps_only_its_silent_dependency_commitment() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1167,15 +1162,25 @@ fn a_waiting_ticket_keeps_only_its_silent_dependency_commitment() {
         relay_log::compromiso::PLAZO_SECS,
     )
     .expect("bloqueo");
-    let dep = relay_avisos::trabados::de_lanzables(
-        &[relay_avisos::trabados::Fila {
-            ticket: "T-1".to_string(),
-            pm: Some("PM-x".to_string()),
-            motivo: Some("dependencia abierta: T-0".to_string()),
-        }],
-        "claude",
-    );
-    relay_avisos::trabados::abrir(&base, inbox, &dep, "claude", ABIERTA, "PO").expect("dep");
+    let hechos_dep = relay_avisos::siguiente::Hechos {
+        stuck: Some(relay_avisos::siguiente::Stuck::WaitingDependency(
+            "T-0".to_string(),
+        )),
+        ..Default::default()
+    };
+    relay_avisos::compromiso::asegurar_compromiso(
+        &base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder: "PM-x",
+            message_id: "espera-dep:T-1",
+            sender: "claude",
+            when: ABIERTA,
+            object: "ticket:T-1",
+            origin: "espera-dep",
+            facts: &hechos_dep,
+        },
+    )
+    .expect("dep");
 
     pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
     // COMPROMISO-UNO-POR-OBJETO: the dependency fact merged into the one
@@ -1512,7 +1517,7 @@ fn abiertas_en(base: &rusqlite::Connection, prefijo: &str) -> Vec<(String, Strin
 
 /// COMPROMISO-UNO-POR-OBJETO: two producers ensuring the same object for
 /// different holders leave one open row (6 objects held twice on 12-19:
-/// a dev row plus claude's `trabado:lanzable`). The ladder decides who
+/// a dev row plus another producer's row on the same ticket). The ladder decides who
 /// holds it: a launch hands it to the dev, a live dev keeps it against
 /// any role, and the project's top role (the PO) takes it from a lower
 /// one and never loses it back.

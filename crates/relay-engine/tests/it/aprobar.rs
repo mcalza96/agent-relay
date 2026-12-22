@@ -8,7 +8,7 @@
 use relay_core::testkit::github::FakeGitHub;
 use relay_engine_base::firmante::{Adapter, Firmante, Sistema};
 use relay_engine_entrega::aprobar::{aprobar, sin_pr_registrada, Aprobacion};
-use relay_git::arbol::GitCli;
+use relay_git::arbol::FalsoGit;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,6 +97,15 @@ fn firmar_como(
     f: &Firmante,
 ) -> Result<Value, String> {
     let forja = FakeGitHub::default();
+    // APROBAR-VE-CANDADOS: the lock judge reads git before signing; the
+    // scripted double answers an empty diff (the fake head deletes
+    // nothing), like the empty `.git` of this fixture did before.
+    let base = "c".repeat(40);
+    let git = FalsoGit::default()
+        .con("rev-parse refs/remotes/origin/main", Ok(HEAD))
+        .con(&format!("rev-parse {SHA}^{{commit}}"), Ok(SHA))
+        .con(&format!("merge-base {HEAD} {SHA}"), Ok(base.as_str()))
+        .con(&format!("diff --unified=3 {base} {SHA} --"), Ok(""));
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,
@@ -107,7 +116,7 @@ fn firmar_como(
         sin_revisores,
         buzon,
         firmante: f,
-        git: &GitCli,
+        git: &git,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
     })

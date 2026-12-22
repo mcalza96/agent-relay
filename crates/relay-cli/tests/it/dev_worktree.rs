@@ -24,7 +24,7 @@ fn relay(args: &[&str]) -> (i32, String, String) {
 const AYUDA: &str = "\
 usage: relay dev_worktree <action> <root> [...]
 live actions, one per line:
-  aprobar <root> --pr N --sha SHA: approve the PR head of a delivery
+  aprobar <root> --pr N --sha SHA [--candados-ok M] [--sin-revisores M] [--sin-preview] [--nota T]: approve the PR head of a delivery
   cerrar <root> --pedido ID --integrado SHA: close a delivery
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
@@ -235,7 +235,7 @@ fn help_con_argumentos_completos_no_ejecuta_ninguna_accion() {
 /// CAUSAS-Y-DESCARTE (13:02): a notice only names `dev_worktree` commands
 /// the binary actually has. Scan the aviso-producing crates' sources for
 /// `dev_worktree <token>` and require the token on the live action list
-/// (plus the internal `migrar-descartes` and the `unknown dev_worktree
+/// (plus the `unknown dev_worktree
 /// action` phrase).
 #[test]
 fn notices_only_name_live_dev_worktree_actions() {
@@ -255,7 +255,6 @@ fn notices_only_name_live_dev_worktree_actions() {
         "reubicar",
         "revisar",
         "soltar",
-        "migrar-descartes",
         "action",
     ];
     fn escanea(dir: &std::path::Path, offenders: &mut Vec<String>) {

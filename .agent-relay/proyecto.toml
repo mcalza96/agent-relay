@@ -87,7 +87,9 @@ tests_arbol = [
   "-p relay-log --test it -E 'test(/^arch::/)'",
   "-p relay-log --test it -E 'test(/^maquina_produccion::/)'",
   "-p relay-engine --test it -E 'test(/^definiciones_unicas::/)'",
+  "-p relay-engine --test it -E 'test(/^nombres_harness::/)'",
   "-p relay-gate --test it -E 'test(/^humo_entradas::/)'",
+  "-p relay-gate --test it -E 'test(/^seleccion_repo::/)'",
   "-p relay-gate --test it -E 'test(/^tests_arbol::/)'",
   "-p relay-config --test it -E 'test(/^roles_buzon::/)'",
 ]

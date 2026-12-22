@@ -228,7 +228,7 @@ pub(crate) fn pasar(
     let open: BTreeSet<String> = abiertas.keys().cloned().collect();
     let entorno = EntornoReal {
         root: inbox.clone(),
-        relay: crate::alarma::relay_para_despertar(),
+        relay: crate::inbox::relay_para_despertar(),
     };
     let mut sent = 0;
     let mut enviados: BTreeSet<String> = BTreeSet::new();

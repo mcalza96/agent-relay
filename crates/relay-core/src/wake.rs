@@ -11,10 +11,12 @@
 
 use std::path::PathBuf;
 
-/// Wall-clock jump that reads as a suspension, in minutes. Past it the
-/// motor shifts obligation deadlines instead of firing expired alarms
-/// nobody could have served.
-pub const SLEEP_GAP_MIN: f64 = 10.0;
+/// Fixed slack over the scheduled wait between ticks, in seconds. It
+/// covers the pass itself and scheduler jitter. Only an uncovered jump
+/// beyond the scheduled wait plus this margin reads as a suspension,
+/// and only that excess shifts deadlines: the scheduled wait is the
+/// motor's own pause, not sleep.
+pub const SUSPEND_MARGIN_SECS: f64 = 120.0;
 
 /// Seconds between two ticks (`ahora - ultimo`); negative when the clock
 /// stepped back.
@@ -23,18 +25,22 @@ pub fn sleep_gap_secs(last: f64, now: f64) -> f64 {
     now - last
 }
 
-/// Suspension span to shift deadlines by: the wall-clock gap minus the
-/// sleep the platform source already accounts for. `None` when the
-/// uncovered jump stays under `threshold_min`: a slow tick is not a sleep.
+/// Suspension span to shift deadlines by: only the part of the
+/// wall-clock gap that exceeds the scheduled wait between ticks
+/// (`scheduled_wait_s`, decided by the caller) plus
+/// [`SUSPEND_MARGIN_SECS`], minus the sleep the platform source already
+/// accounts for. `None` when that excess is not positive: the normal
+/// wait between passes is not a suspension.
 #[must_use]
 pub fn suspend_span(
     last: f64,
     now: f64,
     covered_sleep_secs: f64,
-    threshold_min: f64,
+    scheduled_wait_s: f64,
 ) -> Option<f64> {
     let uncovered = sleep_gap_secs(last, now) - covered_sleep_secs.max(0.0);
-    (uncovered > threshold_min * 60.0).then_some(uncovered)
+    let excess = uncovered - scheduled_wait_s.max(0.0) - SUSPEND_MARGIN_SECS;
+    (excess > 0.0).then_some(excess)
 }
 
 /// A held sleep assertion. The fake in tests records the calls; the file
@@ -190,20 +196,44 @@ mod pruebas {
 
     #[test]
     fn short_gaps_are_no_suspension() {
-        assert_eq!(suspend_span(100.0, 200.0, 0.0, SLEEP_GAP_MIN), None);
-        assert_eq!(suspend_span(200.0, 100.0, 0.0, SLEEP_GAP_MIN), None);
+        assert_eq!(suspend_span(100.0, 200.0, 0.0, 600.0), None);
+        assert_eq!(suspend_span(200.0, 100.0, 0.0, 600.0), None);
         // Fully accounted by the platform source: not a hidden sleep.
-        assert_eq!(suspend_span(0.0, 9000.0, 9000.0, SLEEP_GAP_MIN), None);
+        assert_eq!(suspend_span(0.0, 9000.0, 9000.0, 600.0), None);
     }
 
     #[test]
-    fn uncovered_jump_is_a_suspension() {
-        assert_eq!(suspend_span(0.0, 9000.0, 0.0, SLEEP_GAP_MIN), Some(9000.0));
-        // Partially covered: only the hidden rest shifts deadlines.
+    fn normal_scheduled_wait_is_no_suspension() {
+        // A 602 s jump after a 600 s scheduled wait is the motor's own
+        // pause plus jitter, not a slept machine: nothing shifts.
+        assert_eq!(suspend_span(0.0, 602.0, 0.0, 600.0), None);
+        // The boundary: wait plus margin exactly is still no suspension.
         assert_eq!(
-            suspend_span(0.0, 9000.0, 3600.0, SLEEP_GAP_MIN),
-            Some(5400.0)
+            suspend_span(0.0, 600.0 + SUSPEND_MARGIN_SECS, 0.0, 600.0),
+            None
         );
+        assert_eq!(
+            suspend_span(0.0, 600.0 + SUSPEND_MARGIN_SECS + 1.0, 0.0, 600.0),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn suspension_shifts_only_the_excess() {
+        // 9000 s against a 600 s wait shifts only the excess over the
+        // wait plus margin: 9000 - 600 - 120.
+        assert_eq!(suspend_span(0.0, 9000.0, 0.0, 600.0), Some(8280.0));
+        // Partially covered: only the hidden rest beyond wait plus
+        // margin shifts deadlines.
+        assert_eq!(suspend_span(0.0, 9000.0, 3600.0, 600.0), Some(4680.0));
+    }
+
+    #[test]
+    fn threshold_moves_with_scheduled_wait() {
+        // The same 300 s jump is a suspension after a short scheduled
+        // wait and the normal pause after a long one.
+        assert_eq!(suspend_span(0.0, 300.0, 0.0, 60.0), Some(120.0));
+        assert_eq!(suspend_span(0.0, 300.0, 0.0, 600.0), None);
     }
 
     #[test]

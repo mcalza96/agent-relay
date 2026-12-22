@@ -83,7 +83,6 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "dev_worktree descartar"
         | "dev_worktree retirar_ticket"
         | "dev_worktree retirar_restos"
-        | "dev_worktree migrar-descartes"
         | "dev_worktree"
         | "inbox retract"
         | "request transition"
@@ -91,42 +90,15 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "request reparar-mergeada"
         | "request comparar"
         | "request" => ("Cierre y descarte", T),
-        "inbox send"
-        | "inbox read"
-        | "inbox leer"
-        | "inbox ack"
-        | "inbox check"
-        | "inbox avisar"
-        | "inbox messages"
-        | "inbox mailboxes"
-        | "inbox reemplazar"
-        | "inbox sondeo"
-        | "inbox traza"
-        | "inbox relevada"
-        | "inbox pending"
-        | "inbox hook"
-        | "inbox lanzables"
-        | "inbox registrar"
-        | "inbox pedidos"
-        | "inbox pendientes"
-        | "inbox lista"
-        | "inbox list"
-        | "inbox"
-        | "avisos pasar"
-        | "alarma infra-interrumpida"
-        | "alarma"
-        | "mandate open"
-        | "mandate close"
-        | "mandate next"
-        | "mandate nudge"
-        | "mandate show"
-        | "mandate"
-        | "despertar"
-        | "wake"
-        | "compromiso mios"
-        | "compromiso"
-        | "turn-end"
-        | "notice" => ("Buzón y avisos", T),
+        "inbox send" | "inbox read" | "inbox leer" | "inbox ack" | "inbox check"
+        | "inbox avisar" | "inbox messages" | "inbox mailboxes" | "inbox reemplazar"
+        | "inbox sondeo" | "inbox traza" | "inbox relevada" | "inbox pending" | "inbox hook"
+        | "inbox lanzables" | "inbox registrar" | "inbox pedidos" | "inbox pendientes"
+        | "inbox lista" | "inbox list" | "inbox" | "avisos pasar" | "mandate open"
+        | "mandate close" | "mandate next" | "mandate nudge" | "mandate show" | "mandate"
+        | "despertar" | "wake" | "compromiso mios" | "compromiso" | "turn-end" | "notice" => {
+            ("Buzón y avisos", T)
+        }
         "panel"
         | "estado"
         | "estado inbox"
@@ -208,12 +180,11 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "rules"
         | "signatures"
         | "pulso estado"
-        | "fusionar-registro"
         | "recursos"
         | "recursos barrer" => ("Tablero", T),
         "dev_worktree reubicar" => ("Reubicar", T),
         "dev_worktree noexiste" => ("Cierre y descarte", T),
-        "lanzar vigia" | "pr_watch" => ("Vigía", A),
+        "lanzar vigia" => ("Vigía", A),
         _ => (SIN_ESTACION, T),
     }
 }
@@ -1211,7 +1182,6 @@ mod tests {
             "dev_worktree descartar",
             "dev_worktree retirar_ticket",
             "dev_worktree retirar_restos",
-            "dev_worktree migrar-descartes",
             "dev_worktree",
             "inbox retract",
             "request transition",
@@ -1241,8 +1211,6 @@ mod tests {
             "inbox list",
             "inbox",
             "avisos pasar",
-            "alarma infra-interrumpida",
-            "alarma",
             "mandate open",
             "mandate close",
             "mandate next",
@@ -1336,13 +1304,11 @@ mod tests {
             "rules",
             "signatures",
             "pulso estado",
-            "fusionar-registro",
             "recursos",
             "recursos barrer",
             "dev_worktree reubicar",
             "dev_worktree noexiste",
             "lanzar vigia",
-            "pr_watch",
         ];
         for cmd in conocidos {
             let (est, _) = estacion_de(cmd);
@@ -1361,7 +1327,6 @@ mod tests {
             ("Espera de cupo", Tipo::Espera)
         );
         assert_eq!(estacion_de("lanzar vigia"), ("Vigía", Tipo::Acompana));
-        assert_eq!(estacion_de("pr_watch"), ("Vigía", Tipo::Acompana));
         assert_eq!(estacion_de("dev_worktree entregar").1, Tipo::Trabajo);
         assert_eq!(estacion_de("inbox send").1, Tipo::Trabajo);
         assert_eq!(estacion_de("panel").1, Tipo::Trabajo);

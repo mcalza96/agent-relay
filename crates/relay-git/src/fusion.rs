@@ -6,7 +6,7 @@
 //! one fusion point, pushes in order.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::arbol::{arbol_fusion, primera_linea, Git};
@@ -355,45 +355,6 @@ pub struct Mecanica {
     pub arbol: ArbolId,
     /// Rules that applied, deduplicated and in declaration order.
     pub reglas: Vec<Regla>,
-}
-
-/// `(A∩B) ∪ (A−base) ∪ (B−base)` in `ours` order, newcomers after their
-/// surviving left neighbour of `theirs`: the element union of the registry
-/// merge driver, shared with `relay fusionar-registro`.
-#[must_use]
-pub fn union_de_elementos(base: &[String], ours: &[String], theirs: &[String]) -> Vec<String> {
-    fn conjunto(v: &[String]) -> HashSet<&str> {
-        v.iter().map(String::as_str).collect()
-    }
-    let (set_b, set_a, set_c) = (conjunto(base), conjunto(ours), conjunto(theirs));
-    let mut resultado: HashSet<&str> = set_a.intersection(&set_c).copied().collect();
-    resultado.extend(set_a.difference(&set_b).copied());
-    resultado.extend(set_c.difference(&set_b).copied());
-    let mut salida: Vec<&str> = Vec::new();
-    let mut vistos: HashSet<&str> = HashSet::new();
-    for linea in ours {
-        let l = linea.as_str();
-        if resultado.contains(l) && vistos.insert(l) {
-            salida.push(l);
-        }
-    }
-    for (i, linea) in theirs.iter().enumerate() {
-        let l = linea.as_str();
-        if !resultado.contains(l) || vistos.contains(l) {
-            continue;
-        }
-        let vecina = theirs[..i]
-            .iter()
-            .rev()
-            .find(|otra| vistos.contains(otra.as_str()))
-            .map(String::as_str);
-        match vecina.and_then(|v| salida.iter().position(|s| *s == v)) {
-            Some(pos) => salida.insert(pos + 1, l),
-            None => salida.push(l),
-        }
-        vistos.insert(l);
-    }
-    salida.into_iter().map(str::to_string).collect()
 }
 
 /// Short-lived scratch directory of one resolution (removed on drop).
@@ -1560,12 +1521,6 @@ mod pruebas {
             &v(&["a"]),
             &v(&["a"])
         ));
-    }
-
-    #[test]
-    fn union_compartida_con_el_registro() {
-        let (b, a, c) = (v(&["a # x"]), v(&["a # x", "b"]), v(&["a # x", "c"]));
-        assert_eq!(union_de_elementos(&b, &a, &c), v(&["a # x", "c", "b"]));
     }
 
     #[test]

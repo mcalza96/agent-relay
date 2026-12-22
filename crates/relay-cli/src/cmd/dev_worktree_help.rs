@@ -24,7 +24,7 @@ const KNOWN: &[&str] = &[
 const HELP: &str = "\
 usage: relay dev_worktree <action> <root> [...]
 live actions, one per line:
-  aprobar <root> --pr N --sha SHA: approve the PR head of a delivery
+  aprobar <root> --pr N --sha SHA [--candados-ok M] [--sin-revisores M] [--sin-preview] [--nota T]: approve the PR head of a delivery
   cerrar <root> --pedido ID --integrado SHA: close a delivery
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
@@ -69,7 +69,6 @@ pub fn usage(args: &[String]) -> Option<String> {
         "detener" => crate::dev_worktree_descartar::USO_DETENER.to_string(),
         "entregar" => crate::dev_worktree_entregar::USO.to_string(),
         "mergear" => crate::dev_worktree_mergear::USO.to_string(),
-        "migrar-descartes" => crate::dev_worktree_migrar_descartes::USO.to_string(),
         "registrar-pr" => crate::dev_worktree_registrar::USO.to_string(),
         "registrar-preview" => crate::dev_worktree_preview::USO.to_string(),
         "reubicar" => crate::dev_worktree_reubicar::USO.to_string(),

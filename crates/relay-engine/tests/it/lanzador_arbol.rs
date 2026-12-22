@@ -23,6 +23,8 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
         area: None,
         puntos: None,
         solo_lectura: None,
+        report_path: None,
+        report_is_filled: false,
         devoluciones: &[],
     };
     let p = armar(

@@ -1,7 +1,7 @@
 //! The next action of a commitment, from facts (COMPROMISO C4).
 //!
 //! One pure function, [`siguiente`], replaces the per-producer texts and
-//! closing rules of `trabados`, `terminados`, `pr_quieta` and the merge
+//! closing rules of `terminados`, `pr_quieta` and the merge
 //! alarms: each producer only ensures the object's commitment and merges
 //! its fact into [`Hechos`]; the commitments pass (and `turn_end`) renders
 //! the action [`siguiente`] derives. Rows carry the merged facts as JSON in
