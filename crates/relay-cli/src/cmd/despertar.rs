@@ -106,15 +106,11 @@ fn sesion_de_dev(inbox: &Path, buzon: &str) -> Option<(String, String)> {
 
 /// `inbox/.pausa`: only its owner and the PO wake while it exists.
 pub(crate) fn pausa_niega(inbox: &Path, gestion: &Path, buzon: &str) -> bool {
-    let Ok(texto) = std::fs::read_to_string(inbox.join(".pausa")) else {
+    let Some(pausa) = relay_engine_base::despertar_cuota::pausa(inbox) else {
         return false;
     };
-    let dueno = serde_json::from_str::<Value>(&texto)
-        .ok()
-        .and_then(|v| v.get("owner").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_default();
     let po = relay_board::ancla::buzon_po(gestion).unwrap_or_default();
-    buzon != dueno && buzon != po
+    pausa.dueno() != Some(buzon) && buzon != po
 }
 
 /// Lock directory of the wakes. The name is historical (it held the retired
@@ -648,9 +644,11 @@ mod tests {
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(&inbox).expect("inbox");
         assert!(!pausa_niega(&inbox, dir.path(), "PM-a"));
-        std::fs::write(inbox.join(".pausa"), r#"{"owner":"PM-a"}"#).expect("pause");
-        assert!(!pausa_niega(&inbox, dir.path(), "PM-a"));
+        std::fs::write(inbox.join(".pausa"), "dev-a T-1 history rewrite\n").expect("pause");
+        assert!(!pausa_niega(&inbox, dir.path(), "dev-a"));
         assert!(pausa_niega(&inbox, dir.path(), "PM-b"));
+        std::fs::write(inbox.join(".pausa"), "").expect("empty pause");
+        assert!(pausa_niega(&inbox, dir.path(), "dev-a"));
     }
 
     #[test]

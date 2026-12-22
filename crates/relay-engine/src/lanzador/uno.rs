@@ -84,8 +84,8 @@ pub trait Tick {
     /// A launch closed the quiet episode: the next one is noted again.
     fn cola_activa(&mut self) {}
     fn cola(&mut self) -> Vec<Candidato>;
-    /// `Some(owner)` while a pause is in force (`None` owner: nobody launches).
-    fn pausa(&mut self) -> Option<Option<String>>;
+    /// The reason while a pause is in force: no request launches.
+    fn pausa(&mut self) -> Option<String>;
     /// The harness in force for the candidate (its own or the project's).
     fn harness(&self, c: &Candidato) -> String;
     fn cuota_agotada(&self, harness: &str) -> bool;
@@ -146,13 +146,12 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     uno_excluding(t, vista, &BTreeSet::new())
 }
 
-/// What the pre-quota walk decided for one queued order: its pause and
-/// exhausted-harness skips (with their note texts) and its wait, resolved
-/// once per tick before the quota is asked. `harness` is the name the
+/// What the pre-quota walk decided for one queued order: its
+/// exhausted-harness skip (with its note text) and its wait, resolved once
+/// per tick before the quota is asked. `harness` is the name the
 /// refusal check needs, resolved here with the quota skip it feeds.
 struct Previo {
     excluido: bool,
-    pausa: Option<String>,
     cuota: Option<String>,
     harness: String,
     esperando: bool,
@@ -162,37 +161,26 @@ impl Previo {
     /// Whether the order can still launch this tick, so its lane needs a
     /// quota answer.
     fn lanzable(&self) -> bool {
-        !self.excluido && self.pausa.is_none() && self.cuota.is_none() && !self.esperando
+        !self.excluido && self.cuota.is_none() && !self.esperando
     }
 }
 
 /// The pre-quota verdict of one order, in the walk's own order: excluded
-/// (already attempted in this pass), pause, exhausted harness, wait.
+/// (already attempted in this pass), exhausted harness, wait.
 fn previo(
     t: &mut impl Tick,
     vista: &mut BTreeSet<String>,
-    pausa: &Option<Option<String>>,
     c: &mut Candidato,
     exclude: &BTreeSet<String>,
 ) -> Previo {
     let mut previo = Previo {
         excluido: exclude.contains(&id_de(c)),
-        pausa: None,
         cuota: None,
         harness: String::new(),
         esperando: false,
     };
     if previo.excluido {
         return previo;
-    }
-    if let Some(dueno) = pausa {
-        if c.campo("pm") != dueno.as_deref() {
-            previo.pausa = Some(match dueno {
-                Some(dueno) => format!("pausa de {dueno}"),
-                None => "pausa: nadie lanza".to_string(),
-            });
-            return previo;
-        }
     }
     let nombre = t.harness(c);
     if t.cuota_agotada(&nombre) {
@@ -233,13 +221,27 @@ fn uno_excluding(
         t.soltar();
         return Resultado::Vacio;
     }
-    let pausa = t.pausa();
+    if let Some(motivo) = t.pausa() {
+        let omitidos: Vec<Omitido> = t
+            .cola()
+            .iter()
+            .map(id_de)
+            .filter(|id| !exclude.contains(id))
+            .map(|id| Omitido::new(id, motivo.clone()))
+            .collect();
+        if !omitidos.is_empty() {
+            t.cola_quieta(&omitidos);
+        }
+        t.soltar_maquina();
+        t.soltar();
+        return Resultado::Vacio;
+    }
     let mut cola = t.cola();
     // Each order's wait is resolved once, before any quota probe: an order
-    // waiting on an open predecessor (or paused out, or on an exhausted
-    // harness) cannot launch this tick whatever the quota says, so a lane
-    // whose orders all wait needs no probe at all. Until now the quota
-    // probes ran first — `puede` re-checks every queued order of the
+    // waiting on an open predecessor (or on an exhausted harness) cannot
+    // launch this tick whatever the quota says, so a lane whose orders all
+    // wait needs no probe at all. Until now the quota probes ran first —
+    // `puede` re-checks every queued order of the
     // asking project (and counts the other projects') — and the wait was
     // paid again inside the walk. The walk below consumes these verdicts
     // instead of re-asking; the discard notice inside `waiting` may now
@@ -247,7 +249,7 @@ fn uno_excluding(
     // when, does not change.
     let mut previos: Vec<Previo> = Vec::with_capacity(cola.len());
     for c in &mut cola {
-        previos.push(previo(t, vista, &pausa, c, exclude));
+        previos.push(previo(t, vista, c, exclude));
     }
     // Each lane that still has a launchable order asks its own quota, once
     // per tick: a full dev quota never holds a lens, nor a full review
@@ -292,10 +294,6 @@ fn uno_excluding(
             continue;
         }
         let id = c.campo("id").unwrap_or("").to_string();
-        if let Some(motivo) = &previo.pausa {
-            omitidos.push(Omitido::new(id_de(&c), motivo.clone()));
-            continue;
-        }
         if let Some(motivo) = &previo.cuota {
             omitidos.push(Omitido::new(id_de(&c), motivo.clone()));
             continue;

@@ -174,6 +174,11 @@ fn a_request_that_cannot_launch_does_not_hold_the_line() {
     );
     encolar(&b, "B-5", 14, serde_json::json!({}));
     assert!(!puede(&a, 5).0, "B-5 only lacks a slot and came first");
+    let pausa = b.join("inbox/.pausa");
+    std::fs::write(&pausa, "claude B-5\n").unwrap();
+    let (pasa, motivo) = puede(&a, 5);
+    assert!(pasa, "under a pause b launches nothing: {motivo:?}");
+    std::fs::remove_file(&pausa).unwrap();
     let ruta = casa.join("proyectos.toml");
     let registro = std::fs::read_to_string(&ruta).unwrap();
     std::fs::write(

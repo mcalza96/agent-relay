@@ -15,7 +15,7 @@ struct Mundo {
     vivos: [usize; 2],
     tope: [usize; 2],
     desconocidos: usize,
-    pausa: Option<Option<String>>,
+    pausa: Option<String>,
     espera: Option<String>,
     falla_reclamar: std::collections::BTreeSet<String>,
     /// Ids whose launch fails in `lanzar` (and returns to the queue front,
@@ -98,7 +98,7 @@ impl Tick for Mundo {
             .map(|d| Candidato::nuevo("x".into(), d.clone()))
             .collect()
     }
-    fn pausa(&mut self) -> Option<Option<String>> {
+    fn pausa(&mut self) -> Option<String> {
         self.pausa.clone()
     }
     fn harness(&self, c: &Candidato) -> String {
@@ -155,7 +155,7 @@ impl Tick for Mundo {
 }
 
 #[test]
-fn a_tick_skips_paused_exhausted_and_refused_requests_and_claims_the_first_launchable() {
+fn a_tick_skips_exhausted_and_refused_requests_and_claims_the_first_launchable() {
     let mut vista = BTreeSet::new();
     let mut m = Mundo {
         vivos: [6, 0],
@@ -166,9 +166,7 @@ fn a_tick_skips_paused_exhausted_and_refused_requests_and_claims_the_first_launc
     assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
     assert_eq!(m.log, vec!["lleno devs 6/1 sin cupo de máquina (6/6)"]);
     let mut m = Mundo {
-        pausa: Some(Some("PM-a".into())),
         cola: vec![
-            json!({"id": "P0", "ticket": "T0", "pm": "PM-b"}),
             json!({"id": "P1", "ticket": "T1", "pm": "PM-a", "harness": "claude"}),
             json!({"id": "P2", "ticket": "T2", "pm": "PM-a", "harness": "claude"}),
             json!({"id": "P3", "ticket": "MALO", "pm": "PM-a"}),
@@ -353,6 +351,57 @@ fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
     assert_eq!(m.log, vec!["reclama P2", "reclama P3"]);
 }
 
+/// The pause the real reader finds with `texto` as `inbox/.pausa` (`None`:
+/// no file).
+fn pausa_escrita(texto: Option<&[u8]>) -> Option<String> {
+    let inbox = tempfile::tempdir().unwrap();
+    if let Some(texto) = texto {
+        std::fs::write(inbox.path().join(".pausa"), texto).unwrap();
+    }
+    relay_engine_base::despertar_cuota::pausa(inbox.path()).map(|p| p.to_string())
+}
+
+/// PAUSA-UN-LECTOR: whoever owns it, and even when nobody can be read as its
+/// owner, a pause launches no request, its owner's included.
+#[test]
+fn a_pause_holds_every_request() {
+    let sin_pm = json!({"id": "P0", "ticket": "T0"});
+    let del_dueno = json!({"id": "P0", "ticket": "T0", "pm": "PM-x"});
+    for (texto, pedido, motivo) in [
+        (&b"claude TICKET"[..], &sin_pm, "paused by claude"),
+        (b"PM-x TICKET why", &del_dueno, "paused by PM-x"),
+        (b"", &sin_pm, "paused: inbox/.pausa names no owner"),
+        (b"\xff\xfe", &sin_pm, "paused: inbox/.pausa is unreadable"),
+    ] {
+        let mut m = Mundo {
+            pausa: pausa_escrita(Some(texto)),
+            cola: vec![pedido.clone()],
+            ..Mundo::default()
+        };
+        assert_eq!(
+            uno(&mut m, &mut BTreeSet::new()),
+            Resultado::Vacio,
+            "{motivo}"
+        );
+        assert_eq!(m.log.len(), 1, "{:?}", m.log);
+        assert!(
+            m.log[0].starts_with(&format!("quieta P0: {motivo}")),
+            "{:?}",
+            m.log
+        );
+        assert_eq!(m.cupo_sondeos, 0, "a paused pass probes no quota");
+    }
+    let mut m = Mundo {
+        pausa: pausa_escrita(None),
+        cola: vec![sin_pm],
+        ..Mundo::default()
+    };
+    assert_eq!(
+        uno(&mut m, &mut BTreeSet::new()),
+        Resultado::Lanzado("ses_P0".into())
+    );
+}
+
 /// LANZAR-OCIOSO-BARATO: an idle pass whose every order waits on an open
 /// predecessor resolves each wait once and probes no quota at all (the
 /// probes re-check every queued order and count the other projects);
@@ -442,22 +491,6 @@ fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
              P1: espera de servicio o red: servicio caído"
         ]
     );
-    // A pause that excludes everybody.
-    let mut m = Mundo {
-        pausa: Some(None),
-        cola: vec![json!({"id": "P0", "ticket": "T0", "pm": "PM-b"})],
-        ..Mundo::default()
-    };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
-    assert_eq!(m.log, vec!["quieta P0: pausa: nadie lanza"]);
-    // A pause of another owner.
-    let mut m = Mundo {
-        pausa: Some(Some("PM-a".into())),
-        cola: vec![json!({"id": "P0", "ticket": "T0", "pm": "PM-b"})],
-        ..Mundo::default()
-    };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
-    assert_eq!(m.log, vec!["quieta P0: pausa de PM-a"]);
     // Exhausted harness quota.
     let mut m = Mundo {
         cola: vec![json!({"id": "P0", "ticket": "T0", "harness": "claude"})],
