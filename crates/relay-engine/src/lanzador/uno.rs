@@ -44,6 +44,12 @@ pub trait Tick {
     /// Logs the full quota of the lane (once per count).
     fn cupo_lleno(&mut self, tipo: Tipo, vivos: usize, desconocidos: usize, razon: Option<&str>);
     fn cupo_libre(&mut self, tipo: Tipo);
+    /// Notes a quiet queue once per episode: pending requests in a lane
+    /// with room that none launched, each with its skip reason
+    /// (`COLA-QUIETA-CON-MOTIVO`). The consumer deduplicates the signature.
+    fn cola_quieta(&mut self, _omitidos: &[(String, String)]) {}
+    /// A launch closed the quiet episode: the next one is noted again.
+    fn cola_activa(&mut self) {}
     fn cola(&mut self) -> Vec<Candidato>;
     /// `Some(owner)` while a pause is in force (`None` owner: nobody launches).
     fn pausa(&mut self) -> Option<Option<String>>;
@@ -69,13 +75,32 @@ pub trait Tick {
     fn lanzar(&mut self, c: Candidato) -> Option<String>;
 }
 
+/// The pedido's own id for the log, its ticket when it has none.
+fn id_de(c: &Candidato) -> String {
+    c.campo("id")
+        .or_else(|| c.campo("ticket"))
+        .unwrap_or("")
+        .to_string()
+}
+
 /// `try_launch_one`; `vista` keeps the harnesses already logged as
 /// exhausted in this loop (one line per tick and harness).
 pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     t.acquire();
     t.candado_maquina();
     t.reconciliar();
-    if t.espera_servicio().is_some() {
+    if let Some(motivo) = t.espera_servicio() {
+        // The service/fetch wait exits before the quota is asked, and
+        // asking would clear the retry deadline the wait runs on: every
+        // pending request is noted with this reason instead.
+        let omitidos: Vec<(String, String)> = t
+            .cola()
+            .iter()
+            .map(|c| (id_de(c), format!("espera de servicio o red: {motivo}")))
+            .collect();
+        if !omitidos.is_empty() {
+            t.cola_quieta(&omitidos);
+        }
         t.soltar_maquina();
         t.soltar();
         return Resultado::Vacio;
@@ -110,13 +135,23 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
             .any(|(vista, puede, ..)| *vista == tipo && *puede)
     };
     let mut cambios: Vec<(String, &str)> = Vec::new();
+    // Pending requests in a lane with room that this tick did not launch,
+    // with the reason each was skipped (COLA-QUIETA-CON-MOTIVO).
+    let mut omitidos: Vec<(String, String)> = Vec::new();
+    let mut errores_reclamar: Vec<(String, String)> = Vec::new();
     let mut elegido = None;
     for mut c in cola {
+        let id = c.campo("id").unwrap_or("").to_string();
         if !libre(tipo_de(&c.datos)) {
             continue;
         }
         if let Some(dueno) = &pausa {
             if c.campo("pm") != dueno.as_deref() {
+                let motivo = match dueno {
+                    Some(dueno) => format!("pausa de {dueno}"),
+                    None => "pausa: nadie lanza".to_string(),
+                };
+                omitidos.push((id_de(&c), motivo));
                 continue;
             }
         }
@@ -125,25 +160,35 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
             if vista.insert(nombre.clone()) {
                 t.omitir(&format!("cuota {nombre} agotada; se omite el harness"));
             }
+            omitidos.push((id_de(&c), format!("cuota {nombre} agotada")));
             continue;
         }
-        let id = c.campo("id").unwrap_or("").to_string();
         if t.waiting(&mut c) {
+            omitidos.push((id_de(&c), "predecesor abierto".to_string()));
             continue;
         }
         if let Some(error) = t.rechazo(&mut c, &nombre) {
             if t.bloquear(&mut c, &error) {
-                cambios.push((id, "bloqueado"));
+                cambios.push((id.clone(), "bloqueado"));
             }
             continue;
         }
         if c.campo("status") == Some("blocked") {
-            cambios.push((id, "encolado"));
+            cambios.push((id.clone(), "encolado"));
         }
-        if t.reclamar(&mut c).is_ok() {
-            elegido = Some(c);
+        match t.reclamar(&mut c) {
+            Ok(()) => {
+                elegido = Some(c);
+                break;
+            }
+            // The error carries the pedido's id and the walk goes on with
+            // the next one; this pedido stays queued for the next pass.
+            Err(error) => {
+                let motivo = format!("error al reservar: {error}");
+                errores_reclamar.push((id_de(&c), motivo.clone()));
+                omitidos.push((id_de(&c), motivo));
+            }
         }
-        break;
     }
     // The slot is taken (the claim row is what the other gestion counts):
     // the machine lock is released before the slow launch.
@@ -153,8 +198,17 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
         t.proyectar(id, cambio);
     }
     let Some(c) = elegido else {
+        if !omitidos.is_empty() {
+            t.cola_quieta(&omitidos);
+        }
         return Resultado::Vacio;
     };
+    // Something launched: the quiet episode closes, and a claim error on
+    // an earlier pedido is still on record before the launch runs.
+    t.cola_activa();
+    if !errores_reclamar.is_empty() {
+        t.cola_quieta(&errores_reclamar);
+    }
     t.reap();
     match t.lanzar(c) {
         Some(sid) => Resultado::Lanzado(sid),

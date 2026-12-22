@@ -355,6 +355,12 @@ impl<G: Git> Tick for TickReal<'_, G> {
         relay_engine_base::lanzador::tick::disco_ok(self.root);
         relay_engine_base::lanzador::reintento::limpiar(self.root);
     }
+    fn cola_quieta(&mut self, omitidos: &[(String, String)]) {
+        relay_engine_base::lanzador::tick::cola_quieta(self.root, omitidos);
+    }
+    fn cola_activa(&mut self) {
+        relay_engine_base::lanzador::tick::cola_activa(self.root);
+    }
     fn cola(&mut self) -> Vec<Candidato> {
         cola_pendiente(self.root)
     }
