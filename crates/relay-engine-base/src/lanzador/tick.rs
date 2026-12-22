@@ -103,7 +103,7 @@ pub const COLA_QUIETA_TOPE_S: f64 = 300.0;
 
 /// A launch failure worth counting (TURNO-NO-RETENIDO): the only motivos
 /// that open a pedido's 5-minute account. `uno.rs` builds its skip motivos
-/// through [`MotivoFallo::texto`]; nothing downstream re-reads loose
+/// through [`MotivoFallo::con_detalle`]; nothing downstream re-reads loose
 /// motivo strings to tell a failure from a normal wait (`predecesor
 /// abierto`, pausa, cuota agotada never open an account).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub enum MotivoFallo {
 
 impl MotivoFallo {
     /// The recorded motivo text for this failure kind, with its detail.
-    pub fn texto(self, detalle: &str) -> String {
+    pub fn con_detalle(self, detalle: &str) -> String {
         let marca = match self {
             Self::EsperaDeServicioORed => "espera de servicio o red",
             Self::ErrorAlReservar => "error al reservar",
@@ -160,7 +160,7 @@ impl Omitido {
     /// A failed launch attempt: opens (or keeps) the pedido's account.
     pub fn con_fallo(id: impl Into<String>, fallo: MotivoFallo, detalle: &str) -> Self {
         Self {
-            motivo: fallo.texto(detalle),
+            motivo: fallo.con_detalle(detalle),
             id: id.into(),
             fallo: Some(fallo),
         }
