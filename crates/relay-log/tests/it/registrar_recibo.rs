@@ -765,6 +765,13 @@ fn show_queue_unions_rows_and_files_by_id() {
         lanzar.join("Q4.json"),
         json!({"id": "Q4", "session": "ses_gap"}).to_string(),
     ));
+    // The launcher's retry state is no request, with or without the row an
+    // older binary wrote for it.
+    insertar("reintento", ".json", "ses_state");
+    valor(std::fs::write(
+        lanzar.join(relay_log::proyectar_recibo::RETRY_STATE),
+        json!({"espera_s": 600.0}).to_string(),
+    ));
 
     let cola = show_queue(Some(&base), &raiz);
     let nombres: Vec<&str> = cola.iter().map(|e| e.name.as_str()).collect();

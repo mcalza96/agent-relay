@@ -581,6 +581,10 @@ fn mtime_iso(ruta: &Path) -> String {
     crate::importar::iso_mtime(secs)
 }
 
+/// The launcher's retry backoff, kept beside the queue. It is state, not a
+/// request: neither the file nor a row an older binary wrote for it counts.
+pub const RETRY_STATE: &str = "reintento.json";
+
 /// Every launch-queue entry (`*.json` and its stage suffixes, top level
 /// of `.lanzar`): the single queue enumeration, so no engine reader
 /// walks the queue directory itself.
@@ -590,8 +594,8 @@ fn mtime_iso(ruta: &Path) -> String {
 /// path (the file's suffix is the current stage; a rename after projection
 /// lags the row suffix by construction), and takes the row document only
 /// when the row tracks that exact file. An id with only a row (file gone)
-/// answers the row. Without a base the files alone answer. A file without
-/// a row that names no request `id` is not an entry. Sorted by name.
+/// answers the row. Without a base the files alone answer. The launcher's
+/// [`RETRY_STATE`] is never an entry. Sorted by name.
 pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
     let mut rows: BTreeMap<String, crate::consultas::QueueRow> = BTreeMap::new();
     if let Some(base) = base {
@@ -599,6 +603,8 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
             rows.insert(row.id.clone(), row);
         }
     }
+    let is_state = |id: &str| RETRY_STATE.strip_suffix(".json") == Some(id);
+    rows.retain(|id, _| !is_state(id));
     let mut entries = Vec::new();
     let mut file_ids = std::collections::BTreeSet::new();
     if let Ok(rd) = fs::read_dir(raiz.join(".lanzar")) {
@@ -624,10 +630,7 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
                 continue;
             };
             let id = nombre.strip_suffix(sufijo).unwrap_or(&nombre).to_string();
-            // Launcher state kept beside the queue (`reintento.json`) has
-            // no request id: it is not an entry.
-            let named = datos.get("id").and_then(Value::as_str);
-            if !rows.contains_key(&id) && named.is_none_or(str::is_empty) {
+            if is_state(&id) {
                 continue;
             }
             file_ids.insert(id.clone());

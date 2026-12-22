@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// The retry-deadline lease the daemon watches (fires once, like any `*.plazo`).
 pub const REINTENTO_PLAZO: &str = "reintento.plazo";
 /// The backoff state (`espera_s`) of the next deadline.
-const REINTENTO_ESTADO: &str = "reintento.json";
+const REINTENTO_ESTADO: &str = relay_log::proyectar_recibo::RETRY_STATE;
 /// A project refused for machine quota waits for a freed slot.
 const CUPO_RECHAZADO: &str = ".cupo-rechazado";
 /// The harness service did not answer (`Caido.causa = servicio_caido`): the
