@@ -91,7 +91,7 @@ fn pausado(gestion: &Path) -> bool {
     let Some(casa) = relay_core::entorno::agent_relay_dir() else {
         return false;
     };
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = |p: &Path| relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf());
     relay_config::leer_registro(&casa.join("proyectos.toml")).is_ok_and(|r| {
         r.pausado
             .iter()
