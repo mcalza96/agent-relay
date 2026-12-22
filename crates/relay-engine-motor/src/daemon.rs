@@ -110,6 +110,11 @@ pub struct Tick<'a> {
     pub casa: &'a Path,
     /// Simulated or real now, epoch seconds.
     pub ahora: f64,
+    /// Scheduled wait between full passes, in seconds: the caller's
+    /// `--cada`. A wall-clock jump only counts as a suspension beyond
+    /// this wait plus `relay_core::wake::SUSPEND_MARGIN_SECS`; the
+    /// normal wait is not sleep.
+    pub scheduled_wait_s: f64,
     /// Silence minutes when the project sets none.
     pub sin_latido_min: u64,
     /// Drain the notice outbox when its database exists.
@@ -464,6 +469,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let Tick {
         casa,
         ahora,
+        scheduled_wait_s,
         sin_latido_min,
         drenar,
         fuente,
@@ -589,7 +595,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     plazos.descontar_reposo(ultimo, ahora, fuente);
     // Wall-clock jump the sleep source missed (MAQUINA-DESPIERTA): a Mac
     // that slept with no pmset trail still shifts open deadlines by the
-    // hidden span, so no expired alarm fires for hours nobody could serve.
+    // excess over the scheduled wait, so no expired alarm fires for
+    // hours nobody could serve. The scheduled wait itself never counts.
     {
         let cubierto: f64 =
             relay_core::reloj::recortar(&fuente.intervalos(ultimo, ahora), ultimo, ahora)
@@ -597,7 +604,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 .map(|(ini, fin)| fin - ini)
                 .sum();
         if let Some(tramo) =
-            relay_core::wake::suspend_span(ultimo, ahora, cubierto, relay_core::wake::SLEEP_GAP_MIN)
+            relay_core::wake::suspend_span(ultimo, ahora, cubierto, scheduled_wait_s)
         {
             plazos.shift(tramo);
             anotar_log(
@@ -1027,6 +1034,7 @@ mod pasada_compartida {
         let _ = tick(Tick {
             casa: &casa,
             ahora: AHORA as f64,
+            scheduled_wait_s: 60.0,
             sin_latido_min: super::SIN_LATIDO_MIN,
             drenar: true,
             fuente: &fuente,
@@ -1078,6 +1086,7 @@ mod pasada_compartida {
             tick(Tick {
                 casa: &casa,
                 ahora: AHORA as f64,
+                scheduled_wait_s: 60.0,
                 sin_latido_min: super::SIN_LATIDO_MIN,
                 drenar: true,
                 fuente: &fuente,

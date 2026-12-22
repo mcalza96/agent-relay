@@ -432,6 +432,7 @@ fn reporte_tick_carries_effect_counters_and_timing() {
     let reporte: ReporteTick = tick(Tick {
         casa: &casa,
         ahora: 1000.0,
+        scheduled_wait_s: 60.0,
         sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
         drenar: false,
         fuente: &fuente,

@@ -294,6 +294,7 @@ impl Home {
         tick(Tick {
             casa: &self.casa,
             ahora: 1000.0,
+            scheduled_wait_s: 60.0,
             sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &empty,

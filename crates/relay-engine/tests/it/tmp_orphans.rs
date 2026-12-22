@@ -263,6 +263,7 @@ fn el_paso_barre_sus_raices_una_vez_por_ventana() {
         let _ = tick(Tick {
             casa: casa.path(),
             ahora,
+            scheduled_wait_s: 60.0,
             sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &fuente,
