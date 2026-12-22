@@ -18,9 +18,7 @@ use std::process::Command;
 #[test]
 fn el_paquete_de_este_repo_instala_y_verifica() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let binario = relay_core::testkit::bin::relay!()
-        .get_program()
-        .to_path_buf();
+    let binario = PathBuf::from(relay_core::testkit::bin::relay!().get_program());
     let tmp = tempfile::tempdir().expect("tempdir");
     let salida = tmp.path().join("salida");
 
