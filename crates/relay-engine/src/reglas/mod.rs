@@ -138,7 +138,7 @@ pub trait Mundo {
     /// Quiet-PR tope of the project, in seconds (PR-QUIETA).
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
         let _ = proyecto;
-        crate::pr_quieta::tope_s(crate::pr_quieta::DEFAULT_QUIETA_MIN)
+        relay_engine_base::pr_quieta::tope_s(relay_engine_base::pr_quieta::DEFAULT_QUIETA_MIN)
     }
     /// The signature wait of `head` at PR `pr` (REVISION-ANTES-DE-FIRMA):
     /// the same reader `aprobar` and the signature request use, at the
@@ -183,7 +183,7 @@ pub trait Mundo {
     }
     /// The granted authorization of type `tipo` over `head`, if any
     /// (DELIVER-NATIVE-UNBLOCK C4): the `candados-ok` stamp in force comes
-    /// from `merge_encolar::candados_ok_vigente`; anything else is fail
+    /// from `firma_ops::candados_ok_vigente`; anything else is fail
     /// closed. Doubles decide (default: nothing granted).
     fn autorizacion_concedida(
         &mut self,

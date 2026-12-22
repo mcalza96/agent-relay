@@ -395,15 +395,13 @@ pub fn transition(args: &[String]) -> i32 {
             }
         }
     }
-    let origin = take("--origen", args).unwrap_or_else(|| {
-        let siguiente: i64 = base
-            .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-                f.get(0)
-            })
-            .unwrap_or(1);
-        format!("relay-cli-{siguiente}")
-    });
-    match relay_log::registrar(&mut base, &evento, &origin, expected.as_ref()) {
+    // `--origen` explícito se conserva fijo; sin él, el escritor numera
+    // dentro de su transacción.
+    let origin = match take("--origen", args) {
+        Some(texto) => relay_log::Origen::fijo(texto),
+        None => relay_log::Origen::numerado("relay-cli"),
+    };
+    match relay_log::registrar(&mut base, &evento, origin, expected.as_ref()) {
         Ok(transicion) => match serde_json::to_string(transicion.nuevo_pedido()) {
             Ok(text) => {
                 println!("{text}");
@@ -514,7 +512,7 @@ pub fn reparar_mergeada(args: &[String]) -> i32 {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let en = sistema.ahora();
-    match relay_engine::merge_veto::registrar_mergeada_tras_devolucion(
+    match relay_engine_merge::merge_veto::registrar_mergeada_tras_devolucion(
         &inbox,
         &relay_git::arbol::GitCli,
         &project,
@@ -761,9 +759,8 @@ pub fn reconcile(args: &[String]) -> i32 {
                     serde_json::Value::String(relay_log::DELIVERY_SUFFIX.to_string()),
                 );
                 let cuando = sistema.ahora();
-                // `origen` is UNIQUE in `eventos`: number every write (the query
-                // lives in relay-log, the single SQL home).
-                let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+                // `origen` is UNIQUE in `eventos`: el escritor lo numera
+                // dentro de su transacción; aquí solo va el prefijo.
                 match relay_log::registrar_recibo(
                     &mut base,
                     &inbox,
@@ -771,7 +768,7 @@ pub fn reconcile(args: &[String]) -> i32 {
                     &serde_json::Value::Object(datos),
                     cuando.as_str(),
                     "reconcile",
-                    &format!("request-reconcile/{}#{n}", d.id),
+                    relay_log::Origen::numerado(format!("request-reconcile/{}", d.id)),
                 ) {
                     Ok(_) => {
                         aplicados += 1;
@@ -842,11 +839,10 @@ fn cierre_historico(
         actor,
         en,
     };
-    let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
     relay_log::registrar(
         base,
         &evento,
-        &format!("request-reconcile/{}#{n}", d.id),
+        relay_log::Origen::numerado(format!("request-reconcile/{}", d.id)),
         None,
     )
     .map_err(|e| e.to_string())

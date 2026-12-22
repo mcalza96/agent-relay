@@ -4,7 +4,7 @@
 
 mod lanzar_doble {
     use relay_core::evento::CausaCaida;
-    use relay_engine::lanzador::lanzar::{FallaCli, Mundo};
+    use relay_engine_base::lanzador::lanzar::{FallaCli, Mundo};
     use serde_json::Value;
     #[derive(Default)]
     pub struct M {
@@ -21,10 +21,10 @@ mod lanzar_doble {
                 .map_or_else(|| Ok(serde_json::json!({"directory": "/wt"})), Err)
         }
         fn reintentar_preparacion(&mut self, e: &mut Value, error: &str) -> bool {
-            if !relay_engine::lanzador::reintento::es_fallo_fetch(error) {
+            if !relay_engine_base::lanzador::reintento::es_fallo_fetch(error) {
                 return false;
             }
-            if !relay_engine::lanzador::reintento::registrar_fallo_fetch(e) {
+            if !relay_engine_base::lanzador::reintento::registrar_fallo_fetch(e) {
                 return false;
             }
             self.hechos.push("reintento-prep".to_string());
@@ -86,7 +86,7 @@ mod lanzar_doble {
 #[test]
 fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_session() {
     use lanzar_doble::M;
-    use relay_engine::lanzador::lanzar::{lanzar, FallaCli};
+    use relay_engine_base::lanzador::lanzar::{lanzar, FallaCli};
     let e = || serde_json::json!({"id": "P1", "ticket": "T"});
     let mut ok = M {
         cli: Some(Ok("ses_1".into())),
@@ -162,7 +162,7 @@ fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_s
 #[test]
 fn a_fetch_failure_before_the_cli_requeues_and_the_next_try_launches() {
     use lanzar_doble::M;
-    use relay_engine::lanzador::lanzar::lanzar;
+    use relay_engine_base::lanzador::lanzar::lanzar;
     let mut m = M {
         falla_prep: Some(
             "fetch: fatal: unable to access 'https://x/r.git/': Could not resolve host: x".into(),
@@ -192,7 +192,7 @@ fn a_fetch_failure_before_the_cli_requeues_and_the_next_try_launches() {
 #[test]
 fn a_fetch_failure_past_the_tope_blocks_with_a_notice() {
     use lanzar_doble::M;
-    use relay_engine::lanzador::lanzar::lanzar;
+    use relay_engine_base::lanzador::lanzar::lanzar;
     let fetch = || {
         Some("fetch: fatal: unable to access 'https://x/r.git/': connection refused".to_string())
     };
@@ -246,8 +246,8 @@ fn a_fetch_failure_past_the_tope_blocks_with_a_notice() {
 /// tome el camino blocked + aviso.
 #[test]
 fn el_mundo_real_cuenta_los_fetch_y_al_tercero_no_reencola() {
-    use relay_engine::lanzador::lanzar::Mundo;
     use relay_engine::lanzador::real::Real;
+    use relay_engine_base::lanzador::lanzar::Mundo;
     use relay_git::arbol::GitCli;
     use relay_harness::lanzar_opencode::LanzarOpencode;
     let dir = tempfile::tempdir().unwrap();
@@ -302,7 +302,7 @@ fn el_mundo_real_cuenta_los_fetch_y_al_tercero_no_reencola() {
 fn the_adapter_cause_decides_the_failed_launch() {
     use lanzar_doble::M;
     use relay_core::evento::CausaCaida;
-    use relay_engine::lanzador::lanzar::{lanzar, FallaCli};
+    use relay_engine_base::lanzador::lanzar::{lanzar, FallaCli};
     let falla = |causa, sesion: Option<String>| FallaCli::SinSesion {
         causa,
         detalle: "el servicio no responde".into(),
@@ -340,7 +340,7 @@ fn the_adapter_cause_decides_the_failed_launch() {
 
 #[test]
 fn a_retry_reuses_the_open_pr_branch_found_through_the_launch_log() {
-    use relay_engine::lanzador::rama_pr::reusar;
+    use relay_engine_base::lanzador::rama_pr::reusar;
     let d = tempfile::tempdir().unwrap();
     let q = d.path().join(".lanzar");
     std::fs::create_dir_all(q.join("archivo/2026")).unwrap();
@@ -458,12 +458,12 @@ fn registrar_records_the_dev_process_with_its_start_time() {
 }
 
 #[test]
-fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_result() {
+fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_block() {
     use relay_engine::lanzador::aviso::texto;
     let root = std::path::Path::new("/g/inbox");
     let b = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "status": "blocked", "error": "línea ajena", "prompt": "/g/T.md"});
     let (clase, t) = texto(root, &b, "preparación rechazada.");
-    assert_eq!(clase, "tecnico");
+    assert_eq!(clase, "decision");
     assert!(t.starts_with("[encargo] T: preparación rechazada."));
     assert!(t.contains("inbox lanzar /g/inbox --ticket T --prompt /g/T.md --retry --causa"));
     assert!(t.contains("descartar /g/inbox --pedido P1 --causa"));
@@ -479,7 +479,11 @@ fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_r
     let u = serde_json::json!({"id": "P1", "ticket": "T", "status": "uncertain"});
     assert_eq!(
         texto(root, &u, "inicio incierto"),
-        ("resultado", "[bloqueo] T: inicio incierto".to_string())
+        ("bloqueo", "[bloqueo] T: inicio incierto".to_string())
+    );
+    assert!(
+        relay_avisos::ruteo::po_allows("bloqueo"),
+        "an uncertain start lands in the PO box"
     );
 }
 
@@ -511,7 +515,7 @@ fn a_quota_pause_marks_the_live_sessions_of_that_harness_once() {
 
 #[test]
 fn orphan_claims_record_return_or_hold_uncertain_with_one_notice() {
-    use relay_engine::lanzador::reconciliar::{reconciliar, Reconcilio};
+    use relay_engine_base::lanzador::reconciliar::{reconciliar, Reconcilio};
     use serde_json::{json, Value};
     #[derive(Default)]
     struct Doble {

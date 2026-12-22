@@ -13,11 +13,13 @@ use crate::args::{flag, flag_present, posicional};
 use relay_config::roles;
 use relay_core::json::texto;
 use relay_engine::avisos_real::{config_de, EntornoReal};
-use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
-use relay_engine::firmante::{adapters, dir_adapters, sesion_registrada, Firmante, SistemaReal};
-use relay_engine::lanzamiento::entrada;
 use relay_engine::pedido_propio::{crear, Propio};
-use relay_engine::registro_pr::{registrar, Registro};
+use relay_engine_base::firmante::{
+    adapters, dir_adapters, sesion_registrada, Firmante, SistemaReal,
+};
+use relay_engine_base::lanzamiento::entrada;
+use relay_engine_motor::registro_pr::{registrar, Registro};
+use relay_engine_servicio::decision_dueno::{exigir_decision_dueno, Exigencia};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use serde_json::Value;

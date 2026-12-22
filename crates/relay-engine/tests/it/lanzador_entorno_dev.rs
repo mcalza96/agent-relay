@@ -2,7 +2,7 @@
 //! the credential strip, and the empty helper at use time (M-4017).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::lanzador::entorno_dev::{
+use relay_engine_base::lanzador::entorno_dev::{
     entorno_hijo, Declaracion, GIT_EMPTY_HELPER, KNOWN_MODEL_KEYS,
 };
 use std::collections::BTreeMap;

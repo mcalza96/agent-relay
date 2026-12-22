@@ -1,32 +1,24 @@
 //! `relay lanzables`: launchables as a native query.
 //!
-//! `relay lanzables --json [--gestion DIR] [--casa DIR] [--memo-dir DIR]`
+//! `relay lanzables --json [--gestion DIR] [--casa DIR]`
 //! gathers the gestion projection and prints `{"filas": [...]}` with one
 //! row per launchable ticket.
 //!
 //! Defaults: the gestion resolves from `--gestion`, `AGENT_RELAY_GESTION`
 //! or the cwd; the casa from `--casa`, `AGENT_RELAY_DIR` or
-//! `~/.agent-relay`; the demand memo from the system temp dir. The clock
+//! `~/.agent-relay`. The clock
 //! is UTC wall time (`Sistema::ahora`), with the documented gap for
 //! `hora:` conditions on non-UTC machines.
 
 use crate::args::tomar;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_engine::lanzables::minutos_de_instante;
+use relay_engine_base::lanzables::espera::minutos_de_instante;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
-    eprintln!("uso: relay lanzables --json [--gestion DIR] [--casa DIR] [--memo-dir DIR]");
+    eprintln!("uso: relay lanzables --json [--gestion DIR] [--casa DIR]");
     2
-}
-
-/// Demand-memo dir of the sweep: flag, then the system temp dir.
-pub fn memo_de(args: &[String]) -> PathBuf {
-    if let Some(dir) = tomar(args, "--memo-dir") {
-        return PathBuf::from(dir);
-    }
-    relay_engine::contexto::memo_dir()
 }
 
 /// Runs the subcommand; returns the process exit code.
@@ -38,7 +30,7 @@ pub fn run(args: &[String]) -> i32 {
     while i < args.len() {
         match args[i].as_str() {
             "--json" => i += 1,
-            "--gestion" | "--casa" | "--memo-dir" => match args.get(i + 1) {
+            "--gestion" | "--casa" => match args.get(i + 1) {
                 Some(valor) if !valor.starts_with('-') => i += 2,
                 _ => return uso(),
             },
@@ -60,7 +52,7 @@ pub fn run(args: &[String]) -> i32 {
         .map(PathBuf::from)
         .or_else(relay_core::entorno::agent_relay_dir)
         .unwrap_or_else(|| PathBuf::from(".agent-relay"));
-    match filas(&gestion, &casa, &memo_de(args)) {
+    match filas(&gestion, &casa) {
         Ok(respuesta) => match serde_json::to_string(&respuesta) {
             Ok(texto) => {
                 println!("{texto}");
@@ -79,13 +71,11 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// The launch query over a gestion: `{"filas": [...]}`.
-pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> {
+pub fn filas(gestion: &Path, casa: &Path) -> Result<Value, String> {
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
         casa: Some(casa),
         ahora_min: minutos_de_instante(Sistema.ahora().as_str()),
-        ahora_epoch: relay_core::entorno::epoch_now_opcional(),
-        memo_dir: memo,
         estados: None,
     };
     let filas = relay_engine::proyeccion::lanzables(&entrada);

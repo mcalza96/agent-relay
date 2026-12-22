@@ -7,8 +7,8 @@
 
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::encolar::{encolar, Pedido, Puerto};
-use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::Tick;
+use relay_engine_motor::lanzador::tick_real::TickReal;
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -205,14 +205,10 @@ fn a_waiting_order_reads_as_its_dependency_on_the_board() {
     use relay_engine::proyeccion::Entrada;
     let m = mundo();
     encolar_b(&m);
-    let memo = m.gestion.join(".relay-memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = Entrada {
         gestion: &m.gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     let filas = relay_engine::proyeccion::lanzables(&entrada);

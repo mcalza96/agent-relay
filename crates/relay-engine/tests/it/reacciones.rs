@@ -442,7 +442,7 @@ fn sin_hooks_no_verificable_con_razon_y_cuenta_para_el_cupo() {
         relay_engine::lanzador::vivos::corriendo(Some(&nada), &claude),
         None
     );
-    assert!(relay_engine::vida::Vida::Desconocido.cuenta(true));
+    assert!(relay_engine_base::vida::Vida::Desconocido.cuenta(true));
 }
 
 // ESTADO-POR-HOOKS (a), end to end: the fact `relay borde` stores in

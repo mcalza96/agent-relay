@@ -274,7 +274,7 @@ pub fn en_curso(payload: &Value) -> Value {
         }
     }
     for (t, ev) in pares(payload, "aprobaciones") {
-        if ev.get("pr").is_some() {
+        if matches!(ev.get("pr"), Some(pr) if !pr.is_null()) {
             alta(
                 None,
                 ev.get("pr").cloned(),

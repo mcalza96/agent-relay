@@ -7,25 +7,25 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::lanzamiento::vinculo;
+use relay_engine_base::lanzamiento::vinculo;
 use relay_git::arbol::FalsoGit;
 use std::path::{Path, PathBuf};
 
 /// Env overrides that would shadow the config under test; restored on drop.
 struct CleanEnv {
     gestion: Option<String>,
-    scrum_gestion: Option<String>,
+    agent_relay_gestion: Option<String>,
 }
 
 impl CleanEnv {
     fn hold() -> Self {
         let guard = Self {
             gestion: std::env::var("GESTION").ok(),
-            scrum_gestion: std::env::var("SCRUM_GESTION").ok(),
+            agent_relay_gestion: std::env::var("AGENT_RELAY_GESTION").ok(),
         };
         unsafe {
             std::env::set_var("GESTION", "");
-            std::env::set_var("SCRUM_GESTION", "");
+            std::env::set_var("AGENT_RELAY_GESTION", "");
         }
         guard
     }
@@ -38,9 +38,9 @@ impl Drop for CleanEnv {
                 Some(v) => std::env::set_var("GESTION", v),
                 None => std::env::remove_var("GESTION"),
             }
-            match &self.scrum_gestion {
-                Some(v) => std::env::set_var("SCRUM_GESTION", v),
-                None => std::env::remove_var("SCRUM_GESTION"),
+            match &self.agent_relay_gestion {
+                Some(v) => std::env::set_var("AGENT_RELAY_GESTION", v),
+                None => std::env::remove_var("AGENT_RELAY_GESTION"),
             }
         }
     }
@@ -94,14 +94,13 @@ fn invalid_role_errors_naming_the_file() {
 fn readable_config_with_matching_inbox_links() {
     let _env = CleanEnv::hold();
     let (_base, project, inbox) = layout(None);
-    let gestion = inbox
-        .parent()
-        .expect("gestion")
-        .to_string_lossy()
-        .into_owned();
+    let gestion = inbox.parent().expect("gestion");
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{gestion}\"\n"),
+        format!(
+            "gestion = {}\n",
+            relay_core::testkit::repo::quoted_path(gestion)
+        ),
     )
     .expect("config");
     let linked = vinculo(&inbox, &project, &git_for(&project)).expect("matching inbox links");

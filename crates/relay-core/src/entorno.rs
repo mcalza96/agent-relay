@@ -118,6 +118,11 @@ pub const SLOT_HELD: &str = "RELAY_SLOT_HELD";
 /// lock its own ancestor holds (PUERTA-DENTRO-DE-BUILD).
 pub const BUILD_HEAD: &str = "RELAY_BUILD_HEAD";
 
+/// Program that compiles the skill binary (`relay-dist`'s `firma` publish):
+/// unset or blank runs `cargo` from `PATH` (production); tests point it at a
+/// fake `cargo` double, so no test launches a real `cargo build`.
+pub const CARGO: &str = "RELAY_CARGO";
+
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim
 /// (`relay recursos slot`) knows its caller is a gate and the slot queue
@@ -219,16 +224,6 @@ pub fn epoch_now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
-}
-
-/// [`epoch_now`] keeping the clock-failure case distinct (`None` before the
-/// epoch instead of the `0.0` collapse): the demand-memo freshness variant.
-#[must_use]
-pub fn epoch_now_opcional() -> Option<f64> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs_f64())
 }
 
 /// [`epoch_now`] with the `RELAY_AHORA_EPOCH` test override (a fixed epoch

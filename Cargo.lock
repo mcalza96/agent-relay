@@ -1820,6 +1820,12 @@ dependencies = [
  "relay-core",
  "relay-dist",
  "relay-engine",
+ "relay-engine-base",
+ "relay-engine-entrega",
+ "relay-engine-lanzador",
+ "relay-engine-merge",
+ "relay-engine-motor",
+ "relay-engine-servicio",
  "relay-gate",
  "relay-git",
  "relay-harness",
@@ -1895,6 +1901,148 @@ dependencies = [
  "relay-config",
  "relay-core",
  "relay-dist",
+ "relay-engine-base",
+ "relay-engine-entrega",
+ "relay-engine-lanzador",
+ "relay-engine-merge",
+ "relay-engine-motor",
+ "relay-engine-servicio",
+ "relay-gate",
+ "relay-git",
+ "relay-harness",
+ "relay-log",
+ "relay-notify",
+ "relay-request",
+ "relay-rules",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "relay-engine-base"
+version = "0.2.1"
+dependencies = [
+ "insta",
+ "proptest",
+ "relay-avisos",
+ "relay-config",
+ "relay-core",
+ "relay-gate",
+ "relay-git",
+ "relay-log",
+ "relay-request",
+ "relay-rules",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "relay-engine-entrega"
+version = "0.2.1"
+dependencies = [
+ "insta",
+ "proptest",
+ "relay-avisos",
+ "relay-config",
+ "relay-core",
+ "relay-dist",
+ "relay-engine",
+ "relay-engine-base",
+ "relay-engine-lanzador",
+ "relay-engine-servicio",
+ "relay-gate",
+ "relay-git",
+ "relay-log",
+ "relay-notify",
+ "relay-request",
+ "relay-rules",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "relay-engine-lanzador"
+version = "0.2.1"
+dependencies = [
+ "insta",
+ "proptest",
+ "relay-avisos",
+ "relay-config",
+ "relay-core",
+ "relay-engine",
+ "relay-engine-base",
+ "relay-gate",
+ "relay-harness",
+ "relay-log",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "relay-engine-merge"
+version = "0.2.1"
+dependencies = [
+ "insta",
+ "proptest",
+ "relay-core",
+ "relay-engine-base",
+ "relay-gate",
+ "relay-git",
+ "relay-log",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "relay-engine-motor"
+version = "0.2.1"
+dependencies = [
+ "insta",
+ "proptest",
+ "relay-avisos",
+ "relay-config",
+ "relay-core",
+ "relay-engine",
+ "relay-engine-base",
+ "relay-engine-entrega",
+ "relay-engine-lanzador",
+ "relay-engine-merge",
+ "relay-engine-servicio",
+ "relay-gate",
+ "relay-git",
+ "relay-harness",
+ "relay-log",
+ "relay-request",
+ "relay-rules",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "relay-engine-servicio"
+version = "0.2.1"
+dependencies = [
+ "insta",
+ "proptest",
+ "relay-avisos",
+ "relay-config",
+ "relay-core",
+ "relay-dist",
+ "relay-engine-base",
  "relay-gate",
  "relay-git",
  "relay-harness",
@@ -1907,7 +2055,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.21",
  "toml",
 ]
 

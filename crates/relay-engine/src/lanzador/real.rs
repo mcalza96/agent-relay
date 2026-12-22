@@ -3,13 +3,13 @@
 //! `launch._launch_entry`'s side effects, delegated to the module that
 //! already ports it.
 
-use super::comprobar::{skill, Reales};
-use super::lanzar::{FallaCli, Mundo};
-use super::prompt::{armar, Contexto};
-use super::tick::qdir;
-use crate::consumidor::ahora_iso;
+use crate::lanzador::comprobar::{skill, Reales};
 use relay_core::evento::CausaCaida;
 use relay_core::json::texto;
+use relay_engine_base::consumidor::ahora_iso;
+use relay_engine_base::lanzador::lanzar::{FallaCli, Mundo};
+use relay_engine_base::lanzador::prompt::{armar, Contexto};
+use relay_engine_base::lanzador::tick::qdir;
 use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
 use relay_harness::fabrica::Tienda;
@@ -28,7 +28,7 @@ pub const CUOTA_REANUDAR_MIN: u64 = 60;
 /// (`scripts/relay.py` no longer exists).
 #[must_use]
 pub fn relay_para(project: &Path) -> String {
-    if let Some(pyz) = super::comprobar::pyz(project) {
+    if let Some(pyz) = crate::lanzador::comprobar::pyz(project) {
         return format!(
             "python3 {}",
             relay_gate::runner::citar(&pyz.to_string_lossy())
@@ -40,7 +40,7 @@ pub fn relay_para(project: &Path) -> String {
 /// Declared dev environment with the thread caps filled in: the caps of
 /// this machine at the declared `[dev_limits]` (or the computed default)
 /// under the project's `[entorno_dev]` (declared keys win per variable).
-/// This is the `declarado` map for `super::entorno_dev`, which then applies
+/// This is the `declarado` map for `relay_engine_base::lanzador::entorno_dev`, which then applies
 /// the harness allowlist (launcher values win per key, credentials and
 /// foreign model keys never pass). The gate never goes through here, so its
 /// config and priority stay as they are.
@@ -49,8 +49,23 @@ pub fn dev_child_env(project: &Path) -> BTreeMap<String, String> {
     relay_config::proyecto::dev_launch_env_en(
         project,
         relay_core::dev_limits::machine_cores(),
-        super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
+        crate::lanzador::cupo_maquina::tope(relay_engine_base::cupo::Tipo::Dev),
     )
+}
+
+/// ENTREGAR-UNA-PASADA: the report exists from the launch, written from
+/// the shared template when the ticket has none yet. The delivered SHA
+/// and the diff do not exist yet, so the launcher creates the pending
+/// template (`corto: None`): it cites no SHA and no generated evidence,
+/// and `entregar` completes both in place. Creation failure never blocks
+/// the launch, `entregar` recreates the template as fallback.
+fn crear_reporte_inicial(entry: &Value) {
+    let gestion = texto(entry, "gestion");
+    let ticket = texto(entry, "ticket");
+    if gestion.is_empty() || ticket.is_empty() {
+        return;
+    }
+    let _ = crate::delivery_check::crear_reporte_si_falta(Path::new(gestion), ticket, None, &[]);
 }
 
 pub(crate) fn cita(partes: &[&str]) -> String {
@@ -95,7 +110,8 @@ impl<G: Git> Real<'_, G> {
     /// always requeues: its wait deadline paces the next try.
     fn devolver(&mut self, entry: &mut Value, detalle: &str, cuenta: bool) {
         let intentos = entry.get("intentos").and_then(Value::as_u64).unwrap_or(0);
-        let retener = cuenta && intentos >= super::reconciliar::REINTENTOS_INICIO;
+        let retener =
+            cuenta && intentos >= relay_engine_base::lanzador::reconciliar::REINTENTOS_INICIO;
         if let Some(m) = entry.as_object_mut() {
             for k in ["launcher_pid", "fase", "cli_desde"] {
                 m.remove(k);
@@ -170,7 +186,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             return Ok(Value::Null);
         }
         let mut pedido = entry.clone();
-        let extra = super::rama_pr::reusar(self.root, entry);
+        let extra = relay_engine_base::lanzador::rama_pr::reusar(self.root, entry);
         if let (Some(p), Some(e)) = (
             pedido.as_object_mut(),
             extra.as_ref().and_then(Value::as_object),
@@ -181,7 +197,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             root: self.root,
             git: self.git,
         };
-        let mut marca = super::preparar::preparar(
+        let mut marca = crate::lanzador::preparar::preparar(
             self.git,
             &c,
             self.root,
@@ -191,7 +207,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         .map_err(|e| {
             // A fetch the network did not answer keeps its mark in the
             // error text: `reintentar_preparacion` reads it back there.
-            if super::reintento::es_fallo_fetch(&e) {
+            if relay_engine_base::lanzador::reintento::es_fallo_fetch(&e) {
                 format!("fetch: {e}")
             } else {
                 e
@@ -215,7 +231,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn reintentar_preparacion(&mut self, entry: &mut Value, error: &str) -> bool {
-        if !super::reintento::es_fallo_fetch(error) {
+        if !relay_engine_base::lanzador::reintento::es_fallo_fetch(error) {
             return false;
         }
         // Counted, never free: each fetch failure spends one automatic
@@ -224,16 +240,16 @@ impl<G: Git> Mundo for Real<'_, G> {
         // this returns `false` and the caller takes the blocked path
         // with its notice, so a permanent fetch error escalates instead
         // of requeueing in silence forever.
-        if !super::reintento::registrar_fallo_fetch(entry) {
+        if !relay_engine_base::lanzador::reintento::registrar_fallo_fetch(entry) {
             return false;
         }
         // The fetch did not land (network down): wait behind the growing
         // deadline and put the request back in the queue, keeping the
         // attempt. Nobody is told yet: a transient network fact is not a
         // request defect, and the deadline fires the launcher again.
-        super::reintento::registrar(
+        relay_engine_base::lanzador::reintento::registrar(
             self.root,
-            super::reintento::FETCH_FALLIDO,
+            relay_engine_base::lanzador::reintento::FETCH_FALLIDO,
             relay_core::entorno::epoch_now(),
         );
         self.devolver(entry, error, false);
@@ -242,7 +258,8 @@ impl<G: Git> Mundo for Real<'_, G> {
 
     fn escribir(&mut self, entry: &Value) -> Result<(), String> {
         let _candado = relay_request::candado::candado_lanzar(self.root)?;
-        super::reserva::escribir(self.root, &Self::ruta(entry), entry, &ahora_iso()).map(|_| ())
+        crate::lanzador::reserva::escribir(self.root, &Self::ruta(entry), entry, &ahora_iso())
+            .map(|_| ())
     }
 
     fn arrancar(&mut self, entry: &Value, prompt: &str) -> Result<String, FallaCli> {
@@ -278,17 +295,20 @@ impl<G: Git> Mundo for Real<'_, G> {
         // child through the explicit allowlist of the harness's
         // `adapter.toml`; launcher credentials never do (known limit:
         // `~/.ssh` stays visible, no real sandbox).
-        let mut entorno =
-            super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
+        let mut entorno = relay_engine_base::lanzador::entorno_dev::entorno_dev_para(
+            self.harness,
+            self.relay,
+            dev_child_env(proyecto),
+        );
         if let Some(config) = config.as_ref() {
             let (recursos, avisos) = relay_config::proyecto::cache_env(config);
             for aviso in avisos {
                 eprintln!("[aviso] {aviso}");
             }
-            super::entorno_dev::con_recursos(&mut entorno, recursos);
+            relay_engine_base::lanzador::entorno_dev::con_recursos(&mut entorno, recursos);
             let worktree = Path::new(texto(entry, "directory"));
             if let Some(tmp) = crate::recursos::dev_tmpdir(config, worktree) {
-                super::entorno_dev::con_recursos(
+                relay_engine_base::lanzador::entorno_dev::con_recursos(
                     &mut entorno,
                     BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
                 );
@@ -298,7 +318,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         let conocida = adapter.sesion_del_comando(&cmd);
         // IDENTIDAD-AGENTE: el token viaja en el entorno del agente; el id
         // del proveedor es un atributo que cambia con `/clear` o relanzamiento.
-        super::entorno_dev::con_agente(&mut entorno, entry.get("agente").and_then(Value::as_str));
+        relay_engine_base::lanzador::entorno_dev::con_agente(
+            &mut entorno,
+            entry.get("agente").and_then(Value::as_str),
+        );
         let titulo = format!("dev {} [{}]", texto(entry, "ticket"), texto(entry, "id"));
         match arrancar_en(
             self.superficie,
@@ -353,8 +376,12 @@ impl<G: Git> Mundo for Real<'_, G> {
         // Service down is not the dev's failure: wait for it, tell the owner
         // once per episode and keep the attempt, never relaunch blindly.
         if causa.es_servicio() {
-            super::reintento::registrar(self.root, super::reintento::SERVICIO_CAIDO, ahora);
-            if super::reintento::avisar_servicio(self.root) {
+            relay_engine_base::lanzador::reintento::registrar(
+                self.root,
+                relay_engine_base::lanzador::reintento::SERVICIO_CAIDO,
+                ahora,
+            );
+            if relay_engine_base::lanzador::reintento::avisar_servicio(self.root) {
                 self.avisar(
                     entry,
                     &format!(
@@ -433,7 +460,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         if let (Some(m), Some(h)) = (entry.as_object_mut(), self.hospedado.clone()) {
             m.insert("superficie".into(), h);
         }
-        let hecho = super::registrar::registrar(
+        let hecho = crate::lanzador::registrar::registrar(
             self.root,
             &entry,
             sid,
@@ -445,8 +472,8 @@ impl<G: Git> Mundo for Real<'_, G> {
             // A session really started: the service-down episode is over, so
             // the next one notifies again; a fetch went through too, so its
             // wait is over as well.
-            super::reintento::limpiar_servicio(self.root);
-            super::reintento::limpiar_fetch(self.root);
+            relay_engine_base::lanzador::reintento::limpiar_servicio(self.root);
+            relay_engine_base::lanzador::reintento::limpiar_fetch(self.root);
         }
         hecho
     }
@@ -472,7 +499,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         // the claim compat file is retired. A table-served entry may have
         // no origin file at all.
         let destino_ruta = PathBuf::from(&destino);
-        super::reserva::escribir(self.root, &destino_ruta, entry, &ahora_iso())?;
+        crate::lanzador::reserva::escribir(self.root, &destino_ruta, entry, &ahora_iso())?;
         if origen != destino_ruta {
             let _ = std::fs::remove_file(&origen);
         }
@@ -483,7 +510,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn pausar_harness(&mut self, harness: &str, reanudar: Option<&str>) {
-        let _ = super::pausa::atender(
+        let _ = crate::lanzador::pausa::atender(
             self.root,
             self.relay,
             harness,
@@ -493,11 +520,14 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn avisar(&mut self, entry: &Value, msg: &str) {
-        super::aviso::avisar(self.root, self.relay, entry, msg);
+        crate::lanzador::aviso::avisar(self.root, self.relay, entry, msg);
     }
 
     fn omitir_tick(&mut self, motivo: &str) {
-        println!("{}", super::tick::omitido(self.root, motivo));
+        println!(
+            "{}",
+            relay_engine_base::lanzador::tick::omitido(self.root, motivo)
+        );
     }
 
     fn prompt(&mut self, entry: &Value) -> String {
@@ -506,6 +536,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         if crate::revisores::es_entrada(entry) {
             return texto(entry, "_prompt_text").to_string();
         }
+        crear_reporte_inicial(entry);
         let (root, project, id, ticket, pm) = (
             self.root.to_string_lossy().to_string(),
             texto(entry, "project"),
@@ -535,22 +566,25 @@ impl<G: Git> Mundo for Real<'_, G> {
                 "<ruta-del-reporte>"
             ])
         );
-        let solo = crate::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
-            .as_deref()
-            == Some(crate::proyeccion::status::SOLO_LECTURA);
+        let solo =
+            relay_engine_base::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
+                .as_deref()
+                == Some(relay_engine_base::proyeccion::status::SOLO_LECTURA);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
-        let (area, medicion_area) =
-            super::mapa::generar_area(texto(entry, "_prompt_text"), texto(entry, "directory"));
-        super::mapa::registrar_area(self.root, &medicion_area);
+        let (area, medicion_area) = relay_engine_base::lanzador::mapa::generar_area(
+            texto(entry, "_prompt_text"),
+            texto(entry, "directory"),
+        );
+        relay_engine_base::lanzador::mapa::registrar_area(self.root, &medicion_area);
         // LANZAR-TRAE-DEVOLUCION: todo lanzamiento del ticket trae las
         // devoluciones vigentes (también sin `--retry`): la devolución
         // pertenece al ticket, no a la forma de lanzarlo. Lo ya integrado no
         // vuelve a aparecer (`previas` filtra por el corte de `Mergeada`).
-        let propias = super::devolucion::previas(self.root, ticket, Some(id));
-        let vistas: Vec<super::prompt::Devolucion<'_>> = propias
+        let propias = relay_engine_base::lanzador::devolucion::previas(self.root, ticket, Some(id));
+        let vistas: Vec<relay_engine_base::lanzador::prompt::Devolucion<'_>> = propias
             .iter()
-            .map(|d| super::prompt::Devolucion {
+            .map(|d| relay_engine_base::lanzador::prompt::Devolucion {
                 pedido: &d.pedido,
                 por: &d.por,
                 causa: &d.causa,
@@ -570,14 +604,16 @@ impl<G: Git> Mundo for Real<'_, G> {
                 crate::delivery_check::puntos_para_prompt(Path::new(gestion), ticket)
             }
         };
-        let extracto = super::extracto::del_lanzamiento(
+        let extracto = crate::lanzador::extracto::del_lanzamiento(
             (!project.is_empty()).then(|| Path::new(project)),
             &skill(),
         );
-        let crudo =
-            super::extracto::con_extracto(texto(entry, "_prompt_text"), extracto.as_deref());
+        let crudo = crate::lanzador::extracto::con_extracto(
+            texto(entry, "_prompt_text"),
+            extracto.as_deref(),
+        );
         let choque: Vec<String> = entry
-            .get(super::preparar::CHOQUE_MAIN)
+            .get(crate::lanzador::preparar::CHOQUE_MAIN)
             .and_then(Value::as_array)
             .map(|l| {
                 l.iter()
@@ -605,7 +641,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 devoluciones: &vistas,
             },
         );
-        texto.push_str(&super::prompt::primero_main(&choque));
+        texto.push_str(&relay_engine_base::lanzador::prompt::primero_main(&choque));
         texto
     }
 }
@@ -624,13 +660,49 @@ mod tests {
         Ok(())
     }
 
+    /// ENTREGAR-UNA-PASADA: at launch the report already exists, from the
+    /// shared template, citing the ticket; a second launch never
+    /// overwrites what the dev (or anyone) already wrote. Rework ronda 1:
+    /// neither the delivered SHA nor the diff exist at launch, so the
+    /// report carries pending markers — never the base short SHA posing
+    /// as delivered and never a generated evidence over an empty diff.
+    #[test]
+    fn launch_creates_the_report_from_the_template_citing_the_ticket() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let gestion = dir.path().join("gestion");
+        let tickets = gestion.join("epic-x").join("tickets");
+        std::fs::create_dir_all(&tickets)?;
+        std::fs::write(tickets.join("TX-9.md"), "# TX-9\n")?;
+        let entry = serde_json::json!({
+            "gestion": gestion.to_string_lossy(),
+            "ticket": "TX-9",
+            "base": "1234567890abcdef1234567890abcdef12345678",
+        });
+        super::crear_reporte_inicial(&entry);
+        let ruta = crate::delivery_check::report_of(&gestion, "TX-9")
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "sin ruta"))?;
+        let creado = std::fs::read_to_string(&ruta)?;
+        assert!(creado.contains("TX-9"), "{creado}");
+        assert!(creado.contains("# TX-9 · reporte del dev"), "{creado}");
+        assert!(creado.contains("## Cambios"), "{creado}");
+        assert!(creado.contains("<describe aquí qué cambió>"), "{creado}");
+        assert!(!creado.contains("12345678"), "{creado}");
+        assert!(!creado.contains("el diff no cambia archivos"), "{creado}");
+        assert!(!creado.contains("Generada por `entregar`"), "{creado}");
+        assert!(creado.contains("pendiente al entregar"), "{creado}");
+        std::fs::write(&ruta, "contenido previo\n")?;
+        super::crear_reporte_inicial(&entry);
+        assert_eq!(std::fs::read_to_string(&ruta)?, "contenido previo\n");
+        Ok(())
+    }
+
     #[test]
     fn the_dev_child_without_limits_gets_the_computed_caps() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let env = dev_child_env(dir.path());
         let n = relay_core::dev_limits::threads_for(
             relay_core::dev_limits::machine_cores(),
-            super::super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
+            crate::lanzador::cupo_maquina::tope(relay_engine_base::cupo::Tipo::Dev),
         );
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");

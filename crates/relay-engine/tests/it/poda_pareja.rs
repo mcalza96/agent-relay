@@ -546,7 +546,7 @@ fn cache_trim_recorta_lru_y_respeta_protegidos() {
 fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_gb(Some(dir.path())),
         None
     );
     std::fs::write(
@@ -555,11 +555,11 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     )
     .unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_gb(Some(dir.path())),
         Some(2.5)
     );
     assert_eq!(
-        relay_engine::cupo::cache_build_max_bytes(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_bytes(Some(dir.path())),
         Some(2_500_000_000)
     );
     std::fs::write(
@@ -568,7 +568,7 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     )
     .unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_bytes(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_bytes(Some(dir.path())),
         Some(3_000_000_000)
     );
     std::fs::write(
@@ -577,7 +577,7 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     )
     .unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_gb(Some(dir.path())),
         None,
         "zero declares no cap"
     );
@@ -585,7 +585,7 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
 
 struct Graba;
 
-impl relay_engine::daemon::Avisar for Graba {
+impl relay_engine_motor::daemon::Avisar for Graba {
     fn avisar(&mut self, _r: &Path, _p: &str, _t: &str, _e: Option<&str>, _x: &str, _c: &str) {}
 }
 
@@ -593,7 +593,7 @@ impl relay_engine::daemon::Avisar for Graba {
 // launch side does not (no heartbeat, no rules for it).
 #[test]
 fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
-    use relay_engine::daemon::{tick, Tick, RELAY_PROCESOS_ALARMA, SIN_LATIDO_MIN};
+    use relay_engine_motor::daemon::{tick, Tick, RELAY_PROCESOS_ALARMA, SIN_LATIDO_MIN};
     let m = Mundo::nuevo("", true)?;
     m.descartar_por_escritor()?;
     let casa = m.base.join("casa");
@@ -942,17 +942,18 @@ fn poda_con_tope_alcanza_al_ultimo_tras_conservados() -> Result<(), String> {
     );
     assert!(m.dir.is_dir(), "the kept stay: {primera:?}");
     assert_eq!(
-        primera.notices.len(),
+        primera.lines.iter().filter(|l| l.contains("kept")).count(),
         5,
-        "each kept is still reported once: {primera:?}"
+        "each kept is still reported once, as a log line: {primera:?}"
     );
     Ok(())
 }
 
-// WORKTREES-CERRADOS: a worktree with uncommitted changes is kept and its
-// owning PM is notified once; the next pass stays silent.
+// WORKTREES-CERRADOS + AVISOS-SOLO-ACCION: a worktree with uncommitted
+// changes is kept and reported once as a log line (a fact, never a
+// mailbox row for its owner); the next pass stays silent.
 #[test]
-fn poda_avisa_al_pm_una_vez() -> Result<(), String> {
+fn poda_conserva_una_vez_como_hecho() -> Result<(), String> {
     use relay_engine::recursos::reconcile_terminal_con_tope;
     let m = Mundo::nuevo("", true)?;
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
@@ -961,25 +962,17 @@ fn poda_avisa_al_pm_una_vez() -> Result<(), String> {
     let ahora = 1_700_000_000.0;
     let primera = reconcile_terminal_con_tope(&m.root, git, None, ahora, 10);
     assert!(m.dir.is_dir(), "dirty worktree stays");
-    assert_eq!(primera.notices.len(), 1, "the PM is notified: {primera:?}");
-    let aviso = &primera.notices[0];
-    assert_eq!(aviso.pm, "PM-a", "owning PM: {aviso:?}");
-    assert_eq!(aviso.ticket, "TK-1", "its ticket: {aviso:?}");
     assert!(
-        aviso.text.contains(ID) && aviso.text.contains("uncommitted"),
-        "names the request and the reason: {}",
-        aviso.text
+        primera
+            .lines
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("uncommitted")),
+        "names the request and the reason, as a fact line: {primera:?}"
     );
     let segunda = reconcile_terminal_con_tope(&m.root, git, None, ahora + 700.0, 10);
     assert!(
-        segunda.notices.is_empty(),
-        "same reason, next pass: no new notice: {}",
-        segunda
-            .notices
-            .iter()
-            .map(|n| n.text.clone())
-            .collect::<Vec<_>>()
-            .join(" | ")
+        segunda.lines.is_empty(),
+        "same reason, next pass: no new line: {segunda:?}"
     );
     assert!(m.dir.is_dir(), "still kept");
     Ok(())
@@ -1042,20 +1035,16 @@ fn poda_no_avisa_por_un_worktree_sin_dev_sin_lanzamiento() -> Result<(), String>
         ("TK-2--PO-9", true),
         ("REV-TK-3--0123456789ab--sintetica", false),
     ] {
-        let salida = caso(id, existe)?;
-        assert!(
-            salida.notices.is_empty(),
-            "ningún aviso por {id} (existe={existe}): {:?}",
-            salida.notices
-        );
+        let _salida = caso(id, existe)?;
     }
     Ok(())
 }
 
-// AVISO-CONSERVA-SOLO-DEV: a real dev whose branch commit never reached
-// a remote still gets its PM notice (the branch is kept for it).
+// AVISO-CONSERVA-SOLO-DEV + AVISOS-SOLO-ACCION: a real dev whose branch
+// commit never reached a remote still keeps its branch, reported as a
+// fact line (never a mailbox row).
 #[test]
-fn poda_avisa_al_pm_de_un_dev_sin_push() -> Result<(), String> {
+fn poda_conserva_la_rama_de_un_dev_sin_push() -> Result<(), String> {
     use relay_engine::recursos::reconcile_terminal_con_tope;
     let m = Mundo::nuevo("", false)?;
     m.descartar_por_escritor()?;
@@ -1070,22 +1059,17 @@ fn poda_avisa_al_pm_de_un_dev_sin_push() -> Result<(), String> {
         m.rama_existe(),
         "la rama sin integrar se conserva: {salida:?}"
     );
-    assert_eq!(
-        salida.notices.len(),
-        1,
-        "el PM de un dev sí es avisado: {salida:?}"
-    );
     assert!(
-        salida.notices[0].text.contains("branch kept"),
-        "con el motivo: {}",
-        salida.notices[0].text
+        salida.lines.iter().any(|l| l.contains("branch kept")),
+        "con el motivo, como hecho: {salida:?}"
     );
     Ok(())
 }
 
-// WORKTREES-CERRADOS: a worktree with a live process is kept and noticed.
+// WORKTREES-CERRADOS + AVISOS-SOLO-ACCION: a worktree with a live
+// process is kept and reported as a fact line, never a mailbox row.
 #[test]
-fn poda_avisa_sesion_viva_al_pm() -> Result<(), String> {
+fn poda_conserva_sesion_viva_como_hecho() -> Result<(), String> {
     use relay_engine::recursos::reconcile_terminal_con_tope;
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
@@ -1097,12 +1081,9 @@ fn poda_avisa_sesion_viva_al_pm() -> Result<(), String> {
         10,
     );
     assert!(m.dir.is_dir(), "a live process keeps the worktree");
-    assert_eq!(salida.notices.len(), 1, "the PM is notified: {salida:?}");
-    assert_eq!(salida.notices[0].pm, "PM-a");
     assert!(
-        salida.notices[0].text.contains("live session"),
-        "with the reason: {}",
-        salida.notices[0].text
+        salida.lines.iter().any(|l| l.contains("live session")),
+        "with the reason, as a fact line: {salida:?}"
     );
     Ok(())
 }
@@ -1131,10 +1112,22 @@ fn descartar_transicion(m: &Mundo) -> rusqlite::Connection {
     base
 }
 
-fn drenar_efectos(m: &Mundo, base: &rusqlite::Connection) {
+fn drenar_efectos(m: &Mundo, base: &rusqlite::Connection) -> Vec<String> {
     let efectos = relay_engine::efectos_motor::EfectosMotor::new(&m.root);
     relay_avisos::drenar::entregar_avisos(base, &m.root, 1_800_000_000, &efectos)
-        .expect("entregar avisos");
+        .expect("entregar avisos")
+        .lineas
+}
+
+fn po_texto(m: &Mundo) -> Result<String, String> {
+    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
+    Ok(buzon
+        .messages()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|msg| msg.text)
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 // WORKTREE-AL-CERRAR: the discard transition itself retires a clean,
@@ -1149,9 +1142,9 @@ fn la_transicion_descartado_retira_worktree_y_rama_limpios() -> Result<(), Strin
     Ok(())
 }
 
-// WORKTREE-AL-CERRAR: a commit outside every remote keeps the worktree and
-// leaves the supervisor a notice naming the path and the commit
-// (RETIRO-PMS-CODIGO: candado — never a PM mailbox).
+// WORKTREE-AL-CERRAR + AVISOS-SOLO-ACCION: a commit outside every remote
+// keeps the worktree and leaves the keep as a drain-report fact naming
+// the path and the commit — never a mailbox row.
 #[test]
 fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
@@ -1165,25 +1158,19 @@ fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<
     )?;
     assert!(!sha.is_empty(), "el commit no está en remoto");
     let base = descartar_transicion(&m);
-    drenar_efectos(&m, &base);
+    let lineas = drenar_efectos(&m, &base);
     assert!(
         m.dir.is_dir(),
         "el worktree con commits sin remoto se conserva"
     );
     assert!(m.rama_existe(), "y también la rama");
-    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
-    let texto = buzon
-        .messages()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|msg| msg.text)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let texto = lineas.join("\n");
     assert!(
         texto.contains(&m.dir.to_string_lossy().to_string()),
-        "el aviso nombra la ruta: {texto}"
+        "el hecho nombra la ruta: {texto}"
     );
     assert!(texto.contains(&sha), "y el SHA {sha}: {texto}");
+    assert!(po_texto(&m)?.is_empty(), "ninguna fila en el buzón PO");
     Ok(())
 }
 
@@ -1211,27 +1198,22 @@ fn la_transicion_descartado_retirar_es_idempotente() -> Result<(), String> {
     Ok(())
 }
 
-// WORKTREE-AL-CERRAR: only a clean tree is retired: uncommitted changes keep
-// the worktree and its branch, with the reason in the supervisor's notice.
+// WORKTREE-AL-CERRAR + AVISOS-SOLO-ACCION: only a clean tree is retired:
+// uncommitted changes keep the worktree and its branch, with the reason
+// in the drain-report fact, never in a mailbox row.
 #[test]
 fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     std::fs::write(m.dir.join("sin-commit.txt"), "wip").map_err(|e| e.to_string())?;
     let base = descartar_transicion(&m);
-    drenar_efectos(&m, &base);
+    let lineas = drenar_efectos(&m, &base);
     assert!(m.dir.is_dir(), "un árbol sucio conserva el worktree");
     assert!(m.rama_existe(), "y también la rama");
-    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
-    let texto = buzon
-        .messages()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|msg| msg.text)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let texto = lineas.join("\n");
     assert!(
         texto.contains("uncommitted changes"),
-        "el aviso dice por qué se conserva: {texto}"
+        "el hecho dice por qué se conserva: {texto}"
     );
+    assert!(po_texto(&m)?.is_empty(), "ninguna fila en el buzón PO");
     Ok(())
 }

@@ -141,6 +141,45 @@ fn instalar_es_idempotente() {
     assert!(segunda.escritos.is_empty());
 }
 
+/// NOMBRE-2-ENV migration: a JS loader written by an older `relay install`
+/// (carrying the old `SCRUM_SKILL` name) is rewritten with the new name,
+/// and a second install leaves it byte-identical.
+#[test]
+fn instalar_reescribe_el_loader_con_el_nombre_viejo() {
+    let tmp = proyecto();
+    let adapters = adapters_vacios();
+    let loader = tmp.path().join(".opencode/lib/scrum.js");
+    std::fs::create_dir_all(loader.parent().expect("parent")).expect("mkdir");
+    let viejo = entradas::JS_LOADER.replace("AGENT_RELAY_SKILL", "SCRUM_SKILL");
+    assert!(
+        viejo.contains("SCRUM_SKILL"),
+        "fixture carries the old name"
+    );
+    std::fs::write(&loader, &viejo).expect("fixture");
+    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let hecho = instalar::instalar(&p).expect("instala");
+    assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
+    assert!(
+        hecho.escritos.iter().any(|e| e == ".opencode/lib/scrum.js"),
+        "loader rewritten: {:?}",
+        hecho.escritos
+    );
+    let texto = std::fs::read_to_string(&loader).expect("lee");
+    assert!(texto.contains("AGENT_RELAY_SKILL"), "{texto}");
+    assert!(!texto.contains("SCRUM_SKILL"), "{texto}");
+    let segunda = instalar::instalar(&p).expect("segunda");
+    assert!(segunda.errores.is_empty(), "{:?}", segunda.errores);
+    assert!(
+        !segunda
+            .escritos
+            .iter()
+            .any(|e| e == ".opencode/lib/scrum.js"),
+        "idempotent: {:?}",
+        segunda.escritos
+    );
+    assert_eq!(std::fs::read_to_string(&loader).expect("lee"), texto);
+}
+
 #[test]
 fn check_sin_instalar_reporta_todo() {
     let tmp = proyecto();

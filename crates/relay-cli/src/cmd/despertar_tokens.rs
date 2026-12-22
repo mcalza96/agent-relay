@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use relay_core::entorno::{Entorno, Sistema};
-use relay_engine::despertar::registrar;
+use relay_engine_servicio::despertar::registrar;
 use relay_harness::Harness;
 use relay_notify::format::{message_line, Message};
 

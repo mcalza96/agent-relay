@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// config or itself). An inconsistent marker rejects.
 pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<PathBuf, String> {
     let sin_env = sistema
-        .var("SCRUM_GESTION")
+        .var("AGENT_RELAY_GESTION")
         .is_none_or(|v| v.trim().is_empty())
         && sistema.var("GESTION").is_none_or(|v| v.trim().is_empty());
     if sin_env {
@@ -87,7 +87,7 @@ fn es_gestion_ajena(sistema: &impl Entorno, proyecto: &Path) -> bool {
         .filter(|c| !c.trim().is_empty())
         .or_else(|| sistema.var("HOME"));
     let Some(casa) = casa else { return false };
-    let filas = relay_engine::contexto::proyectos_registrados(Some(Path::new(&casa)));
+    let filas = relay_engine_base::contexto::proyectos_registrados(Some(Path::new(&casa)));
     filas.iter().any(|(repo, gestion)| {
         let (Ok(r_repo), Ok(r_gestion)) =
             (std::fs::canonicalize(repo), std::fs::canonicalize(gestion))

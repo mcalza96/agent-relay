@@ -5,8 +5,8 @@
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::lanzamiento::ubicacion;
-use relay_engine::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
+use relay_engine_base::lanzamiento::ubicacion;
+use relay_engine_motor::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -169,11 +169,30 @@ fn con_opt_in(c: &Caso) {
     std::fs::write(&ruta, format!("{texto}maquina_transiciones = true\n")).unwrap();
 }
 
+/// REPORTE-SECCIONES-GENERADAS: a new commit touching the declared
+/// state-machine file, so the PR diff demands `## Transiciones` again
+/// (without it, opting in alone no longer demands the section).
+fn con_commit_maquina(c: &mut Caso) {
+    c._repo
+        .write(
+            "docs/MAQUINA.md",
+            "# MAQUINA - order state-machine contract\n\n| state | Lanzado | ARevision |\n| --- | --- | --- |\n| Alta | x | - |\n| Entregado | - | x |\n| EnRevision | - | x |\n",
+        )
+        .unwrap();
+    c._repo.commit("maquina").unwrap();
+    c.head = c._repo.head().to_string();
+    let ruta = c.root.join(".lanzar/T-1.delivery");
+    let mut rec: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    rec["commit"] = json!(c.head);
+    std::fs::write(&ruta, rec.to_string()).unwrap();
+}
+
 #[test]
 fn a_report_without_transitions_section_is_refused_before_the_gate() {
     // No report file at all.
-    let c = caso();
+    let mut c = caso();
     con_opt_in(&c);
+    con_commit_maquina(&mut c);
     con_reporte(&c, "MOTOR-X", None);
     let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
     let e = correr(&c, &c.head, &mut gh).unwrap_err();
@@ -182,8 +201,9 @@ fn a_report_without_transitions_section_is_refused_before_the_gate() {
     assert!(e.contains("no se corre el gate"), "{e}");
 
     // Report present, section missing.
-    let c = caso();
+    let mut c = caso();
     con_opt_in(&c);
+    con_commit_maquina(&mut c);
     con_reporte(
         &c,
         "MOTOR-X",
@@ -197,8 +217,9 @@ fn a_report_without_transitions_section_is_refused_before_the_gate() {
 
 #[test]
 fn a_report_with_an_unknown_transition_is_refused_before_the_gate() {
-    let c = caso();
+    let mut c = caso();
     con_opt_in(&c);
+    con_commit_maquina(&mut c);
     con_reporte(
         &c,
         "MOTOR-X",
@@ -260,7 +281,7 @@ fn a_plain_title_needs_no_parts() {
 // twice refuses, another pedido proceeds, and the lock frees on drop.
 #[test]
 fn the_pedido_lock_is_per_pedido() {
-    use relay_engine::registro_pr::pedido_lock;
+    use relay_engine_motor::registro_pr::pedido_lock;
     let root = tempfile::tempdir().unwrap();
     let primero = pedido_lock(root.path(), "NR-HOMONIMOS-A1").unwrap();
     let e = pedido_lock(root.path(), "NR-HOMONIMOS-A1").unwrap_err();
@@ -278,7 +299,7 @@ fn the_pedido_lock_is_per_pedido() {
 // before any work, naming the pedido in course.
 #[test]
 fn a_second_registrar_of_the_same_pedido_exits_in_course() {
-    use relay_engine::registro_pr::pedido_lock;
+    use relay_engine_motor::registro_pr::pedido_lock;
     let c = caso();
     let _primero = pedido_lock(&c.root, "T-1").unwrap();
     let mut gh = forja(&c.head);

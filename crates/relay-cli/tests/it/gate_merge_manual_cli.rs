@@ -95,7 +95,7 @@ impl Mundo {
 
         // The delivery on its managed worktree, then the hand merge: PR 7
         // merged on the forge with this head, merge commit on main, pushed.
-        let (directory, branch) = relay_engine::lanzamiento::ubicacion(&app, REQUEST_ID);
+        let (directory, branch) = relay_engine_base::lanzamiento::ubicacion(&app, REQUEST_ID);
         if let Some(parent) = directory.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
@@ -224,14 +224,14 @@ impl Mundo {
             ])
             .env("PATH", path)
             .env("HOME", &self.home)
-            .env("SCRUM_SKILL", &self.skill)
+            .env("AGENT_RELAY_SKILL", &self.skill)
             .env("AGENT_RELAY_TEST_REPO", "1")
             .env("AGENT_RELAY_DIR", &self.casa)
             .env_remove("AGENT_RELAY_BUZON")
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("SCRUM_GESTION")
+            .env_remove("AGENT_RELAY_GESTION")
             .env_remove("GESTION")
-            .env_remove("SCRUM_SELF_HOSTED")
+            .env_remove("AGENT_RELAY_SELF_HOSTED")
             .output()
             .unwrap();
         (

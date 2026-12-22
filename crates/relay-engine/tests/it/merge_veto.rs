@@ -11,7 +11,7 @@
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
 use relay_core::testkit::repo::Repo;
-use relay_engine::merge_veto::{
+use relay_engine_merge::merge_veto::{
     registrar_mergeada_tras_devolucion, veto_pedidos, NOTA_INTEGRADO_TRAS_DEVOLUCION,
 };
 use relay_git::arbol::GitCli;
@@ -312,8 +312,6 @@ fn mergeada_tras_devolucion_cierra_el_recibo_y_saca_el_ticket_de_lanzables() {
          | T | pm/linea-0 |  | pending |  |  |  |\n",
     )
     .unwrap();
-    let memo = c.root.parent().unwrap().parent().unwrap().join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     sembrar(&c.root, "T-1", &dentro, true, &c.project);
     // El flujo real (`revisar devuelve`) reexpresa el recibo a `superseded`
     // tras el evento; el fixture parte de ese estado real.
@@ -337,8 +335,6 @@ fn mergeada_tras_devolucion_cierra_el_recibo_y_saca_el_ticket_de_lanzables() {
         gestion: &gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     // Before the repair the receipt reads `superseded`: open derivation,

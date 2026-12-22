@@ -1,7 +1,10 @@
 //! A `target/` recycled from another path keeps no foreign build-script
 //! state (TARGET-SIN-RUTAS-AJENAS): cargo trusts a fresh fingerprint without
 //! re-running the script, and the next compile dies with
-//! `couldn't find file ... out/bindgen.rs` on an already-deleted gate.
+//! `couldn't find file ... out/bindgen.rs` on an already-deleted gate. It
+//! also keeps no foreign dep-info (incident #1050): a unit whose recorded
+//! inputs belong to another tree rebuilds from this tree, even when the
+//! other tree still exists and its unchanged mtimes would read as fresh.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_gate::tree::{clone_state, sanitize_recycled_target, State};
@@ -394,12 +397,195 @@ fn sanitized_recycled_target_builds_and_passes_clippy() {
     );
 }
 
-/// A complete recycled copy (old tree alive, nothing missing) needs no
-/// wipe: every recorded path still resolves, so the copy builds exactly
-/// what the warm tree would — this is the fast path the ≤10 % criterion
-/// rests on.
+/// `[estado].piloto = false` declares the seeding but keeps it off: the
+/// entries still validate, then the state reads as absent. Absent keeps
+/// the historical on behavior.
 #[test]
-fn complete_recycled_target_builds_without_sanitize() {
+fn a_switched_off_pilot_validates_but_reads_as_absent() {
+    let off = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"], "piloto": false
+    })))
+    .unwrap();
+    assert!(
+        off.caches.is_empty() && off.keys.is_empty() && off.dependencies.is_empty(),
+        "off reads as no [estado] at all, got {off:?}"
+    );
+    assert!(
+        State::from_config(Some(
+            &serde_json::json!({ "caches": ["/abs"], "piloto": false })
+        ))
+        .is_err(),
+        "malformed entries still fail while off"
+    );
+    assert!(
+        State::from_config(Some(&serde_json::json!({ "piloto": "off" }))).is_err(),
+        "piloto must be a boolean"
+    );
+    let on = State::from_config(Some(&serde_json::json!({ "caches": ["target"] }))).unwrap();
+    assert_eq!(
+        on.caches,
+        ["target"],
+        "absent piloto keeps the old behavior"
+    );
+}
+
+/// The shared cargo home the way the reader resolves it (test mirror).
+fn shared_root_like() -> PathBuf {
+    std::env::var_os("CARGO_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cargo")
+        })
+}
+
+/// Incident #1050, hand fixture: a unit whose dep-info records another
+/// tree's sources loses dep-info and fingerprints even though the profile
+/// is otherwise whole; a unit whose inputs live only in the shared cargo
+/// home (registry, keyed by the lock) stays warm.
+#[test]
+fn foreign_dep_info_units_are_dropped_shared_ones_stay() {
+    let root = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let target = root.path().join("target");
+    let profile = target.join("debug");
+    let foreign_src = origin.path().join("src/lib.rs");
+    let shared_src = shared_root_like().join("registry/src/x/another-1.0/src/lib.rs");
+    for (pkg, hash, src) in [
+        ("foo", "111aaa", foreign_src.as_path()),
+        ("bar", "222bbb", shared_src.as_path()),
+        // A workspace unit records its sources relative to its tree root.
+        ("rel", "333ccc", Path::new("src/lib.rs")),
+    ] {
+        let fingerprint = profile.join(format!(".fingerprint/{pkg}-{hash}"));
+        std::fs::create_dir_all(&fingerprint).unwrap();
+        std::fs::write(fingerprint.join(format!("lib-{pkg}")), "x").unwrap();
+        std::fs::write(
+            fingerprint.join(format!("lib-{pkg}.json")),
+            format!(r#"{{"local":[{{"DepInfo":"debug/deps/lib{pkg}-{hash}.d"}}]}}"#),
+        )
+        .unwrap();
+        std::fs::create_dir_all(profile.join("deps")).unwrap();
+        std::fs::write(
+            profile.join(format!("deps/lib{pkg}-{hash}.d")),
+            format!(
+                "{}: {}\n",
+                profile.join(format!("deps/lib{pkg}.rlib")).display(),
+                src.display()
+            ),
+        )
+        .unwrap();
+    }
+
+    let removed = sanitize_recycled_target(&target);
+
+    assert!(
+        !profile.join("deps/libfoo-111aaa.d").exists(),
+        "the foreign dep-info goes"
+    );
+    assert!(
+        std::fs::read_dir(profile.join(".fingerprint/foo-111aaa"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "the foreign fingerprints go"
+    );
+    assert!(
+        profile.join("deps/libbar-222bbb.d").is_file(),
+        "the shared-home dep-info stays"
+    );
+    assert!(
+        profile.join(".fingerprint/bar-222bbb/lib-bar").is_file(),
+        "the shared-home unit stays warm"
+    );
+    assert!(
+        !profile.join("deps/librel-333ccc.d").exists(),
+        "the relative-input (tree-local) dep-info goes"
+    );
+    assert!(
+        std::fs::read_dir(profile.join(".fingerprint/rel-333ccc"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "the tree-local fingerprints go"
+    );
+    assert!(
+        removed.iter().any(|p| p.ends_with("libfoo-111aaa.d")),
+        "the drop is reported, got {removed:?}"
+    );
+}
+
+fn backdate_to_epoch(path: &Path) {
+    let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .unwrap();
+}
+
+/// Incident #1050 end to end: a script-less fixture builds at A (alive),
+/// only its `target/` is seeded into B whose sources differ, and every B
+/// source is older than the copied fingerprints — cargo would call the
+/// foreign artifacts fresh and run A's code. Sanitizing drops the foreign
+/// units, so B builds and runs its own code.
+#[test]
+fn a_target_seeded_from_another_tree_rebuilds_this_trees_code() {
+    const MANIFEST: &str =
+        "[package]\nname = \"fx1050\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n";
+    const MAIN: &str = "fn main() { println!(\"VAL={} WHERE={}\", fx1050::VAL, fx1050::WHERE); }\n";
+    let lib = |v: u32| {
+        format!(
+            "pub const VAL: u32 = {v};\npub const WHERE: &str = env!(\"CARGO_MANIFEST_DIR\");\n"
+        )
+    };
+    let a = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(a.path().join("src")).unwrap();
+    std::fs::write(a.path().join("Cargo.toml"), MANIFEST).unwrap();
+    std::fs::write(a.path().join("src/lib.rs"), lib(1)).unwrap();
+    std::fs::write(a.path().join("src/main.rs"), MAIN).unwrap();
+    let (ok, output) = cargo(a.path(), &["build"]);
+    assert!(ok, "the fixture builds at A: {output}");
+
+    let b = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(b.path().join("src")).unwrap();
+    cp_rec(&a.path().join("target"), &b.path().join("target"));
+    std::fs::write(b.path().join("Cargo.toml"), MANIFEST).unwrap();
+    std::fs::write(b.path().join("src/lib.rs"), lib(2)).unwrap();
+    std::fs::write(b.path().join("src/main.rs"), MAIN).unwrap();
+    // B's sources older than every copied fingerprint: only the foreign
+    // dep-info can tell cargo these artifacts are not B's.
+    for rel in ["Cargo.toml", "src/lib.rs", "src/main.rs"] {
+        backdate_to_epoch(&b.path().join(rel));
+    }
+    for p in walk(&b.path().join("target")) {
+        if p.is_file() {
+            touch(&p);
+        }
+    }
+
+    let removed = sanitize_recycled_target(&b.path().join("target"));
+    assert!(
+        removed.iter().any(|p| {
+            p.extension().is_some_and(|e| e == "d") || p.to_string_lossy().contains("/fingerprint/")
+        }),
+        "the foreign units are dropped, got {removed:?}"
+    );
+    let (ok, output) = cargo(b.path(), &["build"]);
+    assert!(ok, "the seeded target rebuilds: {output}");
+    let (ok, output) = cargo(b.path(), &["run", "-q"]);
+    assert!(ok, "the binary runs: {output}");
+    let b_root = std::fs::canonicalize(b.path()).unwrap();
+    assert!(
+        output.contains("VAL=2") && output.contains(&format!("WHERE={}", b_root.display())),
+        "B runs its own code, not A's: {output}"
+    );
+}
+
+/// Sanitizing is only ever called on a target recycled from another
+/// path, so it drops the tree-local units even when every recorded
+/// input still resolves (the old complete-copy fast path — the ≤10 %
+/// criterion's premise — is exactly incident #1050's window: freshness
+/// by mtime cannot prove this tree's content). The rebuild still passes.
+#[test]
+fn a_recycled_target_drops_tree_local_units_and_rebuilds() {
     let a = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(a.path().join("src")).unwrap();
     std::fs::write(a.path().join("Cargo.toml"), FIXTURE_MANIFEST).unwrap();
@@ -408,24 +594,22 @@ fn complete_recycled_target_builds_without_sanitize() {
     let (ok, output) = cargo(a.path(), &["build"]);
     assert!(ok, "the fixture builds at A: {output}");
 
-    let b = tempfile::tempdir().unwrap();
-    cp_rec(a.path(), b.path());
-    let dir = b.path().to_path_buf();
+    let dir = a.path().to_path_buf();
     touch(&dir.join("src/main.rs"));
 
     let removed = sanitize_recycled_target(&dir.join("target"));
     assert!(
-        removed.is_empty(),
-        "a complete copy keeps its warmth, got {removed:?}"
+        !removed.is_empty(),
+        "the tree-local units are dropped, got {removed:?}"
     );
 
     let started = Instant::now();
     let (ok, output) = cargo(&dir, &["build"]);
-    assert!(ok, "the complete copy rebuilds: {output}");
+    assert!(ok, "the sanitized target rebuilds: {output}");
     let (ok, output) = cargo(&dir, &["clippy", "--all-targets", "--", "-D", "warnings"]);
-    assert!(ok, "clippy passes on the complete copy: {output}");
+    assert!(ok, "clippy passes on the sanitized target: {output}");
     eprintln!(
-        "complete recycled build+clippy (no wipe): {:.1}s",
+        "recycled build+clippy (tree-local units dropped): {:.1}s",
         started.elapsed().as_secs_f64()
     );
 }

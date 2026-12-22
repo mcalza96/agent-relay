@@ -55,7 +55,7 @@ fn resumen(repo: &Repo, log: &str, comando: &str, extra: &[&str]) -> (i32, Strin
         .arg(comando)
         .args(extra)
         .current_dir(repo.app())
-        .env("SCRUM_GESTION", repo.base().join("gestion"))
+        .env("AGENT_RELAY_GESTION", repo.base().join("gestion"))
         .output()
         .expect("relay runs");
     (

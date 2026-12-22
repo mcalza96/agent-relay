@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use relay_board::reunir;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_engine::{vida, vida_lecturas};
+use relay_engine_base::{vida, vida_lecturas};
 
 pub(crate) fn uso() -> i32 {
     eprintln!("uso: relay pendientes [PROYECTO] [--buzon BUZON]");
@@ -75,13 +75,12 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         .map(PathBuf::from)
         .or_else(relay_core::entorno::agent_relay_dir)
         .unwrap_or_else(|| PathBuf::from(".agent-relay"));
-    let memo = crate::lanzables::memo_de(args);
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
         casa: Some(&casa),
-        ahora_min: relay_engine::lanzables::minutos_de_instante(Sistema.ahora().as_str()),
-        ahora_epoch: Some(relay_core::entorno::epoch_now_fijo()),
-        memo_dir: &memo,
+        ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(
+            Sistema.ahora().as_str(),
+        ),
         estados: Some(estados),
     };
     relay_engine::proyeccion::lanzables(&entrada)
@@ -329,8 +328,8 @@ pub fn estado(args: &[String]) -> i32 {
         let vivos = relay_engine::lanzador::vivos::vivos_en(&inbox, &corriendo, Some(tipo)).len();
         (vivos, relay_engine::lanzador::cupo_maquina::tope(tipo))
     };
-    let (devs, tope_devs) = lane(relay_engine::cupo::Tipo::Dev);
-    let (revisores, tope_revisores) = lane(relay_engine::cupo::Tipo::Revisor);
+    let (devs, tope_devs) = lane(relay_engine_base::cupo::Tipo::Dev);
+    let (revisores, tope_revisores) = lane(relay_engine_base::cupo::Tipo::Revisor);
     println!("cupo: devs {devs}/{tope_devs} · revisores {revisores}/{tope_revisores}");
     // MAPA-PREPARAR §4: the technical role sees, after its section,
     // one `Mapa: <listo> falta (<motivo>)` line per map tool still
@@ -344,7 +343,7 @@ pub fn estado(args: &[String]) -> i32 {
             std::path::PathBuf::from(".")
         };
         if let Ok(mapa) = relay_config::proyecto::leer(&proyecto) {
-            for linea in relay_engine::mapa::lineas_falta(
+            for linea in relay_engine_lanzador::mapa::lineas_falta(
                 mapa.mapa.as_ref(),
                 &proyecto,
                 &crate::mapa::dir_estado(),

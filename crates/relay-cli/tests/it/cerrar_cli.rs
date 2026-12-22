@@ -120,7 +120,10 @@ impl Mundo {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.app)
             .env("PATH", ruta)
-            .env("SCRUM_GESTION", self.root.parent().unwrap_or(&self.root))
+            .env(
+                "AGENT_RELAY_GESTION",
+                self.root.parent().unwrap_or(&self.root),
+            )
             .env_remove("AGENT_RELAY_BUZON")
             .args([
                 "dev_worktree",
@@ -206,6 +209,27 @@ fn a_merged_delivery_without_worktree_still_closes() -> Result<(), String> {
     assert_eq!(rc, 0, "{salida}");
     assert_eq!(m.recibo()["status"], "closed");
     assert!(!m.rama(&format!("refs/heads/dev/{ID}")));
+    Ok(())
+}
+
+/// RECIBO-TIENE-PR: a receipt with `"pr": null` closes like one without
+/// the key: no `Mergeada` step is recorded for a PR it does not have.
+#[test]
+fn un_recibo_con_pr_nula_cierra_como_sin_pr_y_sin_mergeada() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut recibo = m.recibo();
+    recibo["pr"] = Value::Null;
+    std::fs::write(&ruta, recibo.to_string()).map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+    assert!(
+        !relay_log::mergeada_registrada(&base, ID).map_err(|e| e.to_string())?,
+        "sin PR no se registra Mergeada"
+    );
     Ok(())
 }
 
@@ -476,5 +500,84 @@ fn an_already_closed_close_retires_the_remains() -> Result<(), String> {
     assert_eq!(v["status"], "closed", "{v}");
     assert!(!m.dir.exists(), "the repeated close retires the worktree");
     assert_eq!(m.recibo(), recibo, "the stored closed receipt is untouched");
+    Ok(())
+}
+
+/// RETIRO-TERMINAL-PARIDAD: a terminal retry (`cerrar` over a superseded
+/// receipt) demands the same idle session as the first retire. With the
+/// session unprocessed and unobservable, it refuses and keeps the worktree.
+#[test]
+fn a_terminal_retry_with_a_busy_session_refuses_and_keeps_the_worktree() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let mut recibo = m.recibo();
+    recibo["status"] = json!("superseded");
+    recibo["superseded_by"] = json!("TK-1--PM-a--002");
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{ID}.delivery")),
+        recibo.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+        base.execute("DELETE FROM aviso_dev WHERE sesion = 'ses-1'", [])
+            .map_err(|e| e.to_string())?;
+    }
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 2, "{salida}");
+    assert!(salida.contains("no está observada"), "{salida}");
+    assert!(m.dir.exists(), "worktree kept while the session is busy");
+    assert_eq!(m.recibo()["status"], "superseded");
+    Ok(())
+}
+
+/// RETIRO-TERMINAL-PARIDAD: a terminal retry propagates the preview refusal
+/// («el worktree de preview cambió; se conserva») like the first retire,
+/// instead of swallowing it and retiring the remains anyway.
+#[test]
+fn a_terminal_retry_propagates_the_preview_change_refusal() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let preview = m.root.join("preview-cambiado");
+    std::fs::create_dir_all(&preview).map_err(|e| e.to_string())?;
+    let mut recibo = m.recibo();
+    recibo["status"] = json!("superseded");
+    recibo["superseded_by"] = json!("TK-1--PM-a--002");
+    recibo["preview"] = json!({"cwd": preview.to_string_lossy(), "sha": m.tip});
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{ID}.delivery")),
+        recibo.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 2, "{salida}");
+    assert!(
+        salida.contains("el worktree de preview cambió; se conserva"),
+        "{salida}"
+    );
+    assert!(m.dir.exists(), "worktree kept when the preview changed");
+    assert_eq!(m.recibo()["status"], "superseded");
+    Ok(())
+}
+
+/// RETIRO-TERMINAL-PARIDAD: the first `cerrar` reports the freed `target/`
+/// bytes in its output when the worktree had a `target/`.
+#[test]
+fn a_first_close_reports_the_freed_target_bytes() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    std::fs::create_dir_all(m.dir.join("target")).map_err(|e| e.to_string())?;
+    std::fs::write(m.dir.join("target").join("blob.o"), vec![0u8; 1234])
+        .map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    let v: Value =
+        serde_json::from_str(salida.lines().next().unwrap_or("null")).map_err(|e| e.to_string())?;
+    assert!(
+        v["target_liberado"].as_u64().is_some_and(|n| n >= 1234),
+        "{v}"
+    );
+    assert!(!m.dir.exists(), "worktree retired");
+    assert_eq!(m.recibo()["status"], "closed");
     Ok(())
 }

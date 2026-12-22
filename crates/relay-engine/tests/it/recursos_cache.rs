@@ -34,9 +34,9 @@ fn dev_launch_gets_the_declared_env_with_dir_expanded() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path().join("build-cache");
     let texto = format!(
-        "[resources.cache]\ndir = \"{}\"\nrequires = \"{}\"\n\
+        "[resources.cache]\ndir = {}\nrequires = \"{}\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n",
-        dir.display(),
+        relay_core::testkit::repo::quoted_path(&dir),
         programa_del_sistema()
     );
     let (_tmp, project) = proyecto(&texto);
@@ -48,7 +48,7 @@ fn dev_launch_gets_the_declared_env_with_dir_expanded() {
     );
     assert_eq!(
         env.get("SCCACHE_DIR").map(String::as_str),
-        Some(dir.display().to_string()).as_deref()
+        Some(relay_core::fs::ruta_externa(&dir)).as_deref()
     );
     assert!(dir.is_dir(), "the spawn side creates dir");
 }
@@ -64,9 +64,9 @@ fn dev_launch_with_missing_requires_gets_no_env_and_one_warning() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path().join("build-cache");
     let texto = format!(
-        "[resources.cache]\ndir = \"{}\"\nrequires = \"relay-cache-falta-xyz\"\n\
+        "[resources.cache]\ndir = {}\nrequires = \"relay-cache-falta-xyz\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\" }}\n",
-        dir.display()
+        relay_core::testkit::repo::quoted_path(&dir)
     );
     let (_tmp, project) = proyecto(&texto);
     let (env, warnings) = cache_env(&leer(&project));

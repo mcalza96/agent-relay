@@ -5,11 +5,11 @@
 //! the receipt is written `closed` with `sin_merge` and the report.
 
 use relay_core::json::texto;
-use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_pasos::{borrar_rama_si_libre, retirar_worktree};
-use relay_engine::lanzamiento::entrada;
-use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
+use relay_engine_base::lanzamiento::entrada;
+use relay_engine_base::proyeccion::status::{lane, SOLO_LECTURA};
+use relay_engine_motor::cierre_git::marker_coincide;
+use relay_engine_motor::cierre_pasos::{borrar_rama_si_libre, retirar_worktree};
 use relay_git::arbol::Git;
 use relay_request::identidad::{identidad_contradice, IDENTIDAD};
 use relay_request::recibo_escritor::{self, Cambio};
@@ -41,10 +41,14 @@ fn emitir_entrega_sin_merge(root: &Path, id: &str, entry: &Value) -> Result<(), 
         id: &str,
         evento: &relay_core::evento::Evento,
     ) -> Result<(), String> {
-        let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
-        relay_log::registrar(base, evento, &format!("cerrar-sin-merge/{id}#{n}"), None)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        relay_log::registrar(
+            base,
+            evento,
+            relay_log::Origen::numerado(format!("cerrar-sin-merge/{id}")),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     }
     let vigente = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
     let base_txt = campo("base").ok_or_else(|| format!("{id}: sin base en el lanzamiento"))?;

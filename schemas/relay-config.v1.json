@@ -28,6 +28,13 @@
             "string",
             "null"
           ]
+        },
+        "server_stop": {
+          "description": "Command that stops the cache's shared server, when it has one.\nA server that is already running ignores its startup command and\nkeeps the environment it was born with, so when this is declared\nthe core records the env it started the server with in\n`<dir>/server.env`; if the declared env no longer matches that\nrecord (or there is none), it runs this command before `server`\nand records the new env. Absent, `server` runs exactly as before.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -68,6 +75,15 @@
         }
       },
       "type": "object"
+    },
+    "Confidence": {
+      "description": "How sure a reviewer lens is of its verdict (`Revisado`). A lens that left\nsomething unverified cannot be `High`.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
     },
     "CriterioRevisoresCfg": {
       "additionalProperties": false,
@@ -120,6 +136,11 @@
         {
           "const": "fuera_de_zona",
           "description": "The verdict approves or returns heads outside every `[firma]` zone;\na head in a zone stays a shadow decision.",
+          "type": "string"
+        },
+        {
+          "const": "aprobar_fuera_de_zona",
+          "description": "Only an approval outside every `[firma]` zone and with no deleted\nassertions decides; returns and escalations stay shadow decisions.",
           "type": "string"
         }
       ]
@@ -1025,8 +1046,19 @@
     },
     "RevisoresCfg": {
       "additionalProperties": false,
-      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching\na `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says\nwhether the round's combined verdict moves the order\n(VEREDICTO-COMBINADO).",
+      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching\na `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says\nwhether the round's combined verdict moves the order\n(VEREDICTO-COMBINADO), and `confianza_min` is the least confidence every\nvote needs for that verdict to act (absent: `high`).",
       "properties": {
+        "confianza_min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Least confidence every vote needs for the combined verdict to act\n(`low`, `medium` or `high`); absent: `high`."
+        },
         "criterio": {
           "anyOf": [
             {
@@ -1039,7 +1071,7 @@
           "description": "`[revisores.criterio]`: the exit thresholds `relay metricas` checks\nthe measured lenses against. Absent: no verdict is shown."
         },
         "cupo": {
-          "description": "Concurrent reviewer sessions this project may run outside the dev\nfair share, still under the machine cap. Absent: the lenses of one\nround.",
+          "description": "Concurrent reviewer sessions this project may run outside the dev\nquota, still under the machine cap. Absent: the lenses of one\nround.",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1185,10 +1217,17 @@
     },
     "SuiteDevCfg": {
       "additionalProperties": false,
-      "description": "`[suite-dev]`: full-suite commands the shared guard refuses in a dev\nsession, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).\nRead by the guard; absent changes nothing.",
+      "description": "`[suite-dev]`: full-suite commands the shared guard refuses in a dev\nsession, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).\nWith `marcadores`, a segment starting with a `[tests] runner` prefix and\ncarrying none of them — a whole-crate suite — is refused too\n(DEV-SIN-SUITE-DE-CRATE). Read by the guard; absent changes nothing.",
       "properties": {
         "completa": {
           "description": "Command fragments that run the whole suite.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "marcadores": {
+          "description": "Markers that really filter tests (e.g. `\"-E\"`, `\"--exact\"`,\n`\"-- <test>\"`, `\"test(\"`). A `<...>` placeholder matches one word\nthat does not start with `-` (a test name after `--`). Absent, a\nselection flag alone lets a run pass, as before.",
           "items": {
             "type": "string"
           },

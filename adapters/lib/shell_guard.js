@@ -567,19 +567,6 @@ function sesionPmReclamado(root, sessionID) {
   return m ? { estado: m[1], buzon: m[2] } : null;
 }
 
-export function esMergeDirectoPo(cmd) {
-  for (const palabras of shellSegments(cmd.split("<<")[0])) {
-    const args = palabras.slice();
-    while (/^\w+=/.test(args[0] || "")) args.shift();
-    if (args[0] !== "gh" || args[1] !== "pr" || args[2] !== "merge") continue;
-    const i = args.indexOf("--match-head-commit");
-    if ((i >= 0 && args[i + 1] && !args[i + 1].startsWith("-")) ||
-        args.some(a => a.startsWith("--match-head-commit=") && a.length > "--match-head-commit=".length))
-      return true;
-  }
-  return false;
-}
-
 // PO según el registro de roles que usan las reglas de rol de este módulo.
 export function esSesionPo(root) {
   const po = poBuzon(root);

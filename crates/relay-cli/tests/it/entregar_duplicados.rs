@@ -137,7 +137,7 @@ impl Mundo {
     fn entregar_env(&self, env: &[(&str, &str)]) -> (i32, String, String) {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.dir)
-            .env("SCRUM_GESTION", &self.gestion)
+            .env("AGENT_RELAY_GESTION", &self.gestion)
             .env_remove("AGENT_RELAY_BUZON")
             .envs(env.iter().copied())
             .args([
@@ -161,13 +161,10 @@ impl Mundo {
     }
 
     /// [`Self::entregar`] with `shims` first on `PATH`: a test's mcview
-    /// double, never the machine's.
+    /// double, never the machine's. Joined with the platform separator
+    /// (`;` on Windows) through testkit, never a hand-written `:`.
     fn entregar_con_shims(&self, shims: &Path) -> (i32, String, String) {
-        let ruta = format!(
-            "{}:{}",
-            shims.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let ruta = relay_core::testkit::bin::path_prepending(shims);
         self.entregar_env(&[("PATH", ruta.as_str())])
     }
 
@@ -358,7 +355,7 @@ fn con_doble(salida: &str) -> impl FnOnce(&Path) -> String + '_ {
              [mapa]\n\
              duplicados = \"sh {} {{base}}\"\n\
              timeout_s = 5\n",
-            base.join("doble.sh").display()
+            relay_core::testkit::bin::shell_path(&base.join("doble.sh"))
         )
     }
 }
@@ -561,12 +558,14 @@ fn el_diff_de_mcview_llega_al_reporte() -> Result<(), String> {
     m.evidencia_verde(&m.arbol(&m.tip))?;
     let shims = m._tmp.path().join("shims");
     std::fs::create_dir_all(&shims).map_err(|e| e.to_string())?;
-    std::fs::write(
-        shims.join("mcview"),
+    // The double goes through testkit: an extensionless shebang `mcview`
+    // answers `sin-programa` on Windows; there it is `mcview.cmd`.
+    relay_core::testkit::bin::write_double(
+        &shims,
+        "mcview",
         "#!/bin/sh\nprintf 'DIFF-STUB %s\\n' \"$*\"\n",
-    )
-    .map_err(|e| e.to_string())?;
-    correr(&shims, "chmod", &["755", "mcview"])?;
+        "@echo off\r\necho DIFF-STUB %*\r\n",
+    );
     let (rc, out, err) = m.entregar_con_shims(&shims);
     assert_eq!(rc, 0, "{out}{err}");
     let reporte = m.reporte();
@@ -591,8 +590,12 @@ fn si_el_diff_falla_la_entrega_pasa_y_el_reporte_trae_el_motivo() -> Result<(), 
     m.evidencia_verde(&m.arbol(&m.tip))?;
     let shims = m._tmp.path().join("shims");
     std::fs::create_dir_all(&shims).map_err(|e| e.to_string())?;
-    std::fs::write(shims.join("mcview"), "#!/bin/sh\nexit 1\n").map_err(|e| e.to_string())?;
-    correr(&shims, "chmod", &["755", "mcview"])?;
+    relay_core::testkit::bin::write_double(
+        &shims,
+        "mcview",
+        "#!/bin/sh\nexit 1\n",
+        "@echo off\r\nexit /b 1\r\n",
+    );
     let (rc, out, err) = m.entregar_con_shims(&shims);
     assert_eq!(rc, 0, "{out}{err}");
     let reporte = m.reporte();

@@ -51,7 +51,7 @@ impl Lanzador for Hijo {
             .arg(gestion)
             .arg(&fila.id)
             .env_clear()
-            .envs(relay_engine::merge_encolar::entorno_sin_identidad(
+            .envs(relay_engine_base::consumidor::entorno_sin_identidad(
                 &self.relay,
             ))
             .env("RELAY_DESDE_RUST", "1")
@@ -84,7 +84,11 @@ pub fn run(args: &[String]) -> i32 {
         let ahora_ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
-        match paso::rescatar(&gestion, ahora_ts, &relay_engine::consumidor::ahora_iso()) {
+        match paso::rescatar(
+            &gestion,
+            ahora_ts,
+            &relay_engine_base::consumidor::ahora_iso(),
+        ) {
             Ok(hechos) => {
                 for (id, estado) in hechos {
                     println!("{id} rescatado ({estado})");
@@ -95,7 +99,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         // FLUJO-COLA-AL-MOTOR: the one enqueue decision, before claiming.
-        match relay_engine::merge_auto::encolar_listas(
+        match relay_engine_entrega::merge_auto::encolar_listas(
             &gestion.join("inbox"),
             &relay_git::arbol::GitCli,
             &relay_git::github::GhCli,
@@ -103,7 +107,10 @@ pub fn run(args: &[String]) -> i32 {
         ) {
             Ok(hechos) => {
                 for (pr, v) in hechos {
-                    println!("PR #{pr}: {}", relay_engine::merge_auto::describir(&v));
+                    println!(
+                        "PR #{pr}: {}",
+                        relay_engine_entrega::merge_auto::describir(&v)
+                    );
                 }
             }
             Err(e) => eprintln!("gate paso {}: encolar fallido ({e})", gestion.display()),

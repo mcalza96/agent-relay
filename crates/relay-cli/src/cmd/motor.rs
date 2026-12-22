@@ -6,8 +6,8 @@
 
 use relay_core::entorno::{Entorno, Sistema};
 use relay_core::reloj::FuenteReposo;
-use relay_engine::daemon::{self, Avisar, Tick};
-use relay_engine::instalacion;
+use relay_engine_base::instalacion;
+use relay_engine_motor::daemon::{self, Avisar, Tick};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use std::path::{Path, PathBuf};
 
@@ -193,7 +193,7 @@ fn preparar_mapa(casa: &Path) {
         if mapa.preparar.is_empty() {
             continue;
         }
-        let _ = relay_engine::mapa::preparar_si_toca(Some(mapa), proyecto, &dir, ahora);
+        let _ = relay_engine_lanzador::mapa::preparar_si_toca(Some(mapa), proyecto, &dir, ahora);
     }
 }
 
@@ -214,17 +214,17 @@ pub fn run(args: &[String]) -> i32 {
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-            let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
-            let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
-            let mut paso = relay_engine::reconciliar::PasoReal {
+            let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
+            let mut paso = relay_engine_motor::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
                 memoria: &mut memoria,
                 omitidos: 0,
                 listadas: None,
             };
-            let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
-            let mut reglas = relay_engine::motor_real::PasoMotor {
+            let mut runner_motor = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut reglas = relay_engine_motor::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe,
                 listadas: None,
@@ -262,6 +262,13 @@ pub fn run(args: &[String]) -> i32 {
                 .unwrap_or_else(|_| "relay".to_string());
             let path_gate = Sistema.var("PATH").unwrap_or_default();
             let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
+            // One resolution for --seco and the real install: the new env
+            // var, else the value the installed plist/unit already carries
+            // (under either name), written with the new name.
+            let self_hosted = instalacion::self_hosted_para_instalar(
+                &home,
+                Sistema.var("AGENT_RELAY_SELF_HOSTED").as_deref(),
+            );
             if resto.iter().any(|a| a == "--seco") {
                 #[cfg(target_os = "linux")]
                 crate::motor_install::print_unit(
@@ -270,7 +277,7 @@ pub fn run(args: &[String]) -> i32 {
                         &binario,
                         &casa.to_string_lossy(),
                         &path_gate,
-                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        &self_hosted,
                     ),
                 );
                 #[cfg(not(target_os = "linux"))]
@@ -280,7 +287,7 @@ pub fn run(args: &[String]) -> i32 {
                         &binario,
                         &casa.to_string_lossy(),
                         &path_gate,
-                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        &self_hosted,
                         resto.iter().any(|a| a == "--retirar-fondo"),
                     );
                     crate::motor_install::print_plan(&plan);
@@ -292,7 +299,7 @@ pub fn run(args: &[String]) -> i32 {
                 &binario,
                 &casa.to_string_lossy(),
                 &path_gate,
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                &self_hosted,
             );
             crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
         }
@@ -302,11 +309,16 @@ pub fn run(args: &[String]) -> i32 {
             let binario = std::env::current_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "relay".to_string());
+            let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
+            let self_hosted = instalacion::self_hosted_para_instalar(
+                &home,
+                Sistema.var("AGENT_RELAY_SELF_HOSTED").as_deref(),
+            );
             let spec = instalacion::motor_spec(
                 &binario,
                 &casa.to_string_lossy(),
                 &Sistema.var("PATH").unwrap_or_default(),
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                &self_hosted,
             );
             if resto.iter().any(|a| a == "--seco") {
                 println!("remove {}", spec.label);
@@ -330,8 +342,9 @@ pub fn run(args: &[String]) -> i32 {
 fn fuente_paso(casa: &Path) -> FuentePaso {
     let cache = raiz_cache(casa);
     let actual = waketime();
-    let guardado = relay_log::estado::leer(&cache, relay_engine::reposo_macos::CLAVE_CACHE)
-        .and_then(|texto| relay_engine::reposo_macos::cache_de(&texto));
+    let guardado =
+        relay_log::estado::leer(&cache, relay_engine_servicio::reposo_macos::CLAVE_CACHE)
+            .and_then(|texto| relay_engine_servicio::reposo_macos::cache_de(&texto));
     if let (Some(actual), Some((wake, pares))) = (actual.clone(), &guardado) {
         if *wake == actual {
             return FuentePaso {
@@ -340,9 +353,9 @@ fn fuente_paso(casa: &Path) -> FuentePaso {
         }
     }
     let pares = pmset()
-        .map(|texto| relay_engine::reposo_macos::parse_log(&texto))
+        .map(|texto| relay_engine_servicio::reposo_macos::parse_log(&texto))
         .unwrap_or_default();
-    let (recientes, refrescar) = relay_engine::reposo_macos::seleccionar(
+    let (recientes, refrescar) = relay_engine_servicio::reposo_macos::seleccionar(
         actual.as_deref(),
         guardado,
         pares,
@@ -352,8 +365,8 @@ fn fuente_paso(casa: &Path) -> FuentePaso {
         if let Some(wake) = actual {
             let _ = relay_log::estado::guardar(
                 &cache,
-                relay_engine::reposo_macos::CLAVE_CACHE,
-                &relay_engine::reposo_macos::valor_cache(&wake, &recientes),
+                relay_engine_servicio::reposo_macos::CLAVE_CACHE,
+                &relay_engine_servicio::reposo_macos::valor_cache(&wake, &recientes),
             );
         }
     }
@@ -410,8 +423,8 @@ fn recursos_paso(casa: &Path) -> (usize, usize) {
         })
         .unwrap_or_default();
     let lineas: Vec<&str> = comandos.iter().map(String::as_str).collect();
-    let n = relay_engine::ops::contar_relay(&lineas);
-    let umbral = relay_engine::instalacion::proyectos_de(casa)
+    let n = relay_engine_base::ops::contar_relay(&lineas);
+    let umbral = relay_engine_base::instalacion::proyectos_de(casa)
         .into_iter()
         .find_map(|entrada| entrada.get("repo").cloned())
         .and_then(|repo| relay_config::leer(Path::new(&repo)).ok())
@@ -457,14 +470,14 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     relay_core::proceso::adopt_children();
     // Forge listings leave the motor thread: a slow `gh` no longer holds
     // the scoped passes behind it (MOTOR-PASADA-COMPARTIDA).
-    relay_engine::forja_memo::activar_fondo();
+    relay_engine_servicio::forja_memo::activar_fondo();
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-        let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
-        let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
-        let mut cursores = relay_engine::novedades::Cursores::nuevo();
+        let propio = relay_engine_servicio::autoexec::hash_de(&exe).unwrap_or_default();
+        let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
+        let mut cursores = relay_engine_servicio::novedades::Cursores::nuevo();
         loop {
-            if relay_engine::autoexec::debe_autoexec(&exe, &propio) {
+            if relay_engine_servicio::autoexec::debe_autoexec(&exe, &propio) {
                 let casa_s = casa.to_string_lossy();
                 let args = ["motor", "run", "--casa", casa_s.as_ref()];
                 let e = relay_core::proceso::reemplazar(&exe, &args);
@@ -479,16 +492,16 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let fuente = fuente_paso(casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(casa);
-            let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
-            let mut paso = relay_engine::reconciliar::PasoReal {
+            let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut paso = relay_engine_motor::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
                 memoria: &mut memoria,
                 omitidos: 0,
                 listadas: None,
             };
-            let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
-            let mut reglas = relay_engine::motor_real::PasoMotor {
+            let mut runner_motor = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut reglas = relay_engine_motor::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe.clone(),
                 listadas: None,
@@ -565,21 +578,21 @@ const SONDEO: std::time::Duration = std::time::Duration::from_millis(500);
 fn pasada_acotada(
     casa: &Path,
     exe: &Path,
-    memoria: &mut relay_engine::reconciliar::MemoriaFallos,
-    novedades: &[relay_engine::novedades::Novedad],
+    memoria: &mut relay_engine_motor::reconciliar::MemoriaFallos,
+    novedades: &[relay_engine_servicio::novedades::Novedad],
 ) {
     let ahora = relay_core::entorno::epoch_now();
     let mut buzon = Buzon;
-    let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
-    let mut paso = relay_engine::reconciliar::PasoReal {
+    let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
+    let mut paso = relay_engine_motor::reconciliar::PasoReal {
         runner: &mut runner_rec,
         relay: exe.to_path_buf(),
         memoria,
         omitidos: 0,
         listadas: None,
     };
-    let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
-    let mut reglas = relay_engine::motor_real::PasoMotor {
+    let mut runner_motor = relay_engine_servicio::legacy_pass::LiveRunner;
+    let mut reglas = relay_engine_motor::motor_real::PasoMotor {
         runner: &mut runner_motor,
         relay: exe.to_path_buf(),
         listadas: None,

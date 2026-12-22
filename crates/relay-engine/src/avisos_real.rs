@@ -88,7 +88,7 @@ fn buzon_firma(root: &Path, pedido: &Value, pr: Option<u64>) -> Vec<String> {
     };
     let configuradas =
         (ui && !cfg.merge_autoriza.is_empty()).then_some(cfg.merge_autoriza.as_slice());
-    crate::firmar::politica(ui, configuradas)
+    relay_engine_base::firmar::politica(ui, configuradas)
         .unwrap_or_default()
         .iter()
         .filter_map(|rol| buzon_de_rol_en(root, rol))
@@ -131,6 +131,13 @@ impl Entorno for EntornoReal {
     /// project's PO: the same resolver the engine escalates to.
     fn supervisor(&self) -> Option<String> {
         Some(po_con_accion(&self.root, "mergear"))
+    }
+
+    /// The PO mailbox: the one declared for the `po` role. A distinct
+    /// technical/supervisor mailbox is not the PO box, even when it is
+    /// the role that merges.
+    fn es_po(&self, buzon: &str) -> bool {
+        buzon_de_rol_en(&self.root, "po").is_some_and(|po| po == buzon)
     }
 
     fn ventana_s(&self) -> f64 {

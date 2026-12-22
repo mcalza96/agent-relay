@@ -1,7 +1,7 @@
 //! Freeze rules read from `decisiones/*.md` (`contexto::congelamientos`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::contexto::{congelado, congelamientos};
+use relay_engine_base::contexto::{congelado, congelamientos};
 use std::collections::BTreeSet;
 
 #[test]
@@ -39,71 +39,4 @@ fn a_live_freeze_rejects_except_its_releaser_and_an_expired_one_is_ignored() {
         None
     );
     assert_eq!(congelado(&reglas, &toca("scripts/otro.py"), "T-1"), None);
-}
-
-/// Port of `test_demanda_barrido.py` (sweep demand memo): a missing, foreign,
-/// expired or stale memo means demand; a fresh memo reports its own value.
-#[test]
-fn a_missing_foreign_expired_or_stale_memo_means_demand() {
-    use sha2::{Digest, Sha256};
-    let base = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
-    let memo = base.path().join("memo");
-    std::fs::create_dir_all(&memo).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    let gestion = base.path().join("gestion");
-    std::fs::create_dir_all(&gestion).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    let ruta = {
-        let real = relay_core::fs::canonical(&gestion)
-            .map(|c| c.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| gestion.to_string_lossy().into_owned());
-        let mut hex = String::new();
-        for b in Sha256::digest(real.as_bytes()) {
-            hex.push_str(&format!("{b:02x}"));
-        }
-        memo.join(format!("{}.json", &hex[..24]))
-    };
-    let turno = 42;
-    let ahora = 1_700_000_000.0;
-    let memo_escribe = |gestion_val: &str, turno_val: i64, ts: f64, demanda: bool| {
-        std::fs::write(
-            &ruta,
-            serde_json::json!({"gestion": gestion_val, "turno": turno_val, "ts": ts, "demanda": demanda}).to_string(),
-        )
-        .unwrap_or_else(|e| panic!("write: {e}"));
-    };
-    let real = relay_core::fs::canonical(&gestion)
-        .map(|c| c.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| gestion.to_string_lossy().into_owned());
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
-        None
-    );
-    memo_escribe(&real, turno, ahora, false);
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
-        Some(false)
-    );
-    memo_escribe(&real, turno, ahora, true);
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
-        Some(true)
-    );
-    memo_escribe("/otra", turno, ahora, false);
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
-        None
-    );
-    memo_escribe(&real, turno, ahora - 121.0, false);
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
-        None
-    );
-    memo_escribe(&real, turno - 2, ahora, false);
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, Some(ahora)),
-        None
-    );
-    assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real, turno, None),
-        None
-    );
 }

@@ -8,7 +8,7 @@ DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 mkdir -p "$DIR/.opencode/plugin"
 relay dist install --repo "$DIR"
-export SCRUM_SKILL="$SKILL"
+export AGENT_RELAY_SKILL="$SKILL"
 (cd "$DIR" && git init -q)
 # the injected line names the mailbox, not the text: the mailbox name is the keyword.
 # El aviso solo cubre el buzón propio: la identidad viaja en AGENT_RELAY_BUZON.

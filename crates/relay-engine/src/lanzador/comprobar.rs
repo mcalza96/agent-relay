@@ -2,27 +2,27 @@
 //! `origin/main`, a line brought up to date, the canonical entries and the
 //! base checks, and the worktree seed.
 
-use super::preparar::{sembrar, Comprobaciones};
+use crate::lanzador::preparar::{sembrar, Comprobaciones};
 use relay_dist::canonicas::{errores, validar_auto_hospedada, validar_consumidor, Instalacion};
 use relay_git::arbol::Git;
 use std::path::{Path, PathBuf};
 
 const MAIN: &str = "refs/remotes/origin/main^{commit}";
 
-/// The installed skill (`SCRUM_SKILL` or `~/.agents/skills/scrum-kanban-agents`).
+/// The installed skill (`AGENT_RELAY_SKILL` or `~/.agents/skills/scrum-kanban-agents`).
 #[must_use]
 pub fn skill() -> PathBuf {
     relay_core::fs::skill_dir()
 }
 
-/// `installation.modo_auto_hospedado`: only `SCRUM_SELF_HOSTED` naming the
+/// `installation.modo_auto_hospedado`: only `AGENT_RELAY_SELF_HOSTED` naming the
 /// project authorizes it.
 #[must_use]
 pub fn auto_hospedado(project: &Path) -> bool {
     let Ok(esperado) = project.canonicalize() else {
         return false;
     };
-    let crudo = std::env::var("SCRUM_SELF_HOSTED").unwrap_or_default();
+    let crudo = std::env::var("AGENT_RELAY_SELF_HOSTED").unwrap_or_default();
     crudo
         .split([',', ';', '\n', ':'])
         .map(|p| p.trim().trim_matches(['"', '\'']))

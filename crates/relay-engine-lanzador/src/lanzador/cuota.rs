@@ -1,0 +1,76 @@
+//! Quota marks and the pause, as the launcher reads them (RUST-91A-LANZADOR):
+//! ports `wake_loop.reanudar_cuota`, `store.pause` and
+//! `records.launch_records`. The resume rule is
+//! [`relay_engine_base::despertar_cuota::cuota_reencolados`].
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use relay_engine::lanzador::reserva::escribir;
+use relay_engine_base::despertar_cuota::{cuota_reencolados, CUOTA_PREFIJO};
+use relay_engine_base::lanzador::tick::qdir;
+
+/// Past its hour, clears the mark of `harness` and requeues only the sessions it names.
+///
+/// `stamp` is `%Y%m%d%H%M%S` of now (the new ids); returns the requeued
+/// request ids. The caller logs `reanudado <harness>; reencolados <n>`.
+pub fn reanudar(root: &Path, harness: &str, ahora: f64, stamp: &str, cuando: &str) -> Vec<String> {
+    let ruta = root.join(format!("{CUOTA_PREFIJO}{harness}"));
+    let Some(marca) = std::fs::read_to_string(&ruta)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(hasta) = marca
+        .get("hasta")
+        .and_then(Value::as_str)
+        .and_then(relay_core::tiempo::parsear_iso)
+    else {
+        return Vec::new();
+    };
+    if hasta > ahora {
+        return Vec::new();
+    }
+    let registros = relay_log::launches_at(root);
+    let reencolados = cuota_reencolados(&marca, &registros);
+    if std::fs::remove_file(&ruta).is_err() {
+        return Vec::new();
+    }
+    let mut vistos = BTreeSet::new();
+    let mut salidos = Vec::new();
+    for rid in reencolados {
+        if !vistos.insert(rid.clone()) {
+            continue;
+        }
+        let Some(entrada) = registros
+            .iter()
+            .find(|e| e.get("id").and_then(Value::as_str) == Some(&rid))
+        else {
+            continue;
+        };
+        let campo = |k: &str| entrada.get(k).and_then(Value::as_str).unwrap_or("");
+        let pid = format!("{}--{stamp}-cuota-{rid}", campo("ticket"));
+        let mut datos = entrada.clone();
+        if let Some(m) = datos.as_object_mut() {
+            m.retain(|k, _| !k.starts_with('_') && k != "session");
+            m.insert("id".into(), json!(pid));
+            m.insert("status".into(), json!("pending"));
+            m.insert("retry".into(), json!(true));
+            m.insert("cuota_reencolado".into(), json!(rid));
+        }
+        if escribir(
+            root,
+            &qdir(root).join(format!("{pid}.json")),
+            &datos,
+            cuando,
+        )
+        .is_ok()
+        {
+            salidos.push(rid);
+        }
+    }
+    salidos
+}

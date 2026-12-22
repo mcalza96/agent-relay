@@ -16,7 +16,7 @@ use std::path::Path;
 /// # Panics
 ///
 /// Panics on I/O or SQL errors: test-only helper.
-pub(crate) fn seed_busy_session(db_path: &Path, id: &str, title: &str) {
+pub fn seed_busy_session(db_path: &Path, id: &str, title: &str) {
     let db = rusqlite::Connection::open(db_path).expect("db");
     db.execute_batch(
         "CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, \

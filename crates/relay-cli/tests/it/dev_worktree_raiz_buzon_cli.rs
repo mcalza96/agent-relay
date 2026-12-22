@@ -20,7 +20,7 @@ fn relay(args: &[&str], buzon: &str, gestion: Option<&str>) -> (i32, String, Str
     cmd.arg("dev_worktree").args(args);
     cmd.env("AGENT_RELAY_BUZON", buzon);
     if let Some(g) = gestion {
-        cmd.env("SCRUM_GESTION", g);
+        cmd.env("AGENT_RELAY_GESTION", g);
     }
     let o = cmd.output().unwrap();
     (

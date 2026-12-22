@@ -5,9 +5,11 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
-use relay_engine::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
-use relay_engine::legacy_pass::{
+use relay_engine_base::instalacion::{
+    describe, install_plan, plist, self_hosted_para_instalar, LEGACY_LABEL, MOTOR_LABEL,
+};
+use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
+use relay_engine_servicio::legacy_pass::{
     ChildOutcome, ChildRunner, LegacyPass, LiveRunner, LEGACY_EVENT, LEGACY_LATCH,
 };
 use std::path::{Path, PathBuf};
@@ -116,7 +118,7 @@ impl Scratch {
 
     fn step(&self, runner: &mut FakeRunner) -> u32 {
         let mut alarms = Alarms::default();
-        let fired = relay_engine::legacy_pass::run_step(
+        let fired = relay_engine_servicio::legacy_pass::run_step(
             runner,
             &[
                 "relay".to_string(),
@@ -159,7 +161,7 @@ fn failure_warns_once_per_episode() {
     assert!(latch.contains("\"warned\":true"), "latch opens: {latch}");
     let second = {
         let mut alarms = Alarms::default();
-        relay_engine::legacy_pass::run_step(
+        relay_engine_servicio::legacy_pass::run_step(
             &mut runner,
             &["relay".to_string()],
             600,
@@ -179,7 +181,7 @@ fn timeout_warns_like_a_failure() {
     let scratch = Scratch::fresh();
     let mut runner = FakeRunner::hangs();
     let mut seen = Vec::new();
-    let fired = relay_engine::legacy_pass::run_step(
+    let fired = relay_engine_servicio::legacy_pass::run_step(
         &mut runner,
         &["relay".to_string()],
         7,
@@ -211,7 +213,7 @@ fn success_clears_the_open_latch_silently() {
     assert_eq!(scratch.step(&mut runner), 1);
     let mut runner = FakeRunner::ok();
     let mut seen = Vec::new();
-    let fired = relay_engine::legacy_pass::run_step(
+    let fired = relay_engine_servicio::legacy_pass::run_step(
         &mut runner,
         &["relay".to_string()],
         600,
@@ -227,10 +229,13 @@ fn success_clears_the_open_latch_silently() {
 #[test]
 fn live_runner_reports_exit_code() {
     let mut runner = LiveRunner;
+    // The shell comes from `proceso::shell()`: `/bin/sh` does not exist
+    // on Windows (os error 3).
+    let shell = relay_core::proceso::shell().expect("a shell");
     let done = runner
         .run_pass(
             &[
-                "/bin/sh".to_string(),
+                shell.to_string_lossy().into_owned(),
                 "-c".to_string(),
                 "echo out; exit 3".to_string(),
             ],
@@ -289,12 +294,12 @@ impl Home {
         tick(Tick {
             casa: &self.casa,
             ahora: 1000.0,
-            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &empty,
             avisos: alarms,
             relay_procesos: 0,
-            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
             sleep_hold: None,
             legacy: Some(LegacyPass {
                 runner,
@@ -385,7 +390,9 @@ fn install_plan_covers_both_plist_actions() {
     );
     // The written text is the rendered motor plist, same shape as before.
     let write_text = plan.iter().find_map(|action| match action {
-        relay_engine::instalacion::InstallAction::WriteMotor { text, .. } => Some(text.clone()),
+        relay_engine_base::instalacion::InstallAction::WriteMotor { text, .. } => {
+            Some(text.clone())
+        }
         _ => None,
     });
     assert_eq!(
@@ -422,7 +429,7 @@ fn plist_is_byte_for_byte_the_old_one() {
         "\t\t<string>/Users/po/.agent-relay</string>\n",
         "\t\t<key>PATH</key>\n",
         "\t\t<string>/usr/bin:/bin</string>\n",
-        "\t\t<key>SCRUM_SELF_HOSTED</key>\n",
+        "\t\t<key>AGENT_RELAY_SELF_HOSTED</key>\n",
         "\t\t<string>/src/app</string>\n",
         "\t</dict>\n",
         "\t<key>KeepAlive</key>\n",
@@ -441,17 +448,103 @@ fn plist_is_byte_for_byte_the_old_one() {
         ),
         esperado
     );
-    let spec = relay_engine::instalacion::motor_spec(
+    let spec = relay_engine_base::instalacion::motor_spec(
         "/opt/relay/bin/relay",
         "/Users/po/.agent-relay",
         "/usr/bin:/bin",
         "/src/app",
     );
-    assert_eq!(relay_engine::instalacion::plist_from_spec(&spec), esperado);
+    assert_eq!(
+        relay_engine_base::instalacion::plist_from_spec(&spec),
+        esperado
+    );
     assert_eq!(spec.label, MOTOR_LABEL);
     assert_eq!(
         spec.command,
         vec!["/opt/relay/bin/relay".to_string(), "motor".to_string()]
+    );
+}
+
+/// NOMBRE-2-ENV migration: a motor plist written by an older install
+/// (carrying the old `SCRUM_SELF_HOSTED` key) is rewritten by the install
+/// plan's write step with the new name, starting from that plist and no
+/// `AGENT_RELAY_SELF_HOSTED` in the environment (`None`, as `motor
+/// instalar` resolves it), and a second run is byte-identical.
+#[test]
+fn install_rewrites_old_env_name_in_motor_plist_idempotently() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home
+        .path()
+        .join("Library/LaunchAgents")
+        .join(format!("{MOTOR_LABEL}.plist"));
+    std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
+    let viejo = plist(
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        "/src/app",
+    )
+    .replace("AGENT_RELAY_SELF_HOSTED", "SCRUM_SELF_HOSTED");
+    assert!(
+        viejo.contains("<key>SCRUM_SELF_HOSTED</key>"),
+        "fixture carries the old name"
+    );
+    std::fs::write(&dest, &viejo).expect("fixture");
+    // No env var: the value has to come from the installed plist itself.
+    let resuelto = self_hosted_para_instalar(home.path(), None);
+    assert_eq!(resuelto, "/src/app", "the old plist's value is preserved");
+    let plan = install_plan(
+        home.path(),
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        &resuelto,
+        false,
+    );
+    let (plan_dest, text) = plan
+        .iter()
+        .find_map(|action| match action {
+            relay_engine_base::instalacion::InstallAction::WriteMotor { dest, text } => {
+                Some((dest.clone(), text.clone()))
+            }
+            _ => None,
+        })
+        .expect("write step");
+    assert_eq!(plan_dest, dest);
+    // The write step `relay motor instalar` performs on the plist.
+    std::fs::write(&dest, &text).expect("install writes");
+    let migrated = std::fs::read_to_string(&dest).expect("read migrated");
+    assert!(
+        migrated.contains("<key>AGENT_RELAY_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"),
+        "{migrated}"
+    );
+    assert!(!migrated.contains("SCRUM_SELF_HOSTED"), "{migrated}");
+    // Second run: still no env var; the resolver now reads the value back
+    // from the migrated plist (new name), and the plan is byte-identical.
+    let resuelto2 = self_hosted_para_instalar(home.path(), None);
+    assert_eq!(resuelto2, "/src/app");
+    let plan2 = install_plan(
+        home.path(),
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        &resuelto2,
+        false,
+    );
+    let text2 = plan2
+        .iter()
+        .find_map(|action| match action {
+            relay_engine_base::instalacion::InstallAction::WriteMotor { text, .. } => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("second write step");
+    std::fs::write(&dest, &text2).expect("second install writes");
+    assert_eq!(
+        std::fs::read_to_string(&dest).expect("read second"),
+        migrated,
+        "idempotent: a second run changes nothing"
     );
 }
 

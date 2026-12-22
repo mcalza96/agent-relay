@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::Reanudar;
-use relay_engine::testkit::FakeWorld;
+use relay_engine_entrega::testkit::FakeWorld;
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use serde_json::{json, Value};
 

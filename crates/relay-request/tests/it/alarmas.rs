@@ -348,7 +348,7 @@ fn a_lock_refusal_leaves_one_message_in_the_supervisor_and_none_for_the_owner() 
             destinos: vec!["PO".to_string()],
             destinos_por_clase: std::collections::BTreeMap::from([
                 ("autorizacion".to_string(), vec!["tecnica".to_string()]),
-                ("tecnico".to_string(), Vec::new()),
+                ("bloqueo".to_string(), vec!["tecnica".to_string()]),
             ]),
             supervisor: Some("tecnica".to_string()),
             asistente: "asistente".to_string(),
@@ -613,7 +613,7 @@ fn two_reds_of_one_pr_leave_the_second_and_merge_retires_them() {
     assert_ne!(t1, t2);
     let pm = sin_leer(&root, "PM-x");
     assert_eq!(pm.len(), 2);
-    assert_eq!(pm[1], format!("{t2} {{clase:tecnico}}"));
+    assert_eq!(pm[1], format!("{t2} {{clase:bloqueo}}"));
     assert!(pm[0].contains("reemplazado por"), "{}", pm[0]);
     assert_eq!(rojos(&root).len(), 1);
     // The merge does what `cerrar_tras_merge` does: its keyed notice, then
@@ -909,7 +909,7 @@ fn entorno() -> EntornoFalso {
         destinos: vec!["PO".to_string()],
         destinos_por_clase: std::collections::BTreeMap::from([
             ("autorizacion".to_string(), vec!["tecnica".to_string()]),
-            ("tecnico".to_string(), vec!["PM-x".to_string()]),
+            ("bloqueo".to_string(), vec!["PM-x".to_string()]),
         ]),
         ..EntornoFalso::default()
     }

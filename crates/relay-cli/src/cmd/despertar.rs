@@ -1,7 +1,7 @@
 //! `relay despertar <inbox> <mailbox>`: the wake, natively.
 //!
 //! One process per mailbox (a non-blocking flock), one notice per sleeping
-//! batch (the nucleus in `relay_engine::despertar`), delivery through the
+//! batch (the nucleus in `relay_engine_servicio::despertar`), delivery through the
 //! opencode service, confirmed by the session turning busy. Every woken id
 //! leaves an `aviso.despertado` fact in `eventos.db`, so `relay inbox traza`
 //! proves the wake from the database, not from the sender's word.
@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use relay_core::entorno::Sistema;
-use relay_engine::despertar::{bucle, NoLeido, Puerta};
-use relay_engine::despertar::{cola_log, ids_anunciados, leer_log, registrar};
-use relay_engine::despertar_ancla::{
+use relay_engine_servicio::despertar::{bucle, NoLeido, Puerta};
+use relay_engine_servicio::despertar::{cola_log, ids_anunciados, leer_log, registrar};
+use relay_engine_servicio::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, diferencia, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
 };
@@ -164,7 +164,7 @@ fn pedido_en_curso(inbox: &Path, buzon: &str) -> Option<(PathBuf, PathBuf, Strin
         ) else {
             continue;
         };
-        let (wt, _) = relay_engine::lanzamiento::ubicacion(Path::new(proyecto), id);
+        let (wt, _) = relay_engine_base::lanzamiento::ubicacion(Path::new(proyecto), id);
         let Ok(Some(marcador)) = relay_engine::delivery::marker(&wt) else {
             continue;
         };
@@ -260,7 +260,8 @@ pub(crate) fn modelo_del_rol_en(
         .map(std::path::PathBuf::from)
         .filter(|r| r.is_dir());
     let cfg =
-        relay_engine::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion))).ok()?;
+        relay_engine_servicio::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion)))
+            .ok()?;
     let general = if buzon == relay_config::po_de(&cfg) {
         Some("po")
     } else if buzon.starts_with("dev-") {
@@ -273,7 +274,7 @@ pub(crate) fn modelo_del_rol_en(
         .map(String::as_str)
         .chain(general)
         .find_map(
-            |rol| match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
+            |rol| match relay_engine_servicio::wakeup_config::harness_modelo(rol, &cfg) {
                 (Some(h), Some(m)) if h == harness && !m.is_empty() => Some(m),
                 _ => None,
             },
@@ -614,9 +615,9 @@ mod tests {
         std::fs::write(
             casa.join("proyectos.toml"),
             format!(
-                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
-                app.display(),
-                gestion.display()
+                "[[proyecto]]\nrepo = {}\ngestion = {}\n",
+                relay_core::testkit::repo::quoted_path(&app),
+                relay_core::testkit::repo::quoted_path(&gestion)
             ),
         )
         .expect("registro");

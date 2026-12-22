@@ -5,7 +5,7 @@
 //! the «No retires manualmente» trailer); the snapshots below pin the Rust
 //! side. No `unwrap`/`expect`: failures are asserted.
 
-use relay_core::testkit::repo::{Builder, Repo};
+use relay_core::testkit::repo::{escaped_path, Builder, Repo};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -134,11 +134,14 @@ impl Mundo {
         )
         .map_err(|e| e.to_string())?;
         correr(shims.path(), "chmod", &["755", "python3"])?;
-        let ruta = format!(
-            "{}:{}",
-            shims.path().display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let mut rutas = vec![shims.path().to_path_buf()];
+        rutas.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let ruta = std::env::join_paths(rutas)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
         Ok((ruta, shims))
     }
 
@@ -178,7 +181,10 @@ impl Mundo {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.dir)
             .env("PATH", ruta)
-            .env("SCRUM_GESTION", self.root.parent().unwrap_or(&self.root))
+            .env(
+                "AGENT_RELAY_GESTION",
+                self.root.parent().unwrap_or(&self.root),
+            )
             .env_remove("AGENT_RELAY_BUZON")
             .envs(env.iter().copied())
             .args(&args)
@@ -394,7 +400,7 @@ fn revisar_green_real_entregar_reuses_the_verdict() -> Result<(), String> {
         m.app.join(".agent-relay").join("proyecto.toml"),
         format!(
             "gate_entrega = [\"exit 1\"]\ngate_reglas = \"echo regla >> '{}'\"\n",
-            contador.display()
+            escaped_path(&contador)
         ),
     )
     .map_err(|e| e.to_string())?;
@@ -445,6 +451,23 @@ fn every_entregar_refusal_names_its_rule() -> Result<(), String> {
 }
 
 impl Mundo {
+    /// REPORTE-SECCIONES-GENERADAS: adds a commit touching the declared
+    /// state-machine file (`docs/MAQUINA.md`), so the delivered diff
+    /// demands `## Transiciones` again.
+    fn toca_la_maquina(&mut self) -> Result<(), String> {
+        let path = self.dir.join("docs").join("MAQUINA.md");
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.dir)).map_err(|e| e.to_string())?;
+        std::fs::write(
+            &path,
+            "# MAQUINA - order state-machine contract\n\n| state | Lanzado | ARevision |\n| --- | --- | --- |\n| Alta | x | - |\n| Entregado | - | x |\n| EnRevision | - | x |\n",
+        )
+        .map_err(|e| e.to_string())?;
+        correr(&self.dir, "git", &["add", "docs/MAQUINA.md"])?;
+        correr(&self.dir, "git", &["commit", "-q", "-m", "maquina"])?;
+        self.tip = correr(&self.dir, "git", &["rev-parse", "HEAD"])?;
+        Ok(())
+    }
+
     /// Ticket file plus the opt-in proyecto, so `--revisar` checks the
     /// report. The request id prefix (`RT-1`) is the ticket: no launch
     /// record change is needed. Returns the expected report path.
@@ -475,7 +498,8 @@ impl Mundo {
 /// answers `listo-para-entregar`).
 #[test]
 fn revisar_names_a_missing_transitions_section() -> Result<(), String> {
-    let m = Mundo::nuevo()?;
+    let mut m = Mundo::nuevo()?;
+    m.toca_la_maquina()?;
     let sha = m.tip.clone();
     let corto = sha[..8].to_string();
     m.con_ticket(
@@ -496,7 +520,8 @@ fn revisar_names_a_missing_transitions_section() -> Result<(), String> {
 /// SHA is no longer the dev's problem: the delivery appends it.
 #[test]
 fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
-    let m = Mundo::nuevo()?;
+    let mut m = Mundo::nuevo()?;
+    m.toca_la_maquina()?;
     let sha = m.tip.clone();
     let ruta = m.con_ticket(
         "RT-1",
@@ -514,21 +539,23 @@ fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
 }
 
 /// ENTREGA-REPORTE-DE-UNA: no report starts from a template. `--revisar`
-/// writes it at the expected path with the short SHA and refuses with the
-/// path; a second run with the completed report passes.
+/// writes it at the expected path with the short SHA and refuses listing
+/// the report's own problems. ENTREGAR-UNA-PASADA: the creation itself
+/// carries no refusal («reporte creado desde plantilla» is gone); a
+/// second run with the completed report passes.
 #[test]
 fn missing_report_starts_from_a_template() -> Result<(), String> {
-    let m = Mundo::nuevo()?;
+    let mut m = Mundo::nuevo()?;
+    m.toca_la_maquina()?;
     let ruta = m.con_ticket("RT-1", None)?;
     let sha = m.tip.clone();
     let corto = sha[..8].to_string();
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 2, "{out}{err}");
+    assert!(!err.contains("reporte creado desde plantilla"), "{err}");
+    assert!(err.contains("relleno sin tocar en `## Cambios`"), "{err}");
     assert!(
-        err.contains(&format!(
-            "reporte creado desde plantilla en {}",
-            ruta.display()
-        )),
+        err.contains("relleno sin tocar en `## Transiciones`") || err.contains("`## Transiciones`"),
         "{err}"
     );
     let creado = std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?;
@@ -640,6 +667,45 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
         serde_json::from_str(out2.trim()).map_err(|e| format!("reentrega: {e}"))?;
     assert_eq!(reentrega["status"], json!("delivered"), "{reentrega}");
     assert_eq!(reentrega["commit"], json!(m.tip), "{reentrega}");
+    Ok(())
+}
+
+/// AVISOS-SOLO-ACCION: with the owning mailbox being the PO box (PMs
+/// retired), a delivery lands as the `delivered` fact only — the PO
+/// mailbox gets no `[listo]` row.
+#[test]
+fn entregar_never_writes_the_po_box() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    // Point the order's owning mailbox at the PO box (`PO` by default).
+    let como_po = |mut v: Value| {
+        v.as_object_mut()
+            .map(|o| o.insert("pm".into(), json!("PO")));
+        v
+    };
+    let dev = m
+        .app
+        .join(".git")
+        .join("worktrees")
+        .join(ID)
+        .join("scrum-dev.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&dev).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&dev, como_po(v).to_string()).map_err(|e| e.to_string())?;
+    let log = m.root.join(".lanzar").join("log");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&log).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&log, format!("{}\n", como_po(v))).map_err(|e| e.to_string())?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--completo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let recibo: Value = serde_json::from_str(out.trim()).map_err(|e| e.to_string())?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    let buzon_po = std::fs::read_to_string(m.root.join("PO.md")).unwrap_or_default();
+    assert!(
+        !buzon_po.contains("[listo]"),
+        "the PO box takes no [listo] delivery row: {buzon_po}"
+    );
     Ok(())
 }
 
@@ -1061,7 +1127,7 @@ fn probar_runs_and_registers_the_selection_so_entregar_reuses_it() -> Result<(),
          grafo = \"ninguno\"\n\
          por_unidad = \"{{unidad}}\"\n\
          todas = \"todas\"\n",
-        corridas = corridas.display(),
+        corridas = escaped_path(&corridas),
     );
     let sha = m.config_en_worktree(&config)?;
     // 1. Corre la selección declarada (una fase no-cargo) y la registra.
@@ -1148,7 +1214,7 @@ fn probar_reuses_the_gate_green_of_the_tree_without_running() -> Result<(), Stri
          grafo = \"ninguno\"\n\
          por_unidad = \"{{unidad}}\"\n\
          todas = \"todas\"\n",
-        corridas = corridas.display(),
+        corridas = escaped_path(&corridas),
     );
     let sha = m.config_en_worktree(&config)?;
     let arbol = m.arbol(&sha);

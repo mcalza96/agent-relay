@@ -10,6 +10,8 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use relay_git::arbol::Git as _;
+
 use crate::cola::{self, Entrada, Nuevo};
 use crate::Error;
 
@@ -163,11 +165,34 @@ fn require_transitions(gestion: &Path, nuevo: &Nuevo) -> Result<(), Error> {
             sha,
         )
     });
+    // REPORTE-SECCIONES-GENERADAS: the project opted in above, but
+    // `## Transiciones` is only demanded when the delivered diff touches
+    // the state-machine files — the same narrowing `entregar` applies, so
+    // a report it accepted is not refused here. A diff that cannot be
+    // read (no sha, broken repo) stays fail-closed: demanded, as before.
+    let exige_transiciones = match nuevo.sha.as_deref().and_then(|sha| {
+        relay_git::arbol::GitCli
+            .correr(
+                Path::new(&nuevo.proyecto),
+                &["diff", "--name-only", &format!("origin/main...{sha}")],
+            )
+            .ok()
+    }) {
+        Some(salida) => {
+            let archivos: Vec<String> = salida
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect();
+            relay_core::maquina::toca_maquina(&archivos)
+        }
+        None => true,
+    };
     let problems = cola::report_problems(
         text.as_deref(),
         &shown,
         corto.as_deref(),
-        true,
+        exige_transiciones,
         maquina.as_deref(),
     );
     if problems.is_empty() {

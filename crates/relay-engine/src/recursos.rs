@@ -692,8 +692,8 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// The launch entry and receipt of one request, if both still match.
 fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Value)> {
-    let entry = crate::lanzamiento::entrada(root, id, git).ok()?;
-    let receipt = crate::receipt_base::show(root, id)?;
+    let entry = relay_engine_base::lanzamiento::entrada(root, id, git).ok()?;
+    let receipt = relay_engine_base::receipt_base::show(root, id)?;
     Some((entry, receipt))
 }
 
@@ -767,7 +767,7 @@ fn poda_state_path(root: &Path) -> PathBuf {
         root
     };
     base.join(".sesiones")
-        .join(crate::instalacion::DIR_ESTADO)
+        .join(relay_engine_base::instalacion::DIR_ESTADO)
         .join("poda-kept.json")
 }
 
@@ -888,7 +888,7 @@ fn poda_revision_path(root: &Path) -> PathBuf {
         root
     };
     base.join(".sesiones")
-        .join(crate::instalacion::DIR_ESTADO)
+        .join(relay_engine_base::instalacion::DIR_ESTADO)
         .join("poda-revision.json")
 }
 
@@ -1342,36 +1342,16 @@ pub fn plan_sweep(
 /// change skips its git re-check until [`INTERVALO_PODA_S`] passes.
 pub const PRUNE_PASS_CAP: usize = 10;
 
-/// A once-only notice for the owning PM of a kept worktree.
-#[derive(Debug)]
-pub struct PruneNotice {
-    /// Request the worktree belongs to.
-    pub request: String,
-    /// Owning PM mailbox (`PO` when no entry names one).
-    pub pm: String,
-    /// Request ticket (or the id when nothing names one).
-    pub ticket: String,
-    /// Spanish one-liner with the keep reason.
-    pub text: String,
-}
-
-/// Outcome of one prune pass: motor-log lines plus PM notices.
+/// Outcome of one prune pass: motor-log lines only. A kept worktree is
+/// a recorded fact (its line, with the reason); it never writes a
+/// mailbox row (AVISOS-SOLO-ACCION).
 #[derive(Debug, Default)]
 pub struct PruneOutcome {
     /// One line per retirement or newly kept worktree, for `motor.log`.
     pub lines: Vec<String>,
-    /// One notice per newly kept worktree, for its owning PM.
-    pub notices: Vec<PruneNotice>,
     /// Worktrees retired against the pass cap (kept worktrees are
     /// evaluated but never consume it).
     pub reviewed: usize,
-}
-
-/// The keep reason of a terminal effect, when the worktree was kept.
-fn kept_reason(out: &Value) -> Option<&str> {
-    out.get("kept")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
 }
 
 /// Whether a terminal outcome retired the worktree: the pass cap
@@ -1380,76 +1360,6 @@ fn retired_worktree(out: &Value) -> bool {
     out.get("freed")
         .and_then(Value::as_array)
         .is_some_and(|f| f.iter().any(|x| x == "worktree"))
-}
-
-/// Owning PM and ticket of a prune candidate: the receipt first (the
-/// reconciliar failure notice reads the same fields), then the launch
-/// entry, then the id itself.
-fn owner_of(
-    entry: Option<&Value>,
-    receipt: Option<&Value>,
-    id: &str,
-    po: &str,
-) -> (String, String) {
-    let campo = |clave: &str| {
-        receipt
-            .and_then(|r| r.get(clave))
-            .or_else(|| entry.and_then(|e| e.get(clave)))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    };
-    let pm = campo("pm").unwrap_or(po).to_string();
-    let ticket = campo("ticket").unwrap_or(id).to_string();
-    (pm, ticket)
-}
-
-/// Whether the kept worktree's owner is not a dev: a review lens
-/// (`REV-…` id or `rol=revisor`) or the PO's own request (`PO-…` id,
-/// `propio-<id>` session or a `propio` receipt), which by design carry no
-/// dev launch entry to act on. The shapes are asked of the modules that
-/// mint them, never re-typed here.
-fn dueno_no_dev(id: &str, primero: Option<&Value>, segundo: Option<&Value>) -> bool {
-    crate::revisores::es_id_revision(id)
-        || crate::pedido_propio::es_id_propio(id)
-        || [primero, segundo].into_iter().flatten().any(|datos| {
-            crate::revisores::es_revision(datos)
-                || crate::pedido_propio::es_sesion_propia(text(datos, "session"))
-                || crate::rework::propio_de(Some(datos))
-        })
-}
-
-/// Records a newly reported keep as a PM notice (the log line alone never
-/// reaches the owner). Called only when [`KeptMemory`] reported the line,
-/// so the notice fires once per reason like the line does.
-fn push_notice(
-    destino: &mut PruneOutcome,
-    id: &str,
-    dir: &Path,
-    out: &Value,
-    dueno: (String, String),
-    primero: Option<&Value>,
-    segundo: Option<&Value>,
-) {
-    let Some(motivo) = kept_reason(out) else {
-        return;
-    };
-    // A non-dev owner has no launch entry by design: asking its PM to
-    // release the worktree asks for what does not apply. A worktree gone
-    // from disk conserves nothing either — except a kept branch, whose
-    // commits still sit on disk waiting for a push.
-    if dueno_no_dev(id, primero, segundo) || (!dir.is_dir() && motivo != BRANCH_KEPT) {
-        return;
-    }
-    let (pm, ticket) = dueno;
-    destino.notices.push(PruneNotice {
-        request: id.to_string(),
-        pm,
-        ticket: ticket.clone(),
-        text: format!(
-            "[aviso] {ticket}: el worktree de {id} se conserva: {motivo} ({}). Libéralo (haz push o descarta) y la poda lo retira sola.",
-            dir.display()
-        ),
-    });
 }
 
 /// Terminal receipts whose worktree outlived its transition effect.
@@ -1468,7 +1378,6 @@ fn push_notice(
 /// The pass retires at most `tope` worktrees: kept ones are evaluated
 /// but never consume the cap, so a removable worktree behind any number
 /// of kept ones is still reached in the same pass.
-/// Returns the once-only PM notices of newly kept worktrees.
 pub fn reconcile_terminal_con_tope(
     root: &Path,
     git: &dyn Git,
@@ -1479,7 +1388,6 @@ pub fn reconcile_terminal_con_tope(
     let Ok(recibos) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
-    let po = relay_config::po_de_en(root);
     let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let mut revision = PodaRevision::cargar(root);
@@ -1507,16 +1415,6 @@ pub fn reconcile_terminal_con_tope(
             }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
-                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
-                push_notice(
-                    &mut salida,
-                    &id,
-                    Path::new(dir),
-                    &out,
-                    owner_of(entry.as_ref(), Some(&receipt), &id, &po),
-                    entry.as_ref(),
-                    Some(&receipt),
-                );
             }
             continue;
         }
@@ -1529,16 +1427,6 @@ pub fn reconcile_terminal_con_tope(
         }
         if let Some(line) = memoria.informa(&id, &out) {
             salida.lines.push(line);
-            let entry = crate::lanzamiento::entrada(root, &id, git).ok();
-            push_notice(
-                &mut salida,
-                &id,
-                Path::new(dir),
-                &out,
-                owner_of(entry.as_ref(), Some(&receipt), &id, &po),
-                entry.as_ref(),
-                Some(&receipt),
-            );
         }
     }
     memoria.guardar();
@@ -1718,7 +1606,6 @@ pub fn sweep_orphans_con_tope(
     tope: usize,
 ) -> PruneOutcome {
     let raiz = relay_core::fs::worktrees_root(project);
-    let po = relay_config::po_de_en(root);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
         return PruneOutcome::default();
     };
@@ -1793,15 +1680,6 @@ pub fn sweep_orphans_con_tope(
             }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
-                push_notice(
-                    &mut salida,
-                    &id,
-                    &dir,
-                    &out,
-                    owner_of(None, Some(marker), &id, &po),
-                    Some(marker),
-                    None,
-                );
             }
             continue;
         };
@@ -1811,7 +1689,7 @@ pub fn sweep_orphans_con_tope(
         if salida.reviewed >= tope {
             break;
         }
-        if crate::lanzamiento::entrada(root, &id, git).is_ok() {
+        if relay_engine_base::lanzamiento::entrada(root, &id, git).is_ok() {
             let out = on_terminal(root, &id, git, puerto);
             if retired_worktree(&out) {
                 salida.reviewed += 1;
@@ -1821,16 +1699,6 @@ pub fn sweep_orphans_con_tope(
             }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
-                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
-                push_notice(
-                    &mut salida,
-                    &id,
-                    &dir,
-                    &out,
-                    owner_of(entry.as_ref(), Some(receipt), &id, &po),
-                    entry.as_ref(),
-                    Some(receipt),
-                );
             }
             continue;
         }
@@ -1875,15 +1743,6 @@ pub fn sweep_orphans_con_tope(
         }
         if let Some(line) = memoria.informa(&id, &out) {
             salida.lines.push(line);
-            push_notice(
-                &mut salida,
-                &id,
-                &dir,
-                &out,
-                owner_of(None, Some(receipt), &id, &po),
-                Some(fuente),
-                Some(receipt),
-            );
         }
     }
     memoria.guardar();
@@ -1893,8 +1752,8 @@ pub fn sweep_orphans_con_tope(
 
 /// One motor pass over final worktrees (the ticket's pass): terminal
 /// receipts left unclosed first, then managed orphans — one shared cap
-/// of worktree retirements, one notice per request (the first reason
-/// wins when both halves see the same worktree).
+/// of worktree retirements (the first reported reason wins when both
+/// halves see the same worktree).
 pub fn prune_finals(
     root: &Path,
     project: &Path,
@@ -1910,11 +1769,6 @@ pub fn prune_finals(
     for line in mas.lines {
         if !salida.lines.contains(&line) {
             salida.lines.push(line);
-        }
-    }
-    for aviso in mas.notices {
-        if !salida.notices.iter().any(|n| n.request == aviso.request) {
-            salida.notices.push(aviso);
         }
     }
     salida

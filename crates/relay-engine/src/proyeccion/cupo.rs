@@ -1,23 +1,20 @@
-//! Machine quota from file-visible counts (fair share over `tope`).
+//! Machine quota from file-visible counts (one cap for every project).
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::cupo::Tipo;
 use crate::lanzables::Cupo;
+use relay_engine_base::cupo::Tipo;
 
-use super::rutas::realpath;
+use relay_engine_base::proyeccion::rutas::realpath;
 
-/// Quota decision from file-visible counts (fair share over `tope`).
-pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
+/// Quota decision from file-visible counts (one cap for every project).
+pub(crate) fn cupo_de(entrada: &crate::proyeccion::armar::Entrada, root: &Path) -> Cupo {
     let gestion = entrada.gestion;
     let casa = entrada.casa;
-    let memo_dir = entrada.memo_dir;
-    let ahora_epoch = entrada.ahora_epoch;
     let real = realpath(gestion);
-    let registrados = crate::contexto::proyectos_registrados(casa);
+    let registrados = relay_engine_base::contexto::proyectos_registrados(casa);
     let mut gestiones: Vec<String> = registrados
         .iter()
         .map(|(_, g)| realpath(Path::new(g)))
@@ -40,106 +37,19 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
         let viva = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(Some(&puerto), e);
         crate::lanzador::vivos::vivos_en(&raiz, &viva, Some(Tipo::Dev)).len() as u64
     };
-    let turno = crate::contexto::turno_actual(casa);
-    let mut conteo = std::collections::HashMap::new();
-    let mut con_demanda = BTreeSet::new();
-    for g in &gestiones {
-        conteo.insert(g.clone(), cuenta(g) as usize);
-        if *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch) {
-            con_demanda.insert(g.clone());
-        }
-    }
-    let (puede, motivo) = crate::cupo::reparto(
-        crate::cupo::cupo_maquina(casa, Tipo::Dev),
-        &conteo,
-        &real,
-        &|g| con_demanda.contains(g),
+    let total: u64 = gestiones.iter().map(|g| cuenta(g)).sum();
+    let (puede, motivo) = relay_engine_base::cupo::hay_cupo(
+        relay_engine_base::cupo::cupo_maquina(casa, Tipo::Dev),
+        total as usize,
     );
     Cupo { puede, motivo }
-}
-
-/// Whether another gestion has something launchable, quota aside.
-///
-/// A fresh memo answers. Otherwise the reader computes it (the gestion's
-/// rows before the machine quota, any without a motive) and memoizes it for
-/// one sweep. Unknown clock: fail-closed, demand.
-fn demanda_de(
-    entrada: &super::armar::Entrada,
-    memo_dir: &Path,
-    gestion: &str,
-    turno: i64,
-    ahora_epoch: Option<f64>,
-) -> bool {
-    demanda_de_otra(
-        entrada.casa,
-        entrada.ahora_min,
-        memo_dir,
-        gestion,
-        turno,
-        ahora_epoch,
-    )
-}
-
-/// [`demanda_de`] for callers without a gather of their own (the native
-/// launcher's machine quota): the same memo, the same computation.
-pub fn demanda_de_otra(
-    casa: Option<&Path>,
-    ahora_min: Option<u32>,
-    memo_dir: &Path,
-    gestion: &str,
-    turno: i64,
-    ahora_epoch: Option<f64>,
-) -> bool {
-    if pausada(casa, gestion) {
-        return false;
-    }
-    if let Some(d) = crate::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
-        return d;
-    }
-    let Some(ahora) = ahora_epoch else {
-        return true;
-    };
-    if !Path::new(gestion).join("inbox").is_dir() {
-        // A registered gestion without a mailbox can queue nothing.
-        return false;
-    }
-    let otra = super::armar::Entrada {
-        gestion: Path::new(gestion),
-        casa,
-        ahora_min,
-        ahora_epoch,
-        memo_dir,
-        estados: None,
-    };
-    // One refs read per repository and the on-disk main memo, not a
-    // `rev-parse` per line record per other project (CPU-RELAY).
-    let diffs = super::diffs::CacheDiffs::persistente(Path::new(gestion));
-    // Demand is evaluated before the quota, so the other gestion's own
-    // quota (and its own demand question) is never computed here.
-    let proyeccion = super::armar::leer_sin_cupo(&otra, &diffs);
-    let demanda = crate::lanzables::evaluar_sin_cupo(&proyeccion)
-        .iter()
-        .any(|f| f.motivo.is_none());
-    crate::contexto::escribir_memo_demanda(memo_dir, gestion, turno, ahora, demanda);
-    demanda
-}
-
-/// A paused project (`[[pausado]]` in `proyectos.toml`) launches nothing, so
-/// its pending rows never claim a share of the machine.
-fn pausada(casa: Option<&Path>, gestion: &str) -> bool {
-    let Some(casa) = casa else { return false };
-    relay_config::leer_registro(&casa.join("proyectos.toml")).is_ok_and(|r| {
-        r.pausado
-            .iter()
-            .any(|p| realpath(Path::new(&p.gestion)) == gestion)
-    })
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::cupo_de;
-    use crate::cupo::Tipo;
+    use relay_engine_base::cupo::Tipo;
     use serde_json::Value;
 
     /// CUPO-UN-CONTEO criterion 4: for the same state (a logged live dev,
@@ -199,13 +109,10 @@ mod tests {
             format!("[topes]\ndevs_maquina = {del_lanzador}\n"),
         )
         .unwrap();
-        let memo = dir.path().join("memo");
         let entrada = super::super::armar::Entrada {
             gestion: &gestion,
             casa: Some(&casa),
             ahora_min: None,
-            ahora_epoch: Some(1_700_000_000.0),
-            memo_dir: &memo,
             estados: None,
         };
         let cupo = cupo_de(&entrada, &inbox);

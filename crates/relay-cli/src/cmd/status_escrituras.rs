@@ -24,8 +24,6 @@ fn registrar_decision(
 ) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox")))
         .map_err(|e| format!("{ticket}: no se pudo abrir el registro de decisiones; {e}"))?;
-    let n = relay_log::next_event_id(&base)
-        .map_err(|e| format!("{ticket}: no se pudo numerar la decisión; {e}"))?;
     relay_log::record_ticket_decision(
         &mut base,
         ticket,
@@ -33,7 +31,7 @@ fn registrar_decision(
         nota,
         &relay_core::entorno::now_stamp(),
         "relay-status",
-        &format!("{origen}#{n}"),
+        relay_log::Origen::numerado(origen),
     )
     .map_err(|e| format!("{ticket}: no se registró la decisión; {e}"))?;
     Ok(())
@@ -200,8 +198,8 @@ fn mapa_del_alta(gestion: &Path, titulo: &str) {
         .and_then(|c| c.mapa);
     let proyecto = proyecto.to_string_lossy().into_owned();
     let (cuerpo, medicion) =
-        relay_engine::lanzador::mapa::generar_alta(cfg.as_ref(), titulo, &proyecto);
-    relay_engine::lanzador::mapa::registrar_alta(&gestion.join("inbox"), &medicion);
+        relay_engine_base::lanzador::mapa::generar_alta(cfg.as_ref(), titulo, &proyecto);
+    relay_engine_base::lanzador::mapa::registrar_alta(&gestion.join("inbox"), &medicion);
     if let Some(cuerpo) = cuerpo {
         println!();
         println!("Mapa de los Files: revisa quién los usa fuera de Files y sus gemelos");
@@ -531,7 +529,6 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
         } else {
             format!("{fecha}T00:00:00Z")
         };
-        let n = relay_log::next_event_id(&base).map_err(|e| format!("sembrar decisiones: {e}"))?;
         relay_log::record_ticket_decision(
             &mut base,
             ticket,
@@ -539,7 +536,7 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
             &nota,
             &ts,
             "relay-status",
-            &format!("ticket.decidido.seed:{ticket}#{n}"),
+            relay_log::Origen::numerado(format!("ticket.decidido.seed:{ticket}")),
         )
         .map_err(|e| format!("sembrar decisiones: {e}"))?;
     }

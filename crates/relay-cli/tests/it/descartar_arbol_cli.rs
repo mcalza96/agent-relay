@@ -12,16 +12,15 @@ use relay_core::proceso::{terminar_arbol, viva};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// Direct children of `pid`, from `pgrep` (no process-table twin in tests).
+/// Direct children of `pid`, from the process table
+/// (`proceso::listar`): `pgrep` does not exist on Windows.
 fn hijos(pid: i32) -> Vec<i32> {
-    let out = Command::new("pgrep")
-        .arg("-P")
-        .arg(pid.to_string())
-        .output()
-        .expect("pgrep");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| l.trim().parse().ok())
+    let target = pid as u32;
+    relay_core::proceso::listar()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.ppid == target)
+        .map(|p| p.pid as i32)
         .collect()
 }
 
@@ -57,7 +56,7 @@ fn descartar_ends_the_live_gate_owner_tree_not_just_its_pid() {
     let m = Mundo::nuevo();
     // Fake owner: `sh` with a `sleep` child in another process group, so a
     // bare PID kill would orphan it.
-    let mut dueno = Command::new("sh")
+    let mut dueno = Command::new(relay_core::proceso::shell().expect("a shell"))
         .arg("-c")
         .arg("set -m; sleep 300 & wait")
         .spawn()

@@ -10,11 +10,11 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::lanzamiento::ubicacion;
-use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
-use relay_engine::merge_cli::{mergear, Mergear, MSJ_SIN_ROJO_CON_PEDIDO};
-use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::Previo;
+use relay_engine_base::lanzamiento::ubicacion;
+use relay_engine_entrega::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
+use relay_engine_entrega::merge_cli::{mergear, Mergear, MSJ_SIN_ROJO_CON_PEDIDO};
+use relay_engine_entrega::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -163,6 +163,47 @@ fn the_cli_and_the_auto_merge_leave_one_live_row() {
     assert_eq!(relay_gate::cola_io::leer(&c.gestion).unwrap().len(), 1);
     let de_nuevo = gate(&mergear(&por_pr(&c, &f)).unwrap());
     assert_eq!(de_nuevo, auto);
+}
+
+/// ORIGEN-EN-LA-ESCRITURA: `mergear` over an order `merge_auto` already
+/// queued on the same head returns the existing queue row (exit 0 path)
+/// and records no second `EncoladaMerge`.
+#[test]
+fn mergear_over_an_auto_queued_head_returns_the_existing_row_without_a_second_encolada() {
+    let c = caso();
+    lanzar(&c, &["T-1"]);
+    recibo(&c, "T-1", json!({}));
+    firmar(&c);
+    let f = FakeGitHub::default();
+    let auto = merge_si_cumple(&Auto {
+        root: &c.root,
+        pr: 7,
+        git: &GitCli,
+        forja: &f,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap();
+    let Veredicto::Procede(Resultado::Encolado(auto_id)) = auto else {
+        panic!("{auto:?}")
+    };
+    let encoladas = || -> i64 {
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        base.query_row(
+            "SELECT COUNT(*) FROM eventos WHERE tipo = 'EncoladaMerge'",
+            [],
+            |fila| fila.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(encoladas(), 1, "merge_auto dejó una sola EncoladaMerge");
+    let manual = mergear(&por_pr(&c, &f)).unwrap();
+    assert_eq!(gate(&manual), auto_id, "devuelve la fila existente");
+    assert_eq!(
+        encoladas(),
+        1,
+        "mergear no registra un segundo EncoladaMerge"
+    );
+    assert_eq!(relay_gate::cola_io::leer(&c.gestion).unwrap().len(), 1);
 }
 
 #[test]

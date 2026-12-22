@@ -1664,6 +1664,7 @@ pub fn deliver(
         detail,
         no_data,
         warnings: warnings_run,
+        seeded,
     } = crate::tree::run(&setup, git, true)?;
     let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed_f64 = started.elapsed().as_secs_f64();
@@ -1719,6 +1720,9 @@ pub fn deliver(
     // slot this run waited for, so the panel and the metrics show the gate
     // time lost to slots.
     let ranuras_s = espera_ranuras(&run.output);
+    // GATE-TARGET-SEMBRADO: whether the tree started seeded from the
+    // `[estado]` store, so a seeding pilot measures off the row.
+    row.insert("sembrado".to_string(), json!(seeded));
     row.insert(
         "espera_s".to_string(),
         json!(redondear_s(req.wait_s + ranuras_s)),
@@ -1807,6 +1811,10 @@ pub struct FullRequest {
     /// suite; when the head contains it and the project declares
     /// `gate_entrega`, only that selection over `desde..head` runs.
     pub seleccion_desde: Option<String>,
+    /// Run the whole declared suite over this head even when the selection
+    /// over F would apply: the inherited-red base run judges main's own
+    /// tree whole, and the inline delivery gate is a full gate.
+    pub complete_suite: bool,
     /// Free-disk measurement and floor of the gate guard: production entry
     /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
     /// (no host read). See [`crate::tree::Disco`].
@@ -1816,6 +1824,10 @@ pub struct FullRequest {
 /// Motive of a merge gate that ran the selection after main moved outside
 /// the queue under an F already green.
 pub const OUTSIDE_ADVANCE: &str = "main avanzó fuera de la cola: selección";
+
+/// Motive of a merge gate that ran the selection over its own F (first
+/// parent..F) with no green base.
+pub const SELECTION_OVER_F: &str = "selección sobre F";
 
 /// The resolved base and the declared selection phases when the request may
 /// skip the full suite (`FullRequest::seleccion_desde`); `None` runs it whole.
@@ -1843,6 +1855,46 @@ fn selection_since(
         return None;
     }
     Some((desde, steps))
+}
+
+/// The selection over the merge F itself when no green base applies
+/// ([`selection_since`]): base is F's first parent and the seed is
+/// `first_parent..F`, so a change the F carries from main selects its
+/// dependents too, never only the PR's own diff. `None` — the full suite —
+/// when no `gate_entrega` is declared, the first parent cannot be read,
+/// the selection declares no `{seleccion}`, its measure is unreadable
+/// (every unit) or it reaches the declared `amplia` share.
+fn selection_over_f(
+    req: &FullRequest,
+    config: &relay_config::proyecto::ProyectoConfig,
+    git: &dyn relay_git::arbol::Git,
+    tip: &str,
+) -> Option<(String, Vec<String>)> {
+    config.gate_entrega.as_ref()?;
+    let base = first_parent_of_merge(git, &req.project, tip)?;
+    let declared = phases(&selection(config));
+    if declared.is_empty()
+        || !declared.iter().any(|c| c.contains(crate::seleccion::MARCA))
+        || declared.iter().any(|c| bare_gate_var(c).is_some())
+    {
+        return None;
+    }
+    let mut env = BTreeMap::new();
+    env.insert("GATE_BASE".to_string(), base.clone());
+    env.insert("GATE_HEAD".to_string(), tip.to_string());
+    let (steps, amplia) =
+        crate::seleccion::expandir_entrega(declared, config, git, &req.project, &env).ok()?;
+    if amplia.is_some() {
+        return None;
+    }
+    let cfg = config.seleccion.as_ref()?;
+    if matches!(
+        crate::seleccion::alcance(cfg, git, &req.project, &base, tip),
+        crate::seleccion::Alcance::Todas
+    ) {
+        return None;
+    }
+    Some((base, steps))
 }
 
 /// Single green predicate of a book row (`runner.verde`).
@@ -2163,7 +2215,17 @@ pub fn full(
         if !verifier.is_file() {
             return Err(Error::Payload(NO_GATE.to_string()));
         }
-        steps = vec![format!("bash {} {tip}", verifier.display())];
+        // The phase runs under `proceso::shell()` (see `run_phases_con_corte`);
+        // its `bash` resolves inside that shell (Git Bash on Windows, whose
+        // PATH leads with its own bin — never the WSL stub a bare Windows
+        // PATH can carry). The verifier path must ride quoted in its
+        // external spelling: a bare `display()` (`C:\...`) is mangled by
+        // that shell's backslash escapes and split on spaces.
+        steps = vec![format!(
+            "bash {} {}",
+            relay_core::texto::citar(&relay_core::fs::ruta_externa(&verifier)),
+            relay_core::texto::citar(&tip)
+        )];
     }
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     let mut extra = cache_env;
@@ -2173,15 +2235,43 @@ pub fn full(
     let desde = (!in_place)
         .then(|| selection_since(req, &config, git, &tip))
         .flatten();
-    if let Some((desde, selection)) = &desde {
+    // Without a green base, the selection over F itself (first
+    // parent..F) replaces the full suite when it resolves narrowly;
+    // a `complete_suite` request always runs the whole declared suite.
+    let sobre_f = if desde.is_none() && !in_place && !req.complete_suite {
+        selection_over_f(req, &config, git, &tip)
+    } else {
+        None
+    };
+    let seleccion = desde.clone().or(sobre_f);
+    if let Some((base, selection)) = &seleccion {
         steps = selection.clone();
-        extra.insert("GATE_BASE".to_string(), desde.clone());
+        extra.insert("GATE_BASE".to_string(), base.clone());
         extra.insert("GATE_HEAD".to_string(), tip.clone());
-        row.insert(
-            "motivo".to_string(),
-            Value::from(format!("{OUTSIDE_ADVANCE} {desde:.12}..F")),
-        );
-        row.insert("desde_verde".to_string(), Value::from(desde.clone()));
+        if desde.is_some() {
+            row.insert(
+                "motivo".to_string(),
+                Value::from(format!("{OUTSIDE_ADVANCE} {base:.12}..F")),
+            );
+            row.insert("desde_verde".to_string(), Value::from(base.clone()));
+        } else {
+            row.insert(
+                "motivo".to_string(),
+                Value::from(format!("{SELECTION_OVER_F} {base:.12}..F")),
+            );
+            row.insert("seleccion_desde".to_string(), Value::from(base.clone()));
+        }
+    } else if let Some(base) = &gate_base {
+        if base != &tip {
+            // The full branch exports the same pair (the base resolved above
+            // and the tip), so a phase guard can read the diff it must judge;
+            // without a resolved base both stay absent and guards fail closed.
+            // A base resolved to the tip itself (the inherited-red rerun asks
+            // for the base tree alone) would export an empty diff and let
+            // every guard skip, so that case also leaves both absent.
+            extra.insert("GATE_BASE".to_string(), base.clone());
+            extra.insert("GATE_HEAD".to_string(), tip.clone());
+        }
     }
     let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
         .map_err(Error::Payload)?;
@@ -2210,6 +2300,7 @@ pub fn full(
         detail,
         no_data,
         warnings: warnings_run,
+        seeded,
     } = if in_place {
         // GATE-CANCELA-MERGEADA: before each phase the run asks whether
         // the PR it judges is still open; merged or closed aborts there.
@@ -2237,12 +2328,12 @@ pub fn full(
         summary.as_ref(),
         names.as_ref(),
         config.topes.gate_tope_s,
-        if desde.is_some() {
+        if seleccion.is_some() {
             NO_RESULTS
         } else {
             NO_RESULTS_FULL
         },
-        desde.is_some(),
+        seleccion.is_some(),
     );
     // A red with named failures is re-run alone on the tested tree: what
     // passes alone is machine-dependent, not a regression of the PR.
@@ -2259,7 +2350,7 @@ pub fn full(
     let settled = settle_red(
         run.code,
         names,
-        desde.is_some(),
+        seleccion.is_some(),
         crate::verdict::fase_roja(&run.output),
         result,
         outcome,
@@ -2271,7 +2362,7 @@ pub fn full(
     let mut warnings = warnings;
     warnings.extend(settled.notices);
     let result = match settled.result {
-        "ok" if desde.is_some() => "ok-incremental",
+        "ok" if seleccion.is_some() => "ok-incremental",
         other => other,
     };
     if let Some(phase) = inherited {
@@ -2286,6 +2377,8 @@ pub fn full(
     // so the panel and the metrics show the gate time lost to slots.
     let ranuras_s = espera_ranuras(&run.output);
     for (k, v) in [
+        // GATE-TARGET-SEMBRADO: whether the tree started seeded.
+        ("sembrado", json!(seeded)),
         ("espera_s", json!(redondear_s(req.wait_s + ranuras_s))),
         ("espera_ranuras_s", json!(redondear_s(ranuras_s))),
         ("duracion_s", json!(elapsed.max(1))),
@@ -2294,7 +2387,7 @@ pub fn full(
         ("carga_1m", json!(load)),
         (
             "modo",
-            json!(if desde.is_some() {
+            json!(if seleccion.is_some() {
                 "incremental"
             } else {
                 "completa"
@@ -2338,7 +2431,7 @@ pub fn full(
     save_log(&req.gestion, &mut row, &run.output);
     record(&req.gestion, &row)?;
     // A selection proves the delta, not the whole tree: never cached green.
-    if desde.is_none() && green(&row) {
+    if seleccion.is_none() && green(&row) {
         mark_green(git, &req.project, &req.gestion, &tree);
     }
     Ok(Report {

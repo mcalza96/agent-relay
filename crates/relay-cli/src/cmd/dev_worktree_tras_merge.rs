@@ -1,7 +1,7 @@
 //! `relay dev_worktree cerrar_tras_merge`: argument parsing over
-//! [`relay_engine::tras_merge`].
+//! [`relay_engine_motor::tras_merge`].
 
-use relay_engine::tras_merge::{cerrar_tras_merge, Merge};
+use relay_engine_motor::tras_merge::{cerrar_tras_merge, Merge};
 use serde_json::Value;
 use std::path::Path;
 

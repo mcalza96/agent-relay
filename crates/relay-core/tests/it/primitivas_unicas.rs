@@ -565,15 +565,15 @@ fn no_raw_file_lock_outside_fs() {
             "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido); reclamar al entrar a main",
         ),
         (
-            "relay-engine/src/despertar.rs",
+            "relay-engine-servicio/src/despertar.rs",
             "usa fs4 portable; fuera del alcance de los 8 archivos del ticket",
         ),
         (
-            "relay-engine/src/firmante.rs",
+            "relay-engine-base/src/firmante.rs",
             "en vuelo por NR-NOMBRES-Y-ESTADO; reclamar al entrar a main",
         ),
         (
-            "relay-engine/src/merge_cadena.rs",
+            "relay-engine-merge/src/merge_cadena.rs",
             "fuera del alcance de los 8 archivos del ticket",
         ),
         (
@@ -647,12 +647,12 @@ fn no_raw_file_lock_outside_fs() {
 /// naming the inspection binaries `"ps"`/`"lsof"`/`"pgrep"` fail
 /// everywhere — the owner included, it reads `sysinfo` now — and
 /// `"launchctl"` lives only in the unix implementation inside
-/// `relay-engine/src/instalacion.rs`. No exceptions: the list starts
+/// `relay-engine-base/src/instalacion.rs`. No exceptions: the list starts
 /// empty and only shrinks (it cannot grow back). Production lines only:
 /// `#[cfg(test)]` to end of file is out of scope, like the locks above.
 #[test]
 fn no_ps_lsof_pgrep_anywhere_and_launchctl_only_in_instalacion_unix() {
-    const SERVICE_OWNER: &str = "relay-engine/src/instalacion.rs";
+    const SERVICE_OWNER: &str = "relay-engine-base/src/instalacion.rs";
     const BANNED: &[&str] = &["\"ps\"", "\"lsof\"", "\"pgrep\""];
     let root = workspace_root();
     let mut files = vec![];
@@ -1471,9 +1471,9 @@ const DOBLES: &[ReglaDoble] = &[
     },
     ReglaDoble {
         nombre: "Mundo",
-        dueno: "relay-engine/src/testkit.rs",
+        dueno: "relay-engine-entrega/src/testkit.rs",
         linea_base: &[
-            "relay-engine/src/motor_real.rs",
+            "relay-engine-motor/src/motor_real.rs",
             "relay-engine/tests/it/entrega_motor.rs",
             "relay-engine/tests/it/motor_reglas.rs",
             "relay-engine/tests/it/pr_quieta.rs",
@@ -1794,12 +1794,16 @@ fn palabras_espanolas(texto: &str, palabras: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Every source file of the testkit modules of relay-core and relay-engine.
+/// Every source file of the testkit modules of relay-core and relay-engine-entrega.
 fn collect_testkit(out: &mut Vec<PathBuf>) {
     let root = workspace_root().join("crates");
     collect_rs(&root.join("relay-core").join("src").join("testkit"), out);
     out.push(root.join("relay-core").join("src").join("testkit.rs"));
-    out.push(root.join("relay-engine").join("src").join("testkit.rs"));
+    out.push(
+        root.join("relay-engine-entrega")
+            .join("src")
+            .join("testkit.rs"),
+    );
 }
 
 /// TESTKIT-EN-INGLES: no testkit identifier uses a Spanish word.

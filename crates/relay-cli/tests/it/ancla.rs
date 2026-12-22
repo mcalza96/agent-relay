@@ -50,7 +50,7 @@ fn corre(dir: &Path, buzon: Option<&str>, extra: &[&str]) -> (i32, String) {
     for var in [
         "AGENT_RELAY_BUZON",
         "PM_LINE",
-        "SCRUM_GESTION",
+        "AGENT_RELAY_GESTION",
         "GESTION",
         "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_TEST_GESTION_DIR",

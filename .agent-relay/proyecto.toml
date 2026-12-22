@@ -10,10 +10,16 @@
 # RUST-12 (M-79): `cargo fmt --check` y `cargo deny check` cierran el gate.
 # GATE-6-WORKERS (dueño 2026-12-04 23:4x, D-241): con un gate a la vez (gate_carril_entrega = 0)
 # la suite completa usa 6 intérpretes; 10 núcleos. Medir contra 304 s (G-2796 F, 4 workers).
+# GATE-FASES-POR-DIFF: `scripts/gate-fases.sh <fase>` decides from
+# GATE_BASE..GATE_HEAD whether clippy must run (a crates `.rs` or a
+# manifest changed) and whether the Windows check must run (a manifest
+# changed, or a changed crates `.rs` naming a platform marker at the
+# head); a missing GATE_BASE runs both (fail-closed). The core exports
+# the pair on the full branch too and knows nothing of either phase.
 gate = [
   "CARGO_BUILD_JOBS=4 cargo nextest run --workspace --profile ci",
-  "CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings",
-  "cargo check --workspace --all-targets --target x86_64-pc-windows-gnu",
+  'if scripts/gate-fases.sh clippy; then CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings; fi',
+  'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
 ]
@@ -266,6 +272,20 @@ CARGO_INCREMENTAL = "0"
 # the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.
 CARGO_BUILD_JOBS = "4"
 
+# GATE-TARGET-SEMBRADO pilot (owner 2026-12-21): seed each gate tree's
+# `target/` from the store keyed by Cargo.lock, so the registry units stop
+# recompiling cold in every gate. OFF by default: `piloto = false` reads
+# as no `[estado]` at all (nothing clones or publishes). The PO flips it
+# to true, measures 3 gates — the row records `sembrado` per run — and
+# compares suite results too (incident #1050: a seeded target carries the
+# origin tree's absolute paths; the gate sanitizes foreign dep-info and
+# build-script state on seeding, and this project keeps its own `target/`
+# per tree, never a shared one).
+[estado]
+caches = ["target"]
+clave = ["Cargo.lock"]
+piloto = false
+
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
 
@@ -284,6 +304,7 @@ env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT =
 # The shared server keeps the TMPDIR it starts with; the core starts it from
 # a stable one so a gate deleting its temp dir never breaks every build.
 server = "sccache --start-server"
+server_stop = "sccache --stop-server"
 
 # REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
 # el lector de reglas del contrato; la enseñanza de la frontera y el rechazo salen de aquí.
@@ -346,10 +367,10 @@ ruta = "crates/relay-rules/src/lib.rs"
 [[regla]]
 id = "R7"
 porque = "el literal del directorio de cola duplicado permite que dos lectores apunten a colas distintas"
-arreglo = "declara la ruta en crates/relay-engine/src/proyeccion/rutas.rs y léela desde ahí"
+arreglo = "declara la ruta en crates/relay-engine-base/src/proyeccion/rutas.rs y léela desde ahí"
 dueno = "dueño"
 ticket = "LANZAR-LECTOR-CANDADO"
-ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
+ruta = "crates/relay-engine-base/src/proyeccion/rutas.rs"
 
 
 
@@ -359,16 +380,23 @@ ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
 # zones merges with the PM's `revisar ok` plus a green gate, without
 # `aprobar:tecnica`. Globs from config, never hard-coded paths.
 [firma]
-zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
+zonas = ["crates/relay-gate/**", "crates/relay-engine/**", "crates/relay-engine-*/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]
 
 # DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del
 # gate (regla 6). En sesión de dev el guard común (`adapters/lib`) rechaza
 # cualquier comando que contenga uno de estos fragmentos, salvo que
 # seleccione (`-p`/`--test`), y nombra `seleccion` como alternativa.
+# DEV-SIN-SUITE-DE-CRATE (dueño 2026-12-21): con `marcadores`, un segmento
+# que empieza con un prefijo de `[tests] runner` y no trae ninguno de estos
+# marcadores es la suite de un crate y también se rechaza, aunque traiga
+# `-p`/`--test`; un marcador presente deja pasar el segmento porque filtra
+# de verdad. `<test>` casa un nombre tras `--` que no empieza con `-`.
+# Sin la clave, la regla se comporta como antes.
 # La lista vive aquí, no en el código: la regla es agnóstica al lenguaje.
 [suite-dev]
 completa = ["cargo test --workspace", "cargo nextest run --workspace"]
+marcadores = ["-E", "--exact", "-- <test>", "test("]
 seleccion = "cargo nextest run --profile ci -p <crate>"
 
 # TESTS-EN-EL-HOOK (dueño 2026-12-20): qué comando es una corrida de tests para
@@ -402,15 +430,25 @@ codigo = ["rs"]
 # worktree del pedido). VEREDICTO-COMBINADO: la ronda se combina en un
 # veredicto; `decide` (por defecto "off") dice si mueve el pedido: "off" lo
 # deja como decisión sombra que mide `relay metricas`, "fuera_de_zona" aprueba
-# o devuelve los heads fuera de las zonas [firma]. Sin `[revisores]` no corre
-# nada.
+# o devuelve los heads fuera de las zonas [firma] y "aprobar_fuera_de_zona"
+# solo aprueba. Sin `[revisores]` no corre nada.
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]
 # LENTE-NUCLEO (HECHOS-REGISTRO): lentes extra que corren SOLO en heads que tocan una
 # zona [firma], después de `lentes` y sin contar contra `n`. En sombra: su
 # Revisado se mide, pero el veredicto combinado no lo lee hasta FIRMA-ZONAS.
-lentes_zona = ["nucleo"]
+# LENTES-SIN-NUCLEO (dueño 2026-12-21): apagada mientras sea sombra; gastaba
+# un tercio de los tokens de lentes (13,8 M en 83 sesiones desde el 20-12) con
+# recall 54 %. Se vuelve a declarar cuando su veredicto decida.
+lentes_zona = []
+# CONFIANZA-CALIBRADA: a unanimous round approves from `medium` up; a vote
+# below it still escalates as low_confidence. Absent: `high`.
+confianza_min = "medium"
+# DECIDE-FUERA-DE-ZONA (owner 2026-12-21): the round approves on its own only
+# outside every `[firma]` zone and with no deleted assertions; returns and
+# escalations stay with the PO.
+decide = "aprobar_fuera_de_zona"
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).

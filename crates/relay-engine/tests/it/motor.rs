@@ -6,8 +6,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_core::tiempo::instante_de;
-use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
-use relay_engine::instalacion::{plist, proyectos_de};
+use relay_engine_base::instalacion::{plist, proyectos_de};
+use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
 use std::path::{Path, PathBuf};
 
 /// Recorded alarms: `(ticket, event, text)`.
@@ -70,7 +70,7 @@ impl Casa {
             ahora,
             avisos,
             0,
-            relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
         )
     }
 
@@ -85,7 +85,7 @@ impl Casa {
         tick(Tick {
             casa: &self.casa,
             ahora,
-            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &fuente,
             avisos,
@@ -109,12 +109,12 @@ impl Casa {
         tick(Tick {
             casa: &self.casa,
             ahora,
-            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &fuente,
             avisos,
             relay_procesos: 0,
-            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
             sleep_hold: Some(hold),
             legacy: None,
             reconciliar: None,
@@ -204,11 +204,11 @@ fn plazo_vence_y_escala_una_vez_entre_reinicios() {
     assert!(reporte
         .acciones
         .iter()
-        .any(|(_, a)| matches!(a, relay_engine::plazos::Accion::Vence(_))));
+        .any(|(_, a)| matches!(a, relay_engine_base::plazos::Accion::Vence(_))));
     assert!(reporte
         .acciones
         .iter()
-        .any(|(_, a)| matches!(a, relay_engine::plazos::Accion::Escala(_))));
+        .any(|(_, a)| matches!(a, relay_engine_base::plazos::Accion::Escala(_))));
     assert_eq!(graba.avisos.len(), 2);
     // A restarted daemon reloads the persisted memory: no second fire.
     let mut otra = Graba::default();
@@ -296,9 +296,9 @@ fn instalar_imprime_un_plist_para_toda_la_maquina() {
     assert!(texto.contains(&casa.casa.to_string_lossy() as &str));
     assert!(texto.contains("<key>KeepAlive</key>"));
     // The launcher it runs keeps the self-hosted mode of the install shell.
-    assert!(texto.contains("<key>SCRUM_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"));
+    assert!(texto.contains("<key>AGENT_RELAY_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"));
     let sin = plist("relay", "casa", "PATH", "");
-    assert!(!sin.contains("SCRUM_SELF_HOSTED"));
+    assert!(!sin.contains("AGENT_RELAY_SELF_HOSTED"));
 }
 
 #[test]

@@ -7,7 +7,7 @@
 //! declared state and the warm tree.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::{init, Builder, Repo};
+use relay_core::testkit::repo::{escaped_path, init, Builder, Repo};
 use relay_gate::delivery::{full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
@@ -92,7 +92,7 @@ fn a_green_tree_is_not_run_twice_and_regate_forces_it_with_its_reason() {
     let (r, g, head) = repo(
         &format!(
             "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo run >> {}\"\njunit = \"r/a.xml\"\n",
-            runs_file.display()
+            escaped_path(&runs_file)
         ),
         &[],
     );
@@ -487,7 +487,7 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     let (r, g, base) = repo(
         &format!(
             "gate = \"exit 7\"\ngate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
-            rango.display()
+            escaped_path(&rango)
         ),
         &[],
     );
@@ -521,6 +521,471 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
         "a base the head lacks runs the suite"
     );
     assert_eq!(book(g.path())[1]["modo"], "completa");
+}
+
+// GATE-FASES-POR-DIFF: the full branch exports the resolved base and the
+// tip to its phases, so a phase guard can diff what it must judge even
+// when no selection ran.
+#[test]
+fn a_full_gate_without_selection_exports_gate_base_and_head() {
+    let out = tempfile::tempdir().unwrap();
+    let rango = out.path().join("rango.txt");
+    let (r, g, base) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
+            rango.display()
+        ),
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("otro"), "x").unwrap();
+    r.git(&["add", "otro"]).unwrap();
+    r.git(&["commit", "-q", "-m", "head over base"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let req = FullRequest {
+        gate_base: Some(base.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(
+        std::fs::read_to_string(&rango).unwrap().trim(),
+        format!("{base}..{head}")
+    );
+}
+
+// GATE-FASES-POR-DIFF round 2: a gate_base resolved to the tip itself
+// (the inherited-red rerun of the base tree, heredado.rs) must not export
+// the pair: an empty base..tip diff would let every guarded phase skip
+// and read the base tree as a complete green. With both absent the
+// guards fail closed and run, as they did before the pair existed.
+#[cfg(unix)]
+#[test]
+fn a_full_gate_with_gate_base_equal_to_head_leaves_guards_to_run() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("guardas.txt");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let (r, g, head) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && if bash {} clippy; then echo clippy >> {}; fi && if bash {} windows; then echo windows >> {}; fi\"\njunit = \"r/a.xml\"\n",
+            script.display(),
+            runs.display(),
+            script.display(),
+            runs.display(),
+        ),
+        &[],
+    );
+    let req = FullRequest {
+        gate_base: Some(head.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(
+        std::fs::read_to_string(&runs).unwrap(),
+        "clippy\nwindows\n",
+        "both guards fail closed when gate_base resolves to the tip"
+    );
+}
+
+#[cfg(unix)] // the guard is the bash script the POSIX merge gate runs
+fn gate_phase_runs(app: &Path, phase: &str, base: Option<&str>, head: &str) -> bool {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script)
+        .arg(phase)
+        .current_dir(app)
+        .env("GATE_HEAD", head);
+    match base {
+        Some(base) => {
+            cmd.env("GATE_BASE", base);
+        }
+        None => {
+            cmd.env_remove("GATE_BASE");
+        }
+    }
+    cmd.status().unwrap().success()
+}
+
+// GATE-FASES-POR-DIFF: docs-only diff skips both phases, a plain `.rs`
+// runs clippy only, a platform-marked `.rs` and a manifest change run
+// both, and a missing GATE_BASE fails closed to both.
+#[cfg(unix)]
+#[test]
+fn gate_phases_script_skips_only_what_the_diff_cannot_change() {
+    let (mut r, _g, base) = repo("junit = \"r/a.xml\"\n", &[]);
+    let app = r.app().to_path_buf();
+
+    r.write("docs.md", "x").unwrap();
+    let head = r.commit("docs only").unwrap();
+    assert!(!gate_phase_runs(&app, "clippy", Some(&base), &head));
+    assert!(!gate_phase_runs(&app, "windows", Some(&base), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub fn x() {}\n").unwrap();
+    let head = r.commit("plain rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(!gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "#[cfg(unix)]\npub fn x() {}\n")
+        .unwrap();
+    let head = r.commit("marked rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    // A large marked `.rs` whose marker sits on line 1 must still run
+    // windows: `git grep` without a pipe cannot die of SIGPIPE there.
+    let prev = head;
+    let mut grande = String::from("#[cfg(unix)]\npub fn g() {}\n");
+    grande.push_str(&"// padding\n".repeat(20_000));
+    assert!(grande.len() > 200 * 1024);
+    r.write("crates/demo/lib.rs", &grande).unwrap();
+    let head = r.commit("large marked rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write(
+        "crates/demo/lib.rs",
+        "#[cfg(not(windows))]\npub fn n() {}\n",
+    )
+    .unwrap();
+    let head = r.commit("cfg not windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub const W: bool = cfg!(windows);\n")
+        .unwrap();
+    let head = r.commit("cfg bang windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub const U: bool = cfg!(unix);\n")
+        .unwrap();
+    let head = r.commit("cfg bang unix rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write(
+        "crates/demo/lib.rs",
+        "#[cfg(not(any(unix, windows)))]\npub fn n() {}\n",
+    )
+    .unwrap();
+    let head = r.commit("cfg not any unix windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("Cargo.lock", "version = 4\n").unwrap();
+    let head = r.commit("lockfile").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    assert!(gate_phase_runs(&app, "clippy", None, &head));
+    assert!(gate_phase_runs(&app, "windows", None, &head));
+}
+
+/// One unit of the selection tests: a crate manifest (with `deps` as
+/// dev-dependencies) and an empty library.
+fn unidad(nombre: &str, deps: &[&str]) -> Vec<(String, String)> {
+    let mut toml = format!("[package]\nname = \"{nombre}\"\n[dev-dependencies]\n");
+    for dep in deps {
+        toml.push_str(&format!("{dep} = {{ path = \"../{dep}\" }}\n"));
+    }
+    vec![
+        (format!("crates/{nombre}/Cargo.toml"), toml),
+        (format!("crates/{nombre}/src/lib.rs"), String::new()),
+    ]
+}
+
+/// A repo whose project declares the units, at its base commit.
+fn repo_con_unidades(config: &str, units: &[(&str, &[&str])]) -> (Repo, tempfile::TempDir, String) {
+    let mut archivos: Vec<(String, String)> = Vec::new();
+    for (nombre, deps) in units {
+        archivos.extend(unidad(nombre, deps));
+    }
+    let refs: Vec<(&str, &str)> = archivos
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    repo(config, &refs)
+}
+
+/// Selection config for the tests below: the full `gate` writes its pass
+/// JUnit and leaves a sentinel in `runs`; the delivery selection copies
+/// the same JUnit and echoes the selectors it got.
+fn config_con_seleccion(runs: &Path, arbol: Option<&str>) -> String {
+    let arbol_linea = arbol
+        .map(|a| format!("tests_arbol = [\"{a}\"]\n"))
+        .unwrap_or_default();
+    format!(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo suite >> {runs}\"\n\
+         gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"echo SEL={{seleccion}}\"]\n\
+         {arbol_linea}\
+         junit = \"r/a.xml\"\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"cargo\"\n\
+         por_unidad = \"-p {{unidad}}\"\n\
+         todas = \"--workspace\"\n\
+         amplia = 0.8\n",
+        runs = escaped_path(runs),
+    )
+}
+
+fn tocar(r: &Repo, path: &str, text: &str) {
+    std::fs::write(r.path().join("app").join(path), text).unwrap();
+}
+
+fn fusionar(r: &Repo, branch: &str) -> String {
+    r.git(&["checkout", "-q", "main"]).unwrap();
+    r.git(&["merge", "-q", "--no-ff", "-m", "F", branch])
+        .unwrap();
+    r.git(&["rev-parse", "HEAD"]).unwrap()
+}
+
+/// PATH is process-wide: the tests that put a fake tool on PATH (the fake
+/// `cargo` of the selection-over-F test and the fake `gh` below) serialize
+/// on this lock so neither one's restore clobbers the other's PATH.
+static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A fake `cargo` on PATH: every call echoes its arguments and exits 0,
+/// so a declared tree-test phase (`cargo nextest run ...`) runs without a
+/// real build. One test on purpose, like the fake `gh` below: PATH is
+/// process-wide and the scenarios must not race each other.
+#[cfg(unix)]
+fn cargo_falso(bin: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(bin).unwrap();
+    let cargo = bin.join("cargo");
+    std::fs::write(&cargo, "#!/bin/sh\necho \"CARGO-FALSO $*\"\nexit 0\n").unwrap();
+    let mut permisos = std::fs::metadata(&cargo).unwrap().permissions();
+    permisos.set_mode(0o755);
+    std::fs::set_permissions(&cargo, permisos).unwrap();
+}
+
+// No green base: the merge gate runs the selection over F (first
+// parent..F) — the touched crate plus its dependents, with the tree
+// tests first — and never the full suite; a `complete_suite` request
+// over the same F still runs the whole declared suite.
+#[cfg(unix)]
+#[test]
+fn without_a_green_base_the_merge_runs_the_selection_over_f_with_dependents_and_tree_tests() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), Some("-p hoja --test it"));
+    let (r, g, base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    assert_eq!(r.git(&["rev-parse", "HEAD^1"]).unwrap(), base);
+    let bin = out.path().join("bin");
+    cargo_falso(&bin);
+    let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let viejo = std::env::var("PATH").ok();
+    let mut rutas = vec![bin.to_path_buf()];
+    if let Some(v) = &viejo {
+        rutas.extend(std::env::split_paths(v));
+    }
+    std::env::set_var("PATH", std::env::join_paths(rutas).unwrap_or_default());
+    let corrida = full(&request(r.path(), g.path(), &f), &GitCli, r.path());
+    match &viejo {
+        Some(v) => std::env::set_var("PATH", v),
+        None => std::env::remove_var("PATH"),
+    }
+    let report = corrida.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(
+        std::fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .is_empty(),
+        "the full suite never ran"
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "ok-incremental");
+    assert_eq!(row["modo"], "incremental");
+    assert_eq!(row["seleccion_desde"], base.as_str());
+    assert!(row.get("desde_verde").is_none(), "no green base");
+    assert_eq!(
+        row["motivo"],
+        format!("selección sobre F {}..F", &base[..12])
+    );
+    assert!(
+        report.output.contains("SEL=-p motor -p nucleo"),
+        "touched crate plus its dependent: {}",
+        report.output
+    );
+    let arbol = report
+        .output
+        .find("CARGO-FALSO nextest run --profile ci -p hoja --test it")
+        .expect("the tree-test phase ran");
+    let sel = report.output.find("SEL=").expect("the selection ran");
+    assert!(arbol < sel, "the tree tests go first");
+    let completa = FullRequest {
+        complete_suite: true,
+        ..request(r.path(), g.path(), &f)
+    };
+    let report = full(&completa, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let rows = book(g.path());
+    assert_eq!(rows[1]["modo"], "completa");
+    assert_eq!(
+        std::fs::read_to_string(&runs).unwrap().trim(),
+        "suite",
+        "a complete_suite request runs the whole suite"
+    );
+}
+
+// The seed is over F, never only the PR: F also carries a main-side
+// change to `nucleo`, so its dependent `motor` enters the selection even
+// though the PR's own change touches only `hoja`.
+#[test]
+fn a_main_side_change_carried_by_f_selects_its_dependents() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None);
+    let (r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "avance"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// main\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "main-side change"]).unwrap();
+    tocar(&r, "crates/hoja/src/lib.rs", "// pr\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "pr change"]).unwrap();
+    let f = fusionar(&r, "avance");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(
+        std::fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .is_empty(),
+        "the full suite never ran"
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "incremental");
+    assert!(
+        report.output.contains("SEL=-p hoja -p motor -p nucleo"),
+        "the dependent of the main-side change enters: {}",
+        report.output
+    );
+}
+
+// A head with no readable first parent (a plain commit, not a merge F)
+// cannot seed a selection: the complete suite runs.
+#[test]
+fn an_unreadable_base_runs_the_complete_suite() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None);
+    let (mut r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+        ],
+    );
+    r.write("crates/nucleo/src/lib.rs", "// x\n").unwrap();
+    let head = r.commit("plain").unwrap();
+    let report = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "completa");
+    assert!(
+        !report.output.contains("SEL="),
+        "the selection never ran: {}",
+        report.output
+    );
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
+}
+
+// A change reaching the declared `amplia` share (9 of 10 units) is not a
+// selection: the complete suite runs over F.
+#[test]
+fn a_broad_selection_over_f_runs_the_complete_suite() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None);
+    let nombres: Vec<String> = (0..10).map(|i| format!("u{i}")).collect();
+    let units: Vec<(&str, &[&str])> = nombres.iter().map(|n| (n.as_str(), &[][..])).collect();
+    let (r, g, _base) = repo_con_unidades(&config, &units);
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    for n in &nombres[..9] {
+        tocar(&r, &format!("crates/{n}/src/lib.rs"), "// x\n");
+    }
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "completa");
+    assert!(
+        !report.output.contains("SEL="),
+        "the broad selection never ran: {}",
+        report.output
+    );
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
+}
+
+// Without a declared `gate_entrega` there is no selection to run over F:
+// the complete suite decides, as today.
+#[test]
+fn without_gate_entrega_the_merge_runs_the_complete_suite() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = format!(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo suite >> {runs}\"\n\
+         junit = \"r/a.xml\"\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"cargo\"\n\
+         por_unidad = \"-p {{unidad}}\"\n\
+         todas = \"--workspace\"\n\
+         amplia = 0.8\n",
+        runs = escaped_path(&runs),
+    );
+    let (r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "completa");
+    assert_eq!(row["sin"], serde_json::json!(["afectados"]));
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
 }
 
 /// A dependency is never a link into the project (costos 2026-12-14: a
@@ -576,6 +1041,94 @@ fn a_missing_or_linked_dependency_needs_the_install() {
     );
 }
 
+/// GATE-TARGET-SEMBRADO: a first tree publishes its `target/` to the
+/// store under the lock key; a second tree starts seeded with it and the
+/// seeding sanitize drops the first tree's build-script output; with
+/// `piloto = false` the same store copies nothing.
+#[test]
+fn a_second_tree_is_seeded_from_the_store_and_a_switched_off_pilot_copies_nothing() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let on = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"]
+    })))
+    .unwrap();
+    let make = "mkdir -p target/debug/deps \
+        target/debug/build/recyc/aa11/out target/debug/build/recyc/aa11/fingerprint \
+        && printf warm > target/debug/deps/marker \
+        && printf foreign > target/debug/build/recyc/aa11/out/bindgen.rs \
+        && printf x > target/debug/build/recyc/aa11/fingerprint/run-build-script-x";
+    let first = run(
+        &setup(r.path(), g.path(), &head, make, on.clone()),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    assert!(!first.seeded, "an empty store seeds nothing");
+
+    let check = "if test -f target/debug/deps/marker; then echo seeded-marker; fi; \
+        if test ! -e target/debug/build/recyc/aa11/out/bindgen.rs; then echo foreign-gone; fi; true";
+    let second = run(&setup(r.path(), g.path(), &head, check, on), &GitCli, true).unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert!(
+        second.seeded,
+        "the second tree starts seeded from the store"
+    );
+    assert!(
+        second.run.output.contains("seeded-marker"),
+        "the stored target arrived: {}",
+        second.run.output
+    );
+    assert!(
+        second.run.output.contains("foreign-gone"),
+        "the origin tree's build output was sanitized away: {}",
+        second.run.output
+    );
+
+    let off = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"], "piloto": false
+    })))
+    .unwrap();
+    let third = run(&setup(r.path(), g.path(), &head, check, off), &GitCli, true).unwrap();
+    assert!(!third.seeded, "piloto=false seeds nothing");
+    assert!(
+        !third.run.output.contains("seeded-marker"),
+        "nothing changed with the pilot off: {}",
+        third.run.output
+    );
+}
+
+/// GATE-TARGET-SEMBRADO: the `gate.finished` row records whether the tree
+/// started seeded, so the pilot measures off the book.
+#[test]
+fn the_gate_row_records_whether_the_tree_started_seeded() {
+    let phase = "if test -f target/debug/deps/marker; then echo was-seeded; fi; \
+        mkdir -p r target/debug/deps \
+        && printf warm > target/debug/deps/marker \
+        && cp fx/pass.xml r/a.xml";
+    let config = format!(
+        "gate = \"{phase}\"\njunit = \"r/a.xml\"\n[estado]\ncaches = [\"target\"]\nclave = [\"Cargo.lock\"]\n"
+    );
+    let (r, g, head) = repo(
+        &config,
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let first = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert!(!first.output.contains("was-seeded"), "{}", first.output);
+    assert_eq!(book(g.path())[0]["sembrado"], false);
+
+    std::fs::write(r.path().join("app/second.txt"), "2\n").unwrap();
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "second"]).unwrap();
+    let head2 = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let second = full(&request(r.path(), g.path(), &head2), &GitCli, r.path()).unwrap();
+    assert!(second.output.contains("was-seeded"), "{}", second.output);
+    assert_eq!(book(g.path())[1]["sembrado"], true);
+}
+
 /// A fake `gh` on PATH: `pr view` says MERGED once `marker` exists and
 /// OPEN before, so a phase can merge its own PR mid-run.
 fn gh_falso(bin: &Path, marker: &Path) {
@@ -605,15 +1158,17 @@ fn gh_falso(bin: &Path, marker: &Path) {
 // rides the process PATH, so the scenarios must not race each other.
 #[test]
 fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
+    let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let bin = tempfile::tempdir().unwrap();
     let bin = bin.path().join("bin");
     let viejo = std::env::var("PATH").ok();
     let con_gh = |marker: &Path| {
         gh_falso(&bin, marker);
-        std::env::set_var(
-            "PATH",
-            format!("{}:{}", bin.display(), viejo.as_deref().unwrap_or_default()),
-        );
+        let mut rutas = vec![bin.to_path_buf()];
+        if let Some(v) = &viejo {
+            rutas.extend(std::env::split_paths(v));
+        }
+        std::env::set_var("PATH", std::env::join_paths(rutas).unwrap_or_default());
     };
     let sin_gh = |viejo: &Option<String>| match viejo {
         Some(v) => std::env::set_var("PATH", v),
@@ -621,14 +1176,17 @@ fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
     };
     let dos_fases = |out: &Path, marca: bool| {
         let toca = if marca {
-            format!(" && touch {}", out.join("mergeada.txt").display())
+            format!(
+                " && touch {}",
+                relay_core::testkit::bin::shell_path(&out.join("mergeada.txt"))
+            )
         } else {
             String::new()
         };
         format!(
             "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml{toca}\", \
              \"echo fase2 >> {}\"]\njunit = \"r/a.xml\"\n",
-            out.join("segunda.txt").display()
+            relay_core::testkit::bin::shell_path(&out.join("segunda.txt"))
         )
     };
 

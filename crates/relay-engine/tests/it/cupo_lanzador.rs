@@ -1,0 +1,217 @@
+//! The launcher's machine quota: one cap per lane and one line for every
+//! project. A free dev slot goes to the oldest queued request (owner,
+//! 2026-12-21), so no project holds a share nor jumps the line.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+
+fn gestion(dir: &std::path::Path, nombre: &str) -> std::path::PathBuf {
+    let g = dir.join(nombre);
+    std::fs::create_dir_all(g.join("inbox/.lanzar")).unwrap();
+    std::fs::create_dir_all(g.join("epic-x")).unwrap();
+    std::fs::write(
+        g.join("epic-x/STATUS.md"),
+        "| Ticket | Title | Owner | State |\n|---|---|---|---|\n",
+    )
+    .unwrap();
+    g
+}
+
+/// REVISORES-FUERA-DEL-CUPO: the two lanes count only their own live
+/// requests: with the dev lane full a lens still fits, and with the review
+/// round full the next dev still does.
+#[test]
+fn each_lane_counts_only_its_own_requests() {
+    use relay_engine_base::cupo::{Recursos, Tipo};
+    let tmp = tempfile::tempdir().unwrap();
+    let casa = tmp.path().join("casa");
+    std::fs::create_dir_all(&casa).unwrap();
+    std::fs::write(
+        casa.join("config.toml"),
+        "[topes]\ndevs_maquina = 6\nrevisores_maquina = 3\n",
+    )
+    .unwrap();
+    let a = gestion(tmp.path(), "a-gestion");
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let puede = |vivos, tipo| {
+        relay_engine::lanzador::cupo_maquina::puede(
+            &a,
+            vivos,
+            tipo,
+            &|_| Some(false),
+            &Recursos::default(),
+        )
+    };
+    // A count no cap admits closes only its own lane.
+    assert!(!puede(usize::MAX / 2, Tipo::Dev).0, "the dev lane is full");
+    assert!(
+        puede(0, Tipo::Revisor).0,
+        "the review lane is not the dev's"
+    );
+    assert!(
+        !puede(usize::MAX / 2, Tipo::Revisor).0,
+        "the review lane is full"
+    );
+    let (dev, motivo) = puede(5, Tipo::Dev);
+    assert!(
+        dev,
+        "a full review round does not hold the sixth dev: {motivo:?}"
+    );
+}
+
+/// A machine with room for `tope` devs and two registered projects, a and b.
+fn maquina(dir: &Path, tope: usize) -> (PathBuf, PathBuf, PathBuf) {
+    let casa = dir.join("casa");
+    std::fs::create_dir_all(&casa).unwrap();
+    std::fs::write(
+        casa.join("config.toml"),
+        format!("[topes]\ndevs_maquina = {tope}\n"),
+    )
+    .unwrap();
+    let a = gestion(dir, "a-gestion");
+    let b = gestion(dir, "b-gestion");
+    let registro: String = [("a", &a), ("b", &b)]
+        .iter()
+        .map(|(repo, g)| {
+            format!(
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+                dir.join(repo).display(),
+                g.display()
+            )
+        })
+        .collect();
+    std::fs::write(casa.join("proyectos.toml"), registro).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    (casa, a, b)
+}
+
+/// The board of `gestion`: one row `(ticket, state, depends)` each.
+fn tablero(gestion: &Path, filas: &[(&str, &str, &str)]) {
+    let mut texto = String::from("| Ticket | Title | Owner | State |\n|---|---|---|---|\n");
+    for (ticket, estado, depende) in filas {
+        texto.push_str(&format!("| {ticket} | t | {depende} | {estado} |\n"));
+    }
+    std::fs::write(gestion.join("epic-x/STATUS.md"), texto).unwrap();
+}
+
+/// Queues `ticket` in `gestion`, arrived at `segundo` of one fixed minute.
+fn encolar(gestion: &Path, ticket: &str, segundo: u32, extra: serde_json::Value) {
+    let id = format!("{ticket}--20261221000000-1");
+    let mut datos = serde_json::json!({"id": id, "ticket": ticket, "retry": false});
+    if let (Some(d), Some(e)) = (datos.as_object_mut(), extra.as_object()) {
+        d.extend(e.clone());
+    }
+    let base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.json', ?3)",
+        (
+            &id,
+            datos.to_string(),
+            format!("2026-12-21T00:00:{segundo:02}Z"),
+        ),
+    )
+    .unwrap();
+}
+
+fn puede(gestion: &Path, vivos: usize) -> (bool, Option<String>) {
+    relay_engine::lanzador::cupo_maquina::puede(
+        gestion,
+        vivos,
+        relay_engine_base::cupo::Tipo::Dev,
+        &|_| Some(false),
+        &relay_engine_base::cupo::Recursos::default(),
+    )
+}
+
+/// The one free slot goes to the request that arrived first, whatever its
+/// project and however many devs that project already runs.
+#[test]
+fn the_free_slot_goes_to_the_oldest_request_of_any_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&b, "B-1", 10, serde_json::json!({}));
+    encolar(&a, "A-1", 20, serde_json::json!({}));
+    let (primero, motivo) = puede(&b, 5);
+    assert!(primero, "b arrived first, with five live: {motivo:?}");
+    let (segundo, motivo) = puede(&a, 5);
+    assert!(!segundo, "a arrived later and waits");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó B-1 de b"));
+    // With a slot for each, nobody waits for the other's launch.
+    let (ambos, motivo) = puede(&a, 4);
+    assert!(ambos, "two free slots cover both: {motivo:?}");
+}
+
+/// An older request its own launcher would skip never holds the line.
+#[test]
+fn a_request_that_cannot_launch_does_not_hold_the_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(
+        &b,
+        &[
+            ("B-0", "deferred", "—"),
+            ("B-1", "pending", "—"),
+            ("B-2", "pending", "—"),
+            ("B-3", "pending", "depende: B-0"),
+            ("B-4", "pending", "—"),
+            ("B-5", "pending", "—"),
+        ],
+    );
+    encolar(&a, "A-1", 50, serde_json::json!({}));
+    encolar(&b, "B-1", 10, serde_json::json!({"rol": "revisor"}));
+    encolar(&b, "B-2", 11, serde_json::json!({"status": "blocked"}));
+    encolar(&b, "B-3", 12, serde_json::json!({}));
+    encolar(&b, "B-4", 13, serde_json::json!({"harness": "agotado"}));
+    std::fs::write(b.join("inbox/.cuota-agotado"), "{}").unwrap();
+    let (pasa, motivo) = puede(&a, 5);
+    assert!(
+        pasa,
+        "a review, a block, an open dependency, a spent quota: {motivo:?}"
+    );
+    encolar(&b, "B-5", 14, serde_json::json!({}));
+    assert!(!puede(&a, 5).0, "B-5 only lacks a slot and came first");
+    let ruta = casa.join("proyectos.toml");
+    let registro = std::fs::read_to_string(&ruta).unwrap();
+    std::fs::write(
+        &ruta,
+        format!("{registro}[[pausado]]\ngestion = '{}'\n", b.display()),
+    )
+    .unwrap();
+    let (pausada, motivo) = puede(&a, 5);
+    assert!(pausada, "a paused project launches nothing: {motivo:?}");
+}
+
+/// A returned request keeps its place: requeued last, it still goes before
+/// the requests made after it, in its own queue and against other projects.
+#[test]
+fn a_returned_request_keeps_the_time_it_was_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    tablero(&a, &[("A-1", "pending", "—"), ("A-2", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    // Asked at 20:59:30 -0300 (23:59:30Z the day before), requeued at :50.
+    encolar(
+        &a,
+        "A-2",
+        50,
+        serde_json::json!({
+            "id": "A-2--20261220205930-7",
+            "retry": true,
+            "created": "2026-12-20 21:00 -0300",
+        }),
+    );
+    let cola: Vec<String> = relay_engine::lanzador::elegir::cola_pendiente(&a.join("inbox"))
+        .iter()
+        .map(|c| c.campo("ticket").unwrap().to_string())
+        .collect();
+    assert_eq!(cola, ["A-2", "A-1"], "the rework goes first");
+    let (pasa, motivo) = puede(&b, 5);
+    assert!(!pasa, "b arrived after the rework was asked");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-2 de a"));
+}

@@ -370,7 +370,6 @@ pub fn actualizar_con(
         } else {
             Value::Object(recibo.clone())
         };
-        let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         relay_log::importar_recibo(
             &mut base,
             root,
@@ -378,15 +377,10 @@ pub fn actualizar_con(
             &siembra,
             &ahora_txt,
             &actor,
-            &format!("relay-request.semilla/{id}#{n_semilla}"),
+            relay_log::Origen::numerado(format!("relay-request.semilla/{id}")),
         )
         .map_err(|e| format!("projection of {id} failed: {e}"))?;
     }
-    let siguiente: i64 = base
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-            f.get(0)
-        })
-        .unwrap_or(1);
     relay_log::registrar_recibo(
         &mut base,
         root,
@@ -394,7 +388,7 @@ pub fn actualizar_con(
         &Value::Object(carga),
         &ahora_txt,
         &actor,
-        &format!("relay-request.recibo#{siguiente}"),
+        relay_log::Origen::numerado("relay-request.recibo"),
     )
     .map_err(|e| format!("projection of {id} failed: {e}"))
 }

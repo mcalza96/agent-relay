@@ -2,7 +2,7 @@
 //! validation half of `launch_queue.lanzar`): names, prompt, harness, the
 //! mailbox of the project and the freeze.
 
-use super::encolar::{real, Pedido};
+use crate::lanzador::encolar::{real, Pedido};
 use std::path::{Path, PathBuf};
 
 fn nombre_ok(t: &str, primero: bool) -> bool {
@@ -22,19 +22,27 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
             return Err("se requiere un SHA de commit para --retry".to_string());
         }
     }
-    let crudo = q.prompt.replacen(
-        '~',
-        &relay_core::entorno::casa()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        1,
-    );
+    // Only a leading `~` expands: `~` alone or `~/…` (and `~\…` with the
+    // Windows separator). A `~` anywhere else — as in an 8.3 short
+    // directory name — is literal, like the prefix expansion elsewhere.
+    let casa = relay_core::entorno::casa().unwrap_or_default();
+    let crudo = if q.prompt == "~" {
+        casa
+    } else if let Some(resto) = q
+        .prompt
+        .strip_prefix("~/")
+        .or_else(|| q.prompt.strip_prefix("~\\"))
+    {
+        casa.join(resto)
+    } else {
+        PathBuf::from(q.prompt)
+    };
     let prompt = std::path::absolute(&crudo).map_err(|e| e.to_string())?;
     if !prompt.is_file() {
         return Err(format!("prompt not found: {}", prompt.display()));
     }
     if let Some(h) = q.harness {
-        let adapters = super::comprobar::skill().join("adapters");
+        let adapters = crate::lanzador::comprobar::skill().join("adapters");
         if !relay_dist::entradas::adapter_mark(&adapters.join(h)).is_file() || h.contains('/') {
             return Err(format!("harness invalido '{h}': usa el nombre de un adapter registrado o nada para el del servicio"));
         }
@@ -74,7 +82,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     } else {
         real(Path::new(&project))
     };
-    if crate::lanzamiento::es_copia_de_skill(&project) {
+    if relay_engine_base::lanzamiento::es_copia_de_skill(&project) {
         return Err(format!("el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; encola desde el checkout de la aplicación o con --repo <checkout de la aplicación> ({origen})", project.display()));
     }
     // The gestion is a git checkout too: run from its cwd without --repo it

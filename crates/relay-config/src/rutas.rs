@@ -39,13 +39,13 @@ pub fn gestion_hasta(repo: &Path) -> PathBuf {
     repo.to_path_buf()
 }
 
-/// The management folder of `project`: the declared one (`SCRUM_GESTION`,
+/// The management folder of `project`: the declared one (`AGENT_RELAY_GESTION`,
 /// `GESTION` or the config's `gestion`), or itself.
 #[must_use]
 pub fn gestion_declarada(project: &Path) -> PathBuf {
     let sistema = Sistema;
     let declarada = sistema
-        .var("SCRUM_GESTION")
+        .var("AGENT_RELAY_GESTION")
         .or_else(|| sistema.var("GESTION"))
         .filter(|g| !g.trim().is_empty())
         .or_else(|| proyecto::leer(project).ok().and_then(|c| c.gestion));
@@ -74,7 +74,7 @@ fn tiene_tablero(raiz: &Path) -> bool {
 /// Gestion of `raiz` for board commands (`status`, `pendientes`): `raiz`
 /// itself when it already is one — it carries `inbox/` or an
 /// `epic-*/STATUS.md` board — else the declared one
-/// ([`gestion_declarada`]). The explicit root wins over `SCRUM_GESTION` /
+/// ([`gestion_declarada`]). The explicit root wins over `AGENT_RELAY_GESTION` /
 /// `GESTION` / the project config, so a stray exported gestion never
 /// redirects a board command away from the root it was handed.
 #[must_use]
@@ -86,7 +86,7 @@ pub fn gestion_raiz(raiz: &Path) -> PathBuf {
 }
 
 /// Gestion resolution behind a `--gestion` flag already extracted by the
-/// caller: the flag, else the launcher variables (`SCRUM_GESTION`,
+/// caller: the flag, else the launcher variables (`AGENT_RELAY_GESTION`,
 /// `GESTION`, trimmed and returned as-is), else the config's declared
 /// gestion (absolute, or joined onto `repo`), else `repo` itself.
 #[must_use]
@@ -95,7 +95,7 @@ pub fn gestion_de_args(flag: Option<String>, repo: &Path) -> PathBuf {
         return PathBuf::from(gestion);
     }
     let sistema = Sistema;
-    for var in ["SCRUM_GESTION", "GESTION"] {
+    for var in ["AGENT_RELAY_GESTION", "GESTION"] {
         let crudo = sistema.var(var).unwrap_or_default();
         if !crudo.trim().is_empty() {
             return PathBuf::from(crudo.trim());

@@ -19,7 +19,9 @@ supervisor.
 
 Your working directory is the request's worktree, checked out at the head.
 Read files there. You may use read-only git commands (`git diff`, `git log`,
-`git show`, `git grep`) and code-reading tools. You must not edit, commit,
+`git show`, `git grep`) and the read-only structural queries
+`mcview --orient <symbol>` and `mcview --exists <draft>`. If mcview is not
+on PATH in the worktree, fall back to `git grep`. You must not edit, commit,
 push, open PRs, or run test suites: no guard rule blocks them for the
 reviewer role, so these limits are instructions you must follow and the
 worktree stays as the dev left it.
@@ -66,7 +68,7 @@ with exactly this JSON shape:
   "head_revisado": "{{head}}",
   "lente": "{{lente}}",
   "veredicto": "ok",
-  "confidence": "medium",
+  "confidence": "<high|medium|low>",
   "hallazgos": [
     {"archivo": "crates/x/src/y.rs", "linea": 10, "evidencia": "<what you read there>", "severity": "blocking"}
   ],
@@ -76,11 +78,17 @@ with exactly this JSON shape:
 
 `head_revisado` must be the head above, verbatim (the full SHA). A JSON that
 omits it, names another head, or does not parse is discarded as a failed
-review. `veredicto` is `ok` or `devuelve`. `confidence` is `high`, `medium`
-or `low`: how sure you are of the verdict. If `no_verificado` lists anything,
+review. `veredicto` is `ok` or `devuelve`. `confidence` levels: `high` = you verified every point of your lens and `no_verificado` is empty, `medium` = you checked your lens with a minor point not fully verified, `low` = you could not verify key points of your lens. If `no_verificado` lists anything,
 `confidence` cannot be `high` (such a JSON is discarded as a failed review).
 Each finding carries `severity`: `blocking` (the PR must not merge as is) or
 `minor`. A finding without `severity` counts as `blocking`.
+A finding caused by the diff and verified in the code is always `blocking` if it:
+- stops a test that ran before from running, or makes it skip silently;
+- breaks a command, flag, template or usage doc, or contradicts what the head accepts;
+- leaves stale state (a marker, receipt, generated file or installed variable)
+  that survives and is read as current.
+With a `blocking` finding the verdict is `devuelve`. Style, duplication
+without effect and improvements remain `minor`.
 
 The `inverso` lens also writes `candados`, one entry per assertion line the
 diff removes from a test file:

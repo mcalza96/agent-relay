@@ -66,10 +66,7 @@ pub const MARCA_DEV_MUERTO: &str = "dev_muerto";
 /// landing the launcher reap already writes for a failed turn).
 pub const CAIDO_STATUS: &str = "sin_entrega";
 
-/// Automatic retries a dead dev gets before the motor escalates (the third
-/// death with the same cause is a person's judgment, not a rule): counted
-/// from the event store per ticket and cause ([`muertes_previas`]).
-pub const TOPE_REINTENTOS_AUTO: u32 = 2;
+pub use relay_engine_base::lanzador::reintento::TOPE_REINTENTOS_AUTO;
 
 /// Closed-list cause of one dead launch (RELANZAR-MOTIVO): a session existed
 /// but never delivered (`sin-avance`), or no session ever opened
@@ -401,7 +398,7 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
 /// A discarded stage sustains nothing.
 #[must_use]
 pub fn queue_held(inbox: &Path, id: &str) -> bool {
-    let base = crate::receipt_base::base(inbox);
+    let base = relay_engine_base::receipt_base::base(inbox);
     relay_log::queue_sustains(base.as_ref(), inbox, id)
 }
 

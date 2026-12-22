@@ -149,7 +149,7 @@ impl Mundo {
         let root = self.root.to_string_lossy().to_string();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_relay"));
         cmd.current_dir(&self.app)
-            .env("SCRUM_GESTION", self.root.parent().unwrap())
+            .env("AGENT_RELAY_GESTION", self.root.parent().unwrap())
             .env_remove("AGENT_RELAY_BUZON");
         if let Some(path) = path {
             cmd.env("PATH", path);

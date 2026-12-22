@@ -4,7 +4,7 @@
 //! The read the opencode adapter asks on its `context` hook: the core
 //! probes the harness store for a compaction since the last recorded
 //! map delivery, runs `[mapa] compactacion` over the worktree's changed
-//! files (`relay_engine::lanzador::mapa::tras_compactar`), records the
+//! files (`relay_engine_base::lanzador::mapa::tras_compactar`), records the
 //! delivery and prints the section — or nothing. Fail-open like every
 //! consulta: any failure prints nothing and exits 0, so a turn never
 //! blocks on the map. The PM path asks the same core from the wake
@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use relay_core::entorno::Sistema;
-use relay_engine::despertar_ancla::{anotar_mapa, debe_traer_mapa, mapas_entregados};
+use relay_engine_servicio::despertar_ancla::{anotar_mapa, debe_traer_mapa, mapas_entregados};
 use relay_harness::harness_opencode::OpencodeHarness;
 use relay_harness::sesion::Opencode;
 use relay_harness::Harness;
@@ -72,12 +72,12 @@ pub fn consultar(
     if anotar {
         anotar_mapa(inbox, sid, relay_core::entorno::epoch_now() * 1000.0);
     }
-    let cfg = relay_engine::wakeup_config::leer_para(Some(proyecto))
+    let cfg = relay_engine_servicio::wakeup_config::leer_para(Some(proyecto))
         .ok()
         .and_then(|c| c.mapa);
     let (seccion, medicion) =
-        relay_engine::lanzador::mapa::tras_compactar(cfg.as_ref(), worktree, proyecto, base);
-    relay_engine::lanzador::mapa::registrar_compactacion(inbox, sid, &medicion);
+        relay_engine_base::lanzador::mapa::tras_compactar(cfg.as_ref(), worktree, proyecto, base);
+    relay_engine_base::lanzador::mapa::registrar_compactacion(inbox, sid, &medicion);
     seccion
 }
 
