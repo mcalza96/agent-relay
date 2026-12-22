@@ -20,6 +20,14 @@
 //! gate and the push path. A batch of 1 is the caller's single path, not
 //! this module. A PR whose fusion conflicts stays out of the batch and keeps
 //! its own row; members after it stay out too, in queue order.
+//!
+//! The same per-row merge veto (`merge_veto::veto_merge`, asked through
+//! [`MundoLote::veto_de`]) is consulted before building the chain: a vetoed
+//! member is withdrawn with its `fila <id> retirada: …` reason, builds no
+//! F and gates nothing, so the members behind it are tested over the base
+//! (main), never over the withdrawn member. The veto is asked again per
+//! surviving member just before the push, covering a return that arrives
+//! during the gate.
 
 use relay_core::texto::primera_linea;
 use relay_git::arbol::Git;
@@ -52,9 +60,12 @@ pub trait MundoLote {
     fn puerta(&self, numero: u64, fusion: &str, base: &str) -> Puerta;
     /// Current forge head of `numero`; `None` skips the moved-head check.
     fn head_actual(&self, numero: u64) -> Option<String>;
-    /// The merge veto read just before the push: `Some` withdraws the batch
-    /// without merging. A read failure must surface as `Some`.
-    fn veto(&self) -> Option<String>;
+    /// The merge veto over one member's row (`merge_veto::veto_merge`):
+    /// `Some` with the `fila <id> retirada: …` reason withdraws that member.
+    /// It is read before building the chain (a vetoed member builds no F
+    /// and spends no gate) and again per surviving member just before the
+    /// push. A read failure must surface as `Some`: fail closed.
+    fn veto_de(&self, numero: u64, fila: &str) -> Option<String>;
     /// Write these fields into the queue row `fila`, if any.
     fn publicar(&self, fila: &str, campos: Value);
 }
@@ -70,6 +81,10 @@ pub enum DestinoMiembro {
     EnCola,
     /// Its fusion conflicts: out of the batch, keeps its own row.
     Conflicto { detalle: String },
+    /// Withdrawn by the merge veto before any gate: terminal, recorded as
+    /// `reemplazado` with the `fila <id> retirada: …` reason — never a red,
+    /// never re-queued.
+    Retirado { detalle: String },
 }
 
 /// What one batch run did.
@@ -101,31 +116,36 @@ pub fn fusionar_lote(
         return Err("lote vacío: no se mergeó".to_string());
     }
     let prs: Vec<u64> = miembros.iter().map(|x| x.numero).collect();
-    // Chain F1..Fn in queue order; a conflict leaves that member and the
-    // rest out, each keeping its row.
+    // Chain the surviving members in queue order; a vetoed member builds
+    // no F (the next survivor chains on the last built F, main when none),
+    // and a conflict leaves that member and the rest out.
     let mut fusiones: Vec<String> = Vec::new();
-    let mut destinos: Vec<DestinoMiembro> = Vec::new();
+    let mut activos: Vec<usize> = Vec::new();
+    let mut destinos: Vec<DestinoMiembro> = vec![DestinoMiembro::EnCola; miembros.len()];
     let mut actual = base.clone();
     for (i, x) in miembros.iter().enumerate() {
+        if let Some(detalle) = m.veto_de(x.numero, x.fila) {
+            destinos[i] = DestinoMiembro::Retirado { detalle };
+            continue;
+        }
         match fusion(git, project, &actual, x.head, x.numero, x.vista) {
             Ok(f) => {
                 let f = f.as_str().to_string();
                 m.publicar(x.fila, serde_json::json!({"fusion": f, "lote": prs}));
                 actual = f.clone();
+                activos.push(i);
                 fusiones.push(f);
-                destinos.push(DestinoMiembro::EnCola);
             }
             Err(conflicto @ Error::Conflicto { .. }) => {
                 let detalle = conflicto.to_string();
-                destinos.push(DestinoMiembro::Conflicto {
+                destinos[i] = DestinoMiembro::Conflicto {
                     detalle: detalle.clone(),
-                });
+                };
                 m.publicar(
                     x.fila,
                     serde_json::json!({"lote": prs, "lote_motivo": detalle}),
                 );
                 for y in miembros.iter().skip(i + 1) {
-                    destinos.push(DestinoMiembro::EnCola);
                     m.publicar(y.fila, serde_json::json!({"lote": prs}));
                 }
                 break;
@@ -147,7 +167,7 @@ pub fn fusionar_lote(
     let ultima = fusiones.len() - 1;
     suites += 1;
     match m.puerta(
-        miembros[ultima].numero,
+        miembros[activos[ultima]].numero,
         &fusiones[ultima],
         &base_de(&base, &fusiones, ultima),
     ) {
@@ -160,6 +180,7 @@ pub fn fusionar_lote(
                 gestion,
                 &base,
                 miembros,
+                &activos,
                 &fusiones,
                 fusiones.len(),
                 m,
@@ -177,6 +198,7 @@ pub fn fusionar_lote(
             bisect.push(format!("F{}: rojo", fusiones.len()));
             let (primera, detalle_primera) = primera_roja(
                 miembros,
+                &activos,
                 &fusiones,
                 &base,
                 &mut suites,
@@ -192,6 +214,7 @@ pub fn fusionar_lote(
                 gestion,
                 &base,
                 miembros,
+                &activos,
                 &fusiones,
                 primera,
                 m,
@@ -199,12 +222,12 @@ pub fn fusionar_lote(
                 &mut salida,
             );
             if error.is_none() {
-                salida[primera] = DestinoMiembro::Rojo {
+                salida[activos[primera]] = DestinoMiembro::Rojo {
                     detalle: primera_linea(&detalle_primera, "rojo"),
                     fusion: fusiones[primera].clone(),
                 };
                 m.publicar(
-                    miembros[primera].fila,
+                    miembros[activos[primera]].fila,
                     serde_json::json!({
                         "fusion": fusiones[primera],
                         "lote": prs,
@@ -232,10 +255,12 @@ fn base_de(base: &str, fusiones: &[String], i: usize) -> String {
     }
 }
 
-/// Bisect to the first red Fi: tests F⌈n/2⌉ and recurses. Returns the index
-/// and its own gate detail. With n ≤ 4 this runs at most 2 extra suites.
+/// Bisect to the first red Fi: tests F⌈n/2⌉ and recurses. Returns the
+/// active index (into `activos`/`fusiones`) and its own gate detail. With
+/// n ≤ 4 this runs at most 2 extra suites.
 fn primera_roja(
     miembros: &[Miembro],
+    activos: &[usize],
     fusiones: &[String],
     base: &str,
     suites: &mut usize,
@@ -255,7 +280,7 @@ fn primera_roja(
         let medio = (lo + hi) / 2;
         *suites += 1;
         match m.puerta(
-            miembros[medio].numero,
+            miembros[activos[medio]].numero,
             &fusiones[medio],
             &base_de(base, fusiones, medio),
         ) {
@@ -288,29 +313,34 @@ fn fusionar_hasta(
     gestion: &Path,
     base: &str,
     miembros: &[Miembro],
+    activos: &[usize],
     fusiones: &[String],
     hasta: usize,
     m: &dyn MundoLote,
     prs: &[u64],
     salida: &mut [DestinoMiembro],
 ) -> Option<String> {
-    for x in miembros.iter().take(hasta) {
+    for &i in activos.iter().take(hasta) {
+        let x = &miembros[i];
         if m.head_actual(x.numero).is_some_and(|h| h != x.head) {
             return Some(format!(
                 "el head del PR #{} cambió durante el gate; repite registrar-pr; no se mergeó",
                 x.numero
             ));
         }
-    }
-    if let Some(detalle) = m.veto() {
-        return Some(detalle);
+        // The veto again, per surviving member, just before the push: a
+        // return recorded during the gate still stops every push.
+        if let Some(detalle) = m.veto_de(x.numero, x.fila) {
+            return Some(detalle);
+        }
     }
     let _candado = match crate::merge_cadena::candado(gestion) {
         Ok(c) => c,
         Err(e) => return Some(e.to_string()),
     };
-    for (i, f) in fusiones.iter().enumerate().take(hasta) {
-        let anterior = if i == 0 { base } else { &fusiones[i - 1] };
+    for (k, f) in fusiones.iter().enumerate().take(hasta) {
+        let i = activos[k];
+        let anterior = if k == 0 { base } else { &fusiones[k - 1] };
         match empujar(git, project, f, anterior) {
             Ok(()) => {
                 m.publicar(
@@ -322,7 +352,7 @@ fn fusionar_hasta(
             Err(Error::MainAvanzo { .. }) => {
                 return Some(format!(
                     "main avanzó durante el push del lote en F{}; no se mergeó el resto",
-                    i + 1
+                    k + 1
                 ));
             }
             Err(e) => return Some(e.to_string()),

@@ -79,6 +79,8 @@ struct Falso {
     repo: PathBuf,
     rojos: Vec<(String, String)>,
     llamadas: RefCell<usize>,
+    bases: RefCell<Vec<String>>,
+    vetos: Vec<(u64, String)>,
 }
 
 impl Falso {
@@ -87,13 +89,16 @@ impl Falso {
             repo: repo.to_path_buf(),
             rojos: Vec::new(),
             llamadas: RefCell::new(0),
+            bases: RefCell::new(Vec::new()),
+            vetos: Vec::new(),
         }
     }
 }
 
 impl MundoLote for Falso {
-    fn puerta(&self, _numero: u64, fusion: &str, _base: &str) -> Puerta {
+    fn puerta(&self, _numero: u64, fusion: &str, base: &str) -> Puerta {
         *self.llamadas.borrow_mut() += 1;
+        self.bases.borrow_mut().push(base.to_string());
         for (archivo, contenido) in &self.rojos {
             let out = Command::new("git")
                 .arg("-C")
@@ -110,8 +115,11 @@ impl MundoLote for Falso {
     fn head_actual(&self, _numero: u64) -> Option<String> {
         None
     }
-    fn veto(&self) -> Option<String> {
-        None
+    fn veto_de(&self, numero: u64, _fila: &str) -> Option<String> {
+        self.vetos
+            .iter()
+            .find(|(n, _)| *n == numero)
+            .map(|(_, d)| d.clone())
     }
     fn publicar(&self, _fila: &str, _campos: Value) {}
 }
@@ -215,6 +223,58 @@ fn lote_verde_una_suite_tres_pushes_en_orden() {
     }
 }
 
+/// The first member is vetoed (its order was returned): it is withdrawn
+/// with the veto reason, builds no F and spends no gate; the signed member
+/// behind it is gated over main, never over the withdrawn member.
+#[test]
+fn a_vetoed_member_is_withdrawn_and_the_next_is_gated_over_main() {
+    let (_t, repo, main, prs) = nuevo(&["a", "b"]);
+    let vista = VistaPr::default();
+    let filas: Vec<String> = (0..2).map(|i| format!("G-{i}")).collect();
+    let miembros = miembros(&prs, &filas, &vista);
+    let motivo = "fila G-0 retirada: pedido Devuelto por PO a las 2026-12-14T13:47:16Z".to_string();
+    let mundo = Falso {
+        vetos: vec![(prs[0].0, motivo.clone())],
+        ..Falso::verde(&repo)
+    };
+    let salida: SalidaLote =
+        fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo).unwrap();
+    assert_eq!(
+        salida.miembros[0],
+        DestinoMiembro::Retirado { detalle: motivo },
+        "the vetoed member is withdrawn with the same reason"
+    );
+    let DestinoMiembro::Fusionado { fusion: fusion_b } = &salida.miembros[1] else {
+        panic!("the signed member behind merges: {:?}", salida.miembros[1])
+    };
+    assert_eq!(
+        *mundo.llamadas.borrow(),
+        1,
+        "one suite, over the surviving F"
+    );
+    assert_eq!(
+        *mundo.bases.borrow(),
+        vec![main.clone()],
+        "the surviving member is gated over main, not over the withdrawn one"
+    );
+    assert!(salida.error.is_none(), "{:?}", salida.error);
+    assert_eq!(remoto(&repo), *fusion_b, "main = the surviving fusion");
+    // The surviving fusion tree carries its own file, not the withdrawn
+    // member's.
+    let contenido_b = git(&repo, &format!("cat-file -p {fusion_b}:b"));
+    assert_eq!(contenido_b, "pr1");
+    let sin_a = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["cat-file", "-e", &format!("{fusion_b}:a")])
+        .output()
+        .unwrap();
+    assert!(
+        !sin_a.status.success(),
+        "the withdrawn member's file is not in the surviving fusion"
+    );
+}
+
 #[test]
 fn lote_rojo_biseca_pr1_merged_pr2_devuelto_pr3_en_cola() {
     // PR2 (file "b", content "pr1") poisons its tree and every Fi over it.
@@ -226,6 +286,8 @@ fn lote_rojo_biseca_pr1_merged_pr2_devuelto_pr3_en_cola() {
         repo: repo.clone(),
         rojos: vec![("b".to_string(), "pr1".to_string())],
         llamadas: RefCell::new(0),
+        bases: RefCell::new(Vec::new()),
+        vetos: Vec::new(),
     };
     let salida: SalidaLote =
         fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo).unwrap();

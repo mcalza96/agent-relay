@@ -79,6 +79,7 @@ struct Falso {
     tope: bool,
     head: Option<String>,
     veto: Option<String>,
+    veto_tardio: bool,
     turnos: RefCell<Vec<Option<String>>>,
     al_gate: Option<Box<dyn Fn()>>,
     publicado: RefCell<Vec<Value>>,
@@ -101,6 +102,11 @@ impl Mundo for Falso {
         self.head.clone()
     }
     fn veto(&self) -> Option<String> {
+        // A late veto only surfaces once a gate has run: it models a
+        // return recorded while the suite was running.
+        if self.veto_tardio && self.puertas.borrow().is_empty() {
+            return None;
+        }
         self.veto.clone()
     }
     fn turno(&self, _base: &str) -> Option<String> {
@@ -252,6 +258,7 @@ fn a_veto_before_the_push_is_refused_without_pushing() {
         veto: Some(
             "fila G-1 retirada: pedido Devuelto por PO a las 2026-12-14T13:47:16Z".to_string(),
         ),
+        veto_tardio: true,
         ..Falso::default()
     };
     let e = correr(&repo, &head, &main, &m).unwrap_err();
@@ -259,6 +266,28 @@ fn a_veto_before_the_push_is_refused_without_pushing() {
     assert!(e.to_string().contains("fila G-1 retirada"), "{e}");
     assert_eq!(remoto(&repo), main, "a veto never pushes");
     assert_eq!(m.puertas.borrow().len(), 1, "the gate already ran");
+}
+
+/// A row already vetoed when its turn starts never spends a gate: the
+/// counting double records zero suite runs and nothing is pushed.
+#[test]
+fn a_veto_from_the_start_is_refused_without_a_gate() {
+    let (_t, repo, main, head) = nuevo();
+    let m = Falso {
+        veto: Some(
+            "fila G-1 retirada: pedido Devuelto por PO a las 2026-12-14T13:47:16Z".to_string(),
+        ),
+        ..Falso::default()
+    };
+    let e = correr(&repo, &head, &main, &m).unwrap_err();
+    assert!(matches!(e, ChainError::Replaced(_)), "{e}");
+    assert!(e.to_string().contains("fila G-1 retirada"), "{e}");
+    assert!(
+        m.puertas.borrow().is_empty(),
+        "a vetoed row runs no gate: {:?}",
+        m.puertas.borrow()
+    );
+    assert_eq!(remoto(&repo), main, "a veto never pushes");
 }
 
 #[test]

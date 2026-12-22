@@ -287,7 +287,9 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
     if salida.miembros.len() != ids.len()
         || !matches!(
             salida.miembros[0],
-            DestinoMiembro::Fusionado { .. } | DestinoMiembro::Rojo { .. }
+            DestinoMiembro::Fusionado { .. }
+                | DestinoMiembro::Rojo { .. }
+                | DestinoMiembro::Retirado { .. }
         )
     {
         desmarcar_lote(gestion, &fila.id, &ids);
@@ -331,6 +333,11 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
             DestinoMiembro::Rojo { detalle, .. } => {
                 let _ = typed_verdict(&root, numero, &cabeza, false);
                 cierres.push((id.clone(), "rojo".to_string(), detalle.clone()));
+            }
+            DestinoMiembro::Retirado { detalle } => {
+                // Withdrawn by the merge veto: `reemplazado` closes the
+                // row, no red notice, no round, no re-queue.
+                cierres.push((id.clone(), "reemplazado".to_string(), detalle.clone()));
             }
             DestinoMiembro::EnCola => {
                 devoluciones.push((id.clone(), "vuelve a la cola tras el lote rojo".to_string()));
@@ -381,10 +388,8 @@ impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
         self.lugar.current_head(numero)
     }
 
-    fn veto(&self) -> Option<String> {
-        self.sellos
-            .iter()
-            .find_map(|(fila, numero, _)| self.lugar.veto(*numero, fila))
+    fn veto_de(&self, numero: u64, fila: &str) -> Option<String> {
+        self.lugar.veto(numero, fila)
     }
 
     fn publicar(&self, fila: &str, campos: Value) {
@@ -2251,6 +2256,47 @@ mod tests {
         );
         assert_eq!(fila(&gestion, &lider).estado, "ok");
         assert_eq!(fila(&gestion, &miembro).estado, "ok");
+    }
+
+    /// A row withdrawn by the merge veto closes `reemplazado`: it is not
+    /// a red — no notice goes out, no round is spent relaunching its dev,
+    /// and the queue does not grow a re-queued row for it.
+    #[test]
+    fn a_withdrawn_merge_row_is_not_a_red_round_or_a_requeue() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let falsas = Falsas {
+            forja: FakeGitHub::default().with(
+                "api repos/o/a/pulls/7",
+                Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+            ),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: (
+                "reemplazado".to_string(),
+                "fila G-0 retirada: pedido Devuelto por PO a las 2026-12-14T13:47:16Z".to_string(),
+            ),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, detalle) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "reemplazado");
+        assert!(detalle.contains("retirada: pedido Devuelto"), "{detalle}");
+        assert_eq!(fila(&gestion, &id).estado, "reemplazado");
+        assert_eq!(
+            cola_io::leer(&gestion).expect("queue reads").len(),
+            1,
+            "a withdrawn row is never re-queued"
+        );
+        assert!(!buzon_con_aviso(&root), "a withdrawal sends no red notice");
     }
 
     /// MERGE-CIERRA-ANTES-DE-SKILL: a red merge schedules no advance; the
