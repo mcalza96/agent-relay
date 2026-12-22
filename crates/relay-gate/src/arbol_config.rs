@@ -1,6 +1,6 @@
 //! Config fusionada y archivos en disco (REGISTRO-TRAS-MERGE A).
 //!
-//! La config fusionada (versionado manda, local sigue, legacy rellena) arma
+//! La config fusionada (versionado manda, local sigue) arma
 //! la fuente; `escribir_vigente` escribe los tres archivos desde la config en
 //! disco. Los tests la usan para montar árboles vigentes.
 
@@ -15,7 +15,6 @@ use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente};
 /// Nombres de la config en el árbol (misma precedencia que `config.leer`).
 /// `RUST-94` los publica: el `generar` nativo lee la misma fuente.
 pub const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
-pub const RUTA_LEGACY: &str = ".scrum.toml";
 const TABLA_PROYECTO: &str = "project";
 
 /// Lee un archivo del árbol en disco; `None` si falta o no se lee.
@@ -43,17 +42,16 @@ fn aplanar(mut mapa: toml::map::Map<String, toml::Value>) -> toml::map::Map<Stri
     mapa
 }
 
-/// La config fusionada (versionado manda, local sigue, legacy rellena) desde
+/// La config fusionada (versionado manda, local sigue) desde
 /// textos ya leídos; el TOML roto se propaga (fail-closed, como en Python).
 /// `RUST-94` la publica: el `generar` nativo completa las claves raíz desde
 /// la misma fusión que escribe el árbol.
 pub fn fusionar_config(
     propio: Option<&str>,
     local: Option<&str>,
-    legacy: Option<&str>,
 ) -> Result<toml::map::Map<String, toml::Value>, String> {
     let mut capas: Vec<toml::map::Map<String, toml::Value>> = Vec::new();
-    for texto in [legacy, local, propio].into_iter().flatten() {
+    for texto in [local, propio].into_iter().flatten() {
         let valor: toml::Value = toml::from_str(texto).map_err(|e| format!("TOML roto: {e}"))?;
         match valor {
             toml::Value::Table(mapa) => capas.push(aplanar(mapa)),
@@ -127,9 +125,8 @@ pub(crate) fn fuente_de_config(valor: &toml::map::Map<String, toml::Value>) -> F
 /// texto, misma idempotencia. Los tests la usan para montar árboles vigentes.
 pub fn escribir_vigente(arbol: &Path) -> Result<Vec<String>, String> {
     let propio = std::fs::read_to_string(arbol.join(RUTA_CONFIG)).ok();
-    let legacy = std::fs::read_to_string(arbol.join(RUTA_LEGACY)).ok();
     // Same source as the check: local.toml never feeds the generated tree.
-    let valor = fusionar_config(propio.as_deref(), None, legacy.as_deref())?;
+    let valor = fusionar_config(propio.as_deref(), None)?;
     let textos = contenidos(&fuente_de_config(&valor));
     let base = arbol.join(".agent-relay");
     std::fs::create_dir_all(&base).map_err(|e| format!("no se crea .agent-relay: {e}"))?;

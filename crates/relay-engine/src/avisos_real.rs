@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 pub fn config_de(desde: &Path) -> ProyectoConfig {
     let mut d = desde.to_path_buf();
     loop {
-        let declara = d.join(".agent-relay").is_dir() || d.join(".scrum.toml").is_file();
+        let declara = d.join(".agent-relay").is_dir();
         if declara {
             if let Ok(c) = proyecto::leer(&d) {
                 return c;

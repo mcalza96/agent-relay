@@ -15,7 +15,7 @@ pub(crate) fn skill_dir() -> Result<String, String> {
     Ok(home.join(SKILL_DEFAULT).to_string_lossy().into_owned())
 }
 
-/// Moves a pre-rename installed skill (`scrum-kanban-agents`) to
+/// Moves a pre-rename installed skill to
 /// `agent-relay` under the home dir, once. Best-effort: an explicit
 /// `AGENT_RELAY_SKILL` override is never moved, and under the test
 /// suite the home it would touch may be the real one. A second run

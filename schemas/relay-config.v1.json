@@ -497,7 +497,7 @@
       "description": "Config del proyecto: cada clave de hoy, estricta (M-56).\n\n`ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`\ntrae valores efectivos (defaults + declarado, aviso y caída al default\nante lo inválido, igual que `thresholds.leer`).",
       "properties": {
         "app": {
-          "description": "Legacy `.scrum.toml`: the app checkout path.",
+          "description": "The app checkout path.",
           "type": [
             "string",
             "null"

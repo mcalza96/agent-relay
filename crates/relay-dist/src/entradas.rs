@@ -58,7 +58,7 @@ pub fn stub(modulo: &str) -> String {
     format!(
         "// Generado por relay install. Lógica en la skill.\n\
          import {{ fileURLToPath }} from \"node:url\";\n\
-         import {{ load }} from \"../lib/scrum.js\";\n\
+         import {{ load }} from \"../lib/relay.js\";\n\
          const {{ crear }} = await load(\"{modulo}\");\n\
          export default crear(fileURLToPath(new URL(\"../../\", import.meta.url)));\n"
     )
@@ -105,7 +105,7 @@ pub fn entradas_enganches(adapters_dir: &Path, base: &Path) -> BTreeMap<String, 
                 continue;
             }
             nombres.sort();
-            salida.insert(format!("{familia}/lib/scrum.js"), JS_LOADER.to_string());
+            salida.insert(format!("{familia}/lib/relay.js"), JS_LOADER.to_string());
             for nombre in nombres {
                 let tallo = nombre.strip_suffix(".js").unwrap_or(&nombre);
                 let modulo = format!("{nombre_adapters}/{}/{nombre}", &familia[1..]);
@@ -115,7 +115,7 @@ pub fn entradas_enganches(adapters_dir: &Path, base: &Path) -> BTreeMap<String, 
     }
     if salida.is_empty() {
         let familia = ".opencode";
-        salida.insert(format!("{familia}/lib/scrum.js"), JS_LOADER.to_string());
+        salida.insert(format!("{familia}/lib/relay.js"), JS_LOADER.to_string());
         for nombre in ["guard", "inbox"] {
             let modulo = format!("{nombre_adapters}/{}/{nombre}.js", &familia[1..]);
             salida.insert(format!("{familia}/plugin/{nombre}.js"), stub(&modulo));

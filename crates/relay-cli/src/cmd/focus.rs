@@ -28,7 +28,7 @@ pub(crate) fn dir_foco(path: &Path) -> PathBuf {
     // Climb to a dir carrying a config marker, then use its `focus/` sibling.
     let mut base: Option<&Path> = Some(path);
     while let Some(dir) = base {
-        let tiene_config = [".agent-relay", ".scrum.toml", relay_core::fs::WORKTREES]
+        let tiene_config = [".agent-relay", relay_core::fs::WORKTREES]
             .iter()
             .any(|n| dir.join(n).exists());
         if tiene_config {

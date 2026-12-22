@@ -1,8 +1,7 @@
-//! Config del proyecto (`.agent-relay/proyecto.toml`, reserva `.scrum.toml`).
+//! Config del proyecto (`.agent-relay/proyecto.toml`).
 //!
 //! Espejo de solo lectura de `scripts/core/config.py` + `receipt_contract`:
-//! el versionado manda, `local.toml` sigue y el legacy solo rellena (con
-//! aviso cuando es la única config, igual que Python); la excepción es
+//! el versionado manda y `local.toml` sigue; la excepción es
 //! `harness` y `modelo` de un rol, que los fija la máquina en `local.toml`.
 //! `[project]` se aplana
 //! por archivo antes de fusionar. Un `.toml` desconocido en `.agent-relay/`
@@ -30,7 +29,6 @@ use crate::Error;
 /// Rutas que abre el lector único (las mismas que `core.config`).
 pub const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
 pub const RUTA_LOCAL: &str = ".agent-relay/local.toml";
-pub const RUTA_RESERVA: &str = ".scrum.toml";
 const TABLA_PROYECTO: &str = "project";
 
 /// Texto o lista (`gate`, `rojo` aceptan ambas, como Python).
@@ -861,7 +859,7 @@ pub struct ProyectoConfig {
     /// Model the claude adapter passes as `--model` (DEV-CLAUDE-MODELO).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modelo_claude: Option<String>,
-    /// Legacy `.scrum.toml`: the app checkout path.
+    /// The app checkout path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
     /// `[estado]`: dependencies, caches and keys of the gate tree.
@@ -1595,7 +1593,7 @@ fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Val
 
 /// Lector único, modo tolerante (el de todos los lectores salvo `relay
 /// generar`, el chequeo de config del gate y los tests de config): el
-/// versionado manda, el local sigue, el legacy rellena (salvo `harness` y
+/// versionado manda, el local sigue (salvo `harness` y
 /// `modelo` de un rol, que manda la máquina), y las claves que
 /// este binario no conoce se podan con un aviso en stderr una vez por
 /// proceso en vez de tumbar la lectura (CONFIG-DESFASE-BINARIO).
@@ -1636,27 +1634,16 @@ fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error
     }
     let propio = leer_archivo(&proyecto.join(RUTA_CONFIG))?;
     let mut local = leer_archivo(&proyecto.join(RUTA_LOCAL))?;
-    let camino_legacy = proyecto.join(RUTA_RESERVA);
-    let legacy = leer_archivo(&camino_legacy)?;
-    if propio.is_none() && local.is_none() && legacy.is_some() {
-        eprintln!(
-            "[aviso] {RUTA_RESERVA} sin migrar ({}); migra con relay config migrar.",
-            camino_legacy.display()
-        );
-    }
     let overrides = match local.as_mut() {
         Some(local) => roles_locales(local, tolerant)?,
         None => toml::map::Map::new(),
     };
-    let mut fusionado = fusionar(
-        fusionar(legacy.unwrap_or_default(), local.unwrap_or_default()),
-        propio.unwrap_or_default(),
-    );
+    let mut fusionado = fusionar(local.unwrap_or_default(), propio.unwrap_or_default());
     aplicar_roles_locales(&mut fusionado, overrides);
     if fusionado.is_empty() {
         return Ok(ProyectoConfig::vacia());
     }
-    let ruta = [RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA]
+    let ruta = [RUTA_CONFIG, RUTA_LOCAL]
         .iter()
         .map(|n| proyecto.join(n))
         .find(|c| c.is_file());

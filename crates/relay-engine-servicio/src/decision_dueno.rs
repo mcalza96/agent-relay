@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 fn config_con_ruta(desde: &Path) -> Result<Option<ProyectoConfig>, String> {
     let mut d = desde.to_path_buf();
     loop {
-        if d.join(".agent-relay").is_dir() || d.join(".scrum.toml").is_file() {
+        if d.join(".agent-relay").is_dir() {
             return proyecto::leer(&d).map(Some).map_err(|e| e.to_string());
         }
         if d.join(".git").exists() || !d.pop() {

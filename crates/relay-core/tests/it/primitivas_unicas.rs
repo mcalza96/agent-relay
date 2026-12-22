@@ -2209,3 +2209,214 @@ fn the_workspace_lints_lock_names_a_crate_without_lints_and_passes_one_with_them
     .expect("write");
     assert!(workspace_lints_verdict(tmp.path()).is_empty());
 }
+
+/// Old-word lock (NOMBRE-6): the tree names the pre-rename word only in
+/// the migration steps that recognize it and in historical fixtures.
+/// The needle is composed so this file itself does not trip a plain
+/// text search for the word.
+const AGUJA_NOMBRE_VIEJO: &str = concat!("scr", "um");
+
+/// Historical material that keeps the word byte-for-byte: a CHANGELOG
+/// and copied receipts/tickets used as read-only fixtures.
+const PREFIJOS_HISTORICOS_NOMBRE_VIEJO: &[&str] = &[
+    "CHANGELOG",
+    "crates/relay-core/tests/fixtures/recibos/",
+    "crates/relay-rules/tests/fixtures/tickets/RUST-12-CONFIG.md",
+];
+
+/// (path, lines naming the old word) of every migration step that must
+/// recognize the old spelling: the env/plist rewrite (NOMBRE-2), the
+/// worktree marker rename (NOMBRE-3), the legacy worktrees root
+/// (NOMBRE-4) and the installed-skill rename with its shell guard
+/// (NOMBRE-5). Exact counts: a step that stops naming the word must
+/// lower its entry here, and a new naming line fails until the entry
+/// is raised on purpose.
+const PERMITIDOS_NOMBRE_VIEJO: &[(&str, usize)] = &[
+    ("adapters/grok/hook.test.js", 1),
+    ("adapters/lib/shell_guard.js", 1),
+    ("crates/relay-cli/tests/it/dist_cli.rs", 4),
+    ("crates/relay-cli/tests/it/skill_al_dia_plugin.rs", 4),
+    ("crates/relay-core/src/fs.rs", 1),
+    ("crates/relay-dist/src/instalar.rs", 2),
+    ("crates/relay-dist/src/skill.rs", 6),
+    ("crates/relay-dist/tests/it/instalar.rs", 4),
+    ("crates/relay-dist/tests/it/install_sin_atajos_py.rs", 1),
+    ("crates/relay-dist/tests/it/nombre_skill.rs", 20),
+    ("crates/relay-engine-base/src/instalacion.rs", 2),
+    ("crates/relay-engine-base/src/lanzamiento.rs", 1),
+    ("crates/relay-engine-motor/src/cierre_pasos.rs", 1),
+    ("crates/relay-engine/tests/it/legacy_pass.rs", 4),
+    ("crates/relay-engine/tests/it/poda_pareja.rs", 2),
+    ("crates/relay-request/src/worktree_marca.rs", 1),
+    ("crates/relay-request/tests/it/worktree_marca.rs", 1),
+];
+
+/// Directory names a tree walk never descends into: VCS/tool state and
+/// build output, none of which is source the lock judges.
+const DIRECTORIOS_QUE_EL_CANDADO_SALTA: &[&str] = &[
+    ".claude",
+    ".codex",
+    ".codegraph",
+    ".git",
+    ".mcview",
+    ".pytest_cache",
+    ".sesiones",
+    ".worktrees",
+    "__pycache__",
+    "bin",
+    "node_modules",
+    "reports",
+    "target",
+];
+
+/// One hit per line naming the old word under `dir`: (relative path,
+/// [(line number, trimmed line)]). Binary files are skipped.
+fn hallazgos_nombre_viejo(
+    dir: &Path,
+    raiz: &Path,
+    hallados: &mut std::collections::BTreeMap<String, Vec<(usize, String)>>,
+) {
+    let mut entradas: Vec<_> = std::fs::read_dir(dir)
+        .expect("read dir")
+        .filter_map(|e| e.ok())
+        .collect();
+    entradas.sort_by_key(|e| e.file_name());
+    for entrada in entradas {
+        let ruta = entrada.path();
+        let nombre = entrada.file_name().to_string_lossy().into_owned();
+        if entrada.file_type().is_ok_and(|tipo| tipo.is_symlink()) {
+            continue;
+        }
+        if ruta.is_dir() {
+            // Tool/build dirs are only skipped at the root: a nested
+            // `bin/` or `reports/` in source is still judged.
+            let en_raiz = dir == raiz;
+            if !(en_raiz && DIRECTORIOS_QUE_EL_CANDADO_SALTA.contains(&nombre.as_str())) {
+                hallazgos_nombre_viejo(&ruta, raiz, hallados);
+            }
+            continue;
+        }
+        let Ok(rel) = ruta.strip_prefix(raiz) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        // This lock file and the machine-local config (gitignored,
+        // never in the judged tree) are not judged.
+        if rel == "crates/relay-core/tests/it/primitivas_unicas.rs"
+            || rel == ".agent-relay/local.toml"
+        {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&ruta) else {
+            continue;
+        };
+        if bytes.contains(&0) {
+            continue;
+        }
+        let texto = String::from_utf8_lossy(&bytes);
+        let hits: Vec<(usize, String)> = texto
+            .lines()
+            .enumerate()
+            .filter(|(_, linea)| linea.to_lowercase().contains(AGUJA_NOMBRE_VIEJO))
+            .map(|(i, linea)| (i + 1, linea.trim().chars().take(160).collect::<String>()))
+            .collect();
+        if !hits.is_empty() {
+            hallados.insert(rel, hits);
+        }
+    }
+}
+
+/// One line per file that names the old word outside the agreed
+/// count, plus one per stale entry: a listed step that stopped
+/// naming the word must be removed from the list on purpose.
+fn nombre_viejo_verdict(
+    raiz: &Path,
+    permitidos: &std::collections::BTreeMap<&str, usize>,
+) -> Vec<String> {
+    let mut hallados = std::collections::BTreeMap::new();
+    hallazgos_nombre_viejo(raiz, raiz, &mut hallados);
+    let mut fallas = Vec::new();
+    for (rel, hits) in &hallados {
+        if PREFIJOS_HISTORICOS_NOMBRE_VIEJO
+            .iter()
+            .any(|prefijo| rel.starts_with(prefijo))
+        {
+            continue;
+        }
+        let detalle: Vec<String> = hits
+            .iter()
+            .map(|(numero, linea)| format!("{numero}:{linea}"))
+            .collect();
+        match permitidos.get(rel.as_str()) {
+            Some(&esperadas) if esperadas == hits.len() => {}
+            Some(&esperadas) => fallas.push(format!(
+                "{rel}: {} líneas nombran el nombre viejo (la lista permite \
+                 {esperadas}): {}",
+                hits.len(),
+                detalle.join("; ")
+            )),
+            None => fallas.push(format!(
+                "{rel}: {} líneas nombran el nombre viejo fuera de la \
+                 migración: {}",
+                hits.len(),
+                detalle.join("; ")
+            )),
+        }
+    }
+    for (rel, esperadas) in permitidos {
+        // A count that moved is already named above; this loop only
+        // catches a listed step that stopped naming the word at all.
+        if !hallados.contains_key(*rel) {
+            fallas.push(format!(
+                "{rel}: la lista permite {esperadas} líneas con el nombre \
+                 viejo y hoy hay 0; actualiza la lista"
+            ));
+        }
+    }
+    fallas
+}
+
+#[test]
+fn el_arbol_solo_nombra_el_nombre_viejo_en_la_migracion() {
+    let permitidos: std::collections::BTreeMap<&str, usize> = PERMITIDOS_NOMBRE_VIEJO
+        .iter()
+        .map(|(ruta, n)| (*ruta, *n))
+        .collect();
+    let fallas = nombre_viejo_verdict(&workspace_root(), &permitidos);
+    assert!(fallas.is_empty(), "{}", fallas.join("\n"));
+}
+
+#[test]
+fn el_candado_del_nombre_viejo_nombra_un_archivo_nuevo_y_una_lista_rancia() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let raiz = tmp.path();
+    let paso = raiz.join("crates/relay-dist/src/skill.rs");
+    std::fs::create_dir_all(paso.parent().expect("parent")).expect("mkdir");
+    std::fs::write(
+        &paso,
+        format!("const A: &str = \"{AGUJA_NOMBRE_VIEJO}-a\";\nconst B: &str = \"{AGUJA_NOMBRE_VIEJO}-b\";\n"),
+    )
+    .expect("write");
+    std::fs::write(
+        raiz.join("nuevo.rs"),
+        format!("const VIEJA: &str = \"{AGUJA_NOMBRE_VIEJO}-dev.json\";\n"),
+    )
+    .expect("write");
+    let permitidos: std::collections::BTreeMap<&str, usize> =
+        std::collections::BTreeMap::from([("crates/relay-dist/src/skill.rs", 2)]);
+    let fallas = nombre_viejo_verdict(raiz, &permitidos);
+    assert_eq!(fallas.len(), 1, "{fallas:?}");
+    assert!(fallas[0].contains("nuevo.rs"), "{fallas:?}");
+
+    std::fs::write(
+        &paso,
+        format!("const A: &str = \"{AGUJA_NOMBRE_VIEJO}-a\";\n"),
+    )
+    .expect("write");
+    let fallas = nombre_viejo_verdict(raiz, &permitidos);
+    assert_eq!(fallas.len(), 2, "{fallas:?}");
+    assert!(
+        fallas.iter().any(|f| f.contains("la lista permite 2")),
+        "{fallas:?}"
+    );
+}

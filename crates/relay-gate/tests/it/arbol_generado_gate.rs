@@ -112,8 +112,8 @@ fn book(gestion: &Path) -> Vec<Value> {
     relay_log::gate::rows_for(gestion)
 }
 
-/// Repo sin `.agent-relay/`: el proyecto no declara árbol generado y el
-/// check no mide (los repos de test de Python pasan sin la carpeta).
+/// Repo sin `.agent-relay/proyecto.toml`: el proyecto no declara árbol
+/// generado y el check no mide; su config vive en `local.toml`.
 fn repo_sin_marcador(config: &str) -> (tempfile::TempDir, tempfile::TempDir) {
     let project = tempfile::tempdir().unwrap();
     let gestion = tempfile::tempdir().unwrap();
@@ -121,8 +121,9 @@ fn repo_sin_marcador(config: &str) -> (tempfile::TempDir, tempfile::TempDir) {
     git(p, &["init", "-q", "-b", "main"]);
     git(p, &["config", "user.email", "t@t"]);
     git(p, &["config", "user.name", "t"]);
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(p.join("fx")).unwrap();
-    std::fs::write(p.join(".scrum.toml"), config).unwrap();
+    std::fs::write(p.join(".agent-relay/local.toml"), config).unwrap();
     std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
     git(p, &["add", "."]);
     git(p, &["commit", "-q", "-m", "base sin marcador"]);

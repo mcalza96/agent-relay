@@ -8,11 +8,7 @@ use relay_config::roles::{self, es_pm};
 use std::path::{Path, PathBuf};
 
 /// Marcadores de config.
-const MARCADORES: [&str; 3] = [
-    ".agent-relay/proyecto.toml",
-    ".agent-relay/local.toml",
-    ".scrum.toml",
-];
+const MARCADORES: [&str; 2] = [".agent-relay/proyecto.toml", ".agent-relay/local.toml"];
 
 /// Nivel cuya config manda para `desde`.
 ///
