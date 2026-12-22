@@ -5,32 +5,43 @@
 //! which also closes the escalation's commitment on `pedido:<id>` in the same
 //! transaction. `approve` records the `Approved` and then hands the order to
 //! the one merge point ([`crate::merge_auto::merge_si_cumple_con`] →
-//! `encolar_merge`): the approval never queues a gate row on its own. `return`
-//! and `discard` need a motive.
+//! `encolar_merge`): the approval never queues a gate row on its own. It
+//! demands what `aprobar` does, a `po` or `tecnica` mailbox, and its
+//! registered session. `return` and `discard` need a motive.
 
+use crate::aprobar::identidad;
 use crate::merge_auto::{merge_si_cumple_con, Auto, Resultado, Veredicto};
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, ApprovalSource, Evento, ReturnCause};
-use relay_core::ids::{PedidoId, Sha};
+use relay_core::ids::{NumeroPr, PedidoId, Sha};
 use relay_core::GitHub;
+use relay_engine_base::firmante::{sesion_registrada, Firmante};
 use relay_git::arbol::Git;
+use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// One `relay resolve` call.
+pub struct Resolucion<'a> {
+    pub pedido: &'a str,
+    pub accion: &'a str,
+    pub motivo: Option<&'a str>,
+    /// `AGENT_RELAY_BUZON` of the calling process; only `approve` reads it.
+    pub buzon: &'a str,
+    /// The inbox root, and who can sign in it.
+    pub firmante: &'a Firmante<'a>,
+    pub git: &'a dyn Git,
+    pub forja: &'a dyn GitHub,
+    pub relay: &'a Path,
+}
+
 /// Applies one supervisor action over the parked order and returns its row.
-pub fn resolver(
-    inbox: &Path,
-    pedido: &str,
-    accion: &str,
-    motivo: Option<&str>,
-    git: &dyn Git,
-    forja: &dyn GitHub,
-    relay: &Path,
-) -> Result<Value, String> {
-    let inbox = relay_core::inbox::require_inbox(inbox)?;
-    let id = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
-    let ruta = relay_log::ruta_db(&inbox);
+pub fn resolver(r: &Resolucion) -> Result<Value, String> {
+    let (accion, motivo) = (r.accion, r.motivo);
+    let inbox = r.firmante.root;
+    let id = PedidoId::nuevo(r.pedido).map_err(|e| e.to_string())?;
+    let ruta = relay_log::ruta_db(inbox);
     let mut base = relay_log::conectar(&ruta).map_err(|e| e.to_string())?;
     let actual = relay_log::leer(&base, &id)
         .map_err(|e| e.to_string())?
@@ -42,67 +53,68 @@ pub fn resolver(
             actual.estado().nombre()
         ));
     }
-    let sistema = Sistema;
-    let actor = Actor::nuevo(
-        sistema
-            .var("RELAY_ACTOR")
-            .unwrap_or_else(|| "supervisor".to_string()),
-    )?;
-    let en = sistema.ahora();
+    let actor = || {
+        Actor::nuevo(
+            Sistema
+                .var("RELAY_ACTOR")
+                .unwrap_or_else(|| "supervisor".to_string()),
+        )
+    };
+    let en = Sistema.ahora();
     match accion {
         "approve" => {
-            let head = head_del_pedido(&actual, &id, &inbox)?;
-            let pr = pr_del_pedido(&inbox, &id, &actual);
+            let (rol, harness, sesion) = quien_aprueba(r)?;
+            let registrada =
+                relay_log::registered_pr_at(inbox, id.as_str()).map_err(|e| e.to_string())?;
+            let (Some(pr), Some(head)) = (registrada.pr, registrada.head) else {
+                return Err(format!(
+                    "{}: no registered PR and head to approve",
+                    id.as_str()
+                ));
+            };
             let evento = Evento::Approved {
                 pedido: id.clone(),
-                head,
+                head: head.clone(),
                 source: ApprovalSource::Supervisor,
-                actor: actor.clone(),
-                en: en.clone(),
-                harness: sistema.var("AGENT_RELAY_HARNESS"),
-                sesion: sistema.var("AGENT_RELAY_SESION"),
+                actor: Actor::nuevo(rol)?,
+                en,
+                harness: Some(harness),
+                sesion: Some(sesion),
                 nota: motivo.map(str::to_string),
                 sin_revisores: None,
             };
             registrar(&mut base, &evento)?;
             drop(base);
             // D7: the approval is a fact; the queue is decided by the one
-            // merge point. Without a registered PR there is nothing to queue.
-            let merge = match pr {
-                Some(pr) => {
-                    let auto = Auto {
-                        root: &inbox,
-                        pr,
-                        git,
-                        forja,
-                        relay,
-                    };
-                    match merge_si_cumple_con(&auto, None, None, Some(id.as_str())) {
-                        Ok(Veredicto::Procede(Resultado::Encolado(g))) => {
-                            json!({"estado": "merge-encolado", "gate_pedido": g})
-                        }
-                        Ok(Veredicto::Procede(Resultado::Rechazado(m)))
-                        | Ok(Veredicto::Procede(Resultado::Pendiente(m))) => {
-                            json!({"estado": "no-encolado", "motivo": m})
-                        }
-                        Ok(Veredicto::NoProcede(m)) => json!({
-                            "estado": "no-encolado",
-                            "codigo": m.codigo(),
-                            "motivo": m.motivo(),
-                            "accion": m.accion(&inbox, None),
-                        }),
-                        Err(e) => json!({"estado": "error", "motivo": e}),
-                    }
+            // merge point.
+            let auto = Auto {
+                root: inbox,
+                pr: pr.get(),
+                git: r.git,
+                forja: r.forja,
+                relay: r.relay,
+            };
+            let merge = match restate_receipt(inbox, &id, pr, &head)
+                .and_then(|()| merge_si_cumple_con(&auto, None, None, Some(id.as_str())))
+            {
+                Ok(Veredicto::Procede(Resultado::Encolado(g))) => {
+                    json!({"estado": "merge-encolado", "gate_pedido": g})
                 }
-                None => json!({
+                Ok(Veredicto::Procede(Resultado::Rechazado(m) | Resultado::Pendiente(m))) => {
+                    json!({"estado": "no-encolado", "motivo": m})
+                }
+                Ok(Veredicto::NoProcede(m)) => json!({
                     "estado": "no-encolado",
-                    "motivo": format!("{}: sin PR registrada; nada que encolar", id.as_str()),
+                    "codigo": m.codigo(),
+                    "motivo": m.motivo(),
+                    "accion": m.accion(inbox, None),
                 }),
+                Err(e) => json!({"estado": "error", "motivo": e}),
             };
             return Ok(json!({
                 "pedido": id.as_str(),
                 "accion": accion,
-                "estado": estado_actual(&inbox, &id),
+                "estado": estado_actual(inbox, &id),
                 "merge": merge,
             }));
         }
@@ -111,7 +123,7 @@ pub fn resolver(
             let evento = Evento::Devuelto {
                 pedido: id.clone(),
                 motivo,
-                actor,
+                actor: actor()?,
                 en,
                 cause: Some(ReturnCause::Supervisor),
             };
@@ -122,64 +134,44 @@ pub fn resolver(
             // way the caller gets an Err carrying the same row (the CLI
             // prints it as JSON and exits nonzero), except for an own PR,
             // which has no dev to relaunch and is not an error.
-            let siguiente = siguiente_comando(&inbox, &actual, &id);
-            let propio = pedido_propio(&inbox, &id);
-            let (rework, sin_trabajo) = match relay_engine::rework::tras_devuelto(
-                &inbox,
-                id.as_str(),
-            ) {
-                Ok(relay_engine::rework::Obra::Relanzado {
-                    intento,
-                    prompt,
-                    request,
-                }) => (
-                    json!({
-                        "resultado": "relanzado",
-                        "intento": intento,
-                        "prompt": prompt.display().to_string(),
-                        "request": request,
-                    }),
-                    None,
-                ),
-                Ok(relay_engine::rework::Obra::Retocado { commit, entregado }) => {
-                    let sin = (entregado != 0).then(|| {
-                            format!(
-                                "el retoque no se entregó (código {entregado}); sin trabajo nuevo en marcha"
-                            )
-                        });
-                    (
+            let siguiente = siguiente_comando(inbox, &actual, &id);
+            let propio = pedido_propio(inbox, &id);
+            let (rework, sin_trabajo) =
+                match relay_engine::rework::tras_devuelto(inbox, id.as_str()) {
+                    Ok(relay_engine::rework::Obra::Relanzado {
+                        intento,
+                        prompt,
+                        request,
+                    }) => (
                         json!({
-                            "resultado": "retocado",
-                            "commit": commit,
-                            "entregado": entregado,
+                            "resultado": "relanzado",
+                            "intento": intento,
+                            "prompt": prompt.display().to_string(),
+                            "request": request,
                         }),
-                        sin,
-                    )
-                }
-                Ok(relay_engine::rework::Obra::Reencolado { gate }) => {
-                    (json!({"resultado": "reencolado", "gate": gate}), None)
-                }
-                Ok(relay_engine::rework::Obra::Escalado) => (
-                    json!({"resultado": "escalado"}),
-                    Some(motivo_sin_relanche(&actual)),
-                ),
-                Ok(relay_engine::rework::Obra::Ignorado) => {
-                    let texto = if propio {
-                        "pedido propio (PR del PO): sin dev que relanzar"
-                    } else {
-                        "la devolución fue ignorada por el motor; sin trabajo nuevo en marcha"
-                    };
-                    (
-                        json!({"resultado": "ignorado", "motivo": texto, "propio": propio}),
-                        (!propio).then(|| texto.to_string()),
-                    )
-                }
-                Err(e) => (json!({"resultado": "error", "motivo": e.clone()}), Some(e)),
-            };
+                        None,
+                    ),
+                    Ok(relay_engine::rework::Obra::Escalado) => (
+                        json!({"resultado": "escalado"}),
+                        Some(motivo_sin_relanche(&actual)),
+                    ),
+                    Ok(relay_engine::rework::Obra::Ignorado) => {
+                        let texto = if propio {
+                            "pedido propio (PR del PO): sin dev que relanzar"
+                        } else {
+                            "la devolución fue ignorada por el motor; sin trabajo nuevo en marcha"
+                        };
+                        (
+                            json!({"resultado": "ignorado", "motivo": texto, "propio": propio}),
+                            (!propio).then(|| texto.to_string()),
+                        )
+                    }
+                    Err(e) => (json!({"resultado": "error", "motivo": e.clone()}), Some(e)),
+                };
             let mut fila = json!({
                 "pedido": id.as_str(),
                 "accion": accion,
-                "estado": estado_actual(&inbox, &id),
+                "estado": estado_actual(inbox, &id),
                 "rework": rework,
             });
             return match sin_trabajo {
@@ -198,7 +190,7 @@ pub fn resolver(
             let evento = Evento::Descartado {
                 pedido: id.clone(),
                 motivo,
-                actor,
+                actor: actor()?,
                 en,
             };
             registrar(&mut base, &evento)?;
@@ -212,7 +204,7 @@ pub fn resolver(
     Ok(json!({
         "pedido": id.as_str(),
         "accion": accion,
-        "estado": estado_actual(&inbox, &id),
+        "estado": estado_actual(inbox, &id),
     }))
 }
 
@@ -244,8 +236,10 @@ fn motivo_sin_relanche(actual: &Pedido) -> String {
 /// [`relay_log::revision_choice_syntax`]): without them `inbox lanzar`
 /// refuses the command with its usage and queues nothing.
 fn siguiente_comando(inbox: &Path, actual: &Pedido, id: &PedidoId) -> String {
-    let sha = head_del_pedido(actual, id, inbox)
-        .map_or_else(|_| "<sha>".to_string(), |h| h.as_str().to_string());
+    let sha = relay_log::registered_pr_at(inbox, id.as_str())
+        .ok()
+        .and_then(|r| r.head)
+        .map_or_else(|| "<sha>".to_string(), |h| h.as_str().to_string());
     format!(
         "relay inbox lanzar {} --ticket {} --prompt <archivo> --retry {} --causa {}",
         inbox.display(),
@@ -280,35 +274,39 @@ fn registrar(
     relay_log::registrar(base, evento, origen, None).map_err(|e| e.to_string())
 }
 
-/// Head the parked order stands on: the receipt's registered head, else the
-/// one the projection kept from its PR stage.
-fn head_del_pedido(p: &Pedido, id: &PedidoId, inbox: &Path) -> Result<Sha, String> {
-    let del_recibo = relay_log::receipt_at(inbox, id.as_str()).and_then(|r| {
-        r.get("pr_head")
-            .or_else(|| r.get("commit"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    });
-    let del_estado = match p.estado() {
-        Estado::PrAbierta { head: Some(h), .. } | Estado::Approved { head: Some(h) } => {
-            Some(h.as_str().to_string())
-        }
-        _ => None,
-    };
-    let crudo = del_recibo
-        .or(del_estado)
-        .ok_or_else(|| format!("{}: sin head registrado (pr_head) para firmar", id.as_str()))?;
-    Sha::nuevo(crudo).map_err(|e| e.to_string())
+/// Role, harness and session of who approves: the mailbox check of
+/// [`crate::aprobar::aprobar`], with the session required.
+fn quien_aprueba(r: &Resolucion) -> Result<(String, String, String), String> {
+    let roles = identidad(r.firmante.root, r.buzon)?;
+    let (harness, sesion) = sesion_registrada(r.firmante, r.buzon)?.ok_or_else(|| {
+        format!(
+            "mailbox {} has no registered session in {}; nothing was approved",
+            r.buzon,
+            r.firmante.root.join(".pm-sessions.json").display()
+        )
+    })?;
+    let rol = roles.into_iter().next().unwrap_or_default();
+    Ok((rol, harness, sesion))
 }
 
-/// PR the parked order belongs to: the receipt's, else the one the
-/// projection kept.
-fn pr_del_pedido(inbox: &Path, id: &PedidoId, p: &Pedido) -> Option<u64> {
-    let del_recibo =
-        relay_log::receipt_at(inbox, id.as_str()).and_then(|r| r.get("pr").and_then(Value::as_u64));
-    let del_estado = match p.estado() {
-        Estado::PrAbierta { pr: Some(n), .. } => Some(n.get()),
-        _ => None,
+/// The merge queue finds a PR's orders by their delivered receipts, and a
+/// relaunched order's rebuilt receipt lost its PR: restates the approved one.
+fn restate_receipt(inbox: &Path, id: &PedidoId, pr: NumeroPr, head: &Sha) -> Result<(), String> {
+    let recibo = relay_log::receipt_at(inbox, id.as_str()).unwrap_or_default();
+    if recibo["status"] == "delivered"
+        && recibo["pr"] == pr.get()
+        && recibo["pr_head"] == head.as_str()
+    {
+        return Ok(());
+    }
+    let mut cambio = Cambio {
+        a: Some("delivered".to_string()),
+        ..Cambio::default()
     };
-    del_recibo.or(del_estado)
+    cambio.datos.insert("pr".into(), json!(pr));
+    cambio.datos.insert("pr_head".into(), json!(head));
+    if recibo["commit"].is_null() {
+        cambio.datos.insert("commit".into(), json!(head));
+    }
+    actualizar(inbox, id.as_str(), &cambio, "resolve").map(|_| ())
 }

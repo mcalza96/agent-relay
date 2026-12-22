@@ -92,6 +92,8 @@ mod gate_paso;
 mod gate_tests_avisar;
 #[path = "cmd/generar.rs"]
 mod generar;
+#[path = "cmd/identidad.rs"]
+mod identidad;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/inbox_avisar.rs"]

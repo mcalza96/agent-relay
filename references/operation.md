@@ -44,8 +44,9 @@ en las épicas y los tickets; al retomar, relee el ancla del proyecto y de la é
 El motor es quien mueve el pedido: el supervisor solo interviene en las excepciones. Desde
 `Escalated` las resuelve con
 `relay resolve <inbox> <pedido> approve|return "<motivo>"|discard "<motivo>"`, que emite
-`Approved`, `Devuelto` o `Descartado`. Se le avisa solo si una excepción pasa N minutos sin su
-respuesta o si algo requiere su decisión.
+`Approved`, `Devuelto` o `Descartado`. `approve` exige lo mismo que `aprobar`: el buzón del rol
+`po` o `tecnica` en `AGENT_RELAY_BUZON`, y además su sesión registrada en `.pm-sessions.json`.
+Se le avisa solo si una excepción pasa N minutos sin su respuesta o si algo requiere su decisión.
 
 Los roles salen de `[roles]` en `.agent-relay/proyecto.toml`: el rol de un buzón se resuelve de
 esa tabla, nunca de un prefijo en su nombre. Un rol declarado solo en `local.toml` es invisible

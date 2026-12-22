@@ -15,6 +15,7 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
 
+use relay_core::ids::{NumeroPr, Sha};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
@@ -134,19 +135,75 @@ pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
+/// The PR an order registered and the head it stands on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegisteredPr {
+    pub pr: Option<NumeroPr>,
+    pub head: Option<Sha>,
+}
+
+/// PR and head of the order's last `PrAbierta` (`None` without one). An
+/// event that does not name both is an error, never a missing one.
+fn last_open_pr(base: &Connection, pedido: &str) -> Result<Option<(NumeroPr, Sha)>, Error> {
+    #[derive(serde::Deserialize)]
+    struct OpenPr {
+        pr: NumeroPr,
+        head: Sha,
+    }
+    let mut consulta = base.prepare(
+        "SELECT json_extract(datos, '$.PrAbierta') FROM eventos
+         WHERE tipo = 'PrAbierta' AND pedido = ?1 ORDER BY id DESC LIMIT 1",
+    )?;
+    let mut filas = consulta.query(rusqlite::params![pedido])?;
+    let Some(fila) = filas.next()? else {
+        return Ok(None);
+    };
+    let cuerpo = fila.get::<_, Option<String>>(0)?.unwrap_or_default();
+    let abierta: OpenPr = serde_json::from_str(&cuerpo).map_err(|e| Error::Json {
+        motivo: format!("{pedido}: unreadable PrAbierta: {e}"),
+    })?;
+    Ok(Some((abierta.pr, abierta.head)))
+}
+
 /// The head of the order's last `PrAbierta` (`None` without one): the one
 /// current head of the order (RONDA-POR-HEAD). A gate verdict, a reviewer
 /// verdict, the signature and the merge all match it.
 pub fn head_vigente(base: &Connection, pedido: &str) -> Result<Option<String>, Error> {
-    let mut consulta = base.prepare(
-        "SELECT json_extract(datos, '$.PrAbierta.head') FROM eventos
-         WHERE tipo = 'PrAbierta' AND pedido = ?1 ORDER BY id DESC LIMIT 1",
-    )?;
-    let mut filas = consulta.query(rusqlite::params![pedido])?;
-    match filas.next()? {
-        Some(fila) => Ok(fila.get::<_, Option<String>>(0)?),
-        None => Ok(None),
+    Ok(last_open_pr(base, pedido)?.map(|(_, head)| head.as_str().to_string()))
+}
+
+/// The PR of `pedido` and its head under the inbox `root`: its last
+/// `PrAbierta`. The receipt answers only for an order without that event
+/// (a relaunched order's rebuilt receipt loses both fields).
+///
+/// # Errors
+/// An event DB, event or receipt field that is there but cannot be read.
+pub fn registered_pr_at(root: &Path, pedido: &str) -> Result<RegisteredPr, Error> {
+    let ruta = crate::ruta_db(root);
+    if ruta.is_file() {
+        if let Some((pr, head)) = last_open_pr(&crate::conectar(&ruta)?, pedido)? {
+            return Ok(RegisteredPr {
+                pr: Some(pr),
+                head: Some(head),
+            });
+        }
     }
+    let recibo = crate::receipt_at(root, pedido).unwrap_or_default();
+    let campo = |clave: &str| recibo.get(clave).filter(|v| !v.is_null()).cloned();
+    let ilegible = |e: serde_json::Error| Error::Json {
+        motivo: format!("{pedido}: unreadable PR in the receipt: {e}"),
+    };
+    Ok(RegisteredPr {
+        pr: campo("pr")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(ilegible)?,
+        head: campo("pr_head")
+            .or_else(|| campo("commit"))
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(ilegible)?,
+    })
 }
 
 /// [`head_vigente`] under the inbox `root`; `None` without an event DB

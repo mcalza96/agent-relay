@@ -1633,11 +1633,11 @@ enum Candados {
     Escalar(String),
 }
 
-/// The PR of `pedido` as its receipt names it.
-fn pr_de(root: &Path, pedido: &str) -> Option<u64> {
-    relay_engine_base::receipt_base::show(root, pedido)?
-        .get("pr")
-        .and_then(Value::as_u64)
+/// The PR `pedido` registered.
+fn pr_de(root: &Path, pedido: &str) -> Result<Option<u64>, String> {
+    relay_log::registered_pr_at(root, pedido)
+        .map(|r| r.pr.map(relay_core::ids::NumeroPr::get))
+        .map_err(|e| e.to_string())
 }
 
 /// Classifies the deleted assertions of `entry`'s head from the inverse lens's
@@ -1758,8 +1758,7 @@ fn decidir_candados(
             }
             let pedido = texto(entry, "revisado");
             let head = texto(entry, "head");
-            let pr = pr_de(root, pedido)
-                .ok_or_else(|| format!("{pedido}: el recibo no nombra su PR"))?;
+            let pr = pr_de(root, pedido)?.ok_or_else(|| format!("{pedido}: no registered PR"))?;
             // A seal in force over this head (a person's motive, or an
             // earlier round) is the authorization: never overwrite it.
             if relay_engine_base::firma_ops::candados_ok_vigente(root, pr, None, Some(head))?
@@ -1826,8 +1825,6 @@ fn decidir(
                 format!("; rework encolado ({intento})")
             }
             Ok(crate::rework::Obra::Escalado) => "; rework sin converger: escalado".to_string(),
-            Ok(crate::rework::Obra::Retocado { .. }) => "; retoque reentregado".to_string(),
-            Ok(crate::rework::Obra::Reencolado { .. }) => "; merge reencolado".to_string(),
             Ok(crate::rework::Obra::Ignorado) => String::new(),
             Err(e) => format!("; rework no encolado: {e}"),
         }
@@ -2114,7 +2111,7 @@ pub fn sin_revision(
     }
     // An approval in force over this head leaves nothing to review, even
     // before the projection catches up.
-    let pr = pr_de(root, pedido)?;
+    let pr = pr_de(root, pedido).ok().flatten()?;
     let juicio = crate::firma_nativa::Juicio {
         project,
         root,

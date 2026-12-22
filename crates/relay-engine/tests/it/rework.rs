@@ -10,7 +10,7 @@ use relay_core::estado::EscalationClass;
 use relay_core::evento::{Actor, ApprovalSource, Evento, Instante, ReturnCause};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 use relay_core::testkit::repo::git as fixture;
-use relay_engine::rework::{tras_devuelto, tras_devuelto_con, Obra, TOPE_RONDAS};
+use relay_engine::rework::{reaccionar_al_rojo_con, tras_devuelto, Obra, Reaccion, TOPE_RONDAS};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -1008,8 +1008,11 @@ fn un_rojo_solo_mecanico_se_retoca_y_se_reentrega_sin_dev() {
     );
     assert_eq!(estado(&c), "Devuelto");
 
-    let obra = tras_devuelto_con(&c.root, "T-1", &chivato).unwrap();
-    let Obra::Retocado { commit, entregado } = obra else {
+    let obra = reaccionar_al_rojo_con(&c.root, "T-1", &chivato, &|_, _, _, _| {
+        panic!("a mechanical red must not requeue the same head")
+    })
+    .unwrap();
+    let Reaccion::Retocado { commit, entregado } = obra else {
         panic!("{obra:?}");
     };
     assert_eq!(entregado, 0);
@@ -1107,7 +1110,7 @@ fn un_rojo_de_entrega_reacciona_sin_dictamen_de_merge() {
             panic!("a delivery red must not requeue a merge head")
         })
         .unwrap();
-    let Obra::Relanzado { prompt, .. } = obra else {
+    let Reaccion::Rework(Obra::Relanzado { prompt, .. }) = obra else {
         panic!("{obra:?}");
     };
     let texto = std::fs::read_to_string(&prompt).unwrap();
@@ -1144,7 +1147,10 @@ fn una_entrega_roja_tras_un_rojo_de_merge_lleva_su_propio_detalle() {
         Some("[fase-roja] cargo test --lib\ntest viejo::rojo ... FAILED\n"),
     );
     let primera = reaccionar();
-    assert!(matches!(primera, Obra::Relanzado { .. }), "{primera:?}");
+    assert!(
+        matches!(primera, Reaccion::Rework(Obra::Relanzado { .. })),
+        "{primera:?}"
+    );
 
     hasta_cola_de_nuevo(&c, "I-2", PR_HEAD);
     gate_rojo_entrega(
@@ -1155,7 +1161,7 @@ fn una_entrega_roja_tras_un_rojo_de_merge_lleva_su_propio_detalle() {
     );
     devuelto(&c, Some(ReturnCause::MergeRed), "tests fallidos: foo::bar");
     let segunda = reaccionar();
-    let Obra::Relanzado { prompt, .. } = segunda else {
+    let Reaccion::Rework(Obra::Relanzado { prompt, .. }) = segunda else {
         panic!("{segunda:?}");
     };
     let texto = std::fs::read_to_string(&prompt).unwrap();

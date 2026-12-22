@@ -10,13 +10,10 @@
 //! registration runs no suite.
 
 use crate::args::{flag, flag_present, posicional};
-use relay_config::roles;
 use relay_core::json::texto;
-use relay_engine::avisos_real::{config_de, EntornoReal};
+use relay_engine::avisos_real::EntornoReal;
 use relay_engine::pedido_propio::{crear, Propio};
-use relay_engine_base::firmante::{
-    adapters, dir_adapters, sesion_registrada, Firmante, SistemaReal,
-};
+use relay_engine_base::firmante::sesion_registrada;
 use relay_engine_base::lanzamiento::entrada;
 use relay_engine_motor::registro_pr::{registrar, Registro};
 use relay_engine_servicio::decision_dueno::{exigir_decision_dueno, Exigencia};
@@ -115,16 +112,8 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
         }
     }
     let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
-    let lista = adapters(&dir_adapters(&repo));
-    let propio = roles::harness(&config_de(&repo).roles_vigentes(), "dev")
-        .unwrap_or_default()
-        .to_string();
-    let firmante = Firmante {
-        root,
-        adapters: &lista,
-        propio: &propio,
-        sistema: &SistemaReal,
-    };
+    let identidad = crate::identidad::Identidad::de(&repo);
+    let firmante = identidad.firmante(root);
     let firma = sesion_registrada(&firmante, buzon)?;
     let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     let entorno = EntornoReal {

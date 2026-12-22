@@ -5,7 +5,8 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::git as fixture;
-use relay_engine_entrega::resolve::resolver;
+use relay_engine_base::firmante::{Adapter, Firmante};
+use relay_engine_entrega::resolve::{resolver, Resolucion};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -195,15 +196,93 @@ fn tipos_eventos(c: &Caso) -> Vec<String> {
 }
 
 fn devolver(c: &Caso, motivo: &str) -> Result<Value, String> {
-    resolver(
-        &c.root,
-        "T-1",
-        "return",
-        Some(motivo),
-        &GitCli,
-        &FakeGitHub::default(),
-        Path::new("/no/existe/bin/relay"),
+    resolver_como(c, "", "return", Some(motivo))
+}
+
+/// `relay resolve` over `T-1` from the mailbox `buzon`, in a process under
+/// the harness whose session is `s1`.
+fn resolver_como(
+    c: &Caso,
+    buzon: &str,
+    accion: &str,
+    motivo: Option<&str>,
+) -> Result<Value, String> {
+    let adapters = [Adapter {
+        nombre: "claude".into(),
+        variables_sesion: vec!["CLAUDE_CODE_SESSION_ID".into()],
+        ejecutables: vec!["claude".into()],
+    }];
+    resolver(&Resolucion {
+        pedido: "T-1",
+        accion,
+        motivo,
+        buzon,
+        firmante: &Firmante {
+            root: &c.root,
+            adapters: &adapters,
+            propio: "opencode",
+            sistema: &crate::aprobar::BajoClaude,
+        },
+        git: &GitCli,
+        forja: &FakeGitHub::default(),
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+}
+
+fn registrar_sesion(c: &Caso) {
+    std::fs::write(
+        c.root.join(".pm-sessions.json"),
+        json!({"claude": {"harness": "claude", "id": "s1"}}).to_string(),
     )
+    .unwrap();
+}
+
+/// Approves as the PO with its registered session.
+fn aprobar(c: &Caso) -> Result<Value, String> {
+    registrar_sesion(c);
+    resolver_como(c, "claude", "approve", None)
+}
+
+/// Rewrites the receipt row of `T-1` as a relaunch leaves it.
+fn recibo_relanzado(c: &Caso, cambios: Value) {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let texto: String = base
+        .query_row("SELECT datos FROM recibos WHERE id = 'T-1'", [], |f| {
+            f.get(0)
+        })
+        .unwrap();
+    let mut doc: Value = serde_json::from_str(&texto).unwrap();
+    for (clave, valor) in cambios.as_object().unwrap() {
+        if valor.is_null() {
+            doc.as_object_mut().unwrap().remove(clave);
+        } else {
+            doc[clave] = valor.clone();
+        }
+    }
+    base.execute(
+        "UPDATE recibos SET datos = ?1 WHERE id = 'T-1'",
+        [doc.to_string()],
+    )
+    .unwrap();
+}
+
+fn sin_pr(c: &Caso) {
+    recibo_relanzado(
+        c,
+        json!({"status": "lanzado", "pr": null, "pr_head": null, "commit": null}),
+    );
+}
+
+fn aprobacion(c: &Caso) -> Value {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let datos: String = base
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = 'T-1' AND tipo = 'Approved'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    serde_json::from_str::<Value>(&datos).unwrap()["Approved"].clone()
 }
 
 fn estado(c: &Caso) -> String {
@@ -230,32 +309,98 @@ fn resolve_approve_encola_por_el_punto_unico_y_deja_fila_de_gate() {
     let c = caso();
     escalado(&c);
     assert_eq!(estado(&c), "Escalated");
-    let salida = resolver(
-        &c.root,
-        "T-1",
-        "approve",
-        None,
-        &GitCli,
-        &FakeGitHub::default(),
-        Path::new("/no/existe/bin/relay"),
-    )
-    .unwrap();
+    let salida = aprobar(&c).unwrap();
     assert_eq!(salida["merge"]["estado"], "merge-encolado", "{salida}");
     assert_eq!(estado(&c), "EnColaMerge");
     let filas = filas_merge(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].head.as_deref(), Some(c.head.as_str()));
+    let firma = aprobacion(&c);
+    assert_eq!(firma["source"], "supervisor");
+    assert_eq!(firma["head"], json!(c.head));
+    assert_eq!(firma["actor"], "po");
+    assert_eq!(firma["harness"], "claude");
+    assert_eq!(firma["sesion"], "s1");
+}
+
+/// A relaunched order's receipt lost its PR: the `PrAbierta` still names it,
+/// and the approval signs that head and queues that PR.
+#[test]
+fn approve_reads_the_pr_from_the_event_when_the_receipt_lost_it() {
+    let c = caso();
+    escalado(&c);
+    sin_pr(&c);
+    let salida = aprobar(&c).unwrap();
+    assert_eq!(salida["merge"]["estado"], "merge-encolado", "{salida}");
+    assert_eq!(aprobacion(&c)["head"], json!(c.head));
+    let filas = filas_merge(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].pr, Some(7));
+    assert_eq!(filas[0].head.as_deref(), Some(c.head.as_str()));
+}
+
+/// Two `PrAbierta` (a PR never changes number, its head does): the last one
+/// wins over a receipt that names the first.
+#[test]
+fn approve_signs_the_last_registered_head_not_the_receipts() {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{NumeroPr, Sha};
+    let c = caso();
+    escribir_recibo(&c, false);
+    let viejo = c.head.clone();
+    let nuevo = fixture::commit_file(&c.project, "b.txt", "tres\n", "pr 2").unwrap();
+    registrar(
+        &c,
+        &Evento::PrAbierta {
+            pedido: pid(),
+            pr: NumeroPr::nuevo(7).unwrap(),
+            head: Sha::nuevo(nuevo.clone()).unwrap(),
+            actor: Actor::nuevo("registrar-pr").unwrap(),
+            en: Instante::nuevo("2026-12-20T00:00:00Z").unwrap(),
+        },
+    );
+    estacionar(&c);
+    recibo_relanzado(&c, json!({"pr": 7, "pr_head": viejo}));
+    let salida = aprobar(&c).unwrap();
+    assert_eq!(salida["merge"]["estado"], "merge-encolado", "{salida}");
+    assert_eq!(aprobacion(&c)["head"], json!(nuevo));
+    let filas = filas_merge(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].pr, Some(7));
+    assert_eq!(filas[0].head.as_deref(), Some(nuevo.as_str()));
+}
+
+/// Nobody approves without the role, without a registered session, or over a
+/// PR that cannot be read: the order stays parked with no new event.
+#[test]
+fn a_refused_approve_writes_nothing() {
+    let c = caso();
+    escalado(&c);
+    let antes = tipos_eventos(&c);
+    let quieto = |e: &str| {
+        assert_eq!(estado(&c), "Escalated", "{e}");
+        assert_eq!(tipos_eventos(&c), antes, "{e}");
+        assert!(filas_merge(&c).is_empty(), "{e}");
+    };
+    let e = resolver_como(&c, "claude", "approve", None).unwrap_err();
+    assert!(e.contains("no registered session"), "{e}");
+    quieto(&e);
+    registrar_sesion(&c);
+    for buzon in ["", "dev-x"] {
+        let e = resolver_como(&c, buzon, "approve", None).unwrap_err();
+        assert!(e.contains("AGENT_RELAY_BUZON (claude)"), "{e}");
+        quieto(&e);
+    }
     let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    let datos: String = base
-        .query_row(
-            "SELECT datos FROM eventos WHERE pedido = 'T-1' AND tipo = 'Approved'",
-            [],
-            |f| f.get(0),
-        )
-        .unwrap();
-    let datos: Value = serde_json::from_str(&datos).unwrap();
-    assert_eq!(datos["Approved"]["source"], "supervisor");
-    assert_eq!(datos["Approved"]["head"], json!(c.head));
+    base.execute(
+        "UPDATE eventos SET datos = json_remove(datos, '$.PrAbierta.head')
+         WHERE pedido = 'T-1' AND tipo = 'PrAbierta'",
+        [],
+    )
+    .unwrap();
+    let e = aprobar(&c).unwrap_err();
+    assert!(e.contains("unreadable PrAbierta"), "{e}");
+    quieto(&e);
 }
 
 /// Every resolve writes its own origin: an earlier resolve (any order) never
@@ -273,16 +418,7 @@ fn un_resolve_previo_no_bloquea_el_siguiente() {
     )
     .unwrap();
     drop(base);
-    resolver(
-        &c.root,
-        "T-1",
-        "discard",
-        Some("ya no se integra"),
-        &GitCli,
-        &FakeGitHub::default(),
-        Path::new("/no/existe/bin/relay"),
-    )
-    .unwrap();
+    resolver_como(&c, "", "discard", Some("ya no se integra")).unwrap();
     assert_eq!(estado(&c), "Descartado");
     // CAUSAS-Y-DESCARTE: the discard is terminal for the PR too; the close
     // waits in the outbox for the engine to run it.
@@ -323,6 +459,7 @@ fn resolve_return_relanzado_reporta_el_rework_y_deja_el_lanzamiento_encolado() {
 fn resolve_return_con_tres_fallos_no_relanza_y_reporta_el_siguiente_comando() {
     let c = caso();
     escalado_con_tres_fallos(&c);
+    sin_pr(&c);
     assert_eq!(estado(&c), "Escalated");
     let err = devolver(&c, "una vez más").unwrap_err();
     let fila: Value = serde_json::from_str(&err).unwrap();

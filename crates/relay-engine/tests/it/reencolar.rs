@@ -625,7 +625,7 @@ fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
     )
     .unwrap();
     assert!(
-        matches!(obra, relay_engine::rework::Obra::Reencolado { .. }),
+        matches!(obra, relay_engine::rework::Reaccion::Reencolado { .. }),
         "{obra:?}"
     );
     let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -652,7 +652,10 @@ fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
         &reencolar_real,
     )
     .unwrap();
-    assert_eq!(otra, relay_engine::rework::Obra::Ignorado);
+    assert_eq!(
+        otra,
+        relay_engine::rework::Reaccion::Rework(relay_engine::rework::Obra::Ignorado)
+    );
     assert_eq!(
         relay_gate::cola_io::leer(&c.gestion).unwrap().len(),
         despues.len()
@@ -716,7 +719,7 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
     )
     .unwrap();
     assert!(
-        matches!(uno, relay_engine::rework::Obra::Reencolado { .. }),
+        matches!(uno, relay_engine::rework::Reaccion::Reencolado { .. }),
         "{uno:?}"
     );
     relay_engine_entrega::merge_auto::encolar_listas(
@@ -743,7 +746,10 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
         &reencolar_real,
     )
     .unwrap();
-    assert_eq!(dos, relay_engine::rework::Obra::Ignorado);
+    assert_eq!(
+        dos,
+        relay_engine::rework::Reaccion::Rework(relay_engine::rework::Obra::Ignorado)
+    );
 
     for c in [&reaccion_primero, &drenador_primero] {
         assert_eq!(estado(c), Estado::EnColaMerge);
@@ -845,7 +851,7 @@ fn la_reaccion_reencola_un_rojo_heredado_de_main() {
     )
     .unwrap();
     assert!(
-        matches!(obra, relay_engine::rework::Obra::Reencolado { .. }),
+        matches!(obra, relay_engine::rework::Reaccion::Reencolado { .. }),
         "{obra:?}"
     );
     assert_eq!(reintentados(&c), 0, "sin dev relaunch");

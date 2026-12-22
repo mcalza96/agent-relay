@@ -24,7 +24,7 @@
 use relay_core::entorno::{Reloj, Sistema};
 use relay_core::estado::EscalationClass;
 use relay_core::evento::{Actor, Evento, ReturnCause};
-use relay_core::ids::{IntentoId, PedidoId, Sha};
+use relay_core::ids::{IntentoId, NumeroPr, PedidoId, Sha};
 use relay_core::json::texto;
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -55,7 +55,7 @@ pub struct Reencolo {
     pub head: String,
 }
 
-/// Lo que el motor hizo con una devolución.
+/// What the motor did with a return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Obra {
     /// No era una devolución de rework (causa ausente, rojo de base, …).
@@ -66,16 +66,39 @@ pub enum Obra {
         prompt: PathBuf,
         request: String,
     },
-    /// Rojo solo mecánico: el retoque dejó un head nuevo y se reentregó.
+    /// Tercera ronda sin converger: el pedido queda para el supervisor.
+    Escalado,
+}
+
+/// What the motor did with a gate red: the rework every return gets, or one
+/// of the two answers only a red has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reaccion {
+    Rework(Obra),
+    /// Mechanical red only: the retouch left a new head and delivered it.
     Retocado {
         commit: String,
         /// Exit code of the re-delivery command (`0` = delivered).
         entregado: i32,
     },
-    /// Rojo ajeno o de base: el mismo head volvió a la cola de merge.
-    Reencolado { gate: String },
-    /// Tercera ronda sin converger: el pedido queda para el supervisor.
-    Escalado,
+    /// Foreign or base red: the same head went back to the merge queue.
+    Reencolado {
+        gate: String,
+    },
+}
+
+/// A pending return: already answered, or due a new attempt.
+enum Paso {
+    Hecho(Obra),
+    Relanzar(Box<Relanzamiento>),
+}
+
+struct Relanzamiento {
+    pid: PedidoId,
+    datos: Datos,
+    retorno: Retorno,
+    ronda: usize,
+    extra: bool,
 }
 
 /// Una devolución registrada del pedido, leída de su evento.
@@ -407,9 +430,10 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let rama = campo(r, "branch")
         .or_else(|| campo(Some(&entrada), "branch"))
         .unwrap_or_else(|| format!("dev/{pedido}"));
-    let pr = r
-        .and_then(|v| v.get("pr"))
-        .and_then(Value::as_u64)
+    let pr = relay_log::registered_pr_at(root, pedido)
+        .map_err(|e| e.to_string())?
+        .pr
+        .map(NumeroPr::get)
         .or_else(|| entrada.get("pr").and_then(Value::as_u64));
     let propio = propio_de(r);
     Ok(Datos {
@@ -822,20 +846,22 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// ([`relay_engine_servicio::reencolar::decidir`]): si el rojo es ajeno a la PR o de base,
 /// el mismo head vuelve a la cola; si es del código, sigue el rework (con
 /// retoque mecánico cuando todas sus fases rojas están en `[retoque]
-/// fases`). Un retorno sin causa o un rojo heredado de main no entran. A
+/// fases`, [`reaccionar_al_rojo_con`]). Un retorno sin causa o un rojo heredado de main no entran. A
 /// conflict return spends no round; the third clash with main of the order
 /// escalates on this same path, naming the clashes with main. A
 /// supervisor return that answers an escalation relaunches one extra round
 /// past the cap ([`answers_an_escalation`]); the failure circuit
 /// (`TOPE_FALLOS`) is never bypassed.
 pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
-    let exe = relay_core::entorno::exe_actual().ok_or_else(|| "sin binario actual".to_string())?;
-    tras_devuelto_con(root, pedido, &exe)
+    match paso(root, pedido)? {
+        Paso::Hecho(obra) => Ok(obra),
+        Paso::Relanzar(r) => relanzar(root, pedido, &r),
+    }
 }
 
-/// [`tras_devuelto`] with the binary the re-delivery of a retouch runs:
-/// production passes the running `relay`, a test passes a double.
-pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, String> {
+/// Reads the pending return and answers what needs no new attempt: nothing
+/// to do, or the escalation past the caps.
+fn paso(root: &Path, pedido: &str) -> Result<Paso, String> {
     let pid = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
     let actual = {
         let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
@@ -843,17 +869,19 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
     };
     match actual.as_ref().map(relay_core::estado::Pedido::estado) {
         Some(relay_core::estado::Estado::Devuelto) => {}
-        Some(relay_core::estado::Estado::Escalated { .. }) => return Ok(Obra::Escalado),
-        _ => return Ok(Obra::Ignorado),
+        Some(relay_core::estado::Estado::Escalated { .. }) => {
+            return Ok(Paso::Hecho(Obra::Escalado))
+        }
+        _ => return Ok(Paso::Hecho(Obra::Ignorado)),
     }
     let Some(retorno) = retorno(root, pedido)? else {
-        return Ok(Obra::Ignorado);
+        return Ok(Paso::Hecho(Obra::Ignorado));
     };
     // Main's own red never reaches the dev: the one reaction may re-queue
     // it, this rework does not relaunch for it.
     if let Retorno::MergeRed(r) = &retorno {
         if r.heredado {
-            return Ok(Obra::Ignorado);
+            return Ok(Paso::Hecho(Obra::Ignorado));
         }
     }
     let ronda = ronda(root, pedido)?;
@@ -882,53 +910,53 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
             retorno.motivo()
         };
         escalar(root, &pid, ronda, &motivo)?;
-        return Ok(Obra::Escalado);
+        return Ok(Paso::Hecho(Obra::Escalado));
     }
     let d = datos(root, pedido)?;
     if d.propio {
         // An own PR (the PO's) has no dev to relaunch: its next attempt is
         // created when the head changes (`pedido_propio`), so the return is
         // recorded and nothing is re-launched here.
-        return Ok(Obra::Ignorado);
+        return Ok(Paso::Hecho(Obra::Ignorado));
     }
-    if let Retorno::MergeRed(r) = &retorno {
-        // A merge red reaches here only from the one reaction
-        // ([`reaccionar_al_rojo_con`]), which already asked the dictamen:
-        // this is the rework of a red the dictamen sent to the dev.
-        let fases = retoque::read_phases(&d.project)?;
-        if !r.fases.is_empty() && r.fases.iter().all(|f| fases.contains(f)) {
-            return retocar(root, pedido, exe);
-        }
-    }
-    relanzar(root, pedido, &pid, &d, &retorno, ronda, extra)
+    Ok(Paso::Relanzar(Box::new(Relanzamiento {
+        pid,
+        datos: d,
+        retorno,
+        ronda,
+        extra,
+    })))
 }
 
 /// The one reaction to a gate red: reads the pending return, asks the pure
 /// dictamen once and executes its output. `Reencolar` queues the same head;
-/// `Rework` hands the red to [`tras_devuelto_con`]; `Nada` does nothing.
+/// `Rework` retouches a red that is only mechanical (every red phase is in
+/// `[retoque] fases`) and otherwise relaunches like [`tras_devuelto`]; `Nada`
+/// does nothing.
 /// A delivery-gate red (`entrega`) takes the same reaction minus the
 /// dictamen: no PR fusion exists to re-queue, so the dev answers directly.
 ///
 /// The gate red is its production entry. It is separate from
-/// [`tras_devuelto_con`] so the review step's static path never reaches the
+/// [`tras_devuelto`] so the review step's static path never reaches the
 /// merge queue (`mcview.toml` lock: reviewing records the verdict, it does
 /// not enqueue the merge).
 pub fn reaccionar_al_rojo(
     root: &Path,
     pedido: &str,
     reencolar: &ReencolarFn,
-) -> Result<Obra, String> {
+) -> Result<Reaccion, String> {
     let exe = relay_core::entorno::exe_actual().ok_or_else(|| "sin binario actual".to_string())?;
     reaccionar_al_rojo_con(root, pedido, &exe, reencolar)
 }
 
-/// [`reaccionar_al_rojo`] with the binary the re-queue wakes the drainer with.
+/// [`reaccionar_al_rojo`] with the binary the re-queue wakes the drainer with
+/// and the re-delivery of a retouch runs.
 pub fn reaccionar_al_rojo_con(
     root: &Path,
     pedido: &str,
     exe: &Path,
     reencolar: &ReencolarFn,
-) -> Result<Obra, String> {
+) -> Result<Reaccion, String> {
     let pid = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
     let actual = {
         let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
@@ -936,11 +964,13 @@ pub fn reaccionar_al_rojo_con(
     };
     match actual.as_ref().map(relay_core::estado::Pedido::estado) {
         Some(relay_core::estado::Estado::Devuelto) => {}
-        Some(relay_core::estado::Estado::Escalated { .. }) => return Ok(Obra::Escalado),
-        _ => return Ok(Obra::Ignorado),
+        Some(relay_core::estado::Estado::Escalated { .. }) => {
+            return Ok(Reaccion::Rework(Obra::Escalado))
+        }
+        _ => return Ok(Reaccion::Rework(Obra::Ignorado)),
     }
     let Some(Retorno::MergeRed(r)) = retorno(root, pedido)? else {
-        return Ok(Obra::Ignorado);
+        return Ok(Reaccion::Rework(Obra::Ignorado));
     };
     let d = datos(root, pedido)?;
     // A delivery-gate red is the delivered tree's own red: there is no
@@ -971,7 +1001,7 @@ pub fn reaccionar_al_rojo_con(
                         head: r.head.clone(),
                     };
                     match reencolar(root, pedido, &juntos, exe) {
-                        Ok(gate) => return Ok(Obra::Reencolado { gate }),
+                        Ok(gate) => return Ok(Reaccion::Reencolado { gate }),
                         // The queue refused the same head (no approval in force,
                         // precheck): the red still needs an answer, so the dev
                         // takes it instead of leaving the order parked.
@@ -979,16 +1009,29 @@ pub fn reaccionar_al_rojo_con(
                     }
                 }
                 relay_engine_servicio::reencolar::Decision::Rework => {}
-                relay_engine_servicio::reencolar::Decision::Nada(_) => return Ok(Obra::Ignorado),
+                relay_engine_servicio::reencolar::Decision::Nada(_) => {
+                    return Ok(Reaccion::Rework(Obra::Ignorado))
+                }
             }
         }
     }
-    tras_devuelto_con(root, pedido, exe)
+    match paso(root, pedido)? {
+        Paso::Hecho(obra) => Ok(Reaccion::Rework(obra)),
+        Paso::Relanzar(p) => {
+            if let Retorno::MergeRed(r) = &p.retorno {
+                let fases = retoque::read_phases(&p.datos.project)?;
+                if !r.fases.is_empty() && r.fases.iter().all(|f| fases.contains(f)) {
+                    return retocar(root, pedido, exe);
+                }
+            }
+            relanzar(root, pedido, &p).map(Reaccion::Rework)
+        }
+    }
 }
 
 /// Rojo solo mecánico: corre el retoque en el worktree, commitea el arreglo y
 /// reentrega el head nuevo por el comando propio del pedido. No lanza dev.
-fn retocar(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, String> {
+fn retocar(root: &Path, pedido: &str, exe: &Path) -> Result<Reaccion, String> {
     let v = retoque::aplicar(root, pedido, &GitCli)?;
     let commit = texto(&v, "commit").to_string();
     let dir = v
@@ -997,24 +1040,23 @@ fn retocar(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, String> {
         .map(PathBuf::from)
         .ok_or_else(|| "el retoque no dejó worktree".to_string())?;
     let entregado = retoque::entregar_con(exe, root, pedido, &commit, &dir);
-    Ok(Obra::Retocado { commit, entregado })
+    Ok(Reaccion::Retocado { commit, entregado })
 }
 
 /// The common relaunch: `Reintentado` on the same order plus its queued
 /// launch, with the rework prompt.
-fn relanzar(
-    root: &Path,
-    pedido: &str,
-    pid: &PedidoId,
-    d: &Datos,
-    retorno: &Retorno,
-    ronda: usize,
-    extra: bool,
-) -> Result<Obra, String> {
+fn relanzar(root: &Path, pedido: &str, r: &Relanzamiento) -> Result<Obra, String> {
+    let Relanzamiento {
+        pid,
+        datos: d,
+        retorno,
+        ronda,
+        extra,
+    } = r;
     let intento_txt = d.intento.clone();
     // The prompt first: a write that fails leaves the order untouched, never
     // an `Encolado` ghost without its launch.
-    let prompt = escribir_prompt(root, pedido, ronda, d, retorno, extra)?;
+    let prompt = escribir_prompt(root, pedido, *ronda, d, retorno, *extra)?;
     let evento = Evento::Reintentado {
         pedido: pid.clone(),
         intento: IntentoId::nuevo(intento_txt.clone()).map_err(|e| e.to_string())?,

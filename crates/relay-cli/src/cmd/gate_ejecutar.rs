@@ -16,6 +16,7 @@
 //! Python worker this replaces (`scripts/gate/queue_exec.py`, deleted).
 #![forbid(unsafe_code)]
 
+use relay_engine::rework::{Obra, Reaccion};
 use relay_engine_motor::cola_puertas::{
     close_after_merge, outside_queue, project_of, root_of, typed_verdict, Place,
 };
@@ -776,15 +777,10 @@ fn entrega_roja_al_dev(
         }
     }
     match relay_engine::rework::reaccionar_al_rojo(root, id, &reencolar_mismo_head) {
-        Ok(
-            relay_engine::rework::Obra::Relanzado { .. }
-            | relay_engine::rework::Obra::Retocado { .. }
-            | relay_engine::rework::Obra::Reencolado { .. }
-            | relay_engine::rework::Obra::Escalado,
-        ) => None,
-        Ok(relay_engine::rework::Obra::Ignorado) => {
+        Ok(Reaccion::Rework(Obra::Ignorado)) => {
             aviso_linea(gestion, root, fila, "rojo", causa, true)
         }
+        Ok(_) => None,
         Err(e) => {
             eprintln!("aviso: rework {id}: {e}");
             aviso_linea(gestion, root, fila, "rojo", causa, true)
@@ -873,12 +869,8 @@ pub(crate) fn avisar_fila(
                         &id,
                         &reencolar_mismo_head,
                     ) {
-                        Ok(
-                            relay_engine::rework::Obra::Relanzado { .. }
-                            | relay_engine::rework::Obra::Retocado { .. }
-                            | relay_engine::rework::Obra::Reencolado { .. },
-                        ) => tomado = true,
-                        Ok(_) => {}
+                        Ok(Reaccion::Rework(Obra::Ignorado | Obra::Escalado)) => {}
+                        Ok(_) => tomado = true,
                         Err(e) => eprintln!("aviso: rework {id}: {e}"),
                     }
                 }

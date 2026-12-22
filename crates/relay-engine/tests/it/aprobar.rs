@@ -228,7 +228,7 @@ fn candados_ok_stamps_the_motive_and_the_signed_head() {
 }
 
 /// This process (300) runs under `claude` (100), whose session is `s1`.
-struct BajoClaude;
+pub struct BajoClaude;
 
 impl Sistema for BajoClaude {
     fn var(&self, n: &str) -> Option<String> {
