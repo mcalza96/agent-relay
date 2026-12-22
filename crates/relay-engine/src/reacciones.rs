@@ -275,24 +275,49 @@ pub fn viveza_de(
     }
 }
 
-/// Whether the session of this record sits between turns: the agent's own
-/// `idle` report while its process runs (or its terminal `ended` report),
-/// else its harness store's `inactiva`. Not a liveness answer (that is [`viveza_de`]): the
-/// delivered-dev closure (DEV-VIDA-INTENTO point 2) stops a live dev only
-/// when this holds, and waits while a turn runs. Without either source a
-/// turn is not observable, so it is never cut mid-turn.
+/// Whether the session of this record sits between turns. Not a liveness
+/// answer (that is [`viveza_de`]): the delivered-dev closure
+/// (DEV-VIDA-INTENTO point 2) stops a live dev only when this holds, and
+/// waits while a turn runs.
+///
+/// - The terminal `ended` report is idle; a held turn (`working`,
+///   `waiting`) is not.
+/// - An `idle` report alone is not enough: it may be older than the running
+///   turn, since a harness may report the end of a turn and not its start. The
+///   harness store must show no open turn either; a store that cannot
+///   answer is not idle. A harness without a store has only its report.
+/// - Without a report, only the store's `inactiva` is idle.
 pub fn ociosa(datos: &Value, puerto: Option<&dyn crate::lanzador::encolar::Puerto>) -> bool {
-    match reportada(datos.get("session"), puerto, &relay_core::proceso::sigue) {
+    let reporte = reportada(datos.get("session"), puerto, &relay_core::proceso::sigue);
+    match reporte {
         Some(Reporte::Ocupado) => return false,
-        Some(_) => return true,
-        None => {}
+        Some(Reporte::Terminado) => return true,
+        Some(Reporte::Ocioso) | None => {}
     }
-    lectura(
+    match lectura(
         datos.get("session"),
         datos.get("harness").and_then(Value::as_str),
         puerto,
         |_| false,
-    ) == Lectura::Inactiva
+    ) {
+        Lectura::Inactiva => true,
+        Lectura::Muerta | Lectura::NoConsultable(Razon::SinReporte) => reporte.is_some(),
+        Lectura::Ocupada | Lectura::NoConsultable(Razon::TiendaMuda) => false,
+    }
+}
+
+/// Whether the dev of this record is working now: alive ([`viveza_de`]) and
+/// not between turns ([`ociosa`]). A life or a turn nobody can verify counts
+/// as working (fail closed). The panel and the load sample count devs here.
+#[must_use]
+pub fn trabajando(datos: &Value, puerto: Option<&dyn crate::lanzador::encolar::Puerto>) -> bool {
+    viveza_de(
+        datos,
+        puerto,
+        relay_core::proceso::viva,
+        relay_core::proceso::sigue,
+    ) != Viveza::Muerta
+        && !ociosa(datos, puerto)
 }
 
 /// The `resume` reaction; `None` when it does not apply.
