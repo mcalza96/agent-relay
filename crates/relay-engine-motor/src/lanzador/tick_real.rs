@@ -65,7 +65,7 @@ impl<G: Git> TickReal<'_, G> {
              ({libre:.1} GB libres < {minimo:.0} GB), el lanzador no arranca devs hasta recuperar."
         );
         let envio = relay_avisos::envio::Envio {
-            clase: "tecnico",
+            clase: "bloqueo",
             remitente: "lanzador",
             texto: &texto,
             ticket: None,
