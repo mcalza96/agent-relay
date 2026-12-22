@@ -305,9 +305,10 @@ pub fn cerrar(
         return retirar_terminal(root, &git, id, &hecho);
     }
     let sha = resolve(&git, &project, integrado_sha)?;
-    let reanudado = texto(&data, "status") == "verified";
     let verificado: Option<String> =
         Some(texto(&data, "verified").to_string()).filter(|v| !v.is_empty());
+    let reanudado = texto(&data, "status") == "verified"
+        || (crate::reconciliar::mergeado(&data) && verificado.is_some());
     if !relay_git::en_main(&git, &project, &sha)
         || (reanudado && !relay_git::en_main(&git, &project, verificado.as_deref().unwrap_or(&sha)))
     {

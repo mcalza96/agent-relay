@@ -11,6 +11,10 @@
 //!   `origin/main` and no merge of it is alive in the gate queue (that
 //!   merge is `mergear`'s, which closes its own): close the request.
 //!
+//! A `mergeado` receipt is a close cut after the merge: it takes that same
+//! close, is never discarded, and without its commit in main it stays open
+//! with one notice.
+//!
 //! The decision is pure over a [`Vista`]; the effects run through an
 //! [`Ejecutor`]. Production closes and discards with the same CLI a PO
 //! would use (`relay dev_worktree cerrar|descartar`), so no close logic is
@@ -315,12 +319,36 @@ fn fallo(
     })
 }
 
-/// The delivered state of a receipt (`delivered`/`verified`): the dev already
-/// delivered, even though the request is not final yet. One reader for every
-/// caller that needs to tell it from a turn still in progress.
+/// The delivered state of a receipt (`delivered`/`verified`/`mergeado`): the
+/// dev already delivered, even though the request is not final yet. One reader
+/// for every caller that needs to tell it from a turn still in progress.
 #[must_use]
 pub fn abierto(datos: &Value) -> bool {
-    matches!(texto_lleno(datos, "status"), Some("delivered" | "verified"))
+    matches!(texto_lleno(datos, "status"), Some("delivered" | "verified")) || mergeado(datos)
+}
+
+/// A receipt whose merge is recorded and whose close is still pending.
+pub(crate) fn mergeado(datos: &Value) -> bool {
+    texto_lleno(datos, "status") == Some("mergeado")
+}
+
+/// The SHA of main that holds the receipt's delivery, if any evidence proves
+/// it. An empty SHA is no evidence: `cerrar --integrado ""` fails every pass.
+fn sha_integrado(datos: &Value, vista: &dyn Vista) -> Option<String> {
+    let proyecto = texto_lleno(datos, "project").unwrap_or("");
+    let candidatos: &[&str] = if relay_core::json::es_verdad(datos.get("sin_diff"))
+        && !relay_request::recibos::tiene_pr(datos)
+    {
+        &CANDIDATOS_SIN_DIFF
+    } else {
+        &CANDIDATOS
+    };
+    candidatos
+        .iter()
+        .filter_map(|clave| texto_lleno(datos, clave))
+        .find_map(|valor| vista.sha_on_main(proyecto, valor))
+        .or_else(|| vista.pr_mergeada(datos))
+        .filter(|sha| !sha.is_empty())
 }
 
 /// Age order of a receipt: the `created` stamp when it parses, else 0, with
@@ -340,7 +368,9 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
         if !abierto(datos) {
             continue;
         }
-        if relay_request::recibos::tiene_pr(datos) {
+        // A merged receipt is only ever closed: its PR reads closed without
+        // merge when the content reached main under another commit.
+        if relay_request::recibos::tiene_pr(datos) && !mergeado(datos) {
             if let Some((pr, head)) = vista.pr_cerrada(datos) {
                 efectos.push(match vista.relevo(datos, pr, &head) {
                     Some(nuevo) => Efecto::Relevar {
@@ -353,27 +383,9 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
                 continue;
             }
         }
-        let proyecto = texto_lleno(datos, "project").unwrap_or("");
-        let candidatos: &[&str] = if relay_core::json::es_verdad(datos.get("sin_diff"))
-            && !relay_request::recibos::tiene_pr(datos)
-        {
-            &CANDIDATOS_SIN_DIFF
-        } else {
-            &CANDIDATOS
-        };
-        let Some(sha) = candidatos
-            .iter()
-            .filter_map(|clave| texto_lleno(datos, clave))
-            .find_map(|valor| vista.sha_on_main(proyecto, valor))
-            .or_else(|| vista.pr_mergeada(datos))
-        else {
+        let Some(sha) = sha_integrado(datos, vista) else {
             continue;
         };
-        // An empty SHA closes nothing: `cerrar --integrado ""` fails every
-        // pass, so the effect is skipped instead of emitted.
-        if sha.is_empty() {
-            continue;
-        }
         // A merge alive in the gate queue is `mergear`'s, and `mergear`
         // closes its own request: one closer per merge (CIERRE-UN-DUENO).
         if vista.merge_en_cola(datos) {
@@ -473,8 +485,8 @@ fn anciano(candidato: &Value, candidato_id: &str, nuevo: &Value, nuevo_id: &str)
 
 /// C5: receipts that will never deliver (no commit, no gate, no wait) whose
 /// ticket is already terminal on the board and which carry no work: one
-/// `Superseder` effect each. Delivered/verified receipts belong to
-/// [`decidir`]; final ones to nobody.
+/// `Superseder` effect each. Delivered, verified and merged receipts
+/// ([`abierto`]) belong to [`decidir`]; final ones to nobody.
 pub fn decidir_huerfanos(
     recibos: &[(String, Value)],
     vista: &dyn Vista,
@@ -484,9 +496,7 @@ pub fn decidir_huerfanos(
         .iter()
         .filter(|(_, d)| {
             let estado = relay_log::consultas::normalizar(texto_lleno(d, "status").unwrap_or(""));
-            !matches!(estado, "delivered" | "verified")
-                && !relay_log::consultas::es_final(estado)
-                && estado != "en_gate"
+            !abierto(d) && !relay_log::consultas::es_final(estado) && estado != "en_gate"
         })
         .filter(|(_, d)| vista.ticket_cerrado(d, gestion) && vista.sin_trabajo(d))
         .map(|(id, _)| Efecto::Superseder {
@@ -629,6 +639,14 @@ pub fn pasar_en(
                         .extend(fallo(ejecutor, id, &datos, &e, ahora, inbox));
                 }
             }
+        }
+    }
+    for (id, datos) in recibos.iter().filter(|(_, d)| mergeado(d)) {
+        if sha_integrado(datos, vista).is_none() && !vista.merge_en_cola(datos) {
+            let motivo = "the receipt says merged, but its commit is not in origin/main";
+            salida
+                .avisos
+                .extend(fallo(ejecutor, id, datos, motivo, ahora, inbox));
         }
     }
     salida

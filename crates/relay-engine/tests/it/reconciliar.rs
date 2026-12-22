@@ -22,6 +22,7 @@ struct Doble {
     mergeadas: BTreeMap<u64, String>,
     verdes: BTreeSet<String>,
     merges_en_cola: BTreeSet<String>,
+    huerfanos: bool,
 }
 
 impl Vista for Doble {
@@ -49,6 +50,12 @@ impl Vista for Doble {
             .get("id")
             .and_then(Value::as_str)
             .is_some_and(|id| self.merges_en_cola.contains(id))
+    }
+    fn ticket_cerrado(&self, _datos: &Value, _gestion: &Path) -> bool {
+        self.huerfanos
+    }
+    fn sin_trabajo(&self, _datos: &Value) -> bool {
+        self.huerfanos
     }
 }
 
@@ -171,6 +178,28 @@ fn pr_cerrada_sin_relevo_se_descarta_y_con_relevo_se_reapunta() {
             nuevo: 9
         }]
     );
+}
+
+/// CIERRE-MERGEADO: a merged receipt is a pending close, never a discard:
+/// not when its PR reads closed without merge (its content reached main
+/// under another commit), nor as an orphan of a closed ticket.
+#[test]
+fn a_merged_receipt_is_closed_and_never_discarded() {
+    use relay_engine_motor::reconciliar::decidir_huerfanos;
+    let mut vista = doble();
+    vista.cerradas.insert(7, "f".repeat(40));
+    vista.huerfanos = true;
+    let en_main = recibo("P1", json!({"status": "mergeado", "pr": 7, "pr_head": SHA}));
+    let fuera = recibo("P2", json!({"status": "mergeado", "pr": 7}));
+    let recibos = [en_main, fuera];
+    assert_eq!(
+        decidir(&recibos, &vista),
+        [Efecto::Cerrar {
+            id: "P1".into(),
+            sha: SHA.into()
+        }]
+    );
+    assert!(decidir_huerfanos(&recibos, &vista, Path::new("/g")).is_empty());
 }
 
 fn escribir(inbox: &Path, id: &str, datos: &Value) {
