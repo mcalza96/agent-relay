@@ -512,6 +512,12 @@ fn no_raw_home_env_outside_entorno() {
         if rel == "relay-core/src/entorno.rs" {
             continue;
         }
+        // TESTS-HOME-AISLADO-UNICO: la primitiva de test que aísla HOME
+        // captura y restaura el valor crudo; es el único escritor de HOME
+        // sancionado en código de test (este candado cubre solo `src/`).
+        if rel == "relay-core/src/testkit/home.rs" {
+            continue;
+        }
         let text = std::fs::read_to_string(file).expect("read rs file");
         for (i, line) in text.lines().enumerate() {
             if line.trim_start().starts_with("//") {
@@ -530,6 +536,105 @@ fn no_raw_home_env_outside_entorno() {
         "resolve HOME only through relay_core::entorno::casa:\n{}",
         violations.join("\n")
     );
+}
+
+/// TESTS-HOME-AISLADO-UNICO: ningún test cambia `HOME` con `set_var` fuera
+/// de la primitiva `relay_core::testkit::IsolatedHome` (dueño:
+/// `relay-core/src/testkit/home.rs`), la única que además fija
+/// `RUSTUP_HOME`/`CARGO_HOME` a los reales mientras el `HOME` falso está
+/// instalado. Sin el candado, un `cargo` hijo de otro hilo hereda el
+/// `HOME` falso y rustup instala ahí un toolchain completo. Cubre
+/// `crates/*/tests/**` completos y, en `src`, desde `#[cfg(test)]` (los
+/// `*_pruebas.rs` son test enteros), como el candado de repos. Sin
+/// trinquete: la primitiva no tiene violadores al nacer.
+#[test]
+fn ningun_test_cambia_home_con_set_var_fuera_de_la_primitiva() {
+    const OWNER: &str = "relay-core/src/testkit/home.rs";
+    const LOCK_FILE: &str = "relay-core/tests/it/primitivas_unicas.rs";
+
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut actuales: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == OWNER || rel == LOCK_FILE {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        let Some(segmento) = lineas_de_test(&rel, &text) else {
+            continue;
+        };
+        if cambia_home(&segmento) {
+            actuales.push(rel);
+        }
+    }
+
+    let problemas = veredicto_home(&actuales, &[]);
+    assert!(problemas.is_empty(), "{}", problemas.join("\n"));
+}
+
+/// Si el segmento de test cambia `HOME` con `set_var` (líneas de comentario
+/// fuera).
+fn cambia_home(lineas: &[&str]) -> bool {
+    lineas
+        .iter()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .any(|l| l.contains("set_var") && l.contains("\"HOME\""))
+}
+
+/// Veredicto del candado de HOME: una violación nueva por archivo y una
+/// entrada estancada por cada archivo permitido que ya no viola.
+fn veredicto_home(actuales: &[String], permitidos: &[&str]) -> Vec<String> {
+    let mut problemas = Vec::new();
+    for archivo in actuales {
+        if !permitidos.contains(&archivo.as_str()) {
+            problemas.push(format!(
+                "{archivo}: cambia HOME con set_var fuera de la primitiva (usa relay_core::testkit::IsolatedHome)"
+            ));
+        }
+    }
+    for archivo in permitidos {
+        if !actuales.iter().any(|a| a == archivo) {
+            problemas.push(format!(
+                "{archivo}: ya no cambia HOME; sácalo del trinquete (la lista solo se achica)"
+            ));
+        }
+    }
+    problemas
+}
+
+/// El candado falla con un archivo nuevo que cambia HOME, y falla si el
+/// trinquete trae un archivo que ya no viola la regla.
+#[test]
+fn el_candado_de_home_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
+    assert!(cambia_home(&[
+        "    std::env::set_var(\"HOME\", casa.path());"
+    ]));
+    assert!(!cambia_home(&["    let _guardia = IsolatedHome::new();"]));
+    assert!(!cambia_home(&["    // std::env::set_var(\"HOME\", x);"]));
+    let nuevo = vec!["relay-x/tests/it/nuevo.rs".to_string()];
+    let problemas = veredicto_home(&nuevo, &[]);
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("nuevo.rs") && l.contains("IsolatedHome")),
+        "{problemas:?}"
+    );
+    let estancado = veredicto_home(&[], &["relay-x/tests/it/viejo.rs"]);
+    assert!(
+        estancado
+            .iter()
+            .any(|l| l.contains("viejo.rs") && l.contains("solo se achica")),
+        "{estancado:?}"
+    );
+    assert!(veredicto_home(&nuevo, &["relay-x/tests/it/nuevo.rs"]).is_empty());
 }
 
 /// WIN-ARCHIVOS: raw inter-process file locks live only in

@@ -166,9 +166,7 @@ fn missing_requires_injects_no_env_and_warns_once() {
 #[test]
 fn home_in_dir_expands_to_home() {
     let casa = tempfile::tempdir().expect("tempdir");
-    std::env::set_var("HOME", casa.path());
-    #[cfg(windows)]
-    std::env::set_var("USERPROFILE", casa.path());
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_home(Some(casa.path()));
     let texto = format!(
         "[resources.cache]\ndir = \"~/.cache/agent-relay/prueba\"\nrequires = \"{}\"\n",
         programa_del_sistema()
