@@ -287,6 +287,17 @@ fn esperar(mut hijo: Child, tope: Duration) -> Result<std::process::Output, &'st
     }
 }
 
+/// The command for `programa`: on Windows the resolved PATH hit, so a
+/// `<programa>.cmd` double or shim is found (`Command::new(programa)`
+/// alone only finds `.exe` spellings and answers `sin-programa`).
+fn mando_de(programa: &str) -> Command {
+    #[cfg(windows)]
+    if let Some(ruta) = relay_core::fs::resolve_program(programa) {
+        return Command::new(ruta);
+    }
+    Command::new(programa)
+}
+
 /// Spawn without a shell, stdin nulled, capped at `tope`: the trimmed
 /// stdout, or why the map is omitted. `dir` pins the child only when it is
 /// a directory; otherwise the child inherits this process's directory.
@@ -298,7 +309,7 @@ pub fn correr(
     dir: &str,
     tope: Duration,
 ) -> Result<String, &'static str> {
-    let mut mando = Command::new(programa);
+    let mut mando = mando_de(programa);
     mando
         .args(args)
         .stdin(Stdio::null())
@@ -330,7 +341,7 @@ pub fn correr_rc(
     dir: &str,
     tope: Duration,
 ) -> Result<i32, &'static str> {
-    let mut mando = Command::new(programa);
+    let mut mando = mando_de(programa);
     mando
         .args(args)
         .stdin(Stdio::null())

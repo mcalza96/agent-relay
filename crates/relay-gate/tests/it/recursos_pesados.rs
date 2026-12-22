@@ -39,12 +39,33 @@ fn deliver_report(project: &Path, gestion: &Path, head: &str) -> relay_gate::del
 fn normalized(entry: &str) -> String {
     let e = entry.trim().replace('\\', "/");
     let e = e.trim_end_matches('/');
-    let b = e.as_bytes();
-    if b.len() > 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+    let folded: String = if e.len() > 2
+        && e.starts_with('/')
+        && e.as_bytes()[1].is_ascii_alphabetic()
+        && e.as_bytes()[2] == b'/'
+    {
         format!("{}:{}", &e[1..2], &e[2..])
     } else {
         e.to_string()
+    };
+    // Git Bash also respells its own install dirs: the ambient
+    // `<drive>:/.../Git/usr/bin` arrives as `/usr/bin` (and ucrt64/bin
+    // likewise), so both spellings fold to the MSYS one here.
+    let lower = folded.to_lowercase();
+    for (suffix, short) in [
+        ("/git/ucrt64/bin", "/ucrt64/bin"),
+        ("/git/usr/bin", "/usr/bin"),
+        ("/git/mingw64/bin", "/mingw64/bin"),
+        ("/git/bin", "/bin"),
+    ] {
+        if let Some(i) = lower.rfind(suffix) {
+            let rest = &folded[i + suffix.len()..];
+            if rest.is_empty() || rest.starts_with('/') {
+                return format!("{short}{rest}");
+            }
+        }
     }
+    folded
 }
 
 /// Comparison key: Windows paths are case-insensitive.
@@ -60,16 +81,36 @@ fn key(entry: &str) -> String {
 }
 
 /// The `PATH=...` line the echo phase prints, as normalized entries.
+/// Split on `:` but reassemble a native Windows drive split in two
+/// (`c` + `/Program Files/...` after `C:\...` lost its backslashes to
+/// the split): MSYS entries (`/c/...`) carry no inner colon.
 fn seen_entries(output: &str) -> Vec<String> {
     let line = output
         .lines()
         .find(|l| l.starts_with("PATH="))
         .unwrap_or_else(|| panic!("no PATH= line in the phase output: {output}"));
-    line["PATH=".len()..]
-        .split(':')
-        .map(normalized)
-        .filter(|e| !e.is_empty())
-        .collect()
+    let mut entries: Vec<String> = Vec::new();
+    let mut tokens = line["PATH=".len()..].split(':').peekable();
+    while let Some(token) = tokens.next() {
+        let junto = if token.len() == 1
+            && token
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic())
+            && tokens
+                .peek()
+                .is_some_and(|next| next.starts_with('/') || next.starts_with('\\'))
+        {
+            format!("{token}:{}", tokens.next().unwrap_or_default())
+        } else {
+            token.to_string()
+        };
+        let entry = normalized(&junto);
+        if !entry.is_empty() {
+            entries.push(entry);
+        }
+    }
+    entries
 }
 
 /// This process's ambient PATH as normalized entries.

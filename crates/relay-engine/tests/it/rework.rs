@@ -941,23 +941,39 @@ fn gate_rojo_entrega(c: &Caso, detalle: &str, fallos: &[&str], log: Option<&str>
 }
 
 /// A fake `relay` that records its argv, for the retouch's re-delivery.
+/// Through testkit's `write_double`: a `.sh` by path is not spawnable
+/// on Windows; there it is `relay-falso.cmd`, one batch echo per argv
+/// word plus the cwd.
 fn relay_falso(c: &Caso) -> (PathBuf, PathBuf) {
-    let chivato = c._d.path().join("relay-falso.sh");
     let registro = c._d.path().join("argv.txt");
-    std::fs::write(
-        &chivato,
-        format!(
+    let chivato = relay_core::testkit::bin::write_double(
+        c._d.path(),
+        "relay-falso",
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\npwd >> {}\n",
             registro.display(),
             registro.display()
         ),
-    )
-    .unwrap();
-    std::process::Command::new("chmod")
-        .arg("+x")
-        .arg(&chivato)
-        .output()
-        .unwrap();
+        &format!(
+            "@echo off\n\
+             > \"{}\" echo %1\n\
+             >> \"{}\" echo %2\n\
+             >> \"{}\" echo %3\n\
+             >> \"{}\" echo %4\n\
+             >> \"{}\" echo %5\n\
+             >> \"{}\" echo %6\n\
+             >> \"{}\" echo %7\n\
+             >> \"{}\" echo %CD%\n",
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display(),
+            registro.display()
+        ),
+    );
     (chivato, registro)
 }
 

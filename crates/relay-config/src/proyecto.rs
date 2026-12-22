@@ -1668,15 +1668,16 @@ pub fn expand_home(valor: &str) -> String {
     let Some(resto) = resto else {
         return valor.to_string();
     };
-    let Some(casa) = crate::pesado::home() else {
+    let Some(mut casa) = crate::pesado::home() else {
         return valor.to_string();
     };
-    let casa = casa.to_string_lossy();
-    if resto.is_empty() {
-        casa.into_owned()
-    } else {
-        format!("{casa}/{resto}")
+    // Joined component by component: a string format would leave a
+    // `/` inside a verbatim Windows home (`\\?\C:\...`), which the
+    // OS rejects outright.
+    for componente in std::path::Path::new(resto).components() {
+        casa.push(componente.as_os_str());
     }
+    casa.to_string_lossy().into_owned()
 }
 
 /// Whether `programa` is runnable from PATH (the `requires` gate).

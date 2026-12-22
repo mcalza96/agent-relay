@@ -4,10 +4,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::proceso::{terminar_arbol, viva, GRACIA};
-use std::process::{Child, Command};
+#[cfg(unix)]
+use std::process::Child;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// Direct children of `pid`, from `pgrep` (no process-table twin in tests).
+#[cfg(unix)]
 fn hijos(pid: i32) -> Vec<i32> {
     let out = Command::new("pgrep")
         .arg("-P")
@@ -21,6 +24,7 @@ fn hijos(pid: i32) -> Vec<i32> {
 }
 
 /// Spawns `sh -c script`; the caller reaps the child.
+#[cfg(unix)]
 fn spawn_shell(script: &str) -> Child {
     Command::new("sh")
         .arg("-c")
@@ -30,6 +34,7 @@ fn spawn_shell(script: &str) -> Child {
 }
 
 /// Waits (bounded) for the child to show a descendant; returns its pid.
+#[cfg(unix)]
 fn await_descendant(child: &Child) -> i32 {
     let limite = Instant::now() + Duration::from_secs(5);
     loop {
@@ -54,6 +59,11 @@ fn await_gone(pid: i32) {
 /// A child with a grandchild in another process group: `set -m` puts the
 /// background `sleep` in its own group, so a group kill would miss it, but
 /// the ppid walk still finds it. All three die.
+///
+/// Unix only: `pgrep`, job-control groups (`set -m`) and `sh` process
+/// trees do not exist on Windows, where the tree kill itself is covered
+/// by `proceso::pruebas::arbol_windows_se_lanza_consulta_y_mata`.
+#[cfg(unix)]
 #[test]
 fn a_child_with_a_grandchild_in_another_group_all_die() {
     let mut child = spawn_shell("set -m; sleep 120 & wait");

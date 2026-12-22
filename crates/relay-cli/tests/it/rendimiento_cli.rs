@@ -416,10 +416,19 @@ fn disco_mide_las_rutas_administradas() {
     assert_eq!(de("~/.agent-relay")["bytes"], serde_json::json!(700));
     let cache_fila = de("cache ([resources.cache])");
     assert_eq!(cache_fila["bytes"], serde_json::json!(600));
-    assert_eq!(
-        cache_fila["ruta"],
-        serde_json::json!(m.home.join(".cache/relay").display().to_string())
-    );
+    // Same route, separator spelling aside (the product joins by
+    // components; a `Path::join` keeps the `/` of the literal).
+    let ruta = cache_fila["ruta"]
+        .as_str()
+        .unwrap_or_default()
+        .replace('\\', "/");
+    let esperada = m
+        .home
+        .join(".cache/relay")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    assert_eq!(ruta, esperada);
     assert!(v["disco"]["libre_gb"].as_f64().unwrap_or(0.0) > 0.0);
 }
 
