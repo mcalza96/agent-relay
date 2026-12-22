@@ -137,6 +137,7 @@ fn ayudas_responden_nativo() {
     ] {
         let (codigo, salida, _) = corre(&args, tmp.path());
         assert_eq!(codigo, 0, "{args:?} {salida}");
-        assert!(salida.contains("usage:"), "{args:?} {salida}");
+        // Answered by the single dispatch with the clap subcommand help.
+        assert!(salida.contains("Usage:"), "{args:?} {salida}");
     }
 }

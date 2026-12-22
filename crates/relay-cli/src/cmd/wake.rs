@@ -11,19 +11,22 @@ fn uso() -> i32 {
     2
 }
 
+/// Native help text, printed (stdout, exit 0) by the single dispatch when
+/// `--help`/`-h` is asked, and here when it is the only argument.
+pub(crate) const AYUDA: &str =
+    "Manual wake (native, RUST-55): delivers the pending notice of a mailbox\n\
+     through the opencode service and confirms the session turns busy.\n\
+     \n\
+     uso: relay wake <inbox> <buzon>\n\
+          relay wake --pm <inbox> [<buzon> [--adoptar ID | --repo R] [--reemplazar ID]]";
+
 /// Runs the manual wake; the decision log line goes to stdout, like Python.
 pub fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "--pm") {
         return crate::wake_pm::run(&args[1..]);
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!(
-            "Manual wake (native, RUST-55): delivers the pending notice of a mailbox\n\
-             through the opencode service and confirms the session turns busy.\n\
-             \n\
-             uso: relay wake <inbox> <buzon>\n\
-                  relay wake --pm <inbox> [<buzon> [--adoptar ID | --repo R] [--reemplazar ID]]"
-        );
+        println!("{AYUDA}");
         return 0;
     }
     let [root, buzon] = args else { return uso() };

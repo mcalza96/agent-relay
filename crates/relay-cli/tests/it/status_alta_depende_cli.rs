@@ -123,13 +123,24 @@ fn depende_a_fantasma_sigue_rechazando() {
     );
 }
 
-/// `status <writer> --help` and a writer with too few args print usage
-/// (exit 2) instead of panicking on an out-of-range slice.
+/// `status <writer> --help` is the single dispatch's help (exit 0);
+/// a writer with too few args prints usage (exit 2) instead of panicking
+/// on an out-of-range slice.
 #[test]
 fn writers_with_help_or_missing_args_print_usage_without_panicking() {
     for sub in ["alta", "marcar", "reactivar", "depende", "reasignar"] {
-        for resto in [vec!["--help"], vec![], vec!["/no/such/gestion"]] {
-            let mut args = vec!["status", sub];
+        // --help: help on stdout, exit 0, no execution.
+        let mut args = vec!["status", sub, "--help"];
+        let out = relay_core::testkit::bin::relay!()
+            .args(&args)
+            .output()
+            .expect("relay status");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
+        assert!(stdout.contains("Usage:"), "{args:?} without help: {stdout}");
+        // Missing/invalid writer args: usage on stderr, exit 2.
+        for resto in [vec![], vec!["/no/such/gestion"]] {
+            args = vec!["status", sub];
             args.extend(resto.iter().copied());
             let out = relay_core::testkit::bin::relay!()
                 .args(&args)

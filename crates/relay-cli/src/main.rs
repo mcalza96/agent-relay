@@ -276,6 +276,50 @@ fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// True when `resto` asks for help: any `--help`/`-h` token before `--`
+/// is help and never executes, whatever precedes it. The dispatch does not
+/// know which options take a value — `--retirar-fondo` is boolean, so
+/// `motor instalar --retirar-fondo --help` is help, not its value — and
+/// treating every `-`-token as value-taking let `--help` be consumed as
+/// one. What follows `--` belongs to the wrapped program
+/// (`recursos slot … -- cargo --help`) and is never ours. Resolved once,
+/// here, so no command can execute on `--help`.
+fn pide_ayuda(resto: &[String]) -> bool {
+    for token in resto {
+        if token == "--" {
+            return false;
+        }
+        if token == "--help" || token == "-h" {
+            return true;
+        }
+    }
+    false
+}
+
+/// The help `relay <canonical> --help` prints: the command's native text
+/// where one is already pinned (motor, inbox, wake, dev_worktree), the
+/// clap subcommand help everywhere else.
+fn texto_ayuda(canonical: &str) -> String {
+    let texto = match canonical {
+        "motor" => format!("{}\n", motor::USO),
+        "inbox" => inbox::AYUDA.to_string(),
+        "wake" => format!("{}\n", wake::AYUDA),
+        "dev_worktree" => dev_worktree_help::help().to_string(),
+        _ => {
+            let mut mando = cli();
+            match mando.find_subcommand_mut(canonical) {
+                Some(sub) => sub.render_help().to_string(),
+                None => format!("usage: relay {canonical}\n"),
+            }
+        }
+    };
+    if texto.ends_with('\n') {
+        texto
+    } else {
+        format!("{texto}\n")
+    }
+}
+
 fn main() {
     let matches = match cli().try_get_matches_from(std::env::args()) {
         Ok(m) => m,
@@ -298,6 +342,23 @@ fn main() {
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
     tiempos::empezar(canonical, &resto);
+    // `--help`/`-h` never executes, in any command: answered here, once,
+    // before the freshness gate and before routing, so the help cannot
+    // start, write or advance anything. `dev_worktree` with a known action
+    // answers here too, with that action's usage (the same text the bare
+    // action prints today, stderr/exit 2), or the general help when the
+    // action has none — never its router, which would execute a complete
+    // invocation (`entregar <root> --pedido ID --commit SHA --help`).
+    if pide_ayuda(&resto) {
+        if canonical == "dev_worktree" {
+            if let Some(uso) = dev_worktree_help::usage(&resto) {
+                eprintln!("{uso}");
+                tiempos::salir(2);
+            }
+        }
+        print!("{}", texto_ayuda(canonical));
+        tiempos::salir(0);
+    }
     // Skill freshness gate before acting, except EXENTOS_PUERTA above.
     // Rejection stops the action with the same `relay: …` line. Gate child
     // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
@@ -556,4 +617,41 @@ fn main() {
     };
     eprintln!("error: unrecognized subcommand '{detalle}'\n\nUsage: relay [COMMAND]\n\nFor more information, try '--help'.");
     tiempos::salir(2);
+}
+
+#[cfg(test)]
+mod pruebas_ayuda {
+    use super::pide_ayuda;
+
+    fn v(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn ayuda_en_cualquier_posicion_antes_de_la_doble_barra() {
+        assert!(pide_ayuda(&v(&["--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "-h"])));
+        assert!(pide_ayuda(&v(&["--root=base", "--help"])));
+    }
+
+    #[test]
+    fn lo_que_sigue_a_la_doble_barra_es_del_programa_envuelto() {
+        assert!(!pide_ayuda(&v(&["slot", "x", "--", "cargo", "--help"])));
+        assert!(!pide_ayuda(&v(&["--", "--help"])));
+    }
+
+    #[test]
+    fn un_flag_booleano_no_consume_la_ayuda() {
+        // `--retirar-fondo` is boolean: `--help` after it is help, not a
+        // value. The dispatch knows no option arities, so any `--help`/`-h`
+        // before `--` asks for help (`--root --help` included).
+        assert!(pide_ayuda(&v(&["instalar", "--retirar-fondo", "--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "--retirar-fondo", "-h"])));
+        assert!(pide_ayuda(&v(&[
+            "anotar", "--root", "--help", "--tarea", "s"
+        ])));
+        assert!(!pide_ayuda(&v(&["sin", "ayuda"])));
+        assert!(!pide_ayuda(&v(&[])));
+    }
 }
