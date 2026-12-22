@@ -4,6 +4,7 @@ use super::avisos::{announce_updated, warn_blocked};
 use super::origen::destination;
 use super::rutas::skill_dir;
 use super::sincronizar::{advance_skill, binary_head, recompile, try_lock};
+use relay_dist::skill::{decidir, mensaje_binario_viejo, Decision, Foto};
 use relay_git::{Git, GitCli};
 
 /// Short ref the skill follows.
@@ -15,17 +16,6 @@ pub(crate) const EXPECTED_BRANCH: &str = "main";
 /// Stuck-skill warning.
 const STUCK_TEMPLATE: &str =
     "[bloqueo] skill atrasada en {behind} commits y no se puede avanzar: {detail}";
-
-/// Local skill state against the fetched remote (`skill_sync.estado`).
-pub(crate) struct Snapshot {
-    pub(crate) head: String,
-    pub(crate) remote: String,
-    pub(crate) branch: String,
-    pub(crate) clean: bool,
-    pub(crate) behind: u64,
-    pub(crate) ahead: u64,
-    pub(crate) expected: Option<String>,
-}
 
 /// Gate rejection with its cost row label.
 pub struct Verdict {
@@ -111,7 +101,7 @@ fn rama_de(gitdir: &Path) -> String {
 /// (`status`) and the two `rev-list --count` runs are skipped — a mailbox
 /// command never pays for state it does not need. A moved ref resolves
 /// fresh on the next run: nothing is cached between processes.
-fn snapshot(skill: &str) -> Result<Snapshot, String> {
+fn snapshot(skill: &str) -> Result<Foto, String> {
     let Some(gitdir) = dir_git(skill) else {
         return Err(format!("no es un clon git: {skill}"));
     };
@@ -119,31 +109,31 @@ fn snapshot(skill: &str) -> Result<Snapshot, String> {
         .map_err(|_| "sin fetch previo de origin/main".to_string())?;
     let head = git(skill, &["rev-parse", "HEAD"])?;
     if head == remoto {
-        return Ok(Snapshot {
+        return Ok(Foto {
             head,
-            remote: remoto,
-            branch: rama_de(&gitdir),
-            clean: true,
-            behind: 0,
-            ahead: 0,
-            expected: None,
+            remoto,
+            rama: rama_de(&gitdir),
+            limpio: true,
+            atras: 0,
+            adelante: 0,
+            esperado: None,
         });
     }
-    let branch = git(skill, &["rev-parse", "--abbrev-ref", "HEAD"])?;
-    let expected = git(skill, &["rev-parse", "refs/heads/main"]).ok();
-    let clean = git(skill, &["status", "--porcelain"]).map(|s| s.is_empty())?;
-    let behind = relay_git::contar_rango(&relay_git::GitCli, Path::new(skill), &head, &remoto)
+    let rama = git(skill, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let esperado = git(skill, &["rev-parse", "refs/heads/main"]).ok();
+    let limpio = git(skill, &["status", "--porcelain"]).map(|s| s.is_empty())?;
+    let atras = relay_git::contar_rango(&relay_git::GitCli, Path::new(skill), &head, &remoto)
         .map_err(|e| e.to_string())?;
-    let ahead = relay_git::contar_rango(&relay_git::GitCli, Path::new(skill), &remoto, &head)
+    let adelante = relay_git::contar_rango(&relay_git::GitCli, Path::new(skill), &remoto, &head)
         .map_err(|e| e.to_string())?;
-    Ok(Snapshot {
+    Ok(Foto {
         head,
-        remote: remoto,
-        branch,
-        clean,
-        behind,
-        ahead,
-        expected,
+        remoto,
+        rama,
+        limpio,
+        atras,
+        adelante,
+        esperado,
     })
 }
 
@@ -164,57 +154,21 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
     // `marca` is what the installed binary itself declares (`--build-head`);
     // absent (old binary, empty or failing) fails closed to recompiling.
     let mark = binary_head(skill);
-    let mut foto_json = serde_json::json!({
-        "head": foto.head, "remoto": foto.remote, "rama": foto.branch,
-        "limpio": foto.clean, "atras": foto.behind, "adelante": foto.ahead,
-    });
-    if let Some(esperado) = foto.expected.clone() {
-        foto_json["esperado"] = esperado.into();
-    }
-    let mut payload = serde_json::json!({"op": "skill.decidir", "foto": foto_json});
-    if let Some(marca) = mark {
-        payload["marca"] = marca.into();
-    }
-    let answer = relay_dist::skill::atender(&payload).unwrap_or(serde_json::Value::Null);
-    match relay_core::json::texto(&answer, "decision") {
-        "al_dia" => {
-            if answer
-                .get("recompilar")
-                .and_then(|r| r.as_bool())
-                .unwrap_or(false)
-            {
+    match decidir(&foto, mark.as_deref()) {
+        Decision::AlDia { recompilar } => {
+            if recompilar {
                 if let Err(detail) = recompile(skill) {
-                    let first = detail.lines().next().unwrap_or("falló");
-                    let aviso = relay_dist::skill::atender(
-                        &serde_json::json!({"op": "skill.binario_viejo", "detalle": first}),
-                    )
-                    .ok()
-                    .and_then(|r| {
-                        r.get("mensaje")
-                            .and_then(|m| m.as_str())
-                            .map(str::to_string)
-                    })
-                    .unwrap_or_else(|| format!("binario de la skill viejo: {first}"));
-                    warn_blocked(mailbox, &aviso, Some(&foto.head));
+                    warn_blocked(mailbox, &mensaje_binario_viejo(&detail), Some(&foto.head));
                 }
             }
             held(None, "al día")
         }
-        "silencio" => held(None, "al día"),
-        "rechazo" => {
-            let cause = relay_core::json::texto(&answer, "causa");
-            let message = relay_core::json::texto(&answer, "mensaje").to_string();
-            warn_blocked(mailbox, &message, Some(&foto.remote));
-            held(
-                if message.is_empty() {
-                    None
-                } else {
-                    Some(message)
-                },
-                &format!("bloqueado: {cause}"),
-            )
+        Decision::Rechazo(causa) => {
+            let message = causa.mensaje(foto.atras);
+            warn_blocked(mailbox, &message, Some(&foto.remoto));
+            held(Some(message), &format!("bloqueado: {}", causa.corta()))
         }
-        _ => {
+        Decision::Avanzar => {
             let (destino, retenida, mensaje_retenida) = destination(skill, &foto, force);
             if let Some(held_sha) = retenida.as_deref() {
                 warn_blocked(mailbox, &mensaje_retenida, Some(held_sha));
@@ -228,15 +182,7 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
             if destino == foto.head {
                 return held(None, "al día");
             }
-            match advance_skill(
-                skill,
-                &foto.remote,
-                if destino.is_empty() {
-                    None
-                } else {
-                    Some(destino.as_str())
-                },
-            ) {
+            match advance_skill(skill, &destino) {
                 Ok(nuevo) => {
                     let cost = match retenida {
                         Some(h) => format!("retenida {}", &h[..h.len().min(12)]),
@@ -248,9 +194,9 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
                 Err(detail) => {
                     let first = detail.lines().next().unwrap_or("falló");
                     let message = STUCK_TEMPLATE
-                        .replace("{behind}", &foto.behind.to_string())
+                        .replace("{behind}", &foto.atras.to_string())
                         .replace("{detail}", &format!("no se pudo avanzar: {first}"));
-                    warn_blocked(mailbox, &message, Some(&foto.remote));
+                    warn_blocked(mailbox, &message, Some(&foto.remoto));
                     held(Some(message), "no se pudo avanzar")
                 }
             }
@@ -316,9 +262,9 @@ mod pruebas {
         git_cli(&repo, &["update-ref", "refs/remotes/origin/main", &cabeza]);
         let foto = snapshot(&repo.to_string_lossy()).unwrap();
         assert_eq!(foto.head, cabeza);
-        assert_eq!(foto.remote, cabeza);
-        assert_eq!((foto.behind, foto.ahead), (0, 0));
-        assert_eq!(foto.branch, "main");
+        assert_eq!(foto.remoto, cabeza);
+        assert_eq!((foto.atras, foto.adelante), (0, 0));
+        assert_eq!(foto.rama, "main");
     }
 
     #[test]
@@ -332,12 +278,12 @@ mod pruebas {
         assert_ne!(primera, segunda);
         // El ref se movió: la foto lo ve fresco, sin caché entre procesos.
         let foto = snapshot(&repo.to_string_lossy()).unwrap();
-        assert_eq!((foto.head, foto.remote), (segunda, primera));
-        assert_eq!((foto.behind, foto.ahead), (0, 1));
-        assert!(foto.clean, "sin cambios sin commitear");
+        assert_eq!((foto.head, foto.remoto), (segunda, primera));
+        assert_eq!((foto.atras, foto.adelante), (0, 1));
+        assert!(foto.limpio, "sin cambios sin commitear");
         std::fs::write(repo.join("sucia.txt"), "pendiente\n").unwrap();
         let foto = snapshot(&repo.to_string_lossy()).unwrap();
-        assert!(!foto.clean, "atrasada y sucia: el estado sí se lee");
+        assert!(!foto.limpio, "atrasada y sucia: el estado sí se lee");
     }
 
     #[test]
@@ -349,8 +295,8 @@ mod pruebas {
         relay_core::testkit::git::checkout(&repo, &cabeza).unwrap();
         assert_eq!(rama_de(&repo.join(".git")), "HEAD");
         let foto = snapshot(&repo.to_string_lossy()).unwrap();
-        assert_eq!(foto.branch, "HEAD");
-        assert_eq!((foto.behind, foto.ahead), (0, 0));
+        assert_eq!(foto.rama, "HEAD");
+        assert_eq!((foto.atras, foto.adelante), (0, 0));
         assert!(dir_git("/no/existe/la/skill").is_none());
         assert!(snapshot("/no/existe/la/skill").is_err());
     }

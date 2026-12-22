@@ -318,10 +318,9 @@ fn machine_identity_missing_or_blank_means_ad_hoc() {
 }
 
 #[test]
-fn publish_binary_op_rejects_an_empty_skill() {
-    let err = firma::atender(&serde_json::json!({"op": "skill.publish_binary"}))
-        .expect_err("empty skill must fail");
-    assert!(err.contains("skill"));
+fn publish_rejects_an_empty_skill() {
+    let err = firma::publish(std::path::Path::new(""), None).expect_err("empty skill must fail");
+    assert!(err.to_string().contains("skill"));
 }
 
 #[cfg(unix)]

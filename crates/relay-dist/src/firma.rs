@@ -15,7 +15,6 @@
 //! that runs and fails is an error instead: a misconfigured identity must be
 //! loud, or every sync would merge and roll back in silence.
 
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -34,7 +33,7 @@ pub const AD_HOC_IDENTITY: &str = "-";
 /// Bound of one `cargo build --release` (parity with the Python it replaces).
 pub const BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Burst coalescing lock, in the skill's git dir: a second `publish_binary`
+/// Burst coalescing lock, in the skill's git dir: a second [`publish`]
 /// arriving mid-build waits here instead of compiling in parallel; when the
 /// running build finishes it reuses the binary when the installed binary
 /// already declares `HEAD` (`--build-head`), or compiles exactly once at
@@ -393,7 +392,7 @@ fn find_codesign() -> Option<PathBuf> {
         .find(|candidato| candidato.is_file())
 }
 
-/// Builds, installs and signs the skill binary in one step (the bridge op).
+/// Builds, installs and signs the skill binary in one step.
 ///
 /// `identity` is the machine `[dist] codesign_identity` (`None` signs
 /// ad-hoc); the binary is signed after the install, so the file macOS
@@ -404,7 +403,16 @@ fn find_codesign() -> Option<PathBuf> {
 /// declares `HEAD` (`--build-head`), or compiles exactly once at the
 /// latest head; without a git dir (or an unusable lock) it builds
 /// directly, as today.
+///
+/// An empty path is refused here: every lookup below would resolve against
+/// the current directory.
 pub fn publish(skill: &Path, identity: Option<&str>) -> Result<Published, Error> {
+    if skill.as_os_str().is_empty() {
+        return Err(Error::Build {
+            step: "spawn",
+            detail: "not a skill checkout: empty path".to_string(),
+        });
+    }
     publish_in(skill, identity, &programa_cargo(), BUILD_TIMEOUT)
 }
 
@@ -502,37 +510,4 @@ fn binario_vigente(skill: &Path) -> Option<PathBuf> {
     }
     let binario = skill.join("bin").join("relay");
     binario.is_file().then_some(binario)
-}
-
-/// Serves the `skill.publish_binary` bridge call; `Err` is a usage error.
-pub fn atender(payload: &Value) -> Result<Value, String> {
-    let op = payload
-        .get("op")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "skill: payload carries {\"op\": …}".to_string())?;
-    match op {
-        "skill.publish_binary" => {
-            let skill = crate::skill::texto_de(payload, "skill");
-            if skill.trim().is_empty() {
-                return Err("skill: payload carries {\"skill\": …}".to_string());
-            }
-            let skill = Path::new(&skill);
-            let identity = relay_config::codesign_identity();
-            let hecho = publish(skill, identity.as_deref()).map_err(|e| e.to_string())?;
-            let (signed, notice) = match &hecho.signature {
-                Signature::Signed { identity } => (true, format!("signed as {identity}")),
-                Signature::Skipped { reason } => (false, reason.clone()),
-            };
-            Ok(serde_json::json!({
-                "binary": hecho.binary.to_string_lossy(),
-                "signed": signed,
-                "identity": match &hecho.signature {
-                    Signature::Signed { identity } => identity.clone(),
-                    Signature::Skipped { .. } => AD_HOC_IDENTITY.to_string(),
-                },
-                "notice": notice,
-            }))
-        }
-        _ => Err(format!("skill: unknown op ({op})")),
-    }
 }

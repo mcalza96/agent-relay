@@ -2,8 +2,7 @@
 //!
 //! Installs project entries (the `AGENTS.md`/`CLAUDE.md` pointer, `.opencode`
 //! plugins, per-harness hooks), not just binary plus skill. Entry contents
-//! live in [`super::entradas`]; the atomic skill install already lives in
-//! [`super::snapshot`] (RUST-56) and is reused, not repeated here.
+//! live in [`super::entradas`].
 //!
 //! Split of effects (PLAN 6.0, same as RUST-56): the binary decides and
 //! performs the file writes; the Python bridge keeps what only its runtime
