@@ -4,6 +4,8 @@
 //! doubles dir (plus a git symlink): no real HOME, service or account
 //! is ever touched, and the only installed harness is the double.
 
+// The doubles are a git symlink and a systemd or launchd stub.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
@@ -196,7 +198,6 @@ fn servicio_instalado(mundo: &Mundo) -> bool {
 /// motor installed, PO command printed (not faked), verificar green,
 /// files listed without committing; a second run changes nothing.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
     let mundo = mundo(true);
     let o = relay(
@@ -258,7 +259,6 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
 /// Point 5: an existing config is preserved byte for byte when it
 /// already declares gestion, gate and the dev role.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_conserva_una_config_existente() {
     let mundo = mundo(true);
     let gestion = mundo.base.join("gestion-custom");
@@ -289,7 +289,6 @@ fn setup_conserva_una_config_existente() {
 /// Points 1+6: a missing requirement (`gh` without a session) names
 /// its fix, exits non-zero and touches nothing.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_sin_sesion_gh_nombrala_falta_y_no_toca_nada() {
     let mundo = mundo(false);
     let o = relay(
@@ -316,7 +315,6 @@ fn setup_sin_sesion_gh_nombrala_falta_y_no_toca_nada() {
 /// really registered (seeded idle opencode store row) and the run
 /// still ends in a green verificar.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_sin_terminal_falla_y_en_sesion_registra_al_po() {
     let mundo = mundo(true);
     let o = relay(&mundo, &["setup", mundo.repo.to_str().unwrap()], &[]);
@@ -360,7 +358,6 @@ fn setup_sin_terminal_falla_y_en_sesion_registra_al_po() {
 /// segunda corrida sin la opcion usa esa misma carpeta y no crea el
 /// `<proyecto>-gestion` por defecto.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_gestion_flag_queda_declarada_y_se_reusa() {
     let mundo = mundo(true);
     let mia = mundo.base.join("mi-gestion");
@@ -407,7 +404,6 @@ fn setup_gestion_flag_queda_declarada_y_se_reusa() {
 /// Ronda 2: `--gestion` contradiciendo la declarada rechaza antes de
 /// tocar nada, nombrando ambas.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_gestion_flag_en_conflicto_no_toca_nada() {
     let mundo = mundo(true);
     let declarada = mundo.base.join("gestion-declarada");
@@ -447,7 +443,6 @@ fn setup_gestion_flag_en_conflicto_no_toca_nada() {
 /// avisado en stderr y en el paso siguiente; con layout deducible no hay
 /// aviso.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_gate_true_sin_deducir_avisa_y_con_layout_no() {
     let mundo1 = mundo(true);
     let o = relay(
@@ -482,7 +477,6 @@ fn setup_gate_true_sin_deducir_avisa_y_con_layout_no() {
 /// (skill vieja), el primer arreglo remite al que verificar ya imprimio
 /// en vez de mandar siempre a registrar.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn setup_verificar_falla_por_skill_remite_al_arreglo_impreso() {
     let mundo = mundo(true);
     let o = relay(
