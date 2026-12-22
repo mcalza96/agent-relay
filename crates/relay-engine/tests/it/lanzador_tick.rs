@@ -26,6 +26,8 @@ struct Mundo {
     cola: Vec<Value>,
     log: Vec<String>,
     esperando: std::collections::BTreeSet<String>,
+    /// Quota probes (`vivos` + `puede`) this world paid.
+    cupo_sondeos: usize,
     reconciliados: usize,
     activas: usize,
 }
@@ -44,6 +46,7 @@ impl Default for Mundo {
             cola: Vec::new(),
             log: Vec::new(),
             esperando: std::collections::BTreeSet::new(),
+            cupo_sondeos: 0,
             reconciliados: 0,
             activas: 0,
         }
@@ -69,9 +72,11 @@ impl Tick for Mundo {
         self.activas += 1;
     }
     fn vivos(&mut self, tipo: Tipo) -> (usize, usize) {
+        self.cupo_sondeos += 1;
         (self.vivos[tipo.indice()], self.desconocidos)
     }
     fn puede(&mut self, tipo: Tipo, vivos: usize) -> (bool, Option<String>) {
+        self.cupo_sondeos += 1;
         let tope = self.tope[tipo.indice()];
         let puede = vivos < tope;
         (
@@ -346,6 +351,40 @@ fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
         Resultado::Lanzado("ses_P3".into())
     );
     assert_eq!(m.log, vec!["reclama P2", "reclama P3"]);
+}
+
+/// LANZAR-OCIOSO-BARATO: an idle pass whose every order waits on an open
+/// predecessor resolves each wait once and probes no quota at all (the
+/// probes re-check every queued order and count the other projects);
+/// releasing the wait probes again and launches.
+#[test]
+fn an_all_waiting_pass_probes_no_quota() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0"}),
+            json!({"id": "P1", "ticket": "T1"}),
+        ],
+        esperando: BTreeSet::from(["P0".to_string(), "P1".to_string()]),
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        m.cupo_sondeos, 0,
+        "an idle pass with every order waiting probes no quota"
+    );
+    assert_eq!(
+        m.log,
+        vec![
+            "espera P0",
+            "espera P1",
+            "quieta P0: predecesor abierto; P1: predecesor abierto"
+        ],
+        "each wait is resolved once and noted once"
+    );
+    m.esperando.clear();
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P0".into()));
+    assert!(m.cupo_sondeos > 0, "a released order probes the quota again");
 }
 
 /// COLA-QUIETA-CON-MOTIVO punto 1: a claim error on the first pedido is
