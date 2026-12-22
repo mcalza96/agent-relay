@@ -5,7 +5,8 @@
 //! dependencies (`grafo`) and the selector text; the core only reads the
 //! tree at the tested head and the diff `GATE_BASE..GATE_HEAD`. Anything
 //! unclear selects every unit (fail-closed): a missing base, an unreadable
-//! manifest, an unknown `grafo` or a name that is not a plain identifier.
+//! manifest, an unknown `grafo`, a name that is not a plain identifier or,
+//! with `grafo = "cargo"`, a changed file that shapes the workspace build.
 
 use relay_config::proyecto::{ProyectoConfig, SeleccionCfg};
 use relay_git::arbol::Git;
@@ -167,8 +168,12 @@ fn calcular(
     let prefijo = format!("{dir}/");
     let mut rango = vec!["diff", "--name-only", "--no-renames", base];
     rango.extend(head);
-    rango.extend(["--", &prefijo]);
+    rango.push("--");
     let cambios = git.correr(project, &rango).ok()?;
+    // Unmeasured, not a broad `Medida`: `amplia` would skip the phase.
+    if cfg.grafo == "cargo" && cambios.lines().any(shapes_cargo_workspace) {
+        return None;
+    }
     // Units and manifests read at the last commit even when the diff is
     // the working tree: a unit added by an uncommitted file is not a unit yet.
     let arbol = head.unwrap_or("HEAD");
@@ -241,6 +246,17 @@ pub fn dependientes(
         }
         out.extend(nuevas);
     }
+}
+
+/// Whether `path` (from the repository root) shapes the build, the lints or
+/// the test run of every crate of a Cargo workspace.
+fn shapes_cargo_workspace(path: &str) -> bool {
+    matches!(
+        path,
+        "Cargo.toml" | "Cargo.lock" | "clippy.toml" | ".clippy.toml"
+    ) || ["rust-toolchain", ".cargo/", ".config/"]
+        .iter()
+        .any(|p| path.starts_with(p))
 }
 
 /// Folder → package name, and package → workspace packages it depends on

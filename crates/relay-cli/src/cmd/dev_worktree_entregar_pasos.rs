@@ -843,7 +843,7 @@ pub(crate) fn remate_entrega(
         .unwrap_or_default();
     let vigente = if regate.is_none() {
         let filas = filas_verdes(&gestion, &nombre, &tree);
-        evidencia::verde_vigente(&filas, &tree, "seleccion")
+        evidencia::verde_vigente(&filas, &tree)
             .map(|f| serde_json::to_value(&f).unwrap_or(Value::Null))
     } else {
         None

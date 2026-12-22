@@ -48,7 +48,7 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
     // Same selection over the same tree fingerprint: a recorded green is
     // not run again.
     let filas = filas_verdes(&gestion, &nombre, tree);
-    if let Some(fila) = relay_gate::evidencia::verde_vigente(&filas, tree, "seleccion") {
+    if let Some(fila) = relay_gate::evidencia::verde_vigente(&filas, tree) {
         return Ok(json!({
             "id": id, "sha": sha, "status": "seleccion-reusada",
             "motivo": format!(

@@ -123,6 +123,29 @@ fn a_green_tree_is_not_run_twice_and_regate_forces_it_with_its_reason() {
     assert_eq!(runs(), first + 1, "regate ran the suite again");
 }
 
+/// VERDE-SELECCION-NO-LIMPIA: a selection green after a red does not bring
+/// back the full green mark, so the merge gate runs again.
+#[test]
+fn a_selection_green_after_a_red_does_not_restore_the_green_mark() {
+    let (r, g, head) = repo(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+        &[],
+    );
+    let req = request(r.path(), g.path(), &head);
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    let mut red = report.row.clone();
+    red.insert("resultado".into(), "rojo".into());
+    red.insert("fallos".into(), vec!["m > roto"].into());
+    relay_gate::delivery::record(g.path(), &red).unwrap();
+    let mut selection = report.row;
+    selection.insert("etapa".into(), "entrega".into());
+    selection.insert("modo".into(), "incremental".into());
+    selection.insert("resultado".into(), "ok-incremental".into());
+    relay_gate::delivery::record(g.path(), &selection).unwrap();
+    full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(book(g.path())[3]["resultado"], "ok", "it ran, no cache");
+}
+
 #[test]
 fn a_red_tree_runs_again() {
     let (r, g, head) = repo(

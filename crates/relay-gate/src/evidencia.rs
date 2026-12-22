@@ -26,6 +26,9 @@ pub struct FilaJuez {
     /// `completa`, `seleccion` or `incremental`.
     #[serde(default, deserialize_with = "crate::nulo::texto")]
     pub modo: String,
+    /// Gate stage that wrote the row (`entrega`, `mergear`).
+    #[serde(default, deserialize_with = "crate::nulo::texto")]
+    pub etapa: String,
     /// Tree the suite ran on.
     #[serde(default, rename = "tree", deserialize_with = "crate::nulo::texto")]
     pub arbol: String,
@@ -56,6 +59,36 @@ impl FilaJuez {
     pub fn desde_valor(valor: &Value) -> Self {
         serde_json::from_value(valor.clone()).unwrap_or_default()
     }
+
+    /// Whether the row covers a selection, not the whole suite.
+    #[must_use]
+    pub fn partial(&self) -> bool {
+        matches!(self.modo.as_str(), "incremental" | "seleccion")
+    }
+
+    /// Whether this green clears an older real red of its tree: a full run,
+    /// or a delivery or merge gate that ran its selection again. `seleccion`
+    /// is the dev's own `--probar` run, under the delivery stage too; a gate
+    /// that ran no test or skipped a broad selection proves nothing.
+    fn clears_red(&self) -> bool {
+        if !self.partial() {
+            return true;
+        }
+        let ran = self
+            .tests
+            .as_ref()
+            .and_then(|t| t.get("corridos"))
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 0);
+        let skipped = self
+            .motivo
+            .as_deref()
+            .is_some_and(|m| m.starts_with(crate::seleccion::AMPLIA));
+        self.modo != "seleccion"
+            && matches!(self.etapa.as_str(), "entrega" | "mergear")
+            && ran
+            && !skipped
+    }
 }
 
 /// Real red on the single result: JUnit count plus named failures.
@@ -77,10 +110,10 @@ pub fn rojo_real(fila: &FilaJuez) -> bool {
 
 /// The current green row of the tree, or `None`.
 ///
-/// A selection green never clears an older real red; for `completa` only a
-/// full green counts (a selection green does not count either).
+/// A partial green counts only without an older real red, unless a gate ran
+/// again ([`FilaJuez::clears_red`]).
 #[must_use]
-pub fn verde_vigente(filas: &[FilaJuez], arbol: &str, nivel: &str) -> Option<FilaJuez> {
+pub fn verde_vigente(filas: &[FilaJuez], arbol: &str) -> Option<FilaJuez> {
     let mut ok: Option<FilaJuez> = None;
     let mut rojo = false;
     for f in filas {
@@ -88,11 +121,9 @@ pub fn verde_vigente(filas: &[FilaJuez], arbol: &str, nivel: &str) -> Option<Fil
             continue;
         }
         if f.verde {
-            if f.modo != "incremental" {
+            if !rojo || f.clears_red() {
                 ok = Some(f.clone());
                 rojo = false;
-            } else if nivel == "seleccion" && !rojo {
-                ok = Some(f.clone());
             }
         } else if rojo_real(f) {
             ok = None;
@@ -105,7 +136,7 @@ pub fn verde_vigente(filas: &[FilaJuez], arbol: &str, nivel: &str) -> Option<Fil
 /// Tests failing on `arbol`; `[]` with current green or no real red.
 #[must_use]
 pub fn fallos_en(filas: &[FilaJuez], arbol: &str) -> Vec<String> {
-    if verde_vigente(filas, arbol, "seleccion").is_some() {
+    if verde_vigente(filas, arbol).is_some() {
         return Vec::new();
     }
     filas
@@ -323,14 +354,47 @@ mod pruebas {
     }
 
     #[test]
-    fn seleccion_no_limpia_un_rojo_anterior() {
+    fn a_full_green_clears_an_older_red_and_a_newer_red_clears_the_green() {
         let filas = vec![roja("t", "s", &["a"]), verde("t", "s2")];
-        assert!(verde_vigente(&filas, "t", "completa").is_some());
+        assert!(verde_vigente(&filas, "t").is_some());
         let al_reves = vec![verde("t", "s2"), roja("t", "s", &["a"])];
-        assert!(verde_vigente(&al_reves, "t", "completa").is_none());
+        assert!(verde_vigente(&al_reves, "t").is_none());
         assert_eq!(fallos_en(&al_reves, "t"), vec!["a".to_string()]);
         let solo_verde = vec![verde("t", "s")];
         assert!(fallos_en(&solo_verde, "t").is_empty());
+    }
+
+    /// A green book row of tree `t`, as its writer leaves it.
+    fn green_row(etapa: &str, modo: &str, corridos: u64, motivo: Option<&str>) -> FilaJuez {
+        let row = json!({
+            "resultado": "ok-incremental", "etapa": etapa, "modo": modo, "tree": "t",
+            "sha": "s", "tests": {"corridos": corridos, "fallidos": 0}, "fallos": [],
+            "motivo": motivo, "_verde": true,
+        });
+        FilaJuez::desde_valor(&row)
+    }
+
+    /// VERDE-SELECCION-NO-LIMPIA: the dev's `--probar` green (event 136265,
+    /// 2026-12-21) never clears the gate's red; without a red it counts.
+    #[test]
+    fn a_probar_green_never_clears_a_gate_red() {
+        let probar = green_row("entrega", "seleccion", 1601, None);
+        assert!(verde_vigente(std::slice::from_ref(&probar), "t").is_some());
+        let rows = [roja("t", "s", &["a"]), probar];
+        assert!(verde_vigente(&rows, "t").is_none());
+        assert_eq!(fallos_en(&rows, "t"), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn a_gate_that_ran_again_clears_the_red_and_one_that_skipped_does_not() {
+        let after_red =
+            |green: FilaJuez| verde_vigente(&[roja("t", "s", &["a"]), green], "t").is_some();
+        assert!(after_red(green_row("entrega", "incremental", 10, None)));
+        assert!(after_red(green_row("mergear", "incremental", 10, None)));
+        assert!(after_red(green_row("mergear", "completa", 10, None)));
+        let broad = Some("seleccion-amplia: 9 de 10 unidades");
+        assert!(!after_red(green_row("entrega", "incremental", 10, broad)));
+        assert!(!after_red(green_row("entrega", "incremental", 0, None)));
     }
 
     #[test]
