@@ -12,6 +12,7 @@ mod dist_respaldo;
 mod dist_update;
 mod extracto;
 mod firma;
+mod flujos_skill;
 mod instalar;
 mod install_sin_atajos_py;
 mod nombre_skill;

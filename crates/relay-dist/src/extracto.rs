@@ -18,11 +18,13 @@ pub const ARCHIVO: &str = "EXTRACTO-DEV.md";
 /// only the extract.
 pub const VETADOS: [&str; 2] = ["SKILL.md", "references/"];
 
-const SKILL: &str = "SKILL.md";
+/// Where the thirteen rules live in full since SKILL-FLUJOS: `SKILL.md`
+/// keeps only their one-line titles, so the numbered rules are read here.
+const REGLAS: &str = "references/rules.md";
 
 /// One source piece: a numbered rule of the skill, or a heading section.
 enum Fuente {
-    /// Numbered rule of `## The thirteen rules` in [`SKILL`].
+    /// Numbered rule of `## The thirteen rules` in [`REGLAS`].
     Regla(u32),
     /// Heading (matched by prefix) of a file relative to the skill root.
     Seccion(&'static str, &'static str),
@@ -113,10 +115,10 @@ fn resolver(
 ) -> Result<String, String> {
     match fuente {
         Fuente::Regla(n) => {
-            let texto = leer(skill, leidos, SKILL)?;
+            let texto = leer(skill, leidos, REGLAS)?;
             let reglas = seccion(texto, "The thirteen rules")
-                .ok_or_else(|| format!("extracto dev: falta «The thirteen rules» en {SKILL}"))?;
-            item(&reglas, *n).ok_or_else(|| format!("extracto dev: falta la regla {n} en {SKILL}"))
+                .ok_or_else(|| format!("extracto dev: falta «The thirteen rules» en {REGLAS}"))?;
+            item(&reglas, *n).ok_or_else(|| format!("extracto dev: falta la regla {n} en {REGLAS}"))
         }
         Fuente::Seccion(archivo, titulo) => {
             let texto = leer(skill, leidos, archivo)?;
