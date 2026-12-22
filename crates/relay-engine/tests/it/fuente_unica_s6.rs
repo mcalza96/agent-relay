@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use relay_core::testkit::github::FakeGitHub;
 use relay_engine_base::firmante::{Firmante, Sistema};
 use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
-use relay_git::arbol::GitCli;
+use relay_git::arbol::FalsoGit;
 use serde_json::{json, Value};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -119,6 +119,15 @@ fn firmar_con(c: &Caso, nota: &str) -> Result<Value, String> {
         sistema: &s,
     };
     let forja = FakeGitHub::default();
+    // APROBAR-VE-CANDADOS: scripted git answers an empty diff for the
+    // lock judge (this fixture's head deletes nothing).
+    let main = "b".repeat(40);
+    let base = "c".repeat(40);
+    let git = FalsoGit::default()
+        .con("rev-parse refs/remotes/origin/main", Ok(main.as_str()))
+        .con(&format!("rev-parse {SHA}^{{commit}}"), Ok(SHA))
+        .con(&format!("merge-base {main} {SHA}"), Ok(base.as_str()))
+        .con(&format!("diff --unified=3 {base} {SHA} --"), Ok(""));
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,
@@ -128,7 +137,7 @@ fn firmar_con(c: &Caso, nota: &str) -> Result<Value, String> {
         sin_preview: false,
         buzon: "claude",
         firmante: &f,
-        git: &GitCli,
+        git: &git,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
         sin_revisores: None,

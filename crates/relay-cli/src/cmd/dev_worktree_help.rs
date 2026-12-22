@@ -24,7 +24,7 @@ const KNOWN: &[&str] = &[
 const HELP: &str = "\
 usage: relay dev_worktree <action> <root> [...]
 live actions, one per line:
-  aprobar <root> --pr N --sha SHA: approve the PR head of a delivery
+  aprobar <root> --pr N --sha SHA [--candados-ok M] [--sin-revisores M] [--sin-preview] [--nota T]: approve the PR head of a delivery
   cerrar <root> --pedido ID --integrado SHA: close a delivery
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery

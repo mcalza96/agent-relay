@@ -15,7 +15,8 @@ use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub const USO: &str = "uso: relay dev_worktree aprobar <root> --pr N --sha SHA";
+pub const USO: &str = "uso: relay dev_worktree aprobar <root> --pr N --sha SHA \
+    [--candados-ok \"<motivo>\"] [--sin-revisores \"<motivo>\"] [--sin-preview] [--nota \"<texto>\"]";
 
 fn falla(e: &str) -> i32 {
     eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
@@ -128,8 +129,23 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::codigo_salida;
+    use super::USO;
     use relay_engine_entrega::merge_auto::NoEncolado;
     use serde_json::json;
+
+    /// APROBAR-VE-CANDADOS (point 5): the one help text names every flag
+    /// `aprobar` already accepts, `--candados-ok` first among them.
+    #[test]
+    fn la_ayuda_nombra_candados_ok_sin_revisores_sin_preview_y_nota() {
+        for bandera in [
+            "--candados-ok",
+            "--sin-revisores",
+            "--sin-preview",
+            "--nota",
+        ] {
+            assert!(USO.contains(bandera), "{bandera} en {USO}");
+        }
+    }
 
     #[test]
     fn el_codigo_es_distinto_de_cero_solo_sin_pr_registrada() {

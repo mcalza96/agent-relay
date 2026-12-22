@@ -87,6 +87,66 @@ fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
     Ok(ocupados)
 }
 
+/// The full retry command with `--candados-ok "<motivo>"`, keeping the
+/// other flags of this call so the signer repeats one decision, not two.
+fn comando_con_candados(a: &Aprobacion) -> String {
+    fn entrecomillado(v: &str) -> String {
+        format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+    let mut comando = format!(
+        "relay dev_worktree aprobar {} --pr {} --sha {}",
+        entrecomillado(&a.root.display().to_string()),
+        a.pr,
+        a.sha
+    );
+    if let Some(nota) = a.nota.filter(|n| !n.is_empty()) {
+        comando.push_str(&format!(" --nota {}", entrecomillado(nota)));
+    }
+    if a.sin_preview {
+        comando.push_str(" --sin-preview");
+    }
+    if let Some(motivo) = a.sin_revisores.filter(|m| !m.is_empty()) {
+        comando.push_str(&format!(" --sin-revisores {}", entrecomillado(motivo)));
+    }
+    comando.push_str(" --candados-ok \"<motivo>\"");
+    comando
+}
+
+/// Asks the one lock judge (`relay_gate::borrados::revisar`) about this
+/// head before anything is recorded: with the `--candados-ok` motive of
+/// this call or the authorization still in force for the head. A refusal
+/// names every deleted assertion, its file and the full retry command;
+/// test-type violations fail with their own text (no motive covers them)
+/// and a git failure fails naming it. Nothing is signed on any of them.
+fn candados_antes_de_firmar(a: &Aprobacion, project: &Path) -> Result<(), String> {
+    let explicito = a.candados_ok.map(str::trim).filter(|m| !m.is_empty());
+    let vigente =
+        relay_engine_base::firma_ops::candados_ok_vigente(a.root, a.pr, explicito, Some(a.sha))?;
+    let globs = relay_engine::prefirma::globs_de(project);
+    match relay_gate::borrados::revisar(a.git, project, a.sha, vigente.as_deref(), &globs) {
+        Ok(relay_gate::borrados::Salida::Pasa(_)) => Ok(()),
+        Ok(relay_gate::borrados::Salida::Rechazo(texto, hallados)) => {
+            let mut salida = texto;
+            if !hallados.is_empty() {
+                salida.push_str("\nasserts borrados:");
+                for hallazgo in &hallados {
+                    salida.push_str(&format!("\n- {}: {}", hallazgo.ruta, hallazgo.linea));
+                }
+            }
+            salida.push_str(&format!(
+                "\nRepite la firma con el comando completo: {}",
+                comando_con_candados(a)
+            ));
+            Err(salida)
+        }
+        Ok(relay_gate::borrados::Salida::Tipos(texto)) => Err(texto),
+        Err(e) => Err(format!(
+            "candados: fallo de git al revisar el head {}: {e}",
+            a.sha.get(..12).unwrap_or(a.sha)
+        )),
+    }
+}
+
 fn sellar_candados(
     a: &Aprobacion,
     motivo: &str,
@@ -150,9 +210,6 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         let mut base = relay_log::conectar(&ruta_db).map_err(|e| e.to_string())?;
         relay_log::importar(&mut base, a.root).map_err(|e| e.to_string())?;
     }
-    if a.sin_preview {
-        sin_preview_de_pr(a)?;
-    }
     let ocupados = identidad(a.root, a.buzon)?;
     let firma = sesion_registrada(a.firmante, a.buzon)?;
     let proyectos: BTreeSet<String> = relay_log::launches_at(a.root)
@@ -170,6 +227,13 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let project = Path::new(project);
     let ui = firma_nativa::ui_de_pr(a.root, a.pr, a.git)? != Some(false);
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
+    // APROBAR-VE-CANDADOS: the lock judge answers before anything is
+    // recorded -- no signature, stamp, preview-less row or drainer wake
+    // when the head deletes assertions without a covering motive.
+    candados_antes_de_firmar(a, project)?;
+    if a.sin_preview {
+        sin_preview_de_pr(a)?;
+    }
     // REVISION-ANTES-DE-FIRMA: the signature waits for the lenses of the
     // head, or for `[revisores] espera_max_min`; `--sin-revisores` records
     // its motive instead.

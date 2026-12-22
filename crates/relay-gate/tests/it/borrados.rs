@@ -57,7 +57,12 @@ fn a_deleted_assertion_refuses_without_reason_and_passes_with_one() {
         "def test_a(self):\n    self.assertTrue(True)\n",
     );
     match revisar(&GitCli, repo, &head, None, GLOBS).unwrap() {
-        Salida::Rechazo(t) => assert!(t.starts_with("candados: el PR borra"), "{t}"),
+        Salida::Rechazo(t, hallados) => {
+            assert!(t.starts_with("candados: el PR borra"), "{t}");
+            assert_eq!(hallados.len(), 1, "{hallados:?}");
+            assert_eq!(hallados[0].ruta, "tests/test_a.py");
+            assert!(hallados[0].linea.contains("assertEqual"), "{hallados:?}");
+        }
         otra => panic!("{otra:?}"),
     }
     assert_eq!(

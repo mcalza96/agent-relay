@@ -647,7 +647,14 @@ fn la_firma_de_otro_head_no_reencola() {
         "rojo",
         json!({"detalle": receta_falta_firma(&c)}),
     );
-    let otro = "c".repeat(40);
+    // A real commit of this repo (main), but not the head the PR was
+    // delivered with. A nonexistent SHA never gets here: APROBAR-VE-
+    // CANDADOS now asks the lock judge first and a git failure on the
+    // head stops the signing (covered in candados_ok_cola).
+    let otro = c
+        ._repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
     // FUENTE-UNICA-S6: the signature is a machine transition bound to the
     // exact head (I3): signing another head fails instead of recording.
     let err = firmar(&c, &otro).unwrap_err();
