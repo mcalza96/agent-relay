@@ -273,10 +273,12 @@ build_dirs = ["target"]
 # caches each rustc call by content, so a fresh worktree or gate tree stops
 # compiling the workspace from scratch, while every tree keeps its own
 # `target/` and its own `target/debug/relay` (no clobbering, #1050).
-# sccache skips incremental units, hence CARGO_INCREMENTAL=0.
+# CARGO_INCREMENTAL is not set here: a dev edits and rebuilds one tree, where
+# cargo's default (on) spends about 75 % less CPU per edit; the gate turns it
+# off by itself in its throwaway tree. Do not set it to "1": sccache refuses
+# to run with that value, while cargo's default works.
 [entorno_dev]
 RUSTC_WRAPPER = "sccache"
-CARGO_INCREMENTAL = "0"
 # Each cargo takes every core by default: six devs compiling at once on 10
 # cores pushed the load to 37 (owner 2026-12-09). Four jobs per dev (two heavy slots, owner 2026-12-21) keeps
 # the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.

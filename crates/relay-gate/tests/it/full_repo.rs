@@ -253,6 +253,48 @@ fn the_gate_child_sees_the_declared_shared_target() {
     );
 }
 
+/// The throwaway tree's own target is deleted with it, so the gate skips
+/// cargo's incremental state there; a shared target and a declared value
+/// keep the project's choice, and a dev run in its worktree gets no value.
+#[test]
+fn only_a_gate_with_a_throwaway_target_turns_incremental_off() {
+    let previo = std::env::var("CARGO_TARGET_DIR").ok();
+    std::env::remove_var("CARGO_TARGET_DIR");
+    let shared = "[entorno_dev]\nCARGO_TARGET_DIR = \"/c/compartido/target\"\n";
+    let declared = "[entorno_dev]\nCARGO_INCREMENTAL = \"declared\"\n";
+    let mut seen = Vec::new();
+    for config in ["", shared, declared] {
+        let (r, g, head) = repo(config, &[("Cargo.toml", "")]);
+        let ran = run(
+            &setup(
+                r.path(),
+                g.path(),
+                &head,
+                "echo CHILD=[$CARGO_INCREMENTAL]",
+                state(&[]),
+            ),
+            &GitCli,
+            true,
+        )
+        .unwrap();
+        assert_eq!(ran.run.code, 0, "{}", ran.run.output);
+        let line = ran
+            .run
+            .output
+            .lines()
+            .find_map(|l| l.strip_prefix("CHILD="));
+        seen.push(line.unwrap_or("missing").to_string());
+    }
+    let (r, _g, _head) = repo("", &[("Cargo.toml", "")]);
+    let (_, dev) =
+        relay_gate::tree::entorno_de_fases(r.path(), &std::collections::BTreeMap::new(), r.path());
+    if let Some(v) = previo {
+        std::env::set_var("CARGO_TARGET_DIR", v);
+    }
+    assert_eq!(seen, ["[0]", "[]", "[declared]"]);
+    assert_eq!(dev.get("CARGO_INCREMENTAL"), None);
+}
+
 #[test]
 fn the_gate_child_keeps_the_trees_own_target_without_the_key() {
     let previo = std::env::var("CARGO_TARGET_DIR").ok();

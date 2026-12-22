@@ -1143,6 +1143,21 @@ pub fn entorno_de_fases(
     (env, extra)
 }
 
+/// Turns cargo's incremental state off for a gate that builds into the
+/// throwaway tree's own `target`: it is deleted with the tree, so nobody
+/// reads that state, writing it costs CPU and disk, and a compiler cache
+/// skips incremental units. A dev worktree keeps cargo's own default (on):
+/// it rebuilds the same tree after every edit. A shared `CARGO_TARGET_DIR`
+/// or a declared `CARGO_INCREMENTAL` keeps what the project set.
+fn skip_incremental_in_throwaway_target(extra: &mut BTreeMap<String, String>, tree: &Path) {
+    let own = relay_core::fs::ruta_externa(&tree.join("target"));
+    if extra.get("CARGO_TARGET_DIR") == Some(&own) {
+        extra
+            .entry("CARGO_INCREMENTAL".to_string())
+            .or_insert_with(|| "0".to_string());
+    }
+}
+
 /// A short temporary root: the warnings quote report paths (AVISOS-CORTOS).
 fn temp_root() -> PathBuf {
     let name = temp_name();
@@ -1451,7 +1466,8 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
                 std::fs::write(&target, text).map_err(|e| io(&target, e))?;
             }
         }
-        let (env, extra) = entorno_de_fases(&setup.project, &setup.extra, &tree);
+        let (env, mut extra) = entorno_de_fases(&setup.project, &setup.extra, &tree);
+        skip_incremental_in_throwaway_target(&mut extra, &tree);
         let phases: Vec<String> = setup
             .state
             .install
