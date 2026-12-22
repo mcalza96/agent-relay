@@ -34,7 +34,7 @@ pub fn relay_para(project: &Path) -> String {
             relay_gate::runner::citar(&pyz.to_string_lossy())
         );
     }
-    relay_gate::runner::citar(&skill().join("bin/relay").to_string_lossy())
+    relay_gate::runner::citar(&relay_core::fs::ruta_programa_instalado(&skill()).to_string_lossy())
 }
 
 /// Declared dev environment with the thread caps filled in: the caps of

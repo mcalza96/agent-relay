@@ -122,7 +122,7 @@ fn real_or_ancestor(path: &Path) -> Option<PathBuf> {
 /// missing entry, a link outside the skill or a regular file is left alone.
 pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
     let target = std::fs::read_link(entry).ok()?;
-    let binary = skill.join("bin/relay");
+    let binary = relay_core::fs::ruta_programa_instalado(skill);
     let skill_real = relay_core::fs::canonical(skill).ok()?;
     if !binary.is_file()
         || relay_core::fs::canonical(entry).ok() == relay_core::fs::canonical(&binary).ok()

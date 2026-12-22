@@ -33,14 +33,35 @@ pub use super::versiones::{compara_versiones, version_de_tag, version_instalada}
 
 /// Loose binary asset for an (`os`, `arch`) pair (publish/platform
 /// naming): the `lipo` universal binary on macOS (any arch), the
-/// x86_64 build on Linux, nothing elsewhere. Pure so the table is
-/// testable.
+/// x86_64 build on Linux, the experimental x86_64 build on Windows,
+/// nothing elsewhere. Pure so the table is testable.
 #[must_use]
 pub fn activo_para(os: &str, arch: &str) -> Option<&'static str> {
     if os == "macos" {
         Some("relay-macos-universal")
     } else if os == "linux" && arch == "x86_64" {
         Some("relay-linux-x86_64")
+    } else if os == "windows" && arch == "x86_64" {
+        Some("relay-windows-x86_64")
+    } else {
+        None
+    }
+}
+
+/// Why an in-place update on `os` is refused, when it is: on Windows
+/// the running program cannot replace itself, so the update exits
+/// before writing anything and names the Windows installer command
+/// instead. `--check` never reaches this refusal. Pure over `os` so
+/// the Windows arm is testable on any host.
+#[must_use]
+pub fn actualizacion_rechazada_para(os: &str) -> Option<String> {
+    if os == "windows" {
+        Some(format!(
+            "on Windows `relay update` does not replace the running program; \
+             update with the Windows installer instead: \
+             irm https://github.com/{RELEASES}/releases/latest/download/install.ps1 | iex; \
+             nothing changed"
+        ))
     } else {
         None
     }
@@ -224,7 +245,8 @@ fn falla_fs(paso: &str, ruta: &Path, e: &std::io::Error) -> String {
 /// A staged tree is installable only with binary plus skill: an
 /// incomplete package never reaches the swap.
 fn validar_etapa(etapa: &Path) -> Result<(), String> {
-    if etapa.join("bin").join("relay").is_file() && etapa.join("SKILL.md").is_file() {
+    if relay_core::fs::ruta_programa_instalado(etapa).is_file() && etapa.join("SKILL.md").is_file()
+    {
         Ok(())
     } else {
         Err("package has no bin/relay + SKILL.md; nothing installed".to_string())
@@ -255,6 +277,33 @@ pub fn actualiza_con_puerta(
     esquema_anterior: Option<i64>,
     antes_del_swap: &dyn Fn() -> Result<(), String>,
 ) -> Result<ResultadoActualizacion, String> {
+    actualiza_con_puerta_en(
+        std::env::consts::OS,
+        forge,
+        releases,
+        api,
+        skill,
+        esquema_anterior,
+        antes_del_swap,
+    )
+}
+
+/// [`actualiza_con_puerta`] for an explicit platform `os`: split out
+/// so the Windows refusal ([`actualizacion_rechazada_para`]) is
+/// exercised on any host. The refusal fires before anything is
+/// downloaded or written.
+pub fn actualiza_con_puerta_en(
+    os: &str,
+    forge: &impl super::forge::Forge,
+    releases: &str,
+    api: &str,
+    skill: &Path,
+    esquema_anterior: Option<i64>,
+    antes_del_swap: &dyn Fn() -> Result<(), String>,
+) -> Result<ResultadoActualizacion, String> {
+    if let Some(detalle) = actualizacion_rechazada_para(os) {
+        return Err(detalle);
+    }
     if es_clon_desarrollo(skill) {
         return Err(format!(
             "{} is a development clone; `relay update` does not touch it: \
@@ -262,7 +311,9 @@ pub fn actualiza_con_puerta(
             skill.display()
         ));
     }
-    if !skill.join("SKILL.md").is_file() || !skill.join("bin").join("relay").is_file() {
+    if !skill.join("SKILL.md").is_file()
+        || !relay_core::fs::ruta_programa_instalado(skill).is_file()
+    {
         return Err(format!(
             "{} is not a package install (missing SKILL.md + bin/relay); a v0.2.1 \
              binary-only install reaches the package path by running the one-line \

@@ -42,7 +42,7 @@ pub fn compara_versiones(a: &str, b: &str) -> Ordering {
 /// `SKILL.md` frontmatter version.
 #[must_use]
 pub fn version_instalada(skill: &Path) -> Option<String> {
-    let binario = skill.join("bin").join("relay");
+    let binario = relay_core::fs::ruta_programa_instalado(skill);
     if let Ok(salida) = std::process::Command::new(&binario)
         .arg("--version")
         .output()

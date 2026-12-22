@@ -108,7 +108,7 @@ fn canonico(
         .unwrap_or_else(|| gestion.join(format!("{ticket}.md"))));
     let reporte = abs(gestion
         .join(esperado(gestion, ticket).unwrap_or_else(|| format!("epic-?/reports/{ticket}.md"))));
-    let relay = abs(skill.join("bin/relay"));
+    let relay = abs(relay_core::fs::ruta_programa_instalado(&skill));
     let helper = format!("{relay} dev_worktree");
     let dir_pedido = match (pedido, project) {
         (Some(id), Some(p)) => relay_engine_base::lanzamiento::ubicacion(p, id)

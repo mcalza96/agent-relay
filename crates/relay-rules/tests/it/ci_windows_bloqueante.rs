@@ -57,6 +57,46 @@ fn windows_runs_the_full_suite_and_macos_is_left_to_the_local_gate() {
     );
 }
 
+fn release() -> String {
+    let ruta = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
+    std::fs::read_to_string(&ruta).expect("el workflow de release se lee")
+}
+
+#[test]
+fn release_publishes_an_experimental_windows_package() {
+    let texto = release();
+    let bloque = job(&texto, "build-windows");
+    assert!(
+        bloque.iter().any(|l| l.contains("windows-latest")),
+        "un trabajo en windows-latest: {bloque:?}"
+    );
+    assert!(
+        bloque.iter().any(|l| l.trim() == "continue-on-error: true"),
+        "si Windows falla, la release sale igual: {bloque:?}"
+    );
+    assert!(
+        bloque
+            .iter()
+            .any(|l| l.contains("cargo build --release -p relay-cli")),
+        "compila relay-cli en modo release: {bloque:?}"
+    );
+    assert!(
+        bloque
+            .iter()
+            .any(|l| l.contains("--plataforma windows-x86_64")),
+        "arma el paquete con relay dist build: {bloque:?}"
+    );
+    assert!(
+        texto.contains("relay-windows-x86_64.tar.gz"),
+        "publica el tarball de Windows"
+    );
+    let publicar = job(&texto, "release");
+    assert!(
+        publicar.iter().any(|l| l.contains("build-windows")),
+        "la release espera al trabajo de Windows: {publicar:?}"
+    );
+}
+
 #[test]
 fn no_job_hides_windows_behind_continue_on_error() {
     let texto = ci();

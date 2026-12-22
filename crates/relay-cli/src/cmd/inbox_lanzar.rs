@@ -23,7 +23,7 @@ const VALORES: [&str; 8] = [
 /// reinstall is replacing it): falling back to the caller once let a
 /// `target/debug/relay` own the launcher lock for minutes (2026-12-09).
 pub fn relay_instalado(skill: &Path) -> Option<PathBuf> {
-    let instalado = skill.join("bin/relay");
+    let instalado = relay_core::fs::ruta_programa_instalado(skill);
     instalado.is_file().then_some(instalado)
 }
 

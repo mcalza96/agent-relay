@@ -61,7 +61,7 @@ fn shared_settings_path(project: &Path) -> PathBuf {
 
 /// The native binary the plugin must invoke (`<skill>/bin/relay`).
 fn relay_binary(skill: &Path) -> PathBuf {
-    skill.join("bin").join("relay")
+    relay_core::fs::ruta_programa_instalado(skill)
 }
 
 /// Tokens of a stored relay value: a JSON-array string (what the writer
@@ -508,7 +508,7 @@ mod pruebas {
     fn skill_with_binary(base: &Path) -> PathBuf {
         let skill = base.join("skill");
         std::fs::create_dir_all(skill.join("bin")).unwrap();
-        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        std::fs::write(relay_binary(&skill), "").unwrap();
         // Canonical, as the writer stores it (macOS temp dirs are symlinked).
         relay_core::fs::canonical(&skill).unwrap()
     }
@@ -553,10 +553,7 @@ mod pruebas {
             .expect("stored relay argv");
         let argv: Vec<String> = serde_json::from_str(stored).unwrap();
         assert_eq!(argv.len(), 1, "{stored}");
-        assert_eq!(
-            Path::new(&argv[0]),
-            skill.join("bin").join("relay").as_path()
-        );
+        assert_eq!(Path::new(&argv[0]), relay_binary(&skill).as_path());
         assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
         assert_eq!(after["hooks"], before["hooks"], "unrelated keys survive");
         assert_eq!(after["enabledPlugins"]["otro@market"], true);
@@ -594,10 +591,7 @@ mod pruebas {
             .expect("stored relay argv");
         let argv: Vec<String> = serde_json::from_str(stored).unwrap();
         assert_eq!(argv.len(), 1, "{stored}");
-        assert_eq!(
-            Path::new(&argv[0]),
-            skill.join("bin").join("relay").as_path()
-        );
+        assert_eq!(Path::new(&argv[0]), relay_binary(&skill).as_path());
         assert_eq!(after["env"]["OTRA"], "1");
         assert_eq!(after["hooks"], before["hooks"]);
     }

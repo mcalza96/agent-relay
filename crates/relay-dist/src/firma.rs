@@ -298,7 +298,7 @@ fn primera_linea(texto: &str) -> String {
 /// rename; any failure removes the temp and leaves the previous binary (or
 /// its absence) untouched.
 pub fn install(source: &Path, skill: &Path) -> Result<PathBuf, Error> {
-    let destino = skill.join("bin").join("relay");
+    let destino = relay_core::fs::ruta_programa_instalado(skill);
     let temporal = destino.with_extension("tmp");
     let instalar = |step: &'static str| move |detail: String| Error::Install { step, detail };
     if let Some(padre) = destino.parent() {
@@ -483,7 +483,7 @@ fn cabeza(skill: &Path) -> Option<String> {
 /// `None` when it fails, prints nothing, or is not runnable (an old binary
 /// without the flag) — every caller fails closed towards recompiling.
 pub fn build_head(skill: &Path) -> Option<String> {
-    let binario = skill.join("bin").join("relay");
+    let binario = relay_core::fs::ruta_programa_instalado(skill);
     let salida = Command::new(&binario).arg("--build-head").output().ok()?;
     if !salida.status.success() {
         return None;
@@ -500,7 +500,7 @@ fn binario_vigente(skill: &Path) -> Option<PathBuf> {
     if build_head(skill).as_deref() != Some(head.as_str()) {
         return None;
     }
-    let binario = skill.join("bin").join("relay");
+    let binario = relay_core::fs::ruta_programa_instalado(skill);
     binario.is_file().then_some(binario)
 }
 

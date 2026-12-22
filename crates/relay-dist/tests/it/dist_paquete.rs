@@ -202,6 +202,44 @@ fn paquete_arme_la_estructura_de_la_skill_y_excluye_lo_demas() {
 }
 
 #[test]
+fn windows_package_carries_relay_exe_not_relay() {
+    let tmp = repo_demo();
+    let binario = binario_demo(tmp.path());
+    let git = relay_git::GitCli;
+    let hecho = paquete::construye(
+        &git,
+        tmp.path(),
+        &binario,
+        "windows-x86_64",
+        &tmp.path().join("salida-win"),
+    )
+    .expect("construye el paquete de Windows");
+    assert_eq!(
+        hecho.paquete.file_name().expect("nombre").to_string_lossy(),
+        "relay-windows-x86_64.tar.gz"
+    );
+    let gz = std::fs::read(&hecho.paquete).expect("paquete");
+    let todas = entradas(&descomprimir(&gz));
+    let exe = todas
+        .iter()
+        .find(|(n, _, _)| n == "bin/relay.exe")
+        .expect("bin/relay.exe en el paquete de Windows");
+    assert_eq!(exe.1, 0o755, "bin/relay.exe ejecutable");
+    assert_eq!(exe.2, b"#!/bin/sh\necho demo\n");
+    assert!(
+        !todas.iter().any(|(n, _, _)| n == "bin/relay"),
+        "el paquete de Windows no lleva bin/relay: {todas:?}"
+    );
+    let version = relay_dist::build::Version {
+        corta: "abc1234".to_string(),
+        larga: "f".repeat(40),
+    };
+    let texto = paquete::manifiesto(&["SKILL.md".to_string()], &version, "windows-x86_64");
+    assert!(texto.contains("\n  bin/relay.exe\n"), "{texto}");
+    assert!(!texto.contains("\n  bin/relay\n"), "{texto}");
+}
+
+#[test]
 fn paquete_falla_si_falta_una_entrada_requerida() {
     let tmp = repo_demo_en(false);
     let git = relay_git::GitCli;

@@ -367,7 +367,7 @@ fn plugin_claude(project: &Path, check: bool) -> bool {
     };
     // A dev checkout has no `bin/relay` for the plugin to call: only an
     // installed skill gets the plugin.
-    if !skill.join("bin").join("relay").is_file() {
+    if !relay_core::fs::ruta_programa_instalado(&skill).is_file() {
         println!(
             "plugin buzon-relay: omitido ({} no es una skill instalada: falta bin/relay)",
             skill.display()
