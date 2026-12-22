@@ -75,15 +75,12 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         .map(PathBuf::from)
         .or_else(relay_core::entorno::agent_relay_dir)
         .unwrap_or_else(|| PathBuf::from(".agent-relay"));
-    let memo = crate::lanzables::memo_de(args);
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
         casa: Some(&casa),
         ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(
             Sistema.ahora().as_str(),
         ),
-        ahora_epoch: Some(relay_core::entorno::epoch_now_fijo()),
-        memo_dir: &memo,
         estados: Some(estados),
     };
     relay_engine::proyeccion::lanzables(&entrada)

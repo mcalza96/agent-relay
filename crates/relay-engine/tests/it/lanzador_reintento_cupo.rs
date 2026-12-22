@@ -3,7 +3,7 @@
 //! pedido «encolado» se descarta sin lanzar.
 //!
 //! Cada test nombra el punto del ticket que cierra; donde el mecanismo ya
-//! existía (plazos, reparto, conteo de vivos) el test fija el eslabón nuevo
+//! existía (plazos, hay_cupo, conteo de vivos) el test fija el eslabón nuevo
 //! y cita el eslabón previo.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -12,7 +12,7 @@ use relay_core::entorno::Criador;
 use relay_core::testkit::{FakeProcess, FakeSpawner, SinSuite};
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::uno::{uno, Resultado, Tick};
-use relay_engine_base::cupo::{puede_lanzar, reparto, Recursos, Tipo};
+use relay_engine_base::cupo::{hay_cupo, puede_lanzar, Recursos, Tipo};
 use relay_engine_base::lanzador::reintento;
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
@@ -65,13 +65,9 @@ fn gestion(dir: &Path, nombre: &str) -> PathBuf {
 fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox = inbox(tmp.path());
-    let mut conteo = HashMap::new();
-    conteo.insert("g".to_string(), 0usize);
     let (puede, razon) = puede_lanzar(
         12,
-        &conteo,
-        "g",
-        &|_| false,
+        0,
         &Recursos {
             disco_libre_gb: 1.0,
             memoria_baja: false,
@@ -111,9 +107,7 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     // Con disco recuperado el permiso se da: el despertar lanza sin tick manual.
     let (puede, _) = puede_lanzar(
         12,
-        &conteo,
-        "g",
-        &|_| false,
+        0,
         &Recursos {
             disco_libre_gb: 35.0,
             memoria_baja: false,
@@ -176,8 +170,7 @@ fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
 }
 
 /// Punto 1, eslabón despertar por fin de dev: B fue rechazado por cupo;
-/// al terminar un dev de A, B despierta de una vez y toma el cupo liberado
-/// por parte justa por encima de A.
+/// al terminar un dev de A, B despierta de una vez.
 #[test]
 fn fin_de_dev_despierta_al_rechazado_por_cupo() {
     let _suite = SinSuite::quitar();
@@ -220,13 +213,6 @@ fn fin_de_dev_despierta_al_rechazado_por_cupo() {
         "despertó: no vuelve a despertar sin un rechazo nuevo"
     );
     assert!(reintento::rechazados(Some(&casa)).is_empty());
-    // Y con el cupo que el dev de A liberó, B lo toma por parte justa por
-    // encima de A (reparto existente: 2 de tope, A con 1, B con 0 y demanda).
-    let mut conteo = HashMap::new();
-    conteo.insert("a".to_string(), 1usize);
-    conteo.insert("b".to_string(), 0usize);
-    assert!(reparto(2, &conteo, "b", &|_| true).0, "B lanza");
-    assert!(!reparto(2, &conteo, "a", &|_| true).0, "A espera a B");
 }
 
 /// Punto 2, eslabón composición: el tick cuenta, decide y toma bajo el
@@ -353,7 +339,7 @@ fn carrera_hijo() {
             .unwrap_or(0);
         conteo.insert(g.to_string(), n);
     }
-    let (puede, _) = reparto(1, &conteo, &yo, &|_: &str| true);
+    let (puede, _) = hay_cupo(1, conteo.values().sum());
     if puede {
         std::fs::write(
             cuenta

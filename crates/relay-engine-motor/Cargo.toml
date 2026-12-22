@@ -15,6 +15,7 @@ relay-engine = { path = "../relay-engine" }
 relay-engine-base = { path = "../relay-engine-base" }
 relay-engine-entrega = { path = "../relay-engine-entrega" }
 relay-engine-lanzador = { path = "../relay-engine-lanzador" }
+relay-engine-merge = { path = "../relay-engine-merge" }
 relay-engine-servicio = { path = "../relay-engine-servicio" }
 relay-gate = { path = "../relay-gate" }
 relay-git = { path = "../relay-git" }

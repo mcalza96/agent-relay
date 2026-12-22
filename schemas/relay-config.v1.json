@@ -1066,7 +1066,7 @@
           "description": "`[revisores.criterio]`: the exit thresholds `relay metricas` checks\nthe measured lenses against. Absent: no verdict is shown."
         },
         "cupo": {
-          "description": "Concurrent reviewer sessions this project may run outside the dev\nfair share, still under the machine cap. Absent: the lenses of one\nround.",
+          "description": "Concurrent reviewer sessions this project may run outside the dev\nquota, still under the machine cap. Absent: the lenses of one\nround.",
           "format": "uint",
           "minimum": 0,
           "type": [

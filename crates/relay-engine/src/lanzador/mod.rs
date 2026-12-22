@@ -9,6 +9,7 @@ pub mod elegir;
 pub mod encolar;
 pub mod encolar_reglas;
 pub mod extracto;
+pub mod llegada;
 pub mod pausa;
 pub mod preparar;
 pub mod real;

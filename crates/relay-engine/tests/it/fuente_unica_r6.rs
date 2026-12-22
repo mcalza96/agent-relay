@@ -608,14 +608,10 @@ fn plan_readers_read_base_rows() {
         "{pids:?}"
     );
 
-    let memo = d.path().join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     let p = leer(&entrada, &CliDiffs);
