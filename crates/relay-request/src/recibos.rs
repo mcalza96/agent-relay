@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use crate::register_pr::Recibo;
+
 /// The event DB when `root` has one: readers never create it.
 pub(crate) fn base_si_hay(root: &Path) -> Option<rusqlite::Connection> {
     let db = relay_log::ruta_db(root);
@@ -59,6 +61,54 @@ pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
         .map(|id| relay_log::head_vigente_at(root, id))
         .collect();
     crate::register_pr::validacion::head_de_pr(pr, &cabezas)
+}
+
+/// Fills the registered PR and its branch from the order projection
+/// (`eventos.db`) for the receipts of `ticket` that do not carry them,
+/// appending a synthetic receipt for each projected order of the ticket
+/// that has no receipt in the list at all.
+///
+/// A requeued order's fresh queue document drops `pr`/`pr_branch` from
+/// its receipt (and requeues the same id, so the delivery document may
+/// be gone entirely), but the projection keeps the registered PR and
+/// its branch. Receipt data already present always wins; this only
+/// fills gaps. The decision stays in
+/// [`crate::register_pr::rama_de_recibos`]: newest order first, retired
+/// orders never lend — the synthetic receipts carry the projection
+/// state's legacy spelling as `estado`, so that same filter reads them.
+/// Without an event DB nothing is filled (file-only fixtures keep
+/// working). The single reader of the projection is
+/// [`relay_log::consultas::prs_of_ticket`]; both `rama_de_recibos`
+/// consumers (`rama_pr::reusar` and the motor's `objetivo`) come here.
+pub fn fill_pr_from_projection(root: &Path, ticket: &str, recibos: &mut Vec<Recibo>) {
+    if ticket.is_empty() {
+        return;
+    }
+    let Some(base) = base_si_hay(root) else {
+        return;
+    };
+    for (pid, pr, rama, estado) in
+        relay_log::consultas::prs_of_ticket(&base, ticket).unwrap_or_default()
+    {
+        if let Some(r) = recibos.iter_mut().find(|r| r.id == pid) {
+            if r.pr.is_none() && r.pr_abierta.is_none() {
+                r.pr = Some(pr);
+            }
+            if r.pr_rama.is_none() && r.pr_abierta_rama.is_none() {
+                r.pr_rama = Some(rama);
+            }
+        } else {
+            recibos.push(Recibo {
+                id: pid,
+                ticket: Some(ticket.to_string()),
+                rama: rama.clone(),
+                estado: Some(relay_log::proyectar_recibo::estado_legacy(&estado).to_string()),
+                pr: Some(pr),
+                pr_rama: Some(rama),
+                ..Recibo::default()
+            });
+        }
+    }
 }
 
 /// Every signature row of PR `pr`: the signature `Approved` events (and legacy `Firmada`) plus the frozen

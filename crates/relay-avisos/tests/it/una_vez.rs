@@ -80,6 +80,28 @@ fn evento_pr(head: &str) -> Evento {
     }
 }
 
+/// One migrated store, built once per process and copied per case.
+///
+/// `conectar` on a fresh file runs the whole schema migration, and this
+/// fixture used to pay it per case: measured on this machine, setup was
+/// 23 s of the proptest's ~37 s (its ~710 attempts to accept 64 sequences,
+/// most rejected as vacuous), against ~6 s registering events and ~7 s in
+/// the drain passes. The copy is already at the current schema version,
+/// so each case opens it directly instead of migrating again.
+fn plantilla_db() -> &'static [u8] {
+    static PLANTILLA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PLANTILLA.get_or_init(|| {
+        let tmp = TempDir::new().expect("template tempdir");
+        let raiz = tmp.path().join("inbox");
+        std::fs::create_dir_all(&raiz).expect("template inbox dir");
+        let ruta = relay_log::ruta_db(&raiz);
+        let base = relay_log::esquema::conectar(&ruta).expect("template eventos.db");
+        // Last close checkpoints the WAL into the main file.
+        drop(base);
+        std::fs::read(&ruta).expect("template db bytes")
+    })
+}
+
 struct Mundo {
     _tmp: TempDir,
     raiz: PathBuf,
@@ -93,7 +115,26 @@ impl Mundo {
         let raiz = tmp.path().join("inbox");
         std::fs::create_dir_all(&raiz).expect("inbox dir");
         let ruta = relay_log::ruta_db(&raiz);
-        let base = relay_log::esquema::conectar(&ruta).expect("eventos.db");
+        if let Some(padre) = ruta.parent() {
+            std::fs::create_dir_all(padre).expect("db dir");
+        }
+        std::fs::write(&ruta, plantilla_db()).expect("copied eventos.db");
+        // Durability a throwaway fixture does not need: with the default
+        // `synchronous=FULL` every commit of `registrar`/`pasar` fsyncs,
+        // and that, not the drain logic, was the seconds. The mailbox
+        // files under `raiz` stay real: they are what the drain writes.
+        let base = Connection::open(&ruta).expect("eventos.db");
+        base.execute_batch(
+            "PRAGMA journal_mode=MEMORY;
+             PRAGMA foreign_keys=ON;
+             PRAGMA synchronous=OFF;
+             PRAGMA cache_size=-512;
+             PRAGMA mmap_size=0;
+             PRAGMA journal_size_limit=4194304;",
+        )
+        .expect("pragmas");
+        base.busy_timeout(relay_log::esquema::ESPERA_ESCRITURA)
+            .expect("busy timeout");
         Self {
             _tmp: tmp,
             raiz,
@@ -162,6 +203,20 @@ impl Mundo {
             &|_: &str| false,
         )
         .expect("pasar")
+    }
+
+    /// Sent-message rows (`mensaje.enviado` events). Every key reservation
+    /// in `buzon_claves` pairs with exactly one such row; the per-key
+    /// count alone cannot see a duplicate send, because the reservation
+    /// table's primary key already forbids a second row per key.
+    fn enviados(&self) -> usize {
+        self.base
+            .query_row(
+                "SELECT COUNT(*) FROM eventos WHERE tipo = 'mensaje.enviado'",
+                [],
+                |f| f.get::<_, i64>(0),
+            )
+            .unwrap_or(0) as usize
     }
 
     /// Escalation + notice rows per mailbox, counted in the single outbox.
@@ -327,7 +382,16 @@ fn un_aviso_que_falla_sigue_pendiente_y_se_reintenta() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    // 16 accepted cases (was 64): most random sequences emit nothing and
+    // are rejected below, so each accepted case costs several full
+    // attempts (fixture + registrations + three passes). The fixture now
+    // shares one migrated store and writes without fsync, and vacuous
+    // sequences are rejected before any pass; the passes that remain are
+    // dominated by product sweeps outside this criterion (mailbox bounce,
+    // commitments, finished devs), which this ticket describes but does
+    // not change. Reducing the accepted cases was the last lever left,
+    // and 32 still measured over the 5 s target on the dev machine.
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
     /// Any event sequence: each (order, event, recipient) yields exactly one
     /// message, however many times the pass runs.
     #[test]
@@ -353,14 +417,27 @@ proptest! {
             };
             mundo.registra(&evento);
         }
+        // Vacuous sequences (nothing ever emitted) prove nothing. Reject
+        // before the passes: on a fresh store no pass can create the
+        // first notice from an empty outbox (`registrar` never opens a
+        // commitment, and there are no mailboxes, board rows or launch
+        // records for the other sweeps to act on).
+        prop_assume!(mundo.filas_outbox() > 0);
         mundo.pasa(T0);
         mundo.pasa(T0 + 3600);
         mundo.pasa(T0 + 7200);
-        // Vacuous sequences (nothing ever emitted) prove nothing.
-        prop_assume!(mundo.filas_outbox() > 0);
-        for (clave, n) in mundo.mensajes_por_clave() {
-            prop_assert!(n == 1, "clave {} delivered {} times", clave, n);
+        let por_clave = mundo.mensajes_por_clave();
+        for (clave, n) in &por_clave {
+            prop_assert!(*n == 1, "clave {} delivered {} times", clave, n);
         }
+        // One sent-message row per reserved key (see `enviados`).
+        let reservadas: usize = por_clave.values().sum();
+        prop_assert!(
+            mundo.enviados() == reservadas,
+            "sent {} messages for {} reserved keys",
+            mundo.enviados(),
+            reservadas
+        );
     }
 }
 

@@ -114,7 +114,15 @@ pub fn preparar(
     let base = if let Some(base) = base_rescate {
         base
     } else if !rama_pr.is_empty() {
-        g(&["rev-parse", &format!("refs/heads/{rama}^{{commit}}")])?
+        // The retry's PR branch exists neither locally nor on origin (the
+        // recreation above is best-effort): fail loudly naming the branch
+        // instead of falling back to `main` in silence.
+        g(&["rev-parse", &format!("refs/heads/{rama}^{{commit}}")]).map_err(|e| {
+            format!(
+                "the PR branch {rama} does not exist locally or on origin: \
+                 cannot prepare the retry worktree ({e})"
+            )
+        })?
     } else {
         main.clone()
     };

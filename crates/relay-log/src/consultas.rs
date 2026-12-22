@@ -157,6 +157,63 @@ pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
     head_vigente(&base, pedido).ok().flatten()
 }
 
+/// `(pedido, pr, rama, estado)` of every pedido of `ticket` whose
+/// projection registers a PR, newest pedido first by id.
+///
+/// The projection (`pedidos`) is the surviving record of a registered PR:
+/// a requeued pedido's fresh queue document drops `pr`/`pr_branch` from
+/// its receipt, but `Pedido::pr` and `Pedido::rama` stay in the projection
+/// across the return and the requeue. Orders without a registered PR (or
+/// with an empty branch) are skipped; the caller decides which order
+/// lends its branch (newest wins, retired orders never do).
+pub fn prs_of_ticket(
+    base: &Connection,
+    ticket: &str,
+) -> Result<Vec<(String, u64, String, relay_core::estado::Estado)>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id FROM pedidos
+          WHERE json_extract(datos, '$.ticket') = ?1 ORDER BY id DESC",
+    )?;
+    let ids = consulta
+        .query_map([ticket], |fila| fila.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Error::Sql)?;
+    let mut out = Vec::new();
+    for id in ids {
+        let pid = match relay_core::ids::PedidoId::nuevo(id.clone()) {
+            Ok(pid) => pid,
+            Err(_) => continue,
+        };
+        let Some(pedido) = crate::proyeccion::leer(base, &pid)? else {
+            continue;
+        };
+        if let Some(pr) = pedido.pr() {
+            if !pedido.rama().is_empty() {
+                out.push((
+                    id,
+                    pr.get(),
+                    pedido.rama().to_string(),
+                    pedido.estado().clone(),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// [`prs_of_ticket`] under the inbox `root`; empty without an event DB
+/// (it is never created here) or on a read failure.
+#[must_use]
+pub fn prs_of_ticket_at(
+    root: &Path,
+    ticket: &str,
+) -> Vec<(String, u64, String, relay_core::estado::Estado)> {
+    let Some(base) = crate::connect_if_present(&crate::ruta_db(root)) else {
+        return Vec::new();
+    };
+    prs_of_ticket(&base, ticket).unwrap_or_default()
+}
+
 /// Instant of the last `PrAbierta` that registered `head` of `pedido`
 /// (`None` without one): the clock of the head's review round starts there.
 pub fn pr_abierta_ts(base: &Connection, pedido: &str, head: &str) -> Option<String> {

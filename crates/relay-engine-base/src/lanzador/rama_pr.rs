@@ -31,8 +31,11 @@ pub fn reusar(root: &Path, entry: &Value) -> Option<Value> {
         .or_else(|| entry.get("id").and_then(Value::as_str))
         .unwrap_or("");
     // Every delivery receipt as the fields `rama_de_recibos` reads, through
-    // the single delivery enumeration (sorted by id).
-    let recibos: Vec<Recibo> = crate::receipt_base::deliveries(root)
+    // the single delivery enumeration (sorted by id). A requeued order's
+    // receipt may carry neither `pr` nor `pr_branch` (or be gone from the
+    // delivery enumeration): the projection fills the gap through the
+    // single `fill_pr_from_projection` reader.
+    let mut recibos: Vec<Recibo> = crate::receipt_base::deliveries(root)
         .into_iter()
         .filter_map(|(id, d)| {
             let o = d.as_object()?;
@@ -45,6 +48,7 @@ pub fn reusar(root: &Path, entry: &Value) -> Option<Value> {
             .ok()
         })
         .collect();
+    relay_request::recibos::fill_pr_from_projection(root, ticket, &mut recibos);
     let (rama, pr) = rama_de_recibos(&recibos, &por_id, ticket)?;
     Some(json!({"rama_pr": rama, "branch": rama, "pr_retry": pr}))
 }

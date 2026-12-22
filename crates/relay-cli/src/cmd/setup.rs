@@ -14,7 +14,8 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) const USO: &str = "usage: relay setup [project] [--yes] [--gate CMD] \
-     [--harness H] [--modelo M] [--gestion DIR] [--casa DIR] [--adapters-dir DIR]";
+     [--harness H] [--modelo M] [--gestion DIR] [--casa DIR] [--adapters-dir DIR] \
+     [--check [--json]]";
 
 const OPCIONES_CON_VALOR: [&str; 6] = [
     "--gate",
@@ -30,6 +31,8 @@ const OPCIONES_CON_VALOR: [&str; 6] = [
 struct Opciones {
     proyecto: String,
     yes: bool,
+    check: bool,
+    json: bool,
     gate: Option<String>,
     harness: Option<String>,
     modelo: Option<String>,
@@ -69,13 +72,24 @@ fn parsear(args: &[String]) -> Result<Opciones, ()> {
         let es_conocida = OPCIONES_CON_VALOR
             .iter()
             .any(|f| token == f || token.starts_with(&format!("{f}=")));
-        if token.starts_with('-') && token != "--yes" && !es_conocida {
+        if token.starts_with('-')
+            && token != "--yes"
+            && token != "--check"
+            && token != "--json"
+            && !es_conocida
+        {
             return Err(());
         }
+    }
+    // `--json` is the machine form of `--check`, never of a mutating run.
+    if args.iter().any(|a| a == "--json") && !args.iter().any(|a| a == "--check") {
+        return Err(());
     }
     let mut opciones = Opciones {
         proyecto: posicional(args, &OPCIONES_CON_VALOR).unwrap_or_else(|| ".".to_string()),
         yes: args.iter().any(|a| a == "--yes"),
+        check: args.iter().any(|a| a == "--check"),
+        json: args.iter().any(|a| a == "--json"),
         gate: valor_opcion(args, "--gate")?,
         harness: valor_opcion(args, "--harness")?,
         modelo: valor_opcion(args, "--modelo")?,
@@ -279,11 +293,899 @@ fn gate_deducido(proyecto: &Path) -> Option<&'static str> {
     None
 }
 
+/// One row of `relay setup --check` and how the run may treat it: ready
+/// needs nothing, pending names the exact fix, warning could not be
+/// decided (and never changes the exit code).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EstadoCheck {
+    Ready,
+    Pending,
+    Warning,
+}
+
+impl EstadoCheck {
+    fn nombre(self) -> &'static str {
+        match self {
+            EstadoCheck::Ready => "ready",
+            EstadoCheck::Pending => "pending",
+            EstadoCheck::Warning => "warning",
+        }
+    }
+}
+
+/// One `--check` row: stable id, state, what was observed, the exact
+/// fix, who can do it (`agent` or `human`) and the pending rows that
+/// block it. The JSON form carries the same fields under English keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FilaCheck {
+    id: &'static str,
+    estado: EstadoCheck,
+    observado: String,
+    arreglo: String,
+    actor: &'static str,
+    bloqueado_por: Vec<&'static str>,
+}
+
+fn fila(
+    id: &'static str,
+    estado: EstadoCheck,
+    observado: String,
+    arreglo: String,
+    actor: &'static str,
+) -> FilaCheck {
+    FilaCheck {
+        id,
+        estado,
+        observado,
+        arreglo,
+        actor,
+        bloqueado_por: Vec::new(),
+    }
+}
+
+fn fila_ready(id: &'static str, observado: String) -> FilaCheck {
+    fila(
+        id,
+        EstadoCheck::Ready,
+        observado,
+        "no action needed".to_string(),
+        "agent",
+    )
+}
+
+/// What the GitHub-remote probe observed, before any verdict: the
+/// `origin` URL as configured, and the `viewerPermission` `gh` reports
+/// for it (or why it could not be asked).
+#[derive(Debug, Clone, Default)]
+struct LecturaRemoto {
+    url: Option<String>,
+    permiso: Option<String>,
+    error_permiso: Option<String>,
+}
+
+/// Whether a `gh repo view` viewer permission can push branches.
+fn permiso_para_subir(permiso: &str) -> bool {
+    matches!(permiso, "WRITE" | "ADMIN" | "MAINTAIN")
+}
+
+/// Reads `origin` and, for a github.com one, asks `gh` who we are
+/// there. Read-only: `git config --get` and `gh repo view --json`.
+fn remoto_leido(proyecto: &Path) -> LecturaRemoto {
+    let mut lectura = LecturaRemoto::default();
+    let Ok(salida) = relay_core::entorno::entorno_git()
+        .arg("-C")
+        .arg(proyecto)
+        .args(["config", "--get", "remote.origin.url"])
+        .output()
+    else {
+        return lectura;
+    };
+    if !salida.status.success() {
+        return lectura;
+    }
+    let url = String::from_utf8_lossy(&salida.stdout).trim().to_string();
+    if url.is_empty() {
+        return lectura;
+    }
+    lectura.url = Some(url.clone());
+    if relay_git::github::nombre_de_github(&url).is_none() {
+        return lectura;
+    }
+    match std::process::Command::new("gh")
+        .current_dir(proyecto)
+        .args([
+            "repo",
+            "view",
+            "--json",
+            "viewerPermission",
+            "--jq",
+            ".viewerPermission",
+        ])
+        .output()
+    {
+        Ok(salida) if salida.status.success() => {
+            lectura.permiso = Some(String::from_utf8_lossy(&salida.stdout).trim().to_string());
+        }
+        Ok(salida) => {
+            let detalle = String::from_utf8_lossy(&salida.stderr);
+            lectura.error_permiso = Some(
+                detalle
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("`gh repo view` failed")
+                    .trim()
+                    .to_string(),
+            );
+        }
+        Err(e) => lectura.error_permiso = Some(e.to_string()),
+    }
+    lectura
+}
+
+/// The config probe behind the `config` and `gate` rows: what
+/// `leer_existente` already read, plus the deduced gate.
+#[derive(Debug, Clone, Default)]
+struct LecturaConfigCheck {
+    existe: bool,
+    error: Option<String>,
+    /// The declared gate commands as a list (`gate = "x"` is one
+    /// command; `gate = ["x", "y"]` is several shell phases): the row
+    /// decides on the commands themselves, never on their text form.
+    gate_comandos: Vec<String>,
+    gate_deducido: Option<&'static str>,
+    harness_dev: Option<String>,
+}
+
+/// Runs one git command in `proyecto`; `Err` names why it could not run
+/// (spawn failure), so a broken git is never read as a clean tree.
+fn correr_git(proyecto: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    relay_core::entorno::entorno_git()
+        .arg("-C")
+        .arg(proyecto)
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())
+}
+
+/// Verdict of the committed-config probe: every file `relay setup`
+/// leaves versioned (the config plus the generated tree) tracked, in
+/// HEAD and clean — or which ones are not, or the git error that kept
+/// the probe from deciding (a warning, never a silent `ready`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CommitConfig {
+    Limpio,
+    Faltan(Vec<String>),
+    ErrorGit(String),
+}
+
+/// The versioned files the `config-committed` row guards, in `add`
+/// order: the project config and every generated file.
+fn archivos_versionados() -> Vec<String> {
+    let mut rutas = vec![".agent-relay/proyecto.toml".to_string()];
+    for nombre in relay_gate::arbol_generado::ARCHIVOS_GENERADOS {
+        rutas.push(format!(".agent-relay/{nombre}"));
+    }
+    rutas
+}
+
+/// First non-empty line of a git command's stderr, for error messages.
+fn primera_linea(salida: &std::process::Output) -> String {
+    String::from_utf8_lossy(&salida.stderr)
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Probes each versioned file with `git ls-files` + `git status`. An
+/// untracked file (exit 1, pathspec) or pending changes are `Faltan`
+/// naming the file; a git that cannot run or fails otherwise is
+/// `ErrorGit` carrying its message.
+fn verificar_commit_config(proyecto: &Path) -> CommitConfig {
+    let mut faltan: Vec<String> = Vec::new();
+    for rel in archivos_versionados() {
+        let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", &rel]) {
+            Ok(s) => s,
+            Err(e) => {
+                return CommitConfig::ErrorGit(format!(
+                    "`git ls-files --error-unmatch -- {rel}` could not run: {e}"
+                ));
+            }
+        };
+        if !listado.status.success() {
+            let detalle = primera_linea(&listado);
+            // Exit 1 with a pathspec error is the plain untracked case;
+            // anything else (128/fatal, …) is git failing to answer.
+            if listado.status.code() != Some(1) || detalle.starts_with("fatal:") {
+                return CommitConfig::ErrorGit(format!(
+                    "`git ls-files --error-unmatch -- {rel}` failed: {}",
+                    if detalle.is_empty() {
+                        listado.status.to_string()
+                    } else {
+                        detalle
+                    }
+                ));
+            }
+            faltan.push(format!("{rel} (not tracked by git)"));
+            continue;
+        }
+        let estado = match correr_git(proyecto, &["status", "--porcelain", "--", &rel]) {
+            Ok(s) => s,
+            Err(e) => {
+                return CommitConfig::ErrorGit(format!(
+                    "`git status --porcelain -- {rel}` could not run: {e}"
+                ));
+            }
+        };
+        if !estado.status.success() {
+            let detalle = primera_linea(&estado);
+            return CommitConfig::ErrorGit(format!(
+                "`git status --porcelain -- {rel}` failed: {}",
+                if detalle.is_empty() {
+                    estado.status.to_string()
+                } else {
+                    detalle
+                }
+            ));
+        }
+        if !String::from_utf8_lossy(&estado.stdout).trim().is_empty() {
+            faltan.push(format!("{rel} (has uncommitted changes)"));
+        }
+    }
+    if faltan.is_empty() {
+        CommitConfig::Limpio
+    } else {
+        CommitConfig::Faltan(faltan)
+    }
+}
+
+/// Everything `--check` observed, gathered without writing anything:
+/// the requirements reading, the remote, the config, the generated
+/// tree (`arbol_generado::verificar`), the install check
+/// (`dist::chequeo_install`, the `relay install --check` owner), the
+/// committed-config probe, the machine registry, the resolved gestion
+/// and the `verificar` evaluation for the PO row.
+struct LecturaCheck {
+    proyecto: PathBuf,
+    requisitos: LecturaRequisitos,
+    remoto: LecturaRemoto,
+    config: LecturaConfigCheck,
+    generado: Result<(), String>,
+    install: Result<super::dist::ChequeoInstall, String>,
+    config_commit: CommitConfig,
+    registro: Result<Vec<(String, String)>, String>,
+    registro_ruta: PathBuf,
+    gestion: Result<PathBuf, String>,
+    po: Result<(), String>,
+    sesion_en_curso: bool,
+}
+
+/// Builds the ordered `--check` rows from one reading. The first four
+/// rows reuse [`requisitos_faltantes`] verbatim (the same list serves
+/// `relay setup`); a row whose dependency is pending becomes pending
+/// itself, names the blocker and inherits its fix and actor.
+fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
+    let proyecto = lectura.proyecto.display().to_string();
+    let faltas = requisitos_faltantes(&lectura.requisitos);
+    let falta = |nombre: &str| faltas.iter().find(|f| f.nombre == nombre);
+
+    let mut filas: Vec<FilaCheck> = Vec::new();
+    let mut deps: Vec<Vec<&'static str>> = Vec::new();
+    let mut empujar = |fila: FilaCheck, depende: Vec<&'static str>| {
+        filas.push(fila);
+        deps.push(depende);
+    };
+
+    // git
+    match falta("git") {
+        Some(f) => empujar(
+            fila(
+                "git",
+                EstadoCheck::Pending,
+                "git not found on PATH".to_string(),
+                f.arreglo.clone(),
+                "human",
+            ),
+            vec![],
+        ),
+        None => empujar(fila_ready("git", "git found on PATH".to_string()), vec![]),
+    }
+    // git-repo
+    match falta("a git repository") {
+        Some(f) => empujar(
+            fila(
+                "git-repo",
+                EstadoCheck::Pending,
+                "project is not inside a git work tree".to_string(),
+                f.arreglo.clone(),
+                "agent",
+            ),
+            vec!["git"],
+        ),
+        None => empujar(
+            fila_ready("git-repo", "project is inside a git work tree".to_string()),
+            vec!["git"],
+        ),
+    }
+    // gh-session
+    match faltas.iter().find(|f| f.nombre.starts_with("gh")) {
+        Some(f) => {
+            let observado = if f.nombre.contains("GitHub CLI") {
+                "`gh` (GitHub CLI) not found on PATH".to_string()
+            } else {
+                "`gh auth status` failed (no GitHub session)".to_string()
+            };
+            empujar(
+                fila(
+                    "gh-session",
+                    EstadoCheck::Pending,
+                    observado,
+                    f.arreglo.clone(),
+                    "human",
+                ),
+                vec![],
+            );
+        }
+        None => empujar(
+            fila_ready("gh-session", "`gh auth status` succeeded".to_string()),
+            vec![],
+        ),
+    }
+    // harness
+    match falta("a supported harness") {
+        Some(f) => {
+            let soportados = if lectura.requisitos.harnesses_soportados.is_empty() {
+                "none declared".to_string()
+            } else {
+                lectura.requisitos.harnesses_soportados.join(", ")
+            };
+            empujar(
+                fila(
+                    "harness",
+                    EstadoCheck::Pending,
+                    format!(
+                        "no supported harness executable found on PATH (supported: {soportados})"
+                    ),
+                    f.arreglo.clone(),
+                    "human",
+                ),
+                vec![],
+            );
+        }
+        None => empujar(
+            fila_ready(
+                "harness",
+                format!(
+                    "supported harness installed: {}",
+                    lectura.requisitos.harness_instalados.join(", ")
+                ),
+            ),
+            vec![],
+        ),
+    }
+    // github-remote
+    let remoto = &lectura.remoto;
+    let fila_remoto = match (&remoto.url, remoto.url.as_deref().and_then(relay_git::github::nombre_de_github)) {
+        (None, _) => fila(
+            "github-remote",
+            EstadoCheck::Pending,
+            "no `origin` remote configured".to_string(),
+            "create or select a GitHub repository, then run `git remote add origin \
+             git@github.com:<owner>/<repo>.git` and push a branch (`git push -u origin HEAD`)"
+                .to_string(),
+            "human",
+        ),
+        (Some(url), None) => fila(
+            "github-remote",
+            EstadoCheck::Pending,
+            format!("`origin` is `{url}`, which is not a github.com remote"),
+            "point `origin` at a github.com repository: `git remote set-url origin \
+             git@github.com:<owner>/<repo>.git`"
+                .to_string(),
+            "human",
+        ),
+        (Some(_), Some(nombre)) => match &remoto.permiso {
+            Some(p) if permiso_para_subir(p) => fila_ready(
+                "github-remote",
+                format!(
+                    "`origin` is github.com/{nombre} and viewerPermission is {p} (can push branches)"
+                ),
+            ),
+            Some(p) if matches!(p.as_str(), "READ" | "TRIAGE") => fila(
+                "github-remote",
+                EstadoCheck::Pending,
+                format!("`origin` is github.com/{nombre} but viewerPermission is {p} (cannot push branches)"),
+                format!(
+                    "ask a repository admin to grant push (WRITE) access on github.com/{nombre} to your `gh` account"
+                ),
+                "human",
+            ),
+            Some(p) => fila(
+                "github-remote",
+                EstadoCheck::Warning,
+                format!("`origin` is github.com/{nombre} but viewerPermission reported `{p}`, which this check does not classify"),
+                "run `gh repo view --json viewerPermission` in the project and confirm WRITE, ADMIN or MAINTAIN".to_string(),
+                "human",
+            ),
+            None => fila(
+                "github-remote",
+                EstadoCheck::Warning,
+                format!(
+                    "`origin` is github.com/{nombre} but push permission could not be verified ({})",
+                    remoto.error_permiso.as_deref().unwrap_or("`gh repo view` gave no answer")
+                ),
+                "verify push access with `gh repo view --json viewerPermission` (WRITE, ADMIN or MAINTAIN can push branches)".to_string(),
+                "human",
+            ),
+        },
+    };
+    empujar(fila_remoto, vec!["git-repo", "gh-session"]);
+
+    // config (exists, readable, minimal dev harness declared)
+    let cfg = &lectura.config;
+    let fila_config = if let Some(error) = &cfg.error {
+        fila(
+            "config",
+            EstadoCheck::Pending,
+            format!("cannot read .agent-relay/proyecto.toml: {error}"),
+            format!("fix .agent-relay/proyecto.toml ({error}), then re-run `relay setup --check`"),
+            "human",
+        )
+    } else if !cfg.existe {
+        fila(
+            "config",
+            EstadoCheck::Pending,
+            "no .agent-relay/proyecto.toml".to_string(),
+            format!("run `relay setup {proyecto}` to write the minimal config"),
+            "agent",
+        )
+    } else if cfg.harness_dev.is_none() {
+        let soportados = if lectura.requisitos.harnesses_soportados.is_empty() {
+            "a supported harness".to_string()
+        } else {
+            lectura.requisitos.harnesses_soportados.join(", ")
+        };
+        fila(
+            "config",
+            EstadoCheck::Pending,
+            "no dev harness declared in .agent-relay/proyecto.toml ([roles.dev] harness)".to_string(),
+            format!(
+                "declare the dev harness in .agent-relay/proyecto.toml: `harness = \"<supported harness>\"` under `[roles.dev]` (supported: {soportados})"
+            ),
+            "agent",
+        )
+    } else {
+        fila_ready(
+            "config",
+            format!(
+                ".agent-relay/proyecto.toml present; dev harness is `{}`",
+                cfg.harness_dev.as_deref().unwrap_or_default()
+            ),
+        )
+    };
+    empujar(fila_config, vec![]);
+
+    // gate (a real one: `true` proves nothing). Decided on the list
+    // of declared commands: ready only when some command is neither
+    // empty nor `true` — `["true"]` or `["true", "true"]` prove
+    // nothing, `["true", "cargo test"]` does.
+    let comandos_reales: Vec<&str> = cfg
+        .gate_comandos
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty() && *c != "true")
+        .collect();
+    let fila_gate = match comandos_reales.first() {
+        Some(_) => fila_ready("gate", format!("gate is `{}`", comandos_reales.join(", "))),
+        None => {
+            let observado = if cfg.gate_comandos.iter().any(|c| !c.trim().is_empty()) {
+                "gate is `true`, which proves nothing (every declared command is `true` or empty)"
+                    .to_string()
+            } else {
+                "no gate declared in .agent-relay/proyecto.toml".to_string()
+            };
+            let arreglo = match cfg.gate_deducido {
+                Some(d) => format!(
+                    "set `gate = \"{d}\"` in .agent-relay/proyecto.toml (deduced from this layout), then run `relay generar {proyecto}` and re-run `relay setup --check`"
+                ),
+                None => format!(
+                    "declare a real gate command: set `gate = \"<command>\"` in .agent-relay/proyecto.toml (not `true`), then run `relay generar {proyecto}` and re-run `relay setup --check`"
+                ),
+            };
+            fila("gate", EstadoCheck::Pending, observado, arreglo, "agent")
+        }
+    };
+    empujar(fila_gate, vec!["config"]);
+
+    // generated-files
+    let fila_generados = match &lectura.generado {
+        Ok(()) => fila_ready(
+            "generated-files",
+            ".agent-relay/README.md, ORG.md and FLUJO.md are current".to_string(),
+        ),
+        Err(motivo) => fila(
+            "generated-files",
+            EstadoCheck::Pending,
+            format!("generated files are not current: {motivo}"),
+            format!("run `relay generar {proyecto}` and commit the generated files"),
+            "agent",
+        ),
+    };
+    empujar(fila_generados, vec!["config"]);
+
+    // install-entries (entries + plugin, the `relay install --check` verdict)
+    let fila_install = match &lectura.install {
+        Err(error) => fila(
+            "install-entries",
+            EstadoCheck::Pending,
+            format!("`relay install --check` could not run: {error}"),
+            format!(
+                "run `relay install {proyecto} --check`, fix what it names, then re-run `relay setup --check`"
+            ),
+            "agent",
+        ),
+        Ok(chequeo) => {
+            use super::dist::PluginEstado;
+            let mut problemas: Vec<String> = chequeo.errores.clone();
+            match &chequeo.plugin {
+                PluginEstado::Problema(p) => problemas.push(format!("plugin buzon-relay: {p}")),
+                PluginEstado::SinSkill => {
+                    problemas.push("plugin buzon-relay: sin skill a la vista".to_string())
+                }
+                PluginEstado::Instalado | PluginEstado::Omitido(_) => {}
+            }
+            if problemas.is_empty() {
+                let mut observado = match &chequeo.plugin {
+                    PluginEstado::Instalado => {
+                        "entries and buzon-relay plugin are current".to_string()
+                    }
+                    PluginEstado::Omitido(motivo) => {
+                        format!("entries are current; buzon-relay plugin omitted ({motivo})")
+                    }
+                    PluginEstado::SinSkill | PluginEstado::Problema(_) => {
+                        "entries are current".to_string()
+                    }
+                };
+                if !chequeo.avisos.is_empty() {
+                    observado.push_str(&format!("; warnings: {}", chequeo.avisos.join("; ")));
+                }
+                fila_ready("install-entries", observado)
+            } else {
+                fila(
+                    "install-entries",
+                    EstadoCheck::Pending,
+                    format!("install check is not current: {}", problemas.join(", ")),
+                    format!("run `relay install {proyecto}`"),
+                    "agent",
+                )
+            }
+        }
+    };
+    empujar(fila_install, vec!["config"]);
+
+    // config-committed (config + generated files; a git that fails
+    // to answer is a warning carrying its error, never a clean row)
+    let fila_commit = match &lectura.config_commit {
+        CommitConfig::Limpio => fila_ready(
+            "config-committed",
+            ".agent-relay/proyecto.toml, README.md, ORG.md and FLUJO.md are tracked, in HEAD and clean"
+                .to_string(),
+        ),
+        CommitConfig::Faltan(faltan) => fila(
+            "config-committed",
+            EstadoCheck::Pending,
+            format!("not committed cleanly: {}", faltan.join(", ")),
+            format!(
+                "in {proyecto}: `git add {} && git commit -m \"relay setup: commit project config\"`",
+                archivos_versionados().join(" ")
+            ),
+            "agent",
+        ),
+        CommitConfig::ErrorGit(error) => fila(
+            "config-committed",
+            EstadoCheck::Warning,
+            format!("git could not verify the committed config: {error}"),
+            format!("fix git in {proyecto} ({error}), then re-run `relay setup --check`"),
+            "human",
+        ),
+    };
+    empujar(fila_commit, vec!["git-repo", "config"]);
+
+    // project-registered (once, comparing resolved paths)
+    let fila_registro = match &lectura.gestion {
+        Err(error) => fila(
+            "project-registered",
+            EstadoCheck::Pending,
+            format!("cannot resolve the management root: {error}"),
+            format!(
+                "fix the `gestion` declaration in .agent-relay/proyecto.toml ({error}), then re-run `relay setup --check`"
+            ),
+            "agent",
+        ),
+        Ok(gestion) => match &lectura.registro {
+            Err(error) => fila(
+                "project-registered",
+                EstadoCheck::Warning,
+                format!("cannot read {}: {error}", lectura.registro_ruta.display()),
+                format!(
+                    "fix {} ({error}), then re-run `relay setup --check`",
+                    lectura.registro_ruta.display()
+                ),
+                "human",
+            ),
+            Ok(entradas) => {
+                let coinciden: Vec<&(String, String)> = entradas
+                    .iter()
+                    .filter(|(repo, _)| relay_core::fs::misma_ruta(Path::new(repo), &lectura.proyecto))
+                    .collect();
+                match coinciden.len() {
+                    0 => fila(
+                        "project-registered",
+                        EstadoCheck::Pending,
+                        format!("project is not registered in {}", lectura.registro_ruta.display()),
+                        format!(
+                            "run `relay setup {proyecto}` to register this project in {}",
+                            lectura.registro_ruta.display()
+                        ),
+                        "agent",
+                    ),
+                    1 if relay_core::fs::misma_ruta(Path::new(&coinciden[0].1), gestion) => {
+                        fila_ready(
+                            "project-registered",
+                            format!(
+                                "registered once in {} with gestion {}",
+                                lectura.registro_ruta.display(),
+                                coinciden[0].1
+                            ),
+                        )
+                    }
+                    1 => fila(
+                        "project-registered",
+                        EstadoCheck::Pending,
+                        format!(
+                            "registered in {} with gestion {} but the config resolves {}",
+                            lectura.registro_ruta.display(),
+                            coinciden[0].1,
+                            gestion.display()
+                        ),
+                        format!(
+                            "fix the [[proyecto]] entry for this repo in {} so its gestion is {}",
+                            lectura.registro_ruta.display(),
+                            gestion.display()
+                        ),
+                        "agent",
+                    ),
+                    n => fila(
+                        "project-registered",
+                        EstadoCheck::Pending,
+                        format!(
+                            "project is registered {n} times in {} ({}): two spellings of one folder are still two entries unless the paths resolve to one",
+                            lectura.registro_ruta.display(),
+                            coinciden
+                                .iter()
+                                .map(|(repo, _)| repo.clone())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        format!(
+                            "remove the duplicate [[proyecto]] entries for this repo from {}, keeping one",
+                            lectura.registro_ruta.display()
+                        ),
+                        "agent",
+                    ),
+                }
+            }
+        },
+    };
+    empujar(fila_registro, vec!["config"]);
+
+    // po-session (the `relay verificar` evaluation, silently)
+    let fila_po = match &lectura.po {
+        Ok(()) => fila_ready(
+            "po-session",
+            "`relay verificar` accepts the current session".to_string(),
+        ),
+        Err(mensaje) => fila(
+            "po-session",
+            EstadoCheck::Pending,
+            format!("`relay verificar` rejected: {mensaje}"),
+            primer_arreglo_verificar(mensaje),
+            if lectura.sesion_en_curso {
+                "agent"
+            } else {
+                "human"
+            },
+        ),
+    };
+    empujar(fila_po, vec!["generated-files"]);
+
+    // A row blocked by a pending dependency is pending itself, names
+    // the blocker and inherits its fix and actor. Dependencies always
+    // point backwards, so one pass in order finalizes every blocker.
+    for i in 0..filas.len() {
+        let bloqueantes: Vec<&'static str> = deps[i]
+            .iter()
+            .copied()
+            .filter(|dep| {
+                filas
+                    .iter()
+                    .find(|f| f.id == *dep)
+                    .is_some_and(|f| f.estado == EstadoCheck::Pending)
+            })
+            .collect();
+        if bloqueantes.is_empty() {
+            continue;
+        }
+        let Some(primero) = filas.iter().find(|f| f.id == bloqueantes[0]) else {
+            continue;
+        };
+        let (arreglo_bloqueo, actor_bloqueo) = (primero.arreglo.clone(), primero.actor);
+        let fila = &mut filas[i];
+        let previo = std::mem::replace(
+            &mut fila.observado,
+            format!("blocked by `{}`", bloqueantes[0]),
+        );
+        if fila.estado != EstadoCheck::Ready {
+            fila.observado = format!("blocked by `{}`; also: {previo}", bloqueantes[0]);
+        }
+        fila.estado = EstadoCheck::Pending;
+        fila.arreglo = arreglo_bloqueo;
+        fila.actor = actor_bloqueo;
+        fila.bloqueado_por = bloqueantes;
+    }
+    filas
+}
+
+/// The first pending row, when any: its fix is the only next step the
+/// text form prints.
+fn primer_pendiente(filas: &[FilaCheck]) -> Option<&FilaCheck> {
+    filas.iter().find(|f| f.estado == EstadoCheck::Pending)
+}
+
+/// `--check` exit code: 1 when any row is pending, 0 otherwise. A
+/// warning never changes it.
+fn codigo_check(filas: &[FilaCheck]) -> i32 {
+    if primer_pendiente(filas).is_some() {
+        1
+    } else {
+        0
+    }
+}
+
+/// The text form: one line per row in order, and only the first
+/// pending fix as the next step.
+fn render_texto_check(proyecto: &Path, filas: &[FilaCheck]) -> String {
+    let mut salida = format!("relay setup --check: {}\n", proyecto.display());
+    for fila in filas {
+        if fila.estado == EstadoCheck::Ready {
+            salida.push_str(&format!(
+                "[ready] {}: {} (actor: {})\n",
+                fila.id, fila.observado, fila.actor
+            ));
+        } else {
+            salida.push_str(&format!(
+                "[{}] {}: {}; fix: {}; actor: {}\n",
+                fila.estado.nombre(),
+                fila.id,
+                fila.observado,
+                fila.arreglo,
+                fila.actor
+            ));
+        }
+    }
+    if let Some(primero) = primer_pendiente(filas) {
+        salida.push_str(&format!("next step: {}\n", primero.arreglo));
+    }
+    salida
+}
+
+/// The JSON form: the same rows, same states, `next_step` naming only
+/// the first pending fix (`null` when nothing is pending).
+fn render_json_check(proyecto: &Path, filas: &[FilaCheck]) -> String {
+    let checks: Vec<serde_json::Value> = filas
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "id": f.id,
+                "status": f.estado.nombre(),
+                "observed": f.observado,
+                "fix": f.arreglo,
+                "actor": f.actor,
+                "blocked_by": f.bloqueado_por,
+            })
+        })
+        .collect();
+    let next_step = primer_pendiente(filas).map(|f| f.arreglo.clone());
+    serde_json::json!({
+        "project": proyecto.display().to_string(),
+        "checks": checks,
+        "next_step": next_step,
+    })
+    .to_string()
+}
+
+/// Gathers the `--check` reading without writing anything, then
+/// renders it (text or `--json`). Nothing is installed, registered or
+/// prompted for: every probe is a read (config, registry, git config
+/// and status, `gh repo view`, `install` in check mode, `verificar`).
+fn ejecutar_check(
+    opciones: &Opciones,
+    proyecto: &Path,
+    sistema: &impl Entorno,
+    soportados: &[relay_engine_base::firmante::Adapter],
+    requisitos: &LecturaRequisitos,
+) -> i32 {
+    let existente = leer_existente(proyecto);
+    let config = match &existente {
+        Ok(ex) => LecturaConfigCheck {
+            existe: proyecto.join(".agent-relay/proyecto.toml").is_file(),
+            error: None,
+            gate_comandos: ex.gate_comandos.clone(),
+            gate_deducido: gate_deducido(proyecto),
+            harness_dev: ex.harness_dev.clone(),
+        },
+        Err(error) => LecturaConfigCheck {
+            existe: true,
+            error: Some(error.clone()),
+            gate_comandos: Vec::new(),
+            gate_deducido: gate_deducido(proyecto),
+            harness_dev: None,
+        },
+    };
+    let gestion = match &existente {
+        Ok(ex) => resolver_gestion(proyecto, sistema, opciones.gestion.as_deref(), ex)
+            .map(|(ruta, _)| ruta)
+            .map_err(|e| e.to_string()),
+        Err(error) => Err(error.clone()),
+    };
+    let casa = casa_maquina(opciones, sistema);
+    let registro_ruta = casa.join("proyectos.toml");
+    let registro = relay_config::leer_registro(&registro_ruta).map(|r| {
+        r.proyecto
+            .iter()
+            .map(|e| (e.repo.clone(), e.gestion.clone()))
+            .collect::<Vec<(String, String)>>()
+    });
+    let lectura = LecturaCheck {
+        proyecto: proyecto.to_path_buf(),
+        requisitos: requisitos.clone(),
+        remoto: remoto_leido(proyecto),
+        config,
+        generado: relay_gate::arbol_generado::verificar(proyecto)
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        install: super::dist::chequeo_install(
+            proyecto,
+            opciones.gestion.clone(),
+            opciones.adapters_dir.clone(),
+        ),
+        config_commit: verificar_commit_config(proyecto),
+        registro: registro.map_err(|e| e.to_string()),
+        registro_ruta,
+        gestion,
+        po: super::verificar::evaluar_silencioso(
+            &[proyecto.to_string_lossy().into_owned()],
+            sistema,
+        ),
+        sesion_en_curso: sesion_en_curso(sistema, soportados).is_some(),
+    };
+    let filas = filas_check(&lectura);
+    if opciones.json {
+        println!("{}", render_json_check(proyecto, &filas));
+    } else {
+        print!("{}", render_texto_check(proyecto, &filas));
+    }
+    codigo_check(&filas)
+}
+
 /// Values an existing config already answers for, so setup neither asks
 /// again nor overwrites them.
 #[derive(Debug, Default)]
 struct Existente {
     gate: Option<String>,
+    /// The declared gate as a command list, for the `--check` row.
+    gate_comandos: Vec<String>,
     harness_dev: Option<String>,
     modelo_dev: Option<String>,
     gestion: Option<String>,
@@ -305,9 +1207,15 @@ fn leer_existente(proyecto: &Path) -> Result<Existente, String> {
         }
         _ => None,
     });
+    let gate_comandos = match &cfg.gate {
+        Some(relay_config::StrOLista::Texto(t)) if !t.trim().is_empty() => vec![t.clone()],
+        Some(relay_config::StrOLista::Lista(l)) => l.clone(),
+        _ => Vec::new(),
+    };
     let roles = cfg.roles_vigentes();
     Ok(Existente {
         gate,
+        gate_comandos,
         harness_dev: roles
             .get("dev")
             .and_then(|r| r.harness.clone())
@@ -934,6 +1842,12 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         harnesses_soportados: soportados.iter().map(|a| a.nombre.clone()).collect(),
         harness_instalados: harness_instalados(sistema, &soportados),
     };
+    // `--check` changes nothing: it renders the same requisitos list
+    // (reused verbatim in `filas_check`) plus the remaining rows, and
+    // stops here — no prompt, no write, no registration, no install.
+    if opciones.check {
+        return ejecutar_check(&opciones, &proyecto, sistema, &soportados, &lectura);
+    }
     let faltas = requisitos_faltantes(&lectura);
     if !faltas.is_empty() {
         for falta in &faltas {
@@ -1156,6 +2070,389 @@ mod pruebas {
         }
     }
 
+    /// A complete fabricated reading: every row ready. Each test below
+    /// breaks exactly one field and expects exactly its row to fall.
+    fn lectura_check_completa(proyecto: &Path) -> LecturaCheck {
+        LecturaCheck {
+            proyecto: proyecto.to_path_buf(),
+            requisitos: LecturaRequisitos {
+                hay_git: true,
+                es_repositorio: true,
+                gh: EstadoGh::Ok,
+                harnesses_soportados: vec!["opencode".to_string()],
+                harness_instalados: vec!["opencode".to_string()],
+            },
+            remoto: LecturaRemoto {
+                url: Some("git@github.com:example/app.git".to_string()),
+                permiso: Some("WRITE".to_string()),
+                error_permiso: None,
+            },
+            config: LecturaConfigCheck {
+                existe: true,
+                error: None,
+                gate_comandos: vec!["cargo test".to_string()],
+                gate_deducido: Some("cargo test"),
+                harness_dev: Some("opencode".to_string()),
+            },
+            generado: Ok(()),
+            install: Ok(super::super::dist::ChequeoInstall {
+                errores: Vec::new(),
+                avisos: Vec::new(),
+                plugin: super::super::dist::PluginEstado::Omitido(
+                    "dev checkout without bin/relay".to_string(),
+                ),
+            }),
+            config_commit: CommitConfig::Limpio,
+            registro: Ok(vec![(
+                proyecto.to_string_lossy().into_owned(),
+                "/tmp/app-gestion".to_string(),
+            )]),
+            registro_ruta: PathBuf::from("/tmp/casa/proyectos.toml"),
+            gestion: Ok(PathBuf::from("/tmp/app-gestion")),
+            po: Ok(()),
+            sesion_en_curso: false,
+        }
+    }
+
+    fn por_id<'a>(filas: &'a [FilaCheck], id: &str) -> &'a FilaCheck {
+        filas.iter().find(|f| f.id == id).expect("row exists")
+    }
+
+    #[test]
+    fn check_proyecto_vacio_todas_las_filas_pending_en_orden_y_con_bloqueo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.requisitos = lectura_vacia();
+        lectura.remoto = LecturaRemoto::default();
+        lectura.config = LecturaConfigCheck::default();
+        lectura.generado = Err("missing README.md".to_string());
+        lectura.po = Err("no session detected".to_string());
+        let filas = filas_check(&lectura);
+        let ids: Vec<&str> = filas.iter().map(|f| f.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "git",
+                "git-repo",
+                "gh-session",
+                "harness",
+                "github-remote",
+                "config",
+                "gate",
+                "generated-files",
+                "install-entries",
+                "config-committed",
+                "project-registered",
+                "po-session",
+            ]
+        );
+        assert!(
+            filas.iter().all(|f| f.estado == EstadoCheck::Pending),
+            "{filas:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
+        assert_eq!(por_id(&filas, "git-repo").bloqueado_por, ["git"]);
+        assert!(por_id(&filas, "git-repo")
+            .observado
+            .contains("blocked by `git`"));
+        assert_eq!(
+            por_id(&filas, "github-remote").bloqueado_por,
+            ["git-repo", "gh-session"]
+        );
+        assert_eq!(por_id(&filas, "gate").bloqueado_por, ["config"]);
+        assert_eq!(
+            por_id(&filas, "po-session").bloqueado_por,
+            ["generated-files"]
+        );
+        assert_eq!(primer_pendiente(&filas).expect("pending").id, "git");
+        // Every row carries actor and an exact fix.
+        assert!(
+            filas
+                .iter()
+                .all(|f| !f.arreglo.is_empty() && !f.actor.is_empty()),
+            "{filas:?}"
+        );
+        assert_eq!(por_id(&filas, "gh-session").actor, "human");
+        assert!(
+            por_id(&filas, "gh-session").arreglo.contains("gh"),
+            "{filas:?}"
+        );
+    }
+
+    #[test]
+    fn check_proyecto_completo_todo_ready_y_sale_0() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let filas = filas_check(&lectura_check_completa(dir.path()));
+        assert!(
+            filas.iter().all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
+        assert!(primer_pendiente(&filas).is_none());
+        let texto = render_texto_check(dir.path(), &filas);
+        assert!(!texto.contains("next step:"), "{texto}");
+        let json: serde_json::Value =
+            serde_json::from_str(&render_json_check(dir.path(), &filas)).expect("json");
+        assert_eq!(json["next_step"], serde_json::Value::Null);
+        assert_eq!(
+            json["checks"].as_array().expect("checks").len(),
+            filas.len()
+        );
+    }
+
+    #[test]
+    fn check_gate_true_solo_marca_su_fila_y_propone_el_deducido() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.config.gate_comandos = vec!["true".to_string()];
+        let filas = filas_check(&lectura);
+        let gate = por_id(&filas, "gate");
+        assert_eq!(gate.estado, EstadoCheck::Pending);
+        assert!(gate.observado.contains("proves nothing"), "{gate:?}");
+        assert!(gate.arreglo.contains("cargo test"), "{gate:?}");
+        assert_eq!(codigo_check(&filas), 1);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "gate")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+
+        let mut sin_deducir = lectura_check_completa(dir.path());
+        sin_deducir.config.gate_comandos = vec!["true".to_string()];
+        sin_deducir.config.gate_deducido = None;
+        let filas = filas_check(&sin_deducir);
+        assert!(
+            por_id(&filas, "gate")
+                .arreglo
+                .contains("declare a real gate"),
+            "{filas:?}"
+        );
+    }
+
+    /// The gate row decides on the command list, not on its text:
+    /// every form whose commands are all `true` or empty is pending
+    /// (`"true"`, `["true"]`, `["true", "true"]`, `["", "true"]`), and
+    /// one real command anywhere (`["true", "cargo test"]`) is ready.
+    #[test]
+    fn check_gate_lista_todos_true_es_pending_y_uno_real_es_ready() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for comandos in [
+            vec!["true".to_string()],
+            vec!["true".to_string(), "true".to_string()],
+            vec![String::new(), "true".to_string()],
+            vec![" true ".to_string()],
+            Vec::new(),
+        ] {
+            let mut lectura = lectura_check_completa(dir.path());
+            lectura.config.gate_comandos = comandos.clone();
+            let filas = filas_check(&lectura);
+            assert_eq!(
+                por_id(&filas, "gate").estado,
+                EstadoCheck::Pending,
+                "{comandos:?}: {filas:?}"
+            );
+            assert_eq!(codigo_check(&filas), 1, "{comandos:?}");
+        }
+
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.config.gate_comandos = vec!["true".to_string(), "cargo test".to_string()];
+        let filas = filas_check(&lectura);
+        let gate = por_id(&filas, "gate");
+        assert_eq!(gate.estado, EstadoCheck::Ready, "{gate:?}");
+        assert!(gate.observado.contains("cargo test"), "{gate:?}");
+        assert_eq!(codigo_check(&filas), 0);
+    }
+
+    #[test]
+    fn check_remoto_ausente_y_config_sin_commit_marca_su_fila() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut sin_remoto = lectura_check_completa(dir.path());
+        sin_remoto.remoto = LecturaRemoto::default();
+        let filas = filas_check(&sin_remoto);
+        assert_eq!(por_id(&filas, "github-remote").estado, EstadoCheck::Pending);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "github-remote")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+
+        let mut sin_commit = lectura_check_completa(dir.path());
+        sin_commit.config_commit =
+            CommitConfig::Faltan(vec![".agent-relay/ORG.md (not tracked by git)".to_string()]);
+        let filas = filas_check(&sin_commit);
+        let fila = por_id(&filas, "config-committed");
+        assert_eq!(fila.estado, EstadoCheck::Pending);
+        assert!(fila.observado.contains(".agent-relay/ORG.md"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains("git add .agent-relay/proyecto.toml")
+                && fila.arreglo.contains(".agent-relay/ORG.md"),
+            "{fila:?}"
+        );
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "config-committed")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+    }
+
+    /// A git that cannot answer the committed-config probe is a
+    /// `warning` carrying its error — never `ready`, never a change
+    /// of exit code.
+    #[test]
+    fn check_config_commit_error_git_es_warning_y_no_cambia_el_codigo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.config_commit = CommitConfig::ErrorGit(
+            "`git status --porcelain -- .agent-relay/ORG.md` failed: fatal: not a git repository"
+                .to_string(),
+        );
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "config-committed");
+        assert_eq!(fila.estado, EstadoCheck::Warning, "{fila:?}");
+        assert!(
+            fila.observado.contains("fatal: not a git repository"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
+        let texto = render_texto_check(dir.path(), &filas);
+        assert!(texto.contains("[warning] config-committed:"), "{texto}");
+        assert!(!texto.contains("next step:"), "{texto}");
+    }
+
+    /// The probe itself: outside a git repository `git ls-files`
+    /// fails, and the verdict is `ErrorGit`, not a clean tree.
+    #[test]
+    fn verificar_commit_config_sin_repo_es_error_git() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let veredicto = verificar_commit_config(dir.path());
+        assert!(
+            matches!(veredicto, CommitConfig::ErrorGit(_)),
+            "{veredicto:?}"
+        );
+    }
+
+    #[test]
+    fn check_permiso_no_verificable_es_warning_y_no_cambia_el_codigo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.remoto.permiso = None;
+        lectura.remoto.error_permiso = Some("network unreachable".to_string());
+        let filas = filas_check(&lectura);
+        assert_eq!(por_id(&filas, "github-remote").estado, EstadoCheck::Warning);
+        assert_eq!(codigo_check(&filas), 0);
+        let texto = render_texto_check(dir.path(), &filas);
+        assert!(texto.contains("[warning] github-remote:"), "{texto}");
+        assert!(!texto.contains("next step:"), "{texto}");
+    }
+
+    #[test]
+    fn check_json_y_texto_muestran_las_mismas_filas() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for lectura in [
+            lectura_check_completa(dir.path()),
+            LecturaCheck {
+                requisitos: lectura_vacia(),
+                remoto: LecturaRemoto::default(),
+                config: LecturaConfigCheck::default(),
+                generado: Err("missing".to_string()),
+                po: Err("no session detected".to_string()),
+                ..lectura_check_completa(dir.path())
+            },
+        ] {
+            let filas = filas_check(&lectura);
+            let json: serde_json::Value =
+                serde_json::from_str(&render_json_check(dir.path(), &filas)).expect("json");
+            let del_json: Vec<(&str, &str)> = json["checks"]
+                .as_array()
+                .expect("checks")
+                .iter()
+                .map(|c| {
+                    (
+                        c["id"].as_str().expect("id"),
+                        c["status"].as_str().expect("status"),
+                    )
+                })
+                .collect();
+            let texto = render_texto_check(dir.path(), &filas);
+            let del_texto: Vec<(String, String)> = texto
+                .lines()
+                .filter_map(|l| {
+                    let resto = l.strip_prefix('[')?;
+                    let (estado, resto) = resto.split_once(']')?;
+                    let (id, _) = resto.trim().split_once(':')?;
+                    Some((id.to_string(), estado.to_string()))
+                })
+                .collect();
+            let del_texto_ref: Vec<(&str, &str)> = del_texto
+                .iter()
+                .map(|(a, b)| (a.as_str(), b.as_str()))
+                .collect();
+            assert_eq!(del_json, del_texto_ref, "{texto}");
+            // Only the first pending fix is named as next step.
+            assert!(texto.matches("next step:").count() <= 1, "{texto}");
+            if let Some(primero) = primer_pendiente(&filas) {
+                assert!(
+                    texto.ends_with(&format!("next step: {}\n", primero.arreglo)),
+                    "{texto}"
+                );
+                assert_eq!(
+                    json["next_step"].as_str().expect("next_step"),
+                    primero.arreglo
+                );
+            }
+        }
+        // `--json` without `--check` is a usage error, never a mutating run.
+        assert!(parsear(&["--json".to_string()]).is_err());
+        let ok = parsear(&["--check".to_string(), "--json".to_string()]).expect("check json");
+        assert!(ok.check && ok.json);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_registro_por_enlace_simb_uno_cuenta_una_vez_dos_es_pending() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("app");
+        std::fs::create_dir_all(&real).expect("mkdir app");
+        let enlace = dir.path().join("enlace-app");
+        std::os::unix::fs::symlink(&real, &enlace).expect("symlink");
+        let gestion = dir.path().join("app-gestion");
+        let mut una_vez = lectura_check_completa(&real);
+        una_vez.gestion = Ok(gestion.clone());
+        una_vez.registro = Ok(vec![(
+            enlace.to_string_lossy().into_owned(),
+            gestion.to_string_lossy().into_owned(),
+        )]);
+        let filas = filas_check(&una_vez);
+        assert_eq!(
+            por_id(&filas, "project-registered").estado,
+            EstadoCheck::Ready,
+            "{filas:?}"
+        );
+
+        let mut dos_veces = lectura_check_completa(&real);
+        dos_veces.gestion = Ok(gestion.clone());
+        dos_veces.registro = Ok(vec![
+            (
+                enlace.to_string_lossy().into_owned(),
+                gestion.to_string_lossy().into_owned(),
+            ),
+            (
+                real.to_string_lossy().into_owned(),
+                gestion.to_string_lossy().into_owned(),
+            ),
+        ]);
+        let filas = filas_check(&dos_veces);
+        let fila = por_id(&filas, "project-registered");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("registered 2 times"), "{fila:?}");
+    }
+
     #[test]
     fn requisitos_ausentes_nombran_un_arreglo_por_falta() {
         let faltas = requisitos_faltantes(&lectura_vacia());
@@ -1321,6 +2618,7 @@ mod pruebas {
         std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), conservada).expect("escribe");
         let existente = Existente {
             gate: Some("make check".to_string()),
+            gate_comandos: vec!["make check".to_string()],
             harness_dev: Some("claude".to_string()),
             modelo_dev: Some("m2".to_string()),
             gestion: Some("/tmp/otra".to_string()),
@@ -1444,6 +2742,7 @@ mod pruebas {
         std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), original).expect("escribe");
         let existente = Existente {
             gate: Some("make check".to_string()),
+            gate_comandos: vec!["make check".to_string()],
             harness_dev: Some("claude".to_string()),
             modelo_dev: None,
             gestion: None,
