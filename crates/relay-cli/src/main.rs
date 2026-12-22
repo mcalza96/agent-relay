@@ -27,8 +27,6 @@ mod check_report;
 mod compromiso;
 #[path = "cmd/config.rs"]
 mod config;
-#[path = "cmd/control.rs"]
-mod control;
 #[path = "cmd/db.rs"]
 mod db;
 #[path = "cmd/deploy.rs"]
@@ -152,8 +150,6 @@ mod quien;
 #[path = "cmd/tests.rs"]
 mod tests;
 use relay_core::raiz;
-#[path = "cmd/orca.rs"]
-mod orca;
 #[path = "cmd/recursos.rs"]
 mod recursos;
 #[path = "cmd/registrar.rs"]
@@ -173,8 +169,6 @@ mod sesiones;
 mod setup;
 #[path = "cmd/skill_al_dia.rs"]
 mod skill_al_dia;
-#[path = "cmd/stale_worktrees.rs"]
-mod stale_worktrees;
 #[path = "cmd/status.rs"]
 mod status;
 #[path = "cmd/status_escrituras.rs"]
@@ -224,8 +218,6 @@ const EXENTOS_PUERTA: &[&str] = &[
     // SETUP-GUIADO: composing init/generar/install/motor/verificar is the
     // local repair path itself; gating it would block the fix.
     "setup",
-    // ORCA-ADAPTER: opens viewer tabs only; it changes no relay state.
-    "orca",
 ];
 
 fn cli() -> Command {
@@ -535,7 +527,6 @@ fn main() {
             tiempos::salir(mapa_compactacion::run(&remaining(&matches, subcommand)))
         }
         "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
-        "control" => tiempos::salir(control::run(&remaining(&matches, subcommand))),
         "dev_worktree" => {
             let args = remaining(&matches, subcommand);
             if dev_worktree::is_native(&args) {
@@ -568,10 +559,6 @@ fn main() {
                 tiempos::salir(inbox::run(&args));
             }
         }
-        "stale_worktrees" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(stale_worktrees::run(&args));
-        }
         "skill_al_dia" => {
             let args = remaining(&matches, subcommand);
             skill_al_dia::avanzar_si_forzar(&args);
@@ -594,9 +581,6 @@ fn main() {
         }
         "verificar" => {
             tiempos::salir(verificar::run(&remaining(&matches, subcommand)));
-        }
-        "orca" => {
-            tiempos::salir(orca::run(&remaining(&matches, subcommand)));
         }
         _ => {}
     }

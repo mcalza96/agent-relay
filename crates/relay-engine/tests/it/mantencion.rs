@@ -1,161 +1,28 @@
-//! RUST-53B maintenance: terminal-worktree reap over fixture repos.
-//!
-//! `test_worktrees_terminales.py` maps to `worktrees_*` (discarded worktree
-//! retired, uncommitted work conserved as a branch, delivered kept).
-//!
-//! `test_dev_inactivo.py` (the `avisar_terminados` cases) is native in
-//! `relay_avisos` terminados; the rest of `sweep/watch.py` is characterized
-//! in `watch_sweep` (PY-RESIDUO-SWEEP).
+//! Worktree removal (`relay_git::worktree::remove`) over a real repository.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_git::worktree::{self, Class, Verdict};
-use relay_git::{Git, GitCli};
-use std::path::{Path, PathBuf};
+use relay_core::testkit::repo::Repo;
+use relay_git::GitCli;
 
-fn sh(repo: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@local")
-        .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@local")
-        .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00+00:00")
-        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00+00:00")
-        .output()
-        .expect("git runs");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-/// Fixture repo with one commit on main; returns its path inside `base`.
-fn repo(base: &Path, nombre: &str) -> PathBuf {
-    let repo = base.join(nombre);
-    relay_core::testkit::repo::git::init(&repo, "base.txt", "base\n").unwrap();
-    repo
-}
-
-/// Age a worktree past the reap gate: backdate HEAD, index and reflog.
-fn age(path: &Path, hours: f64) {
-    let git = GitCli;
-    let dir = git
-        .correr(path, &["rev-parse", "--absolute-git-dir"])
-        .unwrap();
-    let old =
-        std::time::SystemTime::now() - std::time::Duration::from_secs((hours * 3600.0) as u64);
-    for f in ["HEAD", "index", "logs/HEAD"] {
-        let p = Path::new(&dir).join(f);
-        if p.exists() {
-            let _ = std::fs::File::options()
-                .write(true)
-                .open(&p)
-                .and_then(|f| f.set_modified(old));
-        }
-    }
-}
-
-// --- quota: Replacement: test_barrido_maquina.py -> cuota_* ---
-
-fn casa() -> tempfile::TempDir {
-    tempfile::TempDir::new().unwrap()
-}
-
-// --- worktrees: Replacement: test_worktrees_terminales.py -> worktrees_* ---
-
-fn worktree(repo: &Path, base: &Path, pid: &str, branch: &str) -> PathBuf {
-    let path = base.join(format!("wt-{pid}"));
-    sh(
-        repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            branch,
-            path.to_str().unwrap(),
-            "main",
-        ],
-    );
-    path
-}
-
+/// A locked worktree with uncommitted work goes; its branch stays.
 #[test]
-fn worktrees_descartado_se_retira_y_entregado_se_conserva() {
-    let tmp = casa();
-    let git = GitCli;
-    let repo = repo(tmp.path(), "repo");
-
-    // Case 1: superseded, clean and old -> removed, branch gone.
-    let wt = worktree(&repo, tmp.path(), "sup-1", "dev/SUP-1");
-    age(&wt, 48.0);
-    let clase = worktree::classify(&git, &repo, "main", &wt, &[]).unwrap();
-    assert_eq!(clase, Class::Removable);
-    let horas = (std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs_f64()
-        - worktree::last_activity(&git, &wt))
-        / 3600.0;
-    assert!(horas > 24.0);
-    assert_eq!(
-        Verdict::decide("superseded", true, false, &clase, horas, 24.0),
-        Verdict::Retire { conserve: false }
-    );
-    worktree::remove(&git, &repo, &wt).unwrap();
-    worktree::prune(&git, &repo);
-    assert!(!wt.exists());
-    // The branch survives the removal (nothing that holds work is lost):
-    // the dev receipt path (`worktree.close`, RUST-64) retires it later.
-    let ramas = git
-        .correr(&repo, &["branch", "--list", "--format=%(refname:short)"])
+fn a_locked_dirty_worktree_is_removed_and_its_branch_survives() {
+    let repo = Repo::new().unwrap();
+    let wt = repo.base().join("wt-sup-1");
+    let path = wt.to_string_lossy().into_owned();
+    repo.git(&["worktree", "add", "-q", "-b", "dev/SUP-1", &path, "main"])
         .unwrap();
-    assert!(ramas.lines().any(|r| r == "dev/SUP-1"), "{ramas}");
+    repo.git(&["worktree", "lock", &path]).unwrap();
+    std::fs::write(wt.join("cambio.txt"), "x").unwrap();
 
-    // Case 3: delivered without integration -> kept with its receipt state.
-    let wt3 = worktree(&repo, tmp.path(), "ent-3", "dev/ENT-3");
-    let clase3 = worktree::classify(&git, &repo, "main", &wt3, &[]).unwrap();
-    assert_eq!(clase3, Class::Removable);
-    assert!(matches!(
-        Verdict::decide("delivered", true, false, &clase3, 48.0, 24.0),
-        Verdict::Keep(_)
-    ));
-    assert!(wt3.exists());
-}
+    relay_git::worktree::remove(&GitCli, repo.app(), &wt).unwrap();
 
-#[test]
-fn worktrees_terminal_con_cambio_se_guarda_en_conserva() {
-    let tmp = casa();
-    let git = GitCli;
-    let repo = repo(tmp.path(), "repo");
-    let wt = worktree(&repo, tmp.path(), "sup-4", "dev/SUP-4");
-    std::fs::write(wt.join("cambio.txt"), "trabajo sin commitear").unwrap();
-
-    let clase = worktree::classify(&git, &repo, "main", &wt, &[]).unwrap();
-    assert_eq!(clase, Class::Dirty);
-    age(&wt, 48.0);
-    assert_eq!(
-        Verdict::decide("superseded", true, false, &clase, 48.0, 24.0),
-        Verdict::Retire { conserve: true }
-    );
-    let indice = tmp.path().join("indice-sup-4");
-    let guardado = worktree::conserve(&git, &repo, &wt, &indice).unwrap();
-    assert!(
-        guardado.branch.starts_with("conserva/wt-wt-sup-4"),
-        "{}",
-        guardado.branch
-    );
-    worktree::remove(&git, &repo, &wt).unwrap();
-    worktree::prune(&git, &repo);
     assert!(!wt.exists());
-    let archivos = git
-        .correr(&repo, &["ls-tree", "-r", "--name-only", &guardado.branch])
+    let listed = repo.git(&["worktree", "list", "--porcelain"]).unwrap();
+    assert!(!listed.contains("wt-sup-1"), "{listed}");
+    let branches = repo
+        .git(&["branch", "--list", "--format=%(refname:short)"])
         .unwrap();
-    assert!(archivos.lines().any(|a| a == "cambio.txt"), "{archivos}");
-    insta::assert_snapshot!(guardado.branch, @"conserva/wt-wt-sup-4");
+    assert!(branches.lines().any(|b| b == "dev/SUP-1"), "{branches}");
 }

@@ -97,7 +97,6 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
             "lanzar", "vigia", "G-1", "--sid", "s", "--pid", "1", "--salida", "f",
         ][..],
         &["sesiones", "show", "G-1"][..],
-        &["sesiones", "migrate", "G-1"][..],
     ] {
         refuses_without_touching(args);
     }

@@ -429,7 +429,7 @@ pub fn init(dir: &Path) -> FixtureResult<()> {
 /// merge queue over these repos. Prefer [`Repo`], which builds the template
 /// once per binary.
 pub mod git {
-    use super::{ErrorFixture, FIXTURE_EMAIL, FIXTURE_NAME};
+    use super::ErrorFixture;
     use std::path::{Path, PathBuf};
 
     /// Runs `git` in `dir` with the workspace's hermetic environment and
@@ -441,38 +441,6 @@ pub mod git {
             Ok(output) => output,
             Err(e) => panic!("git {args:?}: {e}"),
         }
-    }
-
-    /// Like [`run`], with the commit date at now: for fixtures that measure
-    /// a time window (e.g. `relay control`). Kept apart from [`run`] on
-    /// purpose: `run` pins the date so tests are deterministic, and this is
-    /// the explicit exception.
-    pub fn run_now(dir: &Path, args: &[&str]) -> String {
-        let output = crate::entorno::entorno_git()
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", FIXTURE_NAME)
-            .env("GIT_AUTHOR_EMAIL", FIXTURE_EMAIL)
-            .env("GIT_COMMITTER_NAME", FIXTURE_NAME)
-            .env("GIT_COMMITTER_EMAIL", FIXTURE_EMAIL)
-            .env_remove("GIT_AUTHOR_DATE")
-            .env_remove("GIT_COMMITTER_DATE")
-            .output();
-        let output = match output {
-            Ok(s) => s,
-            Err(e) => panic!("git {args:?}: {e}"),
-        };
-        if !output.status.success() {
-            panic!(
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-        }
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
     /// `git init -b main` plus a committed file; returns the head sha.

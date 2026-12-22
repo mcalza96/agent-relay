@@ -35,7 +35,6 @@ fn claude() -> Vec<Adapter> {
         nombre: "claude".into(),
         variables_sesion: vec!["CLAUDE_CODE_SESSION_ID".into()],
         ejecutables: vec!["claude".into()],
-        vista: vec![],
     }]
 }
 

@@ -174,7 +174,7 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
     let base_real = relay_core::fs::canonical(base).unwrap_or_else(|_| base.to_path_buf());
     let gestion = relay_config::gestion_de(&base_real);
     let receipts = relay_log::receipts_at(base);
-    for entry in crate::stale_worktrees::launch_records(base) {
+    for entry in relay_log::launches_at(&gestion.join("inbox")) {
         if is_pm && entry.get("pm").and_then(|p| p.as_str()) != Some(buzon) {
             continue;
         }
@@ -182,12 +182,57 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
             .get("id")
             .and_then(|id| id.as_str())
             .and_then(|id| receipts.get(id));
-        if crate::stale_worktrees::order_alive(&gestion, &entry, receipt) {
+        if order_alive(&gestion, &entry, receipt) {
             return true;
         }
     }
     // Best-effort like Python: unreadable data is no activity.
     false
+}
+
+/// Whether the order session shows busy in the opencode store; `None` on an
+/// unreadable store.
+fn session_busy(session: &str) -> Option<bool> {
+    let db = relay_harness::sesion::Opencode::ruta_del_entorno(&relay_core::entorno::Sistema)?;
+    let conn = relay_harness::sesion::abrir_lectura(db).ok()?;
+    conn.query_row(
+        "select time_busy, time_idle from session_v2 where id = ?1",
+        [session],
+        |row| {
+            let busy: i64 = row.get(0).unwrap_or(0);
+            let idle: i64 = row.get(1).unwrap_or(0);
+            Ok(busy > idle)
+        },
+    )
+    .ok()
+}
+
+/// Whether a launch entry counts as live for the skill notice audience.
+///
+/// An unobservable order is no activity: the notice only goes to whoever
+/// holds something live.
+fn order_alive(
+    root: &Path,
+    entry: &serde_json::Value,
+    receipt: Option<&serde_json::Value>,
+) -> bool {
+    let nulo = serde_json::Value::Null;
+    let Ok(answer) =
+        relay_engine_base::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
+    else {
+        return false;
+    };
+    if answer.desconocido {
+        return false;
+    }
+    if !answer.harness {
+        return matches!(answer.estado.as_str(), "lanzado" | "en_gate");
+    }
+    let session = relay_core::json::texto(entry, "session");
+    if session.is_empty() {
+        return false;
+    }
+    session_busy(session).is_some_and(|running| running)
 }
 
 /// Epoch seconds of a mailbox timestamp (`%Y-%m-%dT%H:%M:%S` mostly).

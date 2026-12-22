@@ -17,9 +17,6 @@ pub struct Adapter {
     pub nombre: String,
     pub variables_sesion: Vec<String>,
     pub ejecutables: Vec<String>,
-    /// View command template of a session (`{sesion}` is its id), shown by
-    /// a surface tab; empty when the harness declares none.
-    pub vista: Vec<String>,
 }
 
 /// Every harness adapter of `dir` with a readable `adapter.toml`, sorted by
@@ -57,7 +54,6 @@ pub fn adapters(dir: &Path) -> Vec<Adapter> {
             Some(Adapter {
                 variables_sesion: lista("variables_sesion"),
                 ejecutables: lista("ejecutables"),
-                vista: lista("vista"),
                 nombre,
             })
         })

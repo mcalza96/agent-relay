@@ -1076,7 +1076,7 @@ fn only_writes_the_report_under_observabilidad() {
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 13);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 12);
 }
 
 /// One full cycle, one ticket discarded and relaunched, one still open.

@@ -51,7 +51,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "resolve", uso: "supervisor exit from an escalated order (native): <inbox> <pedido> approve | return \"<motivo>\" | discard \"<motivo>\"", grupo: Grupo::Diario },
     Comando { nombre: "inbox", uso: "buzones (native): send|leer|ack|check", grupo: Grupo::Diario },
     Comando { nombre: "turn-end", uso: "Stop hook (native): keep a turn that closes on a promise or with a live mandate and nothing running", grupo: Grupo::Interno },
-    Comando { nombre: "control", uso: "auditor's check of the last N minutes, read-only (native): <repo> [minutes]", grupo: Grupo::Diario },
     // MAPA-COMPACTACION: asked by the opencode adapter on its context hook.
     Comando { nombre: "mapa-compactacion", uso: "post-compaction code map (native, MAPA-COMPACTACION): <inbox> --sesion <sid> --worktree <dir>", grupo: Grupo::Interno },
     // COMPROMISO-C2: read by the stop hook and the opencode idle plugin.
@@ -71,9 +70,8 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "dist", uso: "distribution (native): build|publish|update", grupo: Grupo::Diario },
     Comando { nombre: "db", uso: "read-only event database (native): pedido|ticket|pr|pendientes|esquema", grupo: Grupo::Diario },
     Comando { nombre: "lanzables", uso: "launchables (native): --json [--gestion DIR]", grupo: Grupo::Interno },
-    Comando { nombre: "sesiones", uso: "session registry (native): show|migrate <inbox> [--json]", grupo: Grupo::Interno },
+    Comando { nombre: "sesiones", uso: "session registry (native): show <inbox> [--json]", grupo: Grupo::Interno },
     Comando { nombre: "wake", uso: "manual wake (native): <inbox> <buzon> | --pm", grupo: Grupo::Diario },
-    Comando { nombre: "stale_worktrees", uso: "stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]", grupo: Grupo::Diario },
     Comando { nombre: "skill_al_dia", uso: "installed skill freshness (native): <buzon> [--forzar]", grupo: Grupo::Diario },
     Comando { nombre: "archivar", uso: "archive (native)", grupo: Grupo::Interno },
     Comando { nombre: "away", uso: "away mode (native)", grupo: Grupo::Diario },
@@ -104,7 +102,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "setup", uso: "guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR]", grupo: Grupo::Diario },
     Comando { nombre: "registrar", uso: "register this session (native): --rol <rol> [--harness H] [--sesion ID]", grupo: Grupo::Diario },
     Comando { nombre: "verificar", uso: "session gate (native): [proyecto]", grupo: Grupo::Interno },
-    Comando { nombre: "orca", uso: "Orca surface (native): vistas <inbox> opens one tab per registered PM session (`PM <buzon>`), idempotent", grupo: Grupo::Interno },
 ];
 
 /// Start marker of the generated daily block in `SKILL.md`: everything

@@ -174,7 +174,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | Refinement | Split tickets into parts with `STOP` points where the human must decide | Before starting |
 | Planning | Tickets, with lanes (`references/file-mode.md`) and dependencies | Start of a phase |
 | Plan attack | Four blind attackers (figures, feasibility, logic and gates, scope) attack the plan; the supervisor re-verifies each finding, writes v2, and runs a second round if the design changed (`references/plan-attack.md`) | After planning, before any card is assigned, **only for complex work** |
-| Daily | Board plus the dev's heartbeat or session log, `relay inbox check`, and `relay stale_worktrees` | When reporting to the human |
+| Daily | Board plus the dev's heartbeat or session log, `relay inbox check`, and `relay recursos barrer <inbox> --dry-run` | When reporting to the human |
 | Review | Supervisor verification and verdict | Each report |
 | Retro | Count returns by cause from the reviews, check one-shot and outliers in the runtime's records, and add or remove one concrete rule | End of a phase |
 
@@ -223,13 +223,11 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `relay check_report` | Extracts the `$ command` blocks of a report, flags edits, re-runs them |
 | `relay trinquete` | Ratchet for a red trunk: only the known failures may fail, and their list only shrinks (DoD 2) |
 | `scripts/hooks/pre-push` | Refuses a push whose commit does not build in a clean worktree |
-| `relay control` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
 | `relay archivar` | Archiva mensajes leídos y logs en el barrido. STATUS/focus solo con `--tableros` manual, sin editores activos |
 | `relay focus` | Prints the supervisor's anchors (project and epic) for a session-start hook, flags what lets an objective drift |
 | `relay inbox` | Sends, reads, acks and checks the role mailboxes; `pending --titulo/--sesion` for a per-turn hook (own mailbox only) |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
 | `relay dev_worktree` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
-| `relay stale_worktrees` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |
 | `adapters/opencode/inbox.js` | Plugin: own unread mail in every session turn; wakes idle sessions on new mail; it launches no processes |
 | `adapters/opencode/estado.js` | Plugin: reports the agent's own state (`working`/`idle`) through `relay borde` on the session events, only inside a relay launch |
 | `relay wake` | Wakes an idle session on new mail, by hand (`relay wake <inbox> <buzón>`) or with `--pm`; the motor otherwise |
