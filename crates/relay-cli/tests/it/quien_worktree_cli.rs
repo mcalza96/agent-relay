@@ -72,17 +72,19 @@ fn quien(desde: &Path, env: &[(&str, &Path)]) -> Output {
     cmd.output().expect("relay runs")
 }
 
-fn inbox(out: &Output) -> String {
+fn inbox(out: &Output) -> PathBuf {
     assert!(out.status.success(), "{out:?}");
     let json: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(json["buzon"], Value::Null);
-    json["inbox"].as_str().expect("inbox").to_string()
+    // As a path, never as text: the product preserves the spelling it was
+    // given, so separators may differ (`C:/x\inbox` vs `C:\x\inbox`).
+    PathBuf::from(json["inbox"].as_str().expect("inbox"))
 }
 
 #[test]
 fn quien_desde_un_worktree_sin_local_responde_la_gestion_del_checkout_principal() {
     let m = mundo();
-    let esperado = m.gestion.join("inbox").to_string_lossy().into_owned();
+    let esperado = m.gestion.join("inbox");
     assert_eq!(inbox(&quien(&m.app, &[])), esperado);
     assert_eq!(inbox(&quien(&m.efimero, &[])), esperado);
 }
@@ -97,14 +99,11 @@ fn quien_desde_un_worktree_con_local_propio_y_con_entorno() {
     )
     .expect("local efimero");
     // El `local.toml` propio gana sobre el del principal.
-    assert_eq!(
-        inbox(&quien(&m.efimero, &[])),
-        m.otra.join("inbox").to_string_lossy()
-    );
+    assert_eq!(inbox(&quien(&m.efimero, &[])), m.otra.join("inbox"));
     // Y el entorno gana sobre el `local.toml` propio.
     assert_eq!(
         inbox(&quien(&m.efimero, &[("AGENT_RELAY_GESTION", &m.gestion)])),
-        m.gestion.join("inbox").to_string_lossy()
+        m.gestion.join("inbox")
     );
 }
 
@@ -116,11 +115,11 @@ fn quien_desde_un_worktree_sin_gestion_en_ningun_lado_falla_como_hoy() {
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let carpeta = m.efimero.join("inbox");
+    // The message preserves the path's spelling; compare modulo separator.
+    let stderr_norm = stderr.replace('\\', "/");
+    let carpeta_norm = carpeta.display().to_string().replace('\\', "/");
     assert!(
-        stderr.contains(&format!(
-            "no existe la carpeta de buzones {}",
-            carpeta.display()
-        )),
+        stderr_norm.contains(&format!("no existe la carpeta de buzones {carpeta_norm}")),
         "{stderr}"
     );
 }

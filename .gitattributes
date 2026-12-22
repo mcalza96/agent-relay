@@ -1,8 +1,11 @@
 # Generated text is compared byte for byte: docs/MAQUINA.md by the
 # relay-core tests and `relay maquina --check`; .agent-relay/*.md by
-# `relay registrar` / `relay verificar` (arbol_generado). The blob is LF,
+# `relay registrar` / `relay verificar` (arbol_generado); SKILL.md and
+# references/commands.md by the relay-dist comandos tests. The blob is LF,
 # but a Windows checkout with core.autocrlf=true hands back CRLF and every
 # one of those readers fails. text eol=lf keeps the checkout LF on every
 # platform and normalizes on commit, so a CRLF edit never enters the blob.
 docs/MAQUINA.md text eol=lf
 .agent-relay/*.md text eol=lf
+SKILL.md text eol=lf
+references/commands.md text eol=lf

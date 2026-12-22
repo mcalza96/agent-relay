@@ -346,7 +346,9 @@ fn parity_snapshot_matches_the_python_report() {
     let tmp = esc.gestion().parent().unwrap().display().to_string();
     insta::assert_snapshot!(
         "parity_python_report",
-        informe.markdown().replace(&tmp, "<TMP>")
+        // Path separators are the platform spelling (`\` on Windows);
+        // normalize them so the snapshot compares content, not spelling.
+        informe.markdown().replace(&tmp, "<TMP>").replace('\\', "/")
     );
 }
 
@@ -1067,7 +1069,9 @@ fn only_writes_the_report_under_observabilidad() {
         .filter(|p| !antes.contains(p))
         .collect();
     assert_eq!(nuevos.len(), 1, "{nuevos:?}");
-    assert!(nuevos[0].contains("gestion/observabilidad/METRICAS-2026-11-30.md"));
+    assert!(
+        Path::new(&nuevos[0]).ends_with(Path::new("gestion/observabilidad/METRICAS-2026-11-30.md"))
+    );
     let texto = fs::read_to_string(ruta).unwrap();
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");

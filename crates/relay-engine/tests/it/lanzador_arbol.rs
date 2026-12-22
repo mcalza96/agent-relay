@@ -390,10 +390,17 @@ fn the_seed_pins_the_trees_own_target_and_keeps_a_versioned_config() {
     std::env::remove_var("CARGO_TARGET_DIR");
     sembrar(&app, &wt).unwrap();
     let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
-    assert!(c.contains(&format!(
-        "{}/target",
-        relay_core::fs::canonical(&wt).unwrap().display()
-    )));
+    // Compare as a path, never as text: the seeded value is spelled with
+    // `/` on Windows (`ruta_externa`), the canonical tree with `\`.
+    let v: toml::Value = toml::from_str(&c).unwrap();
+    assert_eq!(
+        std::path::Path::new(v["build"]["target-dir"].as_str().unwrap()),
+        relay_core::fs::canonical(&wt)
+            .unwrap()
+            .join("target")
+            .as_path(),
+        "{c}"
+    );
     std::fs::write(wt.join(".cargo/config.toml"), "propio").unwrap();
     sembrar(&app, &wt).unwrap();
     assert_eq!(
@@ -517,11 +524,15 @@ fn the_seed_keeps_the_trees_own_target_without_the_key() {
     // No `[entorno_dev]` anywhere: per-tree target, as today (criterion 2).
     sembrar_con(&app, &wt, None).unwrap();
     let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
-    assert!(
-        c.contains(&format!(
-            "{}/target",
-            relay_core::fs::canonical(&wt).unwrap().display()
-        )),
+    // Compare as a path, never as text: the seeded value is spelled with
+    // `/` on Windows (`ruta_externa`), the canonical tree with `\`.
+    let v: toml::Value = toml::from_str(&c).unwrap();
+    assert_eq!(
+        std::path::Path::new(v["build"]["target-dir"].as_str().unwrap()),
+        relay_core::fs::canonical(&wt)
+            .unwrap()
+            .join("target")
+            .as_path(),
         "{c}"
     );
 }

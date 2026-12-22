@@ -39,45 +39,23 @@ const GIT_EVERY_S: u64 = 60;
 /// How often one project re-lists `claude agents --json` (the claude port
 /// read; the sample never blocks on it twice per refresh).
 const CLAUDE_EVERY_S: u64 = 15;
-const INFRA_WINDOW_S: f64 = 30.0 * 60.0;
 const QUIET_LINE_MIN: f64 = 30.0;
-const PULSE_CAP_FRACTION: f64 = 0.10;
-const GATE_CONCURRENCY_DEFAULT: i64 = 2;
 const DAY_S: f64 = 86_400.0;
 /// Minimum seconds between two re-reads of the slow state.
 const STATE_EVERY_S: u64 = 15;
 
-/// Row fields of a gate event the photo reads (the old `gates` tail spec's
-/// keep list, unchanged): everything else is dropped at read time.
-const GATE_KEEP: &[&str] = &[
-    "ticket",
-    "id",
-    "pr",
-    "inicio",
-    "etapa",
-    "resultado",
-    "sha",
-    "tree",
-    "modo",
-    "fallos",
-    "motivo",
-    "superseded",
-    "espera_s",
-    "duracion_s",
-];
+/// Row fields of a gate event the merge count reads: everything else is
+/// dropped at read time.
+const GATE_KEEP: &[&str] = &["ticket", "pr", "inicio", "etapa", "resultado"];
 
-/// Gate events of the gestion at or after `floor`, as the old tail shaped
-/// them: `[ts, kept-row]` pairs plus the coverage entry (`ausente` when no
-/// event database exists, `desde` the oldest retained stamp, `rotas` 0 —
-/// events are never broken lines). Rows without a stamp keep the tail's
-/// `inicio + duracion_s` fallback.
+/// Gate events of the gestion at or after `floor`, as `[ts, kept-row]`
+/// pairs; a row without a stamp is dropped.
 ///
 /// `cache` keeps the kept rows and the last event id across refreshes:
 /// only the rows appended since are parsed, and the window is applied by
 /// pruning (PANEL-LIVIANO: re-reading the window every refresh was the
 /// panel's top CPU cost).
-fn gate_events(gestion: &Path, floor: f64, cache: &mut GateCache) -> (Vec<Value>, Value) {
-    let absent = relay_log::connection_for(gestion).is_none();
+fn gate_events(gestion: &Path, floor: f64, cache: &mut GateCache) -> Vec<Value> {
     // The window and the dropped per-test list are applied in SQL: the
     // `YYYY-MM-DDTHH:MM:SS` prefix of the floor sorts before any stamp of
     // that second, so no row at the floor is lost.
@@ -85,35 +63,17 @@ fn gate_events(gestion: &Path, floor: f64, cache: &mut GateCache) -> (Vec<Value>
     let piso = piso.get(..19).unwrap_or(&piso);
     for (id, row) in relay_log::gate::rows_resumen_tras(gestion, piso, cache.ultimo) {
         cache.ultimo = cache.ultimo.max(id);
-        let Value::Object(row) = row else { continue };
-        let mut t = row.get("inicio").and_then(epocho);
-        if t.is_none() {
-            let start = row.get("inicio").and_then(epocho);
-            let dur = row.get("duracion_s").and_then(Value::as_f64);
-            if let (Some(s), Some(d)) = (start, dur) {
-                t = Some(s + d);
-            }
-        }
-        let Some(t) = t else {
+        let Some(t) = row.get("inicio").and_then(epocho) else {
             continue;
         };
-        let mut kept = Map::with_capacity(GATE_KEEP.len() + 2);
-        for k in GATE_KEEP {
-            if let Some(v) = row.get(*k) {
-                kept.insert((*k).to_string(), v.clone());
-            }
-        }
-        kept.insert("t".into(), Value::from(t));
-        kept.insert("fuente".into(), Value::from("gates"));
-        cache.filas.push((t, json!([t, Value::Object(kept)])));
+        let kept: Map<String, Value> = GATE_KEEP
+            .iter()
+            .filter_map(|k| Some(((*k).to_string(), row.get(*k)?.clone())))
+            .collect();
+        cache.filas.push((t, json!([t, kept])));
     }
     cache.filas.retain(|(t, _)| *t >= floor);
-    let desde = cache.filas.iter().map(|(t, _)| *t).reduce(f64::min);
-    let pairs = cache.filas.iter().map(|(_, par)| par.clone()).collect();
-    (
-        pairs,
-        json!({"ausente": absent, "desde": desde, "rotas": 0}),
-    )
+    cache.filas.iter().map(|(_, par)| par.clone()).collect()
 }
 
 /// Gate rows kept across refreshes: the last event id read and the kept
@@ -126,40 +86,18 @@ struct GateCache {
 
 // ---------------------------------------------------------------- clock
 
-/// The instants one refresh derives over (local midnight and month starts).
+/// The instants one refresh derives over.
 #[derive(Clone, Copy)]
 struct Clock {
     now: f64,
     today: f64,
-    hour_ago: f64,
     tz: f64,
-    month: f64,
-    prev_month: f64,
 }
 
 impl Clock {
     fn at(now: f64, tz: f64) -> Clock {
-        let local = now + tz;
-        let day = (local / DAY_S).floor() as i64;
-        let today = day as f64 * DAY_S - tz;
-        let (y, m, _) = relay_core::tiempo::civil_desde_dias(day);
-        let m = i64::from(m);
-        let month = relay_core::entorno::dias_desde_civil(y, m, 1) as f64 * DAY_S - tz;
-        let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
-        let prev_month = relay_core::entorno::dias_desde_civil(py, pm, 1) as f64 * DAY_S - tz;
-        Clock {
-            now,
-            today,
-            hour_ago: now - 3600.0,
-            tz,
-            month,
-            prev_month,
-        }
-    }
-
-    /// Oldest instant the windows read (one extra day for coverage).
-    fn since(&self) -> f64 {
-        self.hour_ago.min(self.today) - DAY_S
+        let today = ((now + tz) / DAY_S).floor() * DAY_S - tz;
+        Clock { now, today, tz }
     }
 }
 
@@ -508,7 +446,6 @@ impl Pulse {
     /// `ctx` carries the refresh-shared process lists (see
     /// [`ContextoRefresco`]).
     fn photo(&mut self, clock: &Clock, ctx: &ContextoRefresco) -> Value {
-        let since = clock.since();
         let store = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema).map(Opencode::en);
         let sig = signature(&self.gestion);
         // `eventos.db` is in the signature and takes a write per event, so
@@ -588,25 +525,13 @@ impl Pulse {
         };
         let muestra = crate::panel_muestra::muestra(&self.gestion, clock.now, &mins, &observar);
 
-        // PANEL-LIVIANO: no token store and no metricas tail; the photo
-        // reads them as absent (the views that drew them are gone).
-        let mut coverage = Map::new();
-        let (gate_pairs, gate_coverage) = gate_events(&self.gestion, since, &mut self.gates);
-        coverage.insert("gates".to_string(), gate_coverage);
         let mut payload = json!({
-            "op": "foto",
             "ahora_ts": clock.now,
             "hoy_ts": clock.today,
-            "un_hora_ts": clock.hour_ago,
             "tz_offset_s": clock.tz,
-            "inicio_mes_ts": clock.month,
-            "inicio_anterior_ts": clock.prev_month,
-            "ventana_infra_s": INFRA_WINDOW_S,
             "atasco_min": self.stuck_min,
             "quiet_min": QUIET_LINE_MIN,
             "tope_s": self.gate_cap_s,
-            "gates": gate_pairs,
-            "cobertura_fuentes": coverage,
             "abiertas": self.state.open,
             "pedidos": self.state.requests,
             "buzones_edad": ages,
@@ -614,38 +539,16 @@ impl Pulse {
             "muestra": muestra,
             "devs_vivos": self.state.live_devs,
             "gates_ciego": self.state.gates_blind,
-            "relojes": {
-                "claves": ["vigia_intervalo_s", "barrido_intervalo_s", "kick_intervalo_s"],
-                "tareas": {"vigia_intervalo_s": null, "barrido_intervalo_s": "sweep",
-                           "kick_intervalo_s": "tick"},
-                "periodos": {"vigia_intervalo_s": 60, "barrido_intervalo_s": 120,
-                             "kick_intervalo_s": 300},
-                "tope_fraccion": PULSE_CAP_FRACTION,
-            },
         });
-        if let Some(log) = self.git_log() {
-            payload["git_log"] = json!(log);
+        // The gate rows only count merges when git cannot answer.
+        match self.git_log() {
+            Some(log) => payload["git_log"] = json!(log),
+            None => {
+                payload["gates"] = json!(gate_events(&self.gestion, clock.today, &mut self.gates));
+            }
         }
-        let mut native = foto(&payload);
-        native["tope"] = json!({"factor": crate::pulso_vistas::tope(&native)});
-        native
+        foto(&payload)
     }
-}
-
-/// Frozen photo schema plus the clocks and reasons (`PanelMaquina` detail).
-fn base_photo(native: &Value) -> Value {
-    let mut f = json!({
-        "esquema": native.get("esquema").cloned().unwrap_or(json!(1)),
-        "t": native.get("t").cloned().unwrap_or(Value::Null),
-        "ventanas": native.get("ventanas").cloned().unwrap_or(json!({})),
-        "ahora": native.get("ahora").cloned().unwrap_or(json!({})),
-        "cobertura": native.get("cobertura").cloned().unwrap_or(json!({})),
-        "relojes": native.get("relojes").cloned().unwrap_or(json!([])),
-    });
-    if let Some(r) = native.get("razones").filter(|r| truthy(r)) {
-        f["razones"] = r.clone();
-    }
-    f
 }
 
 /// A project photo with the live counts the single view paints: `devs`
@@ -670,10 +573,6 @@ fn truthy(v: &Value) -> bool {
         Value::String(s) => !s.is_empty(),
         Value::Number(_) => true,
     }
-}
-
-fn factor(native: &Value) -> u64 {
-    native["tope"]["factor"].as_u64().unwrap_or(1).max(1)
 }
 
 // ---------------------------------------------------------------- machine
@@ -702,33 +601,6 @@ impl Machine {
         row.extend(carga::medir());
         Value::Object(row)
     }
-}
-
-/// `[topes].gate_concurrencia` of `~/.agent-relay/config.toml`, or 2.
-fn gate_concurrency(home: &Path) -> i64 {
-    let Ok(text) = std::fs::read_to_string(home.join(".agent-relay").join("config.toml")) else {
-        return GATE_CONCURRENCY_DEFAULT;
-    };
-    let mut in_caps = false;
-    for line in text.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            in_caps = l == "[topes]";
-            continue;
-        }
-        if in_caps {
-            if let Some(v) = l.strip_prefix("gate_concurrencia") {
-                let v = v.trim_start().trim_start_matches('=').trim();
-                let v = v.split('#').next().unwrap_or("").trim();
-                if let Ok(n) = v.parse::<i64>() {
-                    if n >= 1 {
-                        return n;
-                    }
-                }
-            }
-        }
-    }
-    GATE_CONCURRENCY_DEFAULT
 }
 
 // ---------------------------------------------------------------- process cost
@@ -771,8 +643,8 @@ struct Whole {
     machine: Machine,
     cost: Cost,
     every: f64,
-    home: PathBuf,
-    factor: u64,
+    /// Machine directory (`agent_relay_dir`), where `config.toml` lives.
+    casa: PathBuf,
     /// Cached `claude agents --json` list: global to the refresh, not to
     /// any project (see [`Pulse::agentes_claude`]).
     agentes: Option<(Instant, Value)>,
@@ -796,7 +668,6 @@ struct FotoHecha {
     devs: u64,
     corriendo: u64,
     prs: u64,
-    nativo: Value,
 }
 
 /// Builds every project photo in a thread (`std::thread::scope`): projects
@@ -825,17 +696,16 @@ fn fotos_en(
 ) {
     if pulsos.len() <= 1 {
         for (i, p) in pulsos.iter_mut().enumerate() {
-            let nativo = p.photo(clock, ctx);
+            let foto = p.photo(clock, ctx);
             if let Ok(mut g) = hechas.lock() {
                 g.push(FotoHecha {
                     indice: base + i,
                     nombre: p.name.clone(),
                     gestion: p.gestion.to_string_lossy().to_string(),
-                    foto: base_photo(&nativo),
+                    foto,
                     devs: p.state.live_devs,
                     corriendo: p.state.running,
                     prs: p.state.waiting_prs,
-                    nativo,
                 });
             }
         }
@@ -861,35 +731,25 @@ impl Whole {
         };
         let hechas = fotos_todos(&mut self.pulses, clock, &ctx);
         let mut details = Vec::with_capacity(hechas.len());
-        let mut factor_max = 1;
-        for h in &hechas {
-            factor_max = factor_max.max(factor(&h.nativo));
+        for h in hechas {
             details.push(json!({
                 "nombre": h.nombre,
                 "gestion": h.gestion,
-                "foto": live_photo(h.foto.clone(), h.devs, h.corriendo),
-                "tope": factor(&h.nativo),
-                "sesiones": h.nativo.get("sesiones").cloned().unwrap_or(Value::Null),
+                "sesiones": h.foto["sesiones"],
+                "foto": live_photo(h.foto, h.devs, h.corriendo),
                 "prs": h.prs,
             }));
         }
-        self.factor = factor_max;
         let mut machine = self.machine.measure();
-        let cap = json!(gate_concurrency(&self.home));
+        let cap = json!(relay_gate::paso::topes(&self.casa).0);
         let merged = foto_maquina(&details, &cap);
         machine["gates"] = merged["gates"].clone();
-        let clocks = details
-            .first()
-            .map(|d| d["foto"]["relojes"].clone())
-            .unwrap_or(json!([]));
         json!({
             "esquema": 1,
             "t": clock.now,
             "maquina": machine,
             "gates": merged["gates"],
-            "relojes": clocks,
             "proyectos": merged["proyectos"],
-            "lineas": merged["lineas"],
             "costo": self.cost.record(before, self.every),
         })
     }
@@ -986,15 +846,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-fn home() -> PathBuf {
-    relay_core::entorno::casa().unwrap_or_default()
-}
-
-/// Registered projects (`~/.agent-relay/proyectos.toml`) as pulses.
-fn projects(home: &Path) -> Vec<Pulse> {
-    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
+/// Registered projects (`proyectos.toml` of the machine directory) as pulses.
+fn projects(casa: &Path) -> Vec<Pulse> {
     let registry =
-        relay_config::registro::leer_registro(&base.join("proyectos.toml")).unwrap_or_default();
+        relay_config::registro::leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
     registry
         .lista()
         .into_iter()
@@ -1054,7 +909,8 @@ pub fn run(args: &[String]) -> i32 {
             0.0
         }
     };
-    let home = home();
+    let casa =
+        relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay"));
     let style = mode(is_tty, a.json);
     let limit = if a.refreshes > 0 {
         Some(a.refreshes)
@@ -1077,7 +933,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut out = std::io::stdout();
     let mut done = 0u64;
     let mut view = Whole {
-        pulses: projects(&home),
+        pulses: projects(&casa),
         machine: Machine { top: None },
         cost: Cost {
             started: Instant::now(),
@@ -1085,8 +941,7 @@ pub fn run(args: &[String]) -> i32 {
             n: 0,
         },
         every: a.every,
-        home: home.clone(),
-        factor: 1,
+        casa: casa.clone(),
         agentes: None,
     };
     // The 24 h line row moves slowly and reads the `tiempos.jsonl` tail:
@@ -1101,10 +956,8 @@ pub fn run(args: &[String]) -> i32 {
             .as_ref()
             .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(60));
         if !vigente {
-            let base =
-                relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
             let calculada = relay_observe::metricas::linea::top_trabajo_24h(
-                &base,
+                &casa,
                 relay_core::entorno::epoch_now() as i64,
             );
             linea_cache = Some((Instant::now(), calculada));
@@ -1135,7 +988,7 @@ pub fn run(args: &[String]) -> i32 {
         if limit.is_some_and(|l| done >= l) {
             return 0;
         }
-        std::thread::sleep(Duration::from_secs_f64(a.every * view.factor as f64));
+        std::thread::sleep(Duration::from_secs_f64(a.every));
     }
 }
 
@@ -1169,11 +1022,9 @@ mod tests {
     }
 
     #[test]
-    fn clock_finds_local_midnight_and_month_starts() {
+    fn clock_finds_local_midnight() {
         let c = Clock::at(1_796_772_600.0, -3.0 * 3600.0);
         assert_eq!(c.today, 1_796_698_800.0); // 2026-12-08 00:00 -03:00
-        assert_eq!(c.month, 1_796_094_000.0); // 2026-12-01 00:00 -03:00
-        assert_eq!(c.prev_month, 1_793_502_000.0); // 2026-11-01 00:00 -03:00
     }
 
     #[test]

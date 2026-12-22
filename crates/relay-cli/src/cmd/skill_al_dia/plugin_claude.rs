@@ -508,7 +508,7 @@ mod pruebas {
     fn skill_with_binary(base: &Path) -> PathBuf {
         let skill = base.join("skill");
         std::fs::create_dir_all(skill.join("bin")).unwrap();
-        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        std::fs::write(relay_binary(&skill), "").unwrap();
         // Canonical, as the writer stores it (macOS temp dirs are symlinked).
         relay_core::fs::canonical(&skill).unwrap()
     }
@@ -546,19 +546,14 @@ mod pruebas {
         assert!(outcome.changed);
         assert!(outcome.corrected.is_some(), "the correction is reported");
         let after = read_settings(&project);
-        assert_eq!(
-            after["env"]["AGENT_RELAY_RELAY"],
-            // The product stores the serializer-escaped argv (`native_value`);
-            // mirror that escaping instead of hand-quoting the path.
-            Value::String(
-                serde_json::to_string(&vec![skill
-                    .join("bin")
-                    .join("relay")
-                    .to_string_lossy()
-                    .into_owned()])
-                .unwrap(),
-            )
-        );
+        // Compare as a path, never as text: the separator spelling is not
+        // part of the path's identity (`bin/relay` vs `bin\relay`).
+        let stored = after["env"]["AGENT_RELAY_RELAY"]
+            .as_str()
+            .expect("stored relay argv");
+        let argv: Vec<String> = serde_json::from_str(stored).unwrap();
+        assert_eq!(argv.len(), 1, "{stored}");
+        assert_eq!(Path::new(&argv[0]), relay_binary(&skill).as_path());
         assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
         assert_eq!(after["hooks"], before["hooks"], "unrelated keys survive");
         assert_eq!(after["enabledPlugins"]["otro@market"], true);
@@ -589,19 +584,14 @@ mod pruebas {
         assert!(outcome.changed);
         assert_eq!(outcome.corrected, None, "nothing pointed at a missing file");
         let after = read_settings(&project);
-        assert_eq!(
-            after["env"]["AGENT_RELAY_RELAY"],
-            // The product stores the serializer-escaped argv (`native_value`);
-            // mirror that escaping instead of hand-quoting the path.
-            Value::String(
-                serde_json::to_string(&vec![skill
-                    .join("bin")
-                    .join("relay")
-                    .to_string_lossy()
-                    .into_owned()])
-                .unwrap(),
-            )
-        );
+        // Compare as a path, never as text: the separator spelling is not
+        // part of the path's identity (`bin/relay` vs `bin\relay`).
+        let stored = after["env"]["AGENT_RELAY_RELAY"]
+            .as_str()
+            .expect("stored relay argv");
+        let argv: Vec<String> = serde_json::from_str(stored).unwrap();
+        assert_eq!(argv.len(), 1, "{stored}");
+        assert_eq!(Path::new(&argv[0]), relay_binary(&skill).as_path());
         assert_eq!(after["env"]["OTRA"], "1");
         assert_eq!(after["hooks"], before["hooks"]);
     }
