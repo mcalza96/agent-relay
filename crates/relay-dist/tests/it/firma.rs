@@ -399,14 +399,12 @@ fn a_timed_out_build_ends_its_whole_tree() {
         .expect_err("past the bound");
     assert!(err.to_string().contains("past"), "{err}");
     let nieto = std::fs::read_to_string(&pidfile).expect("grandchild pid");
-    let vivo = std::process::Command::new("kill")
-        .args(["-0", nieto.trim()])
-        .status()
-        .expect("kill -0")
-        .success();
+    // The product's own rule: a killed process its new parent has not reaped
+    // yet still answers `kill -0`, but it no longer runs.
+    let vivo = relay_core::proceso::viva(nieto.trim().parse().expect("numeric pid"));
     assert!(
         !vivo,
-        "the grandchild {} outlived the timeout",
+        "the grandchild {} outlived the timeout: {err}",
         nieto.trim()
     );
 }
