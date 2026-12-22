@@ -316,6 +316,55 @@ fn wait_marker_is_removed_on_the_error_return() {
     );
 }
 
+// RANURA-POR-LLEGADA round 1: with limite=1 and slot-0 unopenable, the
+// probe error must return at once (no wait, no marker left), not sleep
+// forever behind a `libres == 0` that never beats `ahead`.
+#[test]
+fn slot_open_error_with_limit_one_returns_err_without_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("slot-0.lock")).unwrap();
+    let inicio = Instant::now();
+    let r = take_slot_como(dir.path(), 1, false, Duration::from_millis(10), &mut |_| {
+        panic!("no wait")
+    });
+    assert!(r.is_err());
+    assert!(
+        inicio.elapsed() < Duration::from_secs(5),
+        "the open error must return without sleeping"
+    );
+    assert_eq!(
+        contar_marcas(dir.path(), ".espera-dev-"),
+        0,
+        "no wait marker survives the error return"
+    );
+}
+
+// Same, with an earlier live waiter ahead: the probe error still returns
+// at once instead of sleeping behind the waiter forever.
+#[test]
+fn slot_open_error_with_a_waiter_ahead_returns_err_without_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("slot-0.lock")).unwrap();
+    let marca_previa = dir
+        .path()
+        .join(format!(".espera-dev-{}-1-99", std::process::id()));
+    std::fs::write(&marca_previa, "").unwrap();
+    let inicio = Instant::now();
+    let r = take_slot_como(dir.path(), 1, false, Duration::from_millis(10), &mut |_| {
+        panic!("no wait")
+    });
+    assert!(r.is_err());
+    assert!(
+        inicio.elapsed() < Duration::from_secs(5),
+        "the open error must return without sleeping"
+    );
+    assert_eq!(
+        contar_marcas(dir.path(), ".espera-dev-"),
+        1,
+        "only the previous waiter's marker remains; ours is removed"
+    );
+}
+
 // Criterion 3: only declared prefixes are heavy.
 #[test]
 fn only_declared_prefixes_are_heavy() {

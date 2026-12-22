@@ -306,22 +306,23 @@ fn write_wait_marker(dir: &Path, gate: bool, arrival: SystemTime) -> Option<Wait
 
 /// Free slots of `limite` in `dir`, probed without holding: a lock that
 /// takes the probe lock at once is free, a held one answers `WouldBlock`.
-fn libres(dir: &Path, limite: usize) -> usize {
+/// An open or lock error propagates: silently counting the slot as taken
+/// would leave the waiter's loop sleeping forever when no slot can open.
+fn libres(dir: &Path, limite: usize) -> std::io::Result<usize> {
     let mut n = 0;
     for indice in 0..limite.max(1) {
-        let Ok(archivo) = OpenOptions::new()
+        let archivo = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(dir.join(format!("slot-{indice}.lock")))
-        else {
-            continue;
-        };
-        if archivo.try_lock().is_ok() {
-            n += 1;
+            .open(dir.join(format!("slot-{indice}.lock")))?;
+        match archivo.try_lock() {
+            Ok(()) => n += 1,
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(e)) => return Err(e),
         }
     }
-    n
+    Ok(n)
 }
 
 /// A held slot: its lock lives as long as this value (and the process).
@@ -421,7 +422,14 @@ fn take_slot_since(
             gate,
             arrival_ms_of(SystemTime::now()),
         );
-        if libres(dir, limite) > ahead {
+        let libres = match libres(dir, limite) {
+            Ok(n) => n,
+            Err(e) => {
+                quitar_marca();
+                return Err(e);
+            }
+        };
+        if libres > ahead {
             for indice in 0..limite.max(1) {
                 let archivo = match OpenOptions::new()
                     .create(true)
