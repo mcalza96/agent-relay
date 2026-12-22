@@ -133,6 +133,26 @@ fn only_pr_and_ticket_objects_are_valid() {
 }
 
 #[test]
+fn inherited_red_objects_validate() {
+    for ok in [
+        "rojo:costos@scripts.tests.test_x.TestC.test_m",
+        "rojo:my-proj_1@relay-core::legacy.cubre_todos",
+    ] {
+        assert!(objeto_valido(ok), "{ok}");
+    }
+    for malo in [
+        "rojo:",
+        "rojo:costos",
+        "rojo:@test_x",
+        "rojo:cos tos@test_x",
+        "rojo:costos@",
+        "rojo:costos@test x",
+    ] {
+        assert!(!objeto_valido(malo), "{malo}");
+    }
+}
+
+#[test]
 fn new_pr_object_shapes_validate_and_parse() {
     for ok in [
         "pr:1288",

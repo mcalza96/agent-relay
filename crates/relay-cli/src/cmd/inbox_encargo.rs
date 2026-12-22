@@ -93,7 +93,8 @@ pub fn validar(
     if let Some(objeto) = e.objeto {
         if !relay_log::compromiso::objeto_valido(objeto) {
             return Err(format!(
-                "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>] or ticket:<ID>"
+                "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>], \
+                 ticket:<ID> or rojo:<project>@<test>"
             ));
         }
         if !relay_avisos::compromiso::abre(

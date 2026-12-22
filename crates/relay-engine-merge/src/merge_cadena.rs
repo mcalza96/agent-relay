@@ -246,10 +246,21 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
     };
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
-    match full(&req, &cli, g.tool).map(|r| r.outcome) {
-        Ok(Outcome::Ok) => Puerta::Verde,
-        Ok(Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
-        Ok(Outcome::Red { failures, detail }) => {
+    match full(&req, &cli, g.tool).map(|r| (r.outcome, r.row)) {
+        Ok((Outcome::Ok, row)) => {
+            // A green F ends an inherited-red commitment only with this
+            // run's own JUnit proof (the test run and passed, or gone from
+            // a complete suite): a green selection that never ran the
+            // test proves nothing about it.
+            let detalle = detalle_junit(&row);
+            let completa = suite_completa(&row, &detalle);
+            sync_inherited_reds(g, base, &[], &[], &detalle, completa, true);
+            Puerta::Verde
+        }
+        Ok((Outcome::Timeout { detail }, _)) => Puerta::Tope(primera(&detail)),
+        Ok((Outcome::Red { failures, detail }, row)) => {
+            let detalle = detalle_junit(&row);
+            let completa = suite_completa(&row, &detalle);
             // A red is inherited only from a base main already holds. A
             // base that is the fusion of a row ahead (anticipated queue)
             // has no verdict yet: its red is not main's, and pushing this F
@@ -284,13 +295,97 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                         "aviso: rojo heredado de la base {base:.12}, la F pasa: {}",
                         t.join(", ")
                     );
+                    // The F passes either way; only the inherited reds
+                    // outside `fallos_conocidos` owe a commitment, and the
+                    // ones still red keep theirs open.
+                    let conocidos = crate::rojo_heredado::known_failures(g.project);
+                    let (_en_lista, fuera) = crate::rojo_heredado::split_inherited(&t, &conocidos);
+                    // This F passes, so its JUnit is proof for the tests it
+                    // ran (passed there, or gone from a complete suite);
+                    // the still-red inherited tests stay open by not
+                    // meeting either proof.
+                    sync_inherited_reds(g, base, &fuera, &failures, &detalle, completa, true);
                     Puerta::Verde
                 }
-                None => Puerta::Rojo(primera(&detail)),
+                None => {
+                    // A rejected F never reaches main: sync with
+                    // puerta_verde=false so nothing closes here (a red
+                    // phase that ran no test leaves no JUnit proof either).
+                    sync_inherited_reds(g, base, &[], &failures, &detalle, completa, false);
+                    Puerta::Rojo(primera(&detail))
+                }
             }
         }
-        Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
+        Ok((Outcome::NoResults { detail }, _)) => Puerta::Rojo(primera(&detail)),
         Err(e) => Puerta::Rojo(primera(&e.to_string())),
+    }
+}
+
+/// Per-test detail of this run's JUnit, as the gate recorded it on the
+/// book row (`pruebas`, built by `relay_gate::junit::read_details` over
+/// the run's own worktree): reused as-is, never re-read here. A run
+/// without per-test data (a cache verdict, a phase that ran no test)
+/// yields no detail, and with it no proof to close anything.
+fn detalle_junit(row: &serde_json::Map<String, Value>) -> Vec<relay_gate::junit::TestDetail> {
+    row.get("pruebas")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Whether this run was the complete suite with JUnit detail to show for
+/// it (the row's `modo`): only then does a test missing from the detail
+/// prove it no longer exists.
+fn suite_completa(
+    row: &serde_json::Map<String, Value>,
+    detalle: &[relay_gate::junit::TestDetail],
+) -> bool {
+    row.get("modo").and_then(Value::as_str) == Some("completa") && !detalle.is_empty()
+}
+
+/// Reconcile the project's inherited-red commitments with this verdict, in
+/// the store of `gestion`. Best-effort by design: it never changes the
+/// door's verdict, so a store failure only leaves a log notice.
+fn sync_inherited_reds(
+    g: &PuertaMerge,
+    base: &str,
+    fuera: &[String],
+    rojos: &[String],
+    detalle: &[relay_gate::junit::TestDetail],
+    completa: bool,
+    verde: bool,
+) {
+    let proyecto = g.project.file_name().map_or_else(
+        || g.project.to_string_lossy().into_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let cfg = relay_config::proyecto::leer(g.project)
+        .unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
+    let holder = relay_config::po_de(&cfg);
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let cuando = relay_core::fmt_cuando(epoch);
+    match relay_log::conectar(&relay_log::ruta_db(&g.gestion.join("inbox"))) {
+        Ok(db) => {
+            if let Err(e) = crate::rojo_heredado::sync(
+                &db,
+                &crate::rojo_heredado::SyncRequest {
+                    project: &proyecto,
+                    holder: &holder,
+                    base,
+                    pr: g.numero,
+                    inherited_outside: fuera,
+                    reds_now: rojos,
+                    detalle,
+                    suite_completa: completa,
+                    puerta_verde: verde,
+                    when: &cuando,
+                },
+            ) {
+                eprintln!("aviso: compromiso de rojo heredado no actualizado: {e}");
+            }
+        }
+        Err(e) => eprintln!("aviso: compromiso de rojo heredado no actualizado: {e}"),
     }
 }
 
@@ -374,5 +469,48 @@ mod tests {
             Turno::Rearmar(Some("M0".into()))
         );
         assert_eq!(turno(&fila(roja.clone()), "G-2", "M5"), Turno::Empujar);
+    }
+
+    #[test]
+    fn sync_inherited_reds_writes_the_commitment_to_the_inbox_store() {
+        const BASE: &str = "0123456789abcdef0123456789abcdef01234567";
+        const TEST: &str = "scripts.tests.test_x.TestC > test_m";
+        let tmp = tempfile::tempdir().unwrap();
+        let gestion = tmp.path().join("gestion");
+        let project = tmp.path().join("costos");
+        std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+        std::fs::write(
+            project.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n",
+        )
+        .unwrap();
+        let g = PuertaMerge {
+            project: &project,
+            gestion: &gestion,
+            tool: Path::new("relay"),
+            numero: 538,
+            ticket: None,
+            candados_ok: None,
+            espera_s: 0.0,
+        };
+        sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()], &[], false, true);
+        // `ruta_db` takes the inbox root: the commitment must land in
+        // <gestion>/inbox/.relay/eventos.db, the store the rest of the
+        // motor reads, never in <gestion>/.relay/eventos.db.
+        let inbox_db = relay_log::ruta_db(&gestion.join("inbox"));
+        assert!(
+            inbox_db.is_file(),
+            "commitment store under the inbox: {}",
+            inbox_db.display()
+        );
+        assert!(
+            !relay_log::ruta_db(&gestion).exists(),
+            "no commitment store at the gestion root"
+        );
+        let db = relay_log::conectar(&inbox_db).unwrap();
+        let objeto = crate::rojo_heredado::red_object("costos", TEST);
+        let filas = relay_log::compromiso::abiertas_objeto(&db, &objeto).unwrap();
+        assert_eq!(filas.len(), 1, "one commitment for the inherited red");
+        assert_eq!(filas[0].para, "claude", "owed by the PO mailbox");
     }
 }

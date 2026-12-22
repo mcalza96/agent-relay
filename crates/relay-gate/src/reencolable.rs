@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 /// `classname > name` nombran el mismo test). Solo une ortografías que
 /// el gate ya emite; nunca adivina por el nombre. Dirección fail-closed:
 /// ante la duda un fallo cuenta como tocado y no hay reencolado.
-fn identidad(test: &str) -> String {
+#[must_use]
+pub fn identidad(test: &str) -> String {
     crate::atribucion::clave(&test.replace("::", "."))
 }
 
