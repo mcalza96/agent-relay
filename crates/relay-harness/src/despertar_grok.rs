@@ -164,12 +164,6 @@ pub fn spawn_desacoplado(cmd: &[String], log_base: &Path, cwd: &Path) -> Result<
     relay_core::proceso::soltar(&mut mando).map_err(|e| e.to_string())
 }
 
-/// True when grok named its quota in CLI output (`usage limit`, GROK-ENSAYO).
-#[must_use]
-pub fn cuota_agotada(salida: &str) -> bool {
-    salida.to_lowercase().contains("usage limit")
-}
-
 impl Harness for GrokDespertarHarness {
     fn encontrar_sesion(&self, buzon: &str) -> Option<String> {
         (buzon == self.buzon).then(|| self.sid_reg.clone())
@@ -212,29 +206,5 @@ impl Harness for GrokDespertarHarness {
         };
         let pid_path = self.pid_path(sesion);
         std::fs::write(&pid_path, pid.to_string()).is_ok()
-    }
-
-    fn sesion_fallida(&self, sesion: &str) -> Option<String> {
-        let log = self.log_path(sesion);
-        let err = log.with_extension("err");
-        let mut texto = String::new();
-        if let Ok(t) = std::fs::read_to_string(&log) {
-            texto.push_str(&t);
-        }
-        if let Ok(t) = std::fs::read_to_string(&err) {
-            if !texto.is_empty() {
-                texto.push('\n');
-            }
-            texto.push_str(&t);
-        }
-        if texto.is_empty() {
-            return None;
-        }
-        cuota_agotada(&texto)
-            .then(|| "usage limit".to_string())
-            .or_else(|| {
-                (!ocupada_por_pid(&self.inbox, sesion) && !activa_en_store_grok(sesion))
-                    .then(|| texto.chars().take(200).collect())
-            })
     }
 }

@@ -1,34 +1,11 @@
-//! Contract and launch shapes of both [`CliHarness`] instances.
-//!
-//! The contract is the one every `Harness` implementation passes
-//! ([`verificar_contrato`], reused verbatim, not copied): it runs here over
-//! the claude instance and the grok instance, each with a fake binary.
+//! Launch shapes of both [`CliHarness`] instances, each with a fake binary.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_harness::cli_harness::{sesion_claude, CliHarness};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
-use relay_harness::testkit::{ficticio_para_contrato, verificar_contrato};
 
 fn claude_falso() -> CliHarness {
     CliHarness::claude("/fake/claude", "/s/adapters/claude/hook.js".into())
-}
-
-#[test]
-fn el_contrato_pasa_para_claude_y_grok_con_un_binario_falso() {
-    for (nombre, mut h) in [
-        ("claude", claude_falso()),
-        (
-            "grok",
-            CliHarness::grok("/fake/grok", "/s/adapters/grok/hook.js".into()),
-        ),
-    ] {
-        *h.nucleo_mut() = ficticio_para_contrato();
-        assert_eq!(verificar_contrato(nombre, &mut h), Vec::<String>::new());
-        assert!(h
-            .nucleo_mut()
-            .entregados()
-            .contains(&("ses-1".to_string(), "aviso-1".to_string())));
-    }
 }
 
 #[test]

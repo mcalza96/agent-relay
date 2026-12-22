@@ -10,8 +10,7 @@
 //! Fixture the adapter needs before [`verificar_contrato`]:
 //! mailbox `buzon-1` bound to session `ses-1`, session `ses-ocupada` busy,
 //! session `ses-quieta` opted out of wakes, session `ses-1` compacted
-//! (anchor-once condition c fires), session `ses-caida` failed with `boom`,
-//! session `ses-libre` plain.
+//! (anchor-once condition c fires), session `ses-libre` plain.
 //! [`ficticio_para_contrato`] preloads exactly that.
 
 use relay_harness::testkit::{ficticio_para_contrato, verificar_contrato};
@@ -65,7 +64,6 @@ fn un_fallo_del_contrato_nombra_al_adapter() {
         "despertable",
         "entregar",
         "compacto_desde",
-        "sesion_fallida",
     ] {
         assert!(
             fallos.iter().any(|f| f.contains(metodo)),

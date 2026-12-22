@@ -1,10 +1,10 @@
-//! Grok wake harness: pid busyness, detached delivery and quota text.
+//! Grok wake harness: pid busyness and detached delivery.
 
 #![allow(clippy::unwrap_used)]
 
 #[cfg(target_os = "macos")]
 use relay_harness::despertar_grok::spawn_desacoplado;
-use relay_harness::despertar_grok::{cuota_agotada, ocupada_por_pid, GrokDespertarHarness};
+use relay_harness::despertar_grok::{ocupada_por_pid, GrokDespertarHarness};
 use relay_harness::Harness;
 use std::fs;
 
@@ -115,12 +115,4 @@ fn spawn_desacoplado_the_child_answers_for_itself() {
         visto.contains(&home),
         "the child keeps the launcher environment: {visto}"
     );
-}
-
-#[test]
-fn cuota_agotada_matches_grok_usage_limit_text() {
-    assert!(cuota_agotada(
-        r#"{"type":"error","message":"You've hit your usage limit: Premium …"}"#
-    ));
-    assert!(!cuota_agotada("network down"));
 }

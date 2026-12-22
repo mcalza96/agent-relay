@@ -13,13 +13,11 @@ use serde_json::{json, Value};
 
 use relay_core::proceso::{Detencion, Fuente};
 
-use crate::ficticio::Ficticio;
 use crate::lanzar_opencode::{Arranque, Lanzar};
-use crate::trait_harness::Harness;
 
 /// Which CLI this harness drives: flags and session-id shapes differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sabor {
+enum Sabor {
     /// `claude --bg` with the shared guard as a `PreToolUse` hook.
     Claude,
     /// `grok -p` headless with the shared guard in grok's hooks directory.
@@ -47,7 +45,6 @@ pub struct CliHarness {
     sabor: Sabor,
     binario: String,
     hook_js: PathBuf,
-    sesiones: Ficticio,
     /// The dev process the receipt recorded (`dev: {pid, inicio}`), when it
     /// has one: what a harness without a session interrupt can stop.
     proceso: Option<(u32, u64)>,
@@ -64,7 +61,6 @@ impl CliHarness {
             sabor: Sabor::Claude,
             binario: binario.to_string(),
             hook_js,
-            sesiones: Ficticio::nuevo(),
             proceso: None,
             hooks_grok: None,
         }
@@ -77,7 +73,6 @@ impl CliHarness {
             sabor: Sabor::Grok,
             binario: binario.to_string(),
             hook_js,
-            sesiones: Ficticio::nuevo(),
             proceso: None,
             hooks_grok: None,
         }
@@ -99,16 +94,61 @@ impl CliHarness {
         self
     }
 
-    /// Which CLI this instance drives.
-    #[must_use]
-    pub fn sabor(&self) -> Sabor {
-        self.sabor
-    }
-
-    /// The injected session registry backing the [`Harness`] contract:
-    /// tests preload the contract fixture here, production wires the store.
-    pub fn nucleo_mut(&mut self) -> &mut Ficticio {
-        &mut self.sesiones
+    /// Claude stops with `claude stop <short id>`: the short id is the first
+    /// eight characters of the session id the receipt keeps. The stop is a
+    /// request, not proof: `claude agents --json` must no longer list the
+    /// session. Grok exposes no session interrupt: it stops the dev process
+    /// the receipt recorded, when it has one.
+    pub fn detener(&self, sesion: &str) -> Detencion {
+        if self.sabor != Sabor::Claude {
+            return match self.proceso {
+                Some((pid, inicio)) => relay_core::proceso::terminar_identidad(pid, inicio),
+                None => Detencion::SinPrueba(
+                    "este harness no expone una señal de parada y el recibo no trae el pid \
+                     del dev; verifica el proceso a mano y descarta el pedido sin --detener"
+                        .to_string(),
+                ),
+            };
+        }
+        let corto: String = sesion.chars().take(8).collect();
+        if corto.is_empty() {
+            return Detencion::SinPrueba("sin sesion que detener".to_string());
+        }
+        let out = match std::process::Command::new(&self.binario)
+            .args(["stop", &corto])
+            .stdin(std::process::Stdio::null())
+            .output()
+        {
+            Ok(out) => out,
+            Err(e) => {
+                return Detencion::SinPrueba(format!("{} stop {corto}: {e}", self.binario));
+            }
+        };
+        if !out.status.success() {
+            return Detencion::SinPrueba(format!(
+                "{} stop {corto}: {}",
+                self.binario,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        // Short and full ids: either one still listed means it runs.
+        let sigue = |a: &Value| {
+            ["id", "sessionId"]
+                .iter()
+                .filter_map(|clave| a.get(*clave)?.as_str())
+                .any(|id| id == sesion || id.starts_with(&corto))
+        };
+        match agentes(&self.binario) {
+            Some(lista) if lista.iter().any(sigue) => Detencion::SinPrueba(format!(
+                "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
+                self.binario
+            )),
+            Some(_) => Detencion::Probada(Fuente::Ausente),
+            None => Detencion::SinPrueba(format!(
+                "no se pudo verificar la ausencia de {corto}: `{} agents --json` no respondió",
+                self.binario
+            )),
+        }
     }
 }
 
@@ -414,89 +454,6 @@ impl Lanzar for CliHarness {
             Sabor::Grok => &["model_not_found", "503"],
         };
         crate::arrancar::causa_de_lanzamiento(falla, marcas)
-    }
-}
-
-impl Harness for CliHarness {
-    fn encontrar_sesion(&self, buzon: &str) -> Option<String> {
-        self.sesiones.encontrar_sesion(buzon)
-    }
-
-    fn ocupada(&self, sesion: &str) -> bool {
-        self.sesiones.ocupada(sesion)
-    }
-
-    fn despertable(&self, sesion: &str) -> bool {
-        self.sesiones.despertable(sesion)
-    }
-
-    fn entregar(&mut self, sesion: &str, aviso: &str) -> bool {
-        self.sesiones.entregar(sesion, aviso)
-    }
-
-    fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {
-        self.sesiones.compacto_desde(sesion, ts)
-    }
-
-    fn sesion_fallida(&self, sesion: &str) -> Option<String> {
-        self.sesiones.sesion_fallida(sesion)
-    }
-
-    /// Claude stops with `claude stop <short id>`: the short id is the first
-    /// eight characters of the session id the receipt keeps. The stop is a
-    /// request, not proof: `claude agents --json` must no longer list the
-    /// session. Grok exposes no session interrupt: it stops the dev process
-    /// the receipt recorded, when it has one.
-    fn detener(&self, sesion: &str) -> Detencion {
-        if self.sabor != Sabor::Claude {
-            return match self.proceso {
-                Some((pid, inicio)) => relay_core::proceso::terminar_identidad(pid, inicio),
-                None => Detencion::SinPrueba(
-                    "este harness no expone una señal de parada y el recibo no trae el pid \
-                     del dev; verifica el proceso a mano y descarta el pedido sin --detener"
-                        .to_string(),
-                ),
-            };
-        }
-        let corto: String = sesion.chars().take(8).collect();
-        if corto.is_empty() {
-            return Detencion::SinPrueba("sin sesion que detener".to_string());
-        }
-        let out = match std::process::Command::new(&self.binario)
-            .args(["stop", &corto])
-            .stdin(std::process::Stdio::null())
-            .output()
-        {
-            Ok(out) => out,
-            Err(e) => {
-                return Detencion::SinPrueba(format!("{} stop {corto}: {e}", self.binario));
-            }
-        };
-        if !out.status.success() {
-            return Detencion::SinPrueba(format!(
-                "{} stop {corto}: {}",
-                self.binario,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        // Short and full ids: either one still listed means it runs.
-        let sigue = |a: &Value| {
-            ["id", "sessionId"]
-                .iter()
-                .filter_map(|clave| a.get(*clave)?.as_str())
-                .any(|id| id == sesion || id.starts_with(&corto))
-        };
-        match agentes(&self.binario) {
-            Some(lista) if lista.iter().any(sigue) => Detencion::SinPrueba(format!(
-                "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
-                self.binario
-            )),
-            Some(_) => Detencion::Probada(Fuente::Ausente),
-            None => Detencion::SinPrueba(format!(
-                "no se pudo verificar la ausencia de {corto}: `{} agents --json` no respondió",
-                self.binario
-            )),
-        }
     }
 }
 

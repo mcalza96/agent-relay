@@ -44,7 +44,6 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
         ("ses-1", Some(10), Some(20)),
         ("ses-ocupada", Some(30), Some(20)),
         ("ses-quieta", None, None),
-        ("ses-caida", None, None),
         ("ses-libre", None, None),
     ] {
         c.execute(
@@ -65,12 +64,6 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
     };
     fila("ses-1", "assistant", 8, TOOL_READ_VIEJO);
     fila("ses-1", "compaction", 9, "{}");
-    fila(
-        "ses-caida",
-        "idle",
-        1,
-        r#"{"outcome":"failed","error":{"message":"boom"}}"#,
-    );
     c.execute(
         "insert into session (id, tokens_input, tokens_cache_read, tokens_output, \
          tokens_reasoning) values ('sid-nuevo', 11, 22, 33, 44)",
@@ -243,10 +236,9 @@ fn el_contrato_pasa_con_opencode_y_servicio_falso() {
         None
     );
 
-    // Unknown session: unknown everywhere, never busy, never failed.
+    // Unknown session: unknown everywhere, never busy.
     assert!(h.detalle("ses-nadie").is_err());
     assert_eq!(h.contexto("ses-nadie"), None);
     assert!(!h.ocupada("ses-nadie"));
     assert_eq!(h.compacto_desde("ses-nadie", 1.0), Some(false));
-    assert_eq!(h.sesion_fallida("ses-nadie"), None);
 }

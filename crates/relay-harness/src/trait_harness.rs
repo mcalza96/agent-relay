@@ -48,19 +48,4 @@ pub trait Harness {
     fn fijar_modelo(&mut self, _sesion: &str, _modelo: &str) -> Result<bool, String> {
         Ok(false)
     }
-
-    /// The error of `sesion` when its last turn ended failed or was
-    /// interrupted, else `None`.
-    /// The launcher reaps such devs: they died without a report.
-    fn sesion_fallida(&self, _sesion: &str) -> Option<String> {
-        None
-    }
-
-    /// Stop `sesion` and whatever it runs. Idempotent: a session already
-    /// stopped, or none, is a proof of absence. The default is a harness
-    /// without an interrupt: it stops nothing (never a guessed PID) and says
-    /// why as `SinPrueba`.
-    fn detener(&self, _sesion: &str) -> relay_core::proceso::Detencion {
-        relay_core::proceso::Detencion::SinPrueba("el harness no soporta interrumpir".to_string())
-    }
 }
