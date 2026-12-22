@@ -166,6 +166,28 @@ pub fn waketime_de(salida: &str) -> Option<String> {
     }
 }
 
+/// Local civil stamp (`YYYY-MM-DDTHH:MM:SS±HH:MM`) of an epoch instant
+/// under a given UTC offset in seconds: the exact shape `date +%z`
+/// produced (`+HHMM`, with the colon inserted). Pure: the caller supplies
+/// the offset in force at that instant, so the same instant before and
+/// after an offset change stamps with each side's own offset.
+#[must_use]
+pub fn instante_local_de(ahora: i64, desfase: i64) -> String {
+    let local = ahora + desfase;
+    let (anyo, mes, dia) = civil_desde_dias(local.div_euclid(86_400));
+    let resto = local.rem_euclid(86_400);
+    let signo = if desfase < 0 { "-" } else { "+" };
+    let magnitud = desfase.unsigned_abs();
+    format!(
+        "{anyo:04}-{mes:02}-{dia:02}T{:02}:{:02}:{:02}{signo}{:02}:{:02}",
+        resto / 3_600,
+        resto % 3_600 / 60,
+        resto % 60,
+        magnitud / 3_600,
+        magnitud % 3_600 / 60,
+    )
+}
+
 /// Current instant as the machine's local civil stamp
 /// (`YYYY-MM-DDTHH:MM:SS±HH:MM`), for display fields: queue bookkeeping,
 /// log lines and local day windows. Stored event `ts` never use it: every
@@ -195,6 +217,69 @@ mod pruebas {
         assert_eq!(parsear_iso("2026-12-08T00:00:00-03:00"), Some(z));
         assert_eq!(parsear_iso("2026-12-08T03:00:00+00:00"), Some(z));
         assert_eq!(parsear_iso("2026-12-08T03:00:00+0000"), Some(z));
+    }
+
+    #[test]
+    fn local_stamp_applies_each_side_of_a_dst_change_to_a_fixed_date() {
+        // America/New_York rules, supplied as the offsets the zone is in
+        // force on each side: standard time in winter, daylight in summer.
+        let winter = parsear_iso("2026-01-15T12:00:00Z").unwrap() as i64;
+        let summer = parsear_iso("2026-07-15T12:00:00Z").unwrap() as i64;
+        assert_eq!(
+            instante_local_de(winter, -5 * 3_600),
+            "2026-01-15T07:00:00-05:00"
+        );
+        assert_eq!(
+            instante_local_de(summer, -4 * 3_600),
+            "2026-07-15T08:00:00-04:00"
+        );
+        // Spring forward (2026-03-08): 01:59:59 standard is followed by
+        // 03:00:00 daylight; the 02:00 hour never stamps.
+        let before_spring = parsear_iso("2026-03-08T06:59:59Z").unwrap() as i64;
+        let after_spring = parsear_iso("2026-03-08T07:00:00Z").unwrap() as i64;
+        assert_eq!(
+            instante_local_de(before_spring, -5 * 3_600),
+            "2026-03-08T01:59:59-05:00"
+        );
+        assert_eq!(
+            instante_local_de(after_spring, -4 * 3_600),
+            "2026-03-08T03:00:00-04:00"
+        );
+        // Fall back (2026-11-01): the 01:00 hour stamps twice, told apart
+        // only by the offset.
+        let before_fall = parsear_iso("2026-11-01T05:59:59Z").unwrap() as i64;
+        let after_fall = parsear_iso("2026-11-01T06:00:00Z").unwrap() as i64;
+        assert_eq!(
+            instante_local_de(before_fall, -4 * 3_600),
+            "2026-11-01T01:59:59-04:00"
+        );
+        assert_eq!(
+            instante_local_de(after_fall, -5 * 3_600),
+            "2026-11-01T01:00:00-05:00"
+        );
+    }
+
+    #[test]
+    fn local_stamp_keeps_the_offset_shape_without_dst_and_at_zero() {
+        // A fixed-offset zone stamps the same offset in January and July.
+        let winter = parsear_iso("2026-01-15T12:00:00Z").unwrap() as i64;
+        let summer = parsear_iso("2026-07-15T12:00:00Z").unwrap() as i64;
+        assert_eq!(
+            instante_local_de(winter, 5 * 3_600 + 1_800),
+            "2026-01-15T17:30:00+05:30"
+        );
+        assert_eq!(
+            instante_local_de(summer, 5 * 3_600 + 1_800),
+            "2026-07-15T17:30:00+05:30"
+        );
+        // Zero offset stamps `+00:00`, never `Z`; a negative offset rolls
+        // the civil date back across midnight.
+        assert_eq!(instante_local_de(winter, 0), "2026-01-15T12:00:00+00:00");
+        let early = parsear_iso("2026-01-15T01:00:00Z").unwrap() as i64;
+        assert_eq!(
+            instante_local_de(early, -5 * 3_600),
+            "2026-01-14T20:00:00-05:00"
+        );
     }
 
     #[test]
