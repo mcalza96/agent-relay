@@ -7,10 +7,13 @@
 //! (`instalacion::install_service`) and never names launchd or the Task
 //! Scheduler itself. The dev never runs the real path.
 
-use relay_engine_base::instalacion::{describe, InstallAction, ServiceSpec};
+use relay_engine_base::instalacion::ServiceSpec;
+#[cfg(not(target_os = "linux"))]
+use relay_engine_base::instalacion::{describe, InstallAction};
 
 /// Prints the plan: one action line each, with the motor plist text after
-/// its `write` line.
+/// its `write` line. Linux prints its unit instead ([`print_unit`]).
+#[cfg(not(target_os = "linux"))]
 pub fn print_plan(plan: &[InstallAction]) {
     for action in plan {
         println!("{}", describe(action));

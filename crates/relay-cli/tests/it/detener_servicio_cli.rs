@@ -325,8 +325,10 @@ fn descartar_detener_stops_the_tree_when_a_child_interrupt_reactivates_its_paren
 fn descartar_detener_refuses_while_the_turn_still_runs() {
     let m = Mundo::nuevo("TK-9b--PM-a--001");
     let titulo = format!("opencode run --title dev TK-9 [{}]", m.id);
-    let mut hijo = Command::new("sh");
-    hijo.args(["-c", &format!("exec -a '{titulo}' sleep 60")])
+    // `exec -a` is a bash extension: name the process through the spawn.
+    let mut hijo = Command::new("sleep");
+    std::os::unix::process::CommandExt::arg0(&mut hijo, &titulo);
+    hijo.arg("60")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

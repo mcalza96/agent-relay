@@ -289,16 +289,17 @@ pub fn short_temp_dir() -> PathBuf {
 }
 
 /// Resolves the macOS firmlink aliases (`/tmp`, `/var`, `/etc` spell the
-/// same tree as `/private/...`); identity on Windows, where no alias
-/// exists. Pure string rewrite, no IO: resolving another process's cwd is
+/// same tree as `/private/...`); identity elsewhere, where no alias
+/// exists: on Linux the rewrite pointed at a tree that is not there and the
+/// cleanup matched no process under `/tmp`. Pure string rewrite, no IO: resolving another process's cwd is
 /// exactly what must not touch other apps' data.
 #[must_use]
 pub fn resolve_alias(ruta: &str) -> String {
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     {
         ruta.to_string()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
         for alias in ["/tmp", "/var", "/etc"] {
             if ruta == alias || ruta.starts_with(&format!("{alias}/")) {
@@ -802,7 +803,8 @@ pub enum CowClone {
 /// One primitive, split by `cfg` (never an adapter):
 /// - macOS: `cp -cR -p`, after a `cp -c` probe proves the destination
 ///   filesystem clones (free space barely moves); otherwise Unsupported.
-/// - Linux: `cp --reflink=always -a`, which fails closed without reflink.
+/// - Linux: `cp --reflink=auto -a`: a clone where the filesystem has
+///   reflinks, a plain copy where it does not (ext4), like Windows.
 /// - Windows: plain recursive copy (no clone primitive): file mtimes and
 ///   links survive, block sharing does not.
 /// - elsewhere: Unsupported.
@@ -906,12 +908,13 @@ fn cow_available(dst: &Path) -> io::Result<bool> {
     Ok(clona)
 }
 
-/// Linux half of [`clone_dir_cow`]: `--reflink=always` fails closed
-/// without reflink support, which is exactly the fail-open signal.
+/// Linux half of [`clone_dir_cow`]: `--reflink=auto` shares blocks where the
+/// filesystem can and copies them where it cannot. ext4 has no reflinks: with
+/// `always`, no tree on it ever got its dependencies or its seed.
 #[cfg(target_os = "linux")]
 fn linux_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
     let out = std::process::Command::new("cp")
-        .arg("--reflink=always")
+        .arg("--reflink=auto")
         .arg("-a")
         .arg(src)
         .arg(dst)
@@ -921,7 +924,7 @@ fn linux_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
     }
     remove_maybe(dst);
     Ok(CowClone::Unsupported(format!(
-        "cp --reflink=always failed: {}",
+        "cp --reflink=auto failed: {}",
         String::from_utf8_lossy(&out.stderr).trim()
     )))
 }
@@ -1073,29 +1076,23 @@ mod pruebas {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_clone_keeps_mtimes_or_reports_unsupported() {
+    fn linux_clone_copies_on_any_filesystem_and_stays_independent() {
         let d = std::env::temp_dir().join(format!("relay-cow-linux-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let src = seed_fixture(&d);
         let dst = d.join("clone");
-        match clone_dir_cow(&src, &dst).unwrap() {
-            CowClone::Cloned => {
-                assert_eq!(
-                    std::fs::read_to_string(dst.join("a.txt")).unwrap(),
-                    "seed content"
-                );
-                assert_eq!(mtime_of(&dst.join("a.txt")), mtime_of(&src.join("a.txt")));
-                std::fs::write(dst.join("a.txt"), "dev change").unwrap();
-                assert_eq!(
-                    std::fs::read_to_string(src.join("a.txt")).unwrap(),
-                    "seed content"
-                );
-            }
-            CowClone::Unsupported(_) => {
-                assert!(!dst.exists(), "unsupported leaves no seed behind");
-            }
-        }
+        assert_eq!(clone_dir_cow(&src, &dst).unwrap(), CowClone::Cloned);
+        assert_eq!(
+            std::fs::read_to_string(dst.join("a.txt")).unwrap(),
+            "seed content"
+        );
+        assert_eq!(mtime_of(&dst.join("a.txt")), mtime_of(&src.join("a.txt")));
+        std::fs::write(dst.join("a.txt"), "dev change").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(src.join("a.txt")).unwrap(),
+            "seed content"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

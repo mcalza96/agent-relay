@@ -2,9 +2,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_harness::despertar_grok::{
-    cuota_agotada, ocupada_por_pid, spawn_desacoplado, GrokDespertarHarness,
-};
+#[cfg(target_os = "macos")]
+use relay_harness::despertar_grok::spawn_desacoplado;
+use relay_harness::despertar_grok::{cuota_agotada, ocupada_por_pid, GrokDespertarHarness};
 use relay_harness::Harness;
 use std::fs;
 

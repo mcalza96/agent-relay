@@ -322,7 +322,7 @@ mod tests {
     #[cfg(unix)]
     fn a_lowered_child_reads_back_at_niceness_ten() {
         let mut hijo = std::process::Command::new(crate::proceso::shell().expect("unix shell"))
-            .args(["-c", "sleep 30"])
+            .args(["-c", "exec sleep 30"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
