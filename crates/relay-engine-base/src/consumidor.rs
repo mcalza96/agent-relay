@@ -273,9 +273,18 @@ pub fn asegurar(e: &Evento, ahora: f64, criador: &mut impl Criador) -> Resultado
 }
 
 /// Environment of a gate child: no relay identity and no harness session
-/// (IDENTIDAD-NO-SE-HEREDA), whoever queued it.
+/// (IDENTIDAD-NO-SE-HEREDA), whoever queued it. The temporary directory is
+/// the machine's when it declares one: each gate starts the next with its
+/// own environment, so one caller without `TMPDIR` sent every later gate to
+/// a small `/tmp`.
 #[must_use]
 pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
+    entorno_sin_identidad_en(relay, relay_core::entorno::agent_relay_dir().as_deref())
+}
+
+/// [`entorno_sin_identidad`] with its machine dir injected (tests).
+#[must_use]
+pub fn entorno_sin_identidad_en(relay: &Path, maquina: Option<&Path>) -> Vec<(String, String)> {
     let skill = relay.parent().and_then(Path::parent).unwrap_or(relay);
     let mut fuera: Vec<String> = [
         "AGENT_RELAY_BUZON",
@@ -289,7 +298,12 @@ pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
     for a in crate::firmante::adapters(&crate::firmante::dir_adapters(skill)) {
         fuera.extend(a.variables_sesion);
     }
+    let tmp = maquina.and_then(relay_config::tmp_dir_maquina_en);
+    if tmp.is_some() {
+        fuera.push("TMPDIR".to_string());
+    }
     std::env::vars()
         .filter(|(k, _)| !fuera.contains(k))
+        .chain(tmp.map(|t| ("TMPDIR".to_string(), t.display().to_string())))
         .collect()
 }
