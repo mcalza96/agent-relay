@@ -42,6 +42,35 @@ fn falla(motivo: &str) -> i32 {
     2
 }
 
+/// The refusal for an order whose projected state is `Escalated`
+/// (ENTREGAR-RECHAZA-ESCALADO): the state machine never admits a delivery
+/// from that state, so queueing the gate would only burn a full gate run
+/// on an order that ends in `error`. The refusal names the supervisor's
+/// exits (`resolve return|discard`) and the retry launch that keeps the
+/// commit in a new order. Without a projection (or an unreadable one) the
+/// delivery proceeds exactly as before.
+fn escalated_refusal(root: &Path, id: &str, commit: &str) -> Option<String> {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root))?;
+    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
+    let pedido = relay_log::proyeccion::leer(&base, &pid).ok()??;
+    if !matches!(
+        pedido.estado(),
+        relay_core::estado::Estado::Escalated { .. }
+    ) {
+        return None;
+    }
+    let ticket = pedido.ticket().as_str();
+    let raiz = root.display();
+    Some(format!(
+        "[regla:pedido-escalado] el pedido {id} está en estado Escalated: una entrega no se \
+         puede registrar desde ese estado y no se encoló nada. \
+         Decide la salida con `relay resolve {raiz} {id} return \"<motivo>\"` o \
+         `relay resolve {raiz} {id} discard \"<motivo>\"`; para conservar el commit {commit} \
+         en un pedido nuevo: `relay inbox lanzar {raiz} --ticket {ticket} --prompt <prompt> \
+         --retry {commit} --causa <causa>`"
+    ))
+}
+
 /// The delivery itself (`deliver`): every rule at once, then the cached
 /// green, the gate record, or the queued gate.
 fn entregar(
@@ -52,6 +81,11 @@ fn entregar(
     revisar: bool,
     probar: bool,
 ) -> Result<Value, String> {
+    // ENTREGAR-RECHAZA-ESCALADO: before the rules and before any gate
+    // enqueue (both lanes share this entry), an escalated order refuses.
+    if let Some(rechazo) = escalated_refusal(root, id, commit) {
+        return Err(rechazo);
+    }
     let git = GitCli;
     let entry = match entrada(root, id, &git) {
         Ok(e) => delivery::live_entry(e)?,

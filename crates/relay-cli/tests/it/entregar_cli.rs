@@ -324,6 +324,35 @@ fn native_entregar_enqueues_the_gate() -> Result<(), String> {
     Ok(())
 }
 
+/// ENTREGAR-RECHAZA-ESCALADO: an order projected `Escalated` refuses
+/// before the rules and before any gate enqueue, naming the supervisor's
+/// exits and the retry launch that keeps the commit.
+#[test]
+fn entregar_rechaza_un_pedido_escalado_sin_encolar() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.sembrar_escalado()?;
+    let antes = m.filas_gate()?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip.clone()]);
+    assert_eq!(rc, 2, "an escalated order refuses the delivery: {out}{err}");
+    assert!(err.contains("[regla:pedido-escalado]"), "{err}");
+    for esperado in [
+        "relay resolve ".to_string(),
+        format!("{ID} return \"<motivo>\""),
+        format!("{ID} discard \"<motivo>\""),
+        "relay inbox lanzar ".to_string(),
+        "--ticket RT-1".to_string(),
+        format!("--retry {} --causa <causa>", m.tip),
+    ] {
+        assert!(err.contains(&esperado), "missing {esperado} in {err}");
+    }
+    assert_eq!(
+        m.filas_gate()?,
+        antes,
+        "no gate row was queued for an escalated order: {err}"
+    );
+    Ok(())
+}
+
 /// An analysis-only delivery (empty commit) is recorded marked
 /// `sin_diff` with no PR and no gate run, and is NOT closed in this turn:
 /// `entregar` runs inside the live dev's session and `cerrar` demands an
@@ -350,6 +379,35 @@ impl Mundo {
             json!({"id": ID, "status": "lanzado"}).to_string(),
         )
         .map_err(|e| e.to_string())
+    }
+
+    /// Seeds the projected state `Escalated` for this order: the row
+    /// `relay_log::proyeccion::leer` reads, the one `relay resolve`
+    /// leaves (ESTADO-ESCALADO).
+    fn sembrar_escalado(&self) -> Result<(), String> {
+        let mut base =
+            relay_log::conectar(&relay_log::ruta_db(&self.root)).map_err(|e| e.to_string())?;
+        let pedido: relay_core::estado::Pedido = serde_json::from_value(json!({
+            "id": ID,
+            "ticket": "RT-1",
+            "rama": format!("dev/{ID}"),
+            "pr": null,
+            "intentos": [],
+            "estado": {"Escalated": {"class": "rework_not_converging"}},
+        }))
+        .map_err(|e| e.to_string())?;
+        let tx = base.transaction().map_err(|e| e.to_string())?;
+        relay_log::proyeccion::guardar(&tx, &pedido, "2026-12-22T00:00:00Z")
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// Gate queue rows of this gestión, as `entregar` would enqueue one.
+    fn filas_gate(&self) -> Result<usize, String> {
+        let gestion = self.root.parent().unwrap_or(&self.root);
+        relay_gate::cola_io::leer(gestion)
+            .map(|filas| filas.len())
+            .map_err(|e| e.to_string())
     }
 
     fn contador(&self) -> usize {
