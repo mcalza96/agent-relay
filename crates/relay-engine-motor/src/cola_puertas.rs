@@ -390,6 +390,18 @@ pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
             OutsideQueue::Closed(detalle) => RowOutcome::Replaced(detalle),
         };
     }
+    let place = Place {
+        project: project.clone(),
+        gestion: gestion.to_path_buf(),
+        root: root.clone(),
+        tool: tool.to_path_buf(),
+    };
+    // Taking the row asks the same merge veto before any gate work: a
+    // returned order withdraws its row here (`reemplazado`, never a red),
+    // instead of running its suite and only stopping at the push.
+    if let Some(detalle) = place.veto(pr, &fila.id) {
+        return RowOutcome::Replaced(first_line(&detalle));
+    }
     let base = match text_of(fila, "base").filter(|b| !b.is_empty()) {
         Some(base) => base,
         None => match traer_main(&GitCli, &project) {
@@ -398,12 +410,7 @@ pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
         },
     };
     let mundo = MergeWorld {
-        place: Place {
-            project: project.clone(),
-            gestion: gestion.to_path_buf(),
-            root: root.clone(),
-            tool: tool.to_path_buf(),
-        },
+        place,
         numero: pr,
         fila: fila.id.clone(),
         candados_ok: text_of(fila, "candados_ok"),

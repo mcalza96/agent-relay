@@ -1,0 +1,4 @@
+# RUST-12 (M-79): `unwrap`/`expect` stay denied in product code
+# (`[workspace.lints.clippy]` in Cargo.toml); tests are the exception.
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true

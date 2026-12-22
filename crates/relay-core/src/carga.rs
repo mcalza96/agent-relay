@@ -83,8 +83,7 @@ pub fn memory() -> Map<String, Value> {
         );
     }
     #[cfg(windows)]
-    if m.is_empty() {
-        let mut sys = sysinfo::System::new();
+    if let Some(mut sys) = sysinfo::System::new().ok().filter(|_| m.is_empty()) {
         sys.refresh_memory();
         if sys.total_memory() > 0 {
             let free = sys.free_memory();

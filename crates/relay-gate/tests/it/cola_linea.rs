@@ -78,6 +78,30 @@ fn without_gate_id_the_book_row_is_matched_by_sha_after_enqueue() {
 }
 
 #[test]
+fn the_tested_tree_of_a_merge_row_is_its_fusion_not_its_head() {
+    let merge = fila(
+        json!({"id":"G-6","tipo":"merge","sha":"cabeza0123456789","fusion":"fusion0123456789"}),
+    );
+    assert_eq!(merge.arbol_probado(), Some("fusion0123456789"));
+    let sin_fusion = fila(json!({"id":"G-7","tipo":"merge","sha":"cabeza0123456789"}));
+    assert_eq!(sin_fusion.arbol_probado(), None);
+    let entrega = fila(json!({"id":"G-8","tipo":"entrega","sha":"entrega0123456789"}));
+    assert_eq!(entrega.arbol_probado(), Some("entrega0123456789"));
+}
+
+#[test]
+fn a_merge_row_finds_its_book_row_by_fusion() {
+    let p = fila(
+        json!({"id":"G-9","tipo":"merge","pr":11,"sha":"cabeza0123456789","fusion":"fusion0123456789","encolado":"2026-12-07T10:00"}),
+    );
+    let libro = vec![
+        json!({"sha":"cabeza0123456789","inicio":"2026-12-07T10:05","n":1}),
+        json!({"sha":"fusion0123456789","inicio":"2026-12-07T10:06","n":2}),
+    ];
+    assert_eq!(fila_resultado(&libro, &p).unwrap()["n"], 2);
+}
+
+#[test]
 fn a_delivery_outside_the_queue_keeps_the_compact_form_and_the_engine_suffix() {
     let p = fila(json!({"id":"G-5","tipo":"entrega","estado":"ok","sha":"0123456789abcdef"}));
     assert_eq!(

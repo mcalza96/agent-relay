@@ -507,16 +507,20 @@ pub fn skill_dir() -> PathBuf {
 /// worktrees: the single owner of the `.scrum-worktrees` spelling.
 pub const WORKTREES: &str = ".scrum-worktrees";
 
+/// `<parent>/.scrum-worktrees`: the directory beside every repository (or
+/// under the user's home, for the machine-wide roots) that holds each
+/// repository's [`worktrees_root`].
+#[must_use]
+pub fn worktrees_dir(parent: &Path) -> PathBuf {
+    parent.join(WORKTREES)
+}
+
 /// `<parent>/.scrum-worktrees/<repo>`: where the managed worktrees of
 /// `project` (dev requests, lines, warm gate slots) live.
 #[must_use]
 pub fn worktrees_root(project: &Path) -> PathBuf {
     let nombre = project.file_name().unwrap_or_default();
-    project
-        .parent()
-        .unwrap_or(project)
-        .join(WORKTREES)
-        .join(nombre)
+    worktrees_dir(project.parent().unwrap_or(project)).join(nombre)
 }
 
 /// Bytes under `dir`, without following symlinks.
@@ -963,6 +967,18 @@ mod pruebas {
             "a directory is not replaced"
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn worktrees_root_lives_under_worktrees_dir() {
+        let parent = Path::new("/x");
+        let dir = worktrees_dir(parent);
+        assert_eq!(dir.parent(), Some(parent));
+        assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new(WORKTREES)));
+        let project = parent.join("app");
+        assert_eq!(worktrees_root(&project), dir.join("app"));
+        let home = Path::new("/home/u");
+        assert_eq!(worktrees_dir(home).parent(), Some(home));
     }
 
     fn mtime_of(path: &Path) -> std::time::SystemTime {

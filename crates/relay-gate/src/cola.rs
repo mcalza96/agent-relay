@@ -93,6 +93,23 @@ pub struct Entrada {
     pub resto: Map<String, Value>,
 }
 
+impl Entrada {
+    /// The tested tree of this row: a merge row's `fusion`, else the
+    /// delivery's `sha`. A merge row keeps the PR head in `sha`, so its
+    /// head is never the tested tree; without `fusion` there is none.
+    #[must_use]
+    pub fn arbol_probado(&self) -> Option<&str> {
+        if self.tipo == "merge" {
+            self.resto
+                .get("fusion")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        } else {
+            self.sha.as_deref().filter(|s| !s.is_empty())
+        }
+    }
+}
+
 /// Verdict of the running attempt, written by the child.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VerdictoFila {

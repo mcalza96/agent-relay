@@ -65,7 +65,7 @@ impl Mundo {
         )
         .unwrap();
         let base_sha = correr(&app, "git", &["rev-parse", "HEAD"]);
-        let dir = base.join(".scrum-worktrees").join("app").join(ID);
+        let dir = relay_core::fs::worktrees_root(&app).join(ID);
         let rama = format!("dev/{ID}");
         let dir_s = dir.to_string_lossy().to_string();
         correr(

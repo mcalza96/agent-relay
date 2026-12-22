@@ -382,7 +382,9 @@ pub fn m3_rojos(f: &Fuentes, v: &Ventana) -> Medida {
             let verde = f.gates.iter().find(|g| {
                 g.ts.is_some_and(|t| t > *primero)
                     && g.texto("etapa") == "main-post-merge"
-                    && ["ok", "verde", "ok-incremental"].contains(&g.texto("resultado"))
+                    // `verde` is the legacy value on historical rows; kept here only.
+                    && (relay_core::resultado_gate::es_resultado_verde(g.texto("resultado"))
+                        || g.texto("resultado") == "verde")
             });
             match verde.and_then(|g| Ts::horas(Some(*primero), g.ts)) {
                 Some(h) => format!("{h:.2} h"),

@@ -295,7 +295,7 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
     let id = "T-1";
-    let dir = base.join(".scrum-worktrees").join("app").join(id);
+    let dir = relay_core::fs::worktrees_root(&app).join(id);
     std::fs::write(
         root.join(".lanzar/log"),
         format!(

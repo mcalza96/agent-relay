@@ -33,18 +33,16 @@ fn candidatas<'a>(libro: &'a [Value], p: &Entrada) -> Vec<&'a Value> {
         .filter(|f| !p.id.is_empty() && texto(f, "gate_id") == p.id)
         .collect();
     if por_id.is_empty() {
-        let sha = p.sha.clone().unwrap_or_default().to_lowercase();
+        // The book keys its rows by the tested tree, so a merge row matches
+        // by its fusion, never by the PR head in `sha` (`Entrada::arbol_probado`).
+        let probado = p.arbol_probado().unwrap_or_default().to_lowercase();
         let encolado = resto(p, "encolado");
         libro
             .iter()
             .filter(|f| {
-                let de = if texto(f, "sha_dev").is_empty() {
-                    texto(f, "sha")
-                } else {
-                    texto(f, "sha_dev")
-                };
-                !sha.is_empty()
-                    && de.to_lowercase() == sha
+                !probado.is_empty()
+                    && (texto(f, "sha").to_lowercase() == probado
+                        || texto(f, "sha_dev").to_lowercase() == probado)
                     && (encolado.is_empty() || texto(f, "inicio") >= encolado)
             })
             .collect()

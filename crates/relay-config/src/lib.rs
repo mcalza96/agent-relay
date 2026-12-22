@@ -39,7 +39,7 @@ pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Errores del lector: siempre con la ruta que falla, nunca en silencio.
 #[derive(Debug, thiserror::Error)]
@@ -148,6 +148,18 @@ pub fn tope_maquina_en(dir: &Path, clave: &str) -> Option<f64> {
     let tabla: toml::Table = texto.parse().ok()?;
     let v = tabla.get("topes")?.get(clave)?;
     v.as_float().or_else(|| v.as_integer().map(|n| n as f64))
+}
+
+/// Temporary directory this machine declares: `[resources] tmp_dir` of the
+/// machine config in `dir`. `None` when it is missing, blank or not an
+/// existing directory (fail-open: the caller keeps the one it has).
+#[must_use]
+pub fn tmp_dir_maquina_en(dir: &Path) -> Option<PathBuf> {
+    let texto = std::fs::read_to_string(dir.join("config.toml")).ok()?;
+    let tabla: toml::Table = texto.parse().ok()?;
+    let declarado = tabla.get("resources")?.get("tmp_dir")?.as_str()?.trim();
+    let ruta = PathBuf::from(declarado);
+    (ruta.is_absolute() && ruta.is_dir()).then_some(ruta)
 }
 
 /// Effective tariff table for `proyecto`: the machine table as base, with

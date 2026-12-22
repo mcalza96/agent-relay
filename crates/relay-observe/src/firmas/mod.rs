@@ -7,7 +7,12 @@ use std::{collections::BTreeMap, sync::LazyLock};
 fn rx(patron: &str) -> Regex {
     Regex::new(patron).unwrap_or_else(|e| panic!("firma: regex inválida: {e}"))
 }
-static WT: LazyLock<Regex> = LazyLock::new(|| rx(r#"[^\s'"]*\.scrum-worktrees/[^\s'"]*"#));
+static WT: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r#"[^\s'"]*{}/[^\s'"]*"#,
+        regex::escape(relay_core::fs::WORKTREES)
+    ))
+});
 static ABS: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?:/tmp|/private/tmp|/Users|/home)[^\s'"]*"#));
 static WS: LazyLock<Regex> = LazyLock::new(|| rx(r"\s+"));
 static USO: LazyLock<Regex> = LazyLock::new(|| {
@@ -190,5 +195,21 @@ pub fn ejecutar(op: &str, p: &Value) -> Result<Value, String> {
         "guard_block" => Ok(json!({"firmas": bloqueo_guard(&b, s)})),
         "guard_first_seen" => Ok(json!({"n": usize::from(sesion(&b, s).len() == 1)})),
         _ => Err(format!("signatures: unknown op {op:?}")),
+    }
+}
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    #[test]
+    fn wt_normalization_keeps_the_historical_signature() {
+        let path = format!("/h/{}/app/T-1", relay_core::fs::WORKTREES);
+        assert_eq!(
+            normalizar_comando(&format!("git -C {path} status")),
+            "git -C <wt> status"
+        );
+        assert_eq!(
+            normalizar_comando(&format!("cat '{path}/a.py'")),
+            "cat '<wt>'"
+        );
     }
 }

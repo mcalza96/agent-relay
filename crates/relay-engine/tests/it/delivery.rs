@@ -24,7 +24,7 @@ fn fixture() -> Fixture {
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
     let base = relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
-    let dir = root.join(".scrum-worktrees").join("app").join(ID);
+    let dir = relay_core::fs::worktrees_root(&app).join(ID);
     git(
         &app,
         &[
@@ -559,7 +559,7 @@ fn fixture_rebased() -> Rebased {
     std::fs::write(app.join("a.txt"), "vieja\n").unwrap();
     git(&app, &["commit", "-qam", "base vieja"]);
     let base = git(&app, &["rev-parse", "HEAD"]);
-    let dir = root.join(".scrum-worktrees").join("app").join(ID);
+    let dir = relay_core::fs::worktrees_root(&app).join(ID);
     git(
         &app,
         &[

@@ -186,8 +186,17 @@ fn fila_roja(c: &Caso, fallos: &str) {
     );
 }
 
-/// Fila de merge en rojo sobre el head con un detalle literal.
+/// Fila de merge en rojo sobre el head con un detalle literal. La fila
+/// lleva su fusión en `extra` (como la publica el worker): el árbol
+/// probado es esa fusión, no el head de `sha`.
 fn fila_roja_con(c: &Caso, detalle: &str) {
+    fila_roja_con_fusion(c, detalle, c.head.as_str());
+}
+
+/// Fila de merge en rojo sobre el head con una fusión dada.
+fn fila_roja_con_fusion(c: &Caso, detalle: &str, fusion: &str) {
+    let mut extra = serde_json::Map::new();
+    extra.insert("fusion".to_string(), serde_json::json!(fusion));
     let nuevo = relay_gate::cola::Nuevo {
         proyecto: c.project.display().to_string(),
         nombre: "app".into(),
@@ -199,7 +208,7 @@ fn fila_roja_con(c: &Caso, detalle: &str) {
         clase: Some("mejora".into()),
         quien: Some(ACTOR.into()),
         etapa: Some("merge".into()),
-        extra: Default::default(),
+        extra,
         ahora_ts: 0.0,
         ahora_iso: AHORA.into(),
     };
@@ -215,7 +224,40 @@ fn fila_roja_con(c: &Caso, detalle: &str) {
         .find(|f| f.id == salida.fila.id)
         .expect("fila roja");
     fila.estado = "rojo".into();
+    // Como el worker tras la fusión: la fila viva (la del primer encolado,
+    // que el dedup devuelve) lleva la fusión publicada en su resto.
+    fila.resto
+        .insert("fusion".to_string(), serde_json::json!(fusion));
     relay_gate::cola_io::escribir(&c.gestion, &filas).expect("cierra la fila en rojo");
+}
+
+/// Segundo commit del PR (su padre ya no es main) y una fusión sintetizada
+/// con primer padre `origin/main`: el árbol probado cuelga del main actual
+/// aunque el head no. Deja `c.head` en el segundo commit y devuelve la fusión.
+fn fusion_sobre_main(c: &mut Caso) -> String {
+    c.repo.write("a.txt", "tres\n").unwrap();
+    c.repo.commit("pr2").unwrap();
+    let head = c.repo.head().to_string();
+    let main = c
+        .repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
+    let tree = c.repo.git(&["write-tree"]).unwrap();
+    let fusion = c
+        .repo
+        .git(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            &main,
+            "-p",
+            &head,
+            "-m",
+            "fusion sintetizada",
+        ])
+        .unwrap();
+    c.head = head;
+    fusion
 }
 
 fn encoladas_merge(c: &Caso) -> i64 {
@@ -362,6 +404,95 @@ fn con_main_nuevo_el_rojo_propio_reencola_el_mismo_head() {
         .unwrap();
     mergear(&por_pr(&c, &f)).expect("main nuevo reencola el mismo head");
     assert_eq!(encoladas_merge(&c), 2, "una EncoladaMerge nueva");
+}
+
+/// ROJO-LEE-FUSION: un rojo propio sobre la fusión probada (primer padre
+/// = `origin/main`) no reencola, aunque el head de la PR no cuelgue de
+/// main. Sobre el head, el dictamen veía «main avanzó» siempre.
+#[test]
+fn un_rojo_propio_no_reencola_cuando_la_fusion_cuelga_del_main_actual() {
+    let mut c = caso();
+    let fusion = fusion_sobre_main(&mut c);
+    lanzar(&c);
+    recibo(&c);
+    let f = FakeGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    entrega_verde(&c, &[TEST_ENTREGA]);
+    fila_roja_con_fusion(
+        &c,
+        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {FALLO_PROPIO}"),
+        &fusion,
+    );
+    let e = mergear(&por_pr(&c, &f)).expect_err("el rojo propio no reencola");
+    assert!(e.contains("toca tests de la PR"), "{e}");
+    assert_eq!(encoladas_merge(&c), 1, "sin EncoladaMerge nueva");
+}
+
+/// ROJO-LEE-FUSION: la misma fila, con `origin/main` ya adelantado al
+/// primer padre de la fusión, sí reencola el mismo head.
+#[test]
+fn un_rojo_propio_reencola_cuando_main_avanza_sobre_la_fusion() {
+    let mut c = caso();
+    let fusion = fusion_sobre_main(&mut c);
+    lanzar(&c);
+    recibo(&c);
+    let f = FakeGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    entrega_verde(&c, &[TEST_ENTREGA]);
+    fila_roja_con_fusion(
+        &c,
+        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {FALLO_PROPIO}"),
+        &fusion,
+    );
+    let viejo_main = c
+        .repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
+    let arbol = c.repo.git(&["write-tree"]).unwrap();
+    let nuevo_main = c
+        .repo
+        .git(&[
+            "commit-tree",
+            &arbol,
+            "-p",
+            &viejo_main,
+            "-m",
+            "main avanza",
+        ])
+        .unwrap();
+    c.repo
+        .git(&["update-ref", "refs/remotes/origin/main", &nuevo_main])
+        .unwrap();
+    let salida = mergear(&por_pr(&c, &f)).expect("main adelantado reencola");
+    assert_eq!(salida["estado"], "merge-encolado", "{salida}");
+    assert_eq!(encoladas_merge(&c), 2, "una EncoladaMerge nueva");
+}
+
+/// ROJO-LEE-FUSION: `rojo_de` lee el rojo sobre la fusión: la fila del
+/// libro se encuentra por la fusión (el libro no guarda el head) y sus
+/// fallos son los del rojo, aunque el detalle no nombre tests.
+#[test]
+fn el_rojo_de_merge_se_lee_sobre_la_fusion_probada() {
+    let c = caso();
+    let fusion = "fusion-sintetica-001";
+    fila_roja_con_fusion(&c, "gate rechazado (1); se conserva el worktree", fusion);
+    relay_log::gate::record_at(
+        &c.gestion,
+        &json!({
+            "inicio": AHORA, "proyecto": "app", "ticket": "T", "pr": 7,
+            "clase": "mejora", "sha": fusion, "tree": "t", "etapa": "mergear",
+            "modo": "incremental", "resultado": "rojo",
+            "tests": [], "fallos": [FALLO_PROPIO],
+        }),
+    )
+    .expect("libro de la fusion");
+    let leido =
+        relay_engine_servicio::reencolar::rojo_de(&c.gestion, &c.head).expect("fila roja del head");
+    assert_eq!(leido.fusion.as_deref(), Some(fusion));
+    assert!(leido.juez.is_some(), "la fila del libro es la de la fusion");
+    assert_eq!(leido.fallos, vec![FALLO_PROPIO.to_string()]);
 }
 
 /// El dictamen de main: base de la fusión distinta de `origin/main`.

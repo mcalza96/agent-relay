@@ -121,10 +121,10 @@ fn derivar(
         if !vistos_pedidos.insert(pedido.to_string()) {
             continue;
         }
-        let paso = matches!(
-            ev.get("resultado").and_then(Value::as_str),
-            Some("ok" | "ok-incremental")
-        );
+        let paso = ev
+            .get("resultado")
+            .and_then(Value::as_str)
+            .is_some_and(relay_core::resultado_gate::es_resultado_verde);
         primera.push((t, paso));
     }
     Deriva { devol, primera }
