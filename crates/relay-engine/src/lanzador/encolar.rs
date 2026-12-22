@@ -97,13 +97,21 @@ pub(crate) fn real(p: &Path) -> PathBuf {
 }
 
 /// `_infer_expected`: `<epic>/reports/<T>.md` from the prompt's epic folder.
+/// Components, never text: a Windows prompt path is spelled with `\`, so
+/// searching the display string for `/epic-` missed it and dropped the field.
 fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
-    let texto = prompt.to_string_lossy();
-    let i = texto.find("/epic-")?;
-    let epic = texto[i + 1..].split('/').next()?;
-    texto[i + 1..]
-        .contains('/')
-        .then(|| format!("{epic}/reports/{ticket}.md"))
+    let mut componentes = prompt.components().peekable();
+    let mut primero = true;
+    while let Some(componente) = componentes.next() {
+        let epic = componente.as_os_str().to_string_lossy();
+        // Not the first component: the epic folder lives under a parent
+        // (the old `/epic-` search required that leading separator).
+        if !primero && epic.starts_with("epic-") && componentes.peek().is_some() {
+            return Some(format!("{epic}/reports/{ticket}.md"));
+        }
+        primero = false;
+    }
+    None
 }
 
 /// The motor state of one entry (`store.estado_recibo`).

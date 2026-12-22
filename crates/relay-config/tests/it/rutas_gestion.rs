@@ -231,7 +231,7 @@ fn gestion_relativa_del_principal_se_resuelve_contra_el_principal() {
     sin_gestion_en_env();
     let m = mundo_worktree(None);
     escribir_local(&m.principal, "gestion = \"mi-gestion\"\n");
-    let esperada = std::fs::canonicalize(&m.principal)
+    let esperada = relay_core::fs::canonical(&m.principal)
         .expect("principal")
         .join("mi-gestion");
     assert_eq!(rutas::gestion_declarada(&m.efimero), esperada);
