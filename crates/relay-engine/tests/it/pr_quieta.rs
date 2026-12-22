@@ -132,17 +132,11 @@ fn run(world: FakeWorld, id: &str, receipt: Value, now: f64, fx: Fx) -> (FakeWor
 
 fn base() -> pr_quieta::Entrada {
     pr_quieta::Entrada {
-        pr_abierta: true,
         gate_rojo: false,
         gate_verde: false,
-        firma_pedida: false,
         ronda_en_curso: false,
-        ronda_desde: None,
         firmada: false,
-        merge_encolado: false,
         merge_en_cola: false,
-        diff_vacio: false,
-        recibo_cerrado: false,
     }
 }
 
@@ -158,7 +152,7 @@ fn decide_next_step_from_facts() {
             "red gate",
             pr_quieta::Entrada {
                 gate_rojo: true,
-                firma_pedida: true,
+                firmada: true,
                 ..base()
             },
             Some((Paso::GateRojo, Dueno::Pm)),
@@ -167,7 +161,6 @@ fn decide_next_step_from_facts() {
             "a live queue row supersedes an older red of the same head",
             pr_quieta::Entrada {
                 gate_rojo: true,
-                firma_pedida: true,
                 merge_en_cola: true,
                 ..base()
             },
@@ -175,16 +168,12 @@ fn decide_next_step_from_facts() {
         ),
         (
             "missing signature",
-            pr_quieta::Entrada {
-                firma_pedida: true,
-                ..base()
-            },
+            base(),
             Some((Paso::FirmaPedida, Dueno::Po)),
         ),
         (
             "a running lens round holds the signature step",
             pr_quieta::Entrada {
-                firma_pedida: true,
                 ronda_en_curso: true,
                 ..base()
             },
@@ -194,36 +183,15 @@ fn decide_next_step_from_facts() {
             "ready to merge",
             pr_quieta::Entrada {
                 gate_verde: true,
-                firma_pedida: true,
                 firmada: true,
                 ..base()
             },
             Some((Paso::ListaParaMerge, Dueno::Pm)),
         ),
         (
-            "empty diff on a closed receipt",
-            pr_quieta::Entrada {
-                diff_vacio: true,
-                recibo_cerrado: true,
-                ..base()
-            },
-            Some((Paso::CierreVacio, Dueno::Pm)),
-        ),
-        (
-            "empty diff wins over red",
-            pr_quieta::Entrada {
-                gate_rojo: true,
-                diff_vacio: true,
-                recibo_cerrado: true,
-                ..base()
-            },
-            Some((Paso::CierreVacio, Dueno::Pm)),
-        ),
-        (
             "red wins over signature",
             pr_quieta::Entrada {
                 gate_rojo: true,
-                firma_pedida: true,
                 ..base()
             },
             Some((Paso::GateRojo, Dueno::Pm)),
@@ -232,28 +200,24 @@ fn decide_next_step_from_facts() {
             "green but unsigned waits for the signature",
             pr_quieta::Entrada {
                 gate_verde: true,
-                firma_pedida: true,
                 ..base()
             },
             Some((Paso::FirmaPedida, Dueno::Po)),
         ),
         (
-            "forge-closed PR",
+            "gate still running",
             pr_quieta::Entrada {
-                pr_abierta: false,
-                gate_rojo: true,
+                firmada: true,
                 ..base()
             },
             None,
         ),
-        ("gate still running", base(), None),
         (
             "merge already queued",
             pr_quieta::Entrada {
                 gate_verde: true,
-                firma_pedida: true,
                 firmada: true,
-                merge_encolado: true,
+                merge_en_cola: true,
                 ..base()
             },
             None,
@@ -335,6 +299,36 @@ fn the_registration_red_check_record_is_not_a_red_gate() {
     );
     let (_, fx) = run(world(), "r1", receipt, NOW, Fx::default());
     assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "firma-pedida");
+}
+
+/// The step comes from the forge listing and the gate rows alone. A PR the
+/// forge no longer lists open is not watched, and an old receipt that still
+/// carries retired keys (`merge_queued`, a `cierre-vacio` mark) reads as any
+/// other.
+#[test]
+fn only_the_listing_and_the_rows_decide_the_step() {
+    let receipt = delivered(
+        "r1",
+        "/repo",
+        5,
+        "h2",
+        json!({
+            "merge_queued": true,
+            "pr_quieta": {"pr": 5, "head": "h2", "paso": "cierre-vacio",
+                          "desde": NOW - QUIET_S, "avisado": false},
+        }),
+    );
+    let world = |open: u64| FakeWorld {
+        open_prs: Some(BTreeSet::from([open])),
+        red: true,
+        ..FakeWorld::default()
+    };
+    let (_, fx) = run(world(5), "r1", receipt.clone(), NOW, Fx::default());
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "gate-rojo");
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["desde"], json!(NOW));
+    let (_, fx) = run(world(6), "r1", receipt, NOW, Fx::default());
+    assert!(fx.receipts["r1"].get("pr_quieta").is_none());
+    assert!(fx.notices.is_empty(), "{:?}", fx.notices);
 }
 
 /// A red gate row of a head that is back in the merge queue (requeued

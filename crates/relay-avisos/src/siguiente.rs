@@ -825,7 +825,6 @@ fn texto_paso(step: &str) -> &'static str {
         "gate-rojo" => "gate en rojo: rework/relanzar",
         "firma-pedida" => "firma pedida sin firmar",
         "lista-para-merge" => "verde + firmada sin encolar: mergear",
-        "cierre-vacio" => "diff vacío contra main con recibo closed: cerrar la PR en GitHub",
         _ => "esperando el próximo paso",
     }
 }
