@@ -4,20 +4,22 @@
 //! owes the PO one commitment (`rojo:<project>@<test>`) until a later gate
 //! of the same project runs without that test in its reds.
 
-use relay_gate::atribucion::clave;
 use relay_gate::junit::{TestDetail, TestStatus};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The cross-run identity of one test, sanitized for a commitment object:
-/// [`clave`] with every whitespace or control character folded to `_`, so
+/// the gate's own identity ([`relay_gate::reencolable::identidad`], one key
+/// for the failure name `classname > name` and the JUnit detail id
+/// `classname::name`, module paths included) with every whitespace or
+/// control character folded to `_`, so
 /// a parametrized name (`test_x[param value]`) passes
 /// `relay_log::compromiso::objeto_valido` instead of being refused. The
 /// same form is built here when the commitment opens and when a later
 /// gate proves the test green, so the two spellings always meet.
 #[must_use]
 pub fn identidad(test: &str) -> String {
-    clave(test)
+    relay_gate::reencolable::identidad(test)
         .chars()
         .map(|c| {
             if c.is_whitespace() || c.is_control() {
@@ -27,18 +29,6 @@ pub fn identidad(test: &str) -> String {
             }
         })
         .collect()
-}
-
-/// Identity of one JUnit detail row (`classname::name`, the id
-/// `relay_gate::junit` builds): the last `::` becomes the `.` the failure
-/// name (`classname > name`) carries, then [`identidad`] sanitizes it.
-#[must_use]
-fn identidad_desde_detalle(id: &str) -> String {
-    let unido = match id.rsplit_once("::") {
-        Some((clase, nombre)) => format!("{clase}.{nombre}"),
-        None => id.to_string(),
-    };
-    identidad(&unido)
 }
 
 /// The commitment object of one inherited red: `rojo:<project>@<test>`,
@@ -178,12 +168,9 @@ pub fn sync(db: &rusqlite::Connection, req: &SyncRequest<'_>) -> Result<(), Stri
     let pasados: BTreeSet<String> = detalle
         .iter()
         .filter(|d| d.status == TestStatus::Passed)
-        .map(|d| identidad_desde_detalle(&d.id))
+        .map(|d| identidad(&d.id))
         .collect();
-    let vistos: BTreeSet<String> = detalle
-        .iter()
-        .map(|d| identidad_desde_detalle(&d.id))
-        .collect();
+    let vistos: BTreeSet<String> = detalle.iter().map(|d| identidad(&d.id)).collect();
     let rojos: BTreeSet<String> = reds_now.iter().map(|t| identidad(t)).collect();
     for fila in
         relay_log::compromiso::abiertas_con_prefijo(db, &prefijo).map_err(|e| e.to_string())?
@@ -193,7 +180,7 @@ pub fn sync(db: &rusqlite::Connection, req: &SyncRequest<'_>) -> Result<(), Stri
             .as_deref()
             .and_then(|o| o.strip_prefix(&prefijo))
             .unwrap_or("");
-        let paso_en_junit = puerta_verde && pasados.contains(test);
+        let paso_en_junit = puerta_verde && pasados.contains(test) && !rojos.contains(test);
         let ya_no_existe = puerta_verde
             && suite_completa
             && !detalle.is_empty()
@@ -215,7 +202,8 @@ pub fn sync(db: &rusqlite::Connection, req: &SyncRequest<'_>) -> Result<(), Stri
         let texto = format!(
             "rojo heredado en main: el test {test} ya fallaba en la base {base_corta} \
              y pasó en la F del PR #{pr} de {project}; el compromiso queda abierto \
-             hasta que un gate posterior corra sin ese rojo"
+             hasta que un gate posterior lo corra en verde, o hasta que la \
+             suite completa ya no lo tenga"
         );
         let facts = relay_avisos::siguiente::Hechos {
             alarm: Some(texto),
@@ -360,6 +348,23 @@ mod tests {
             abiertas(&db, &objeto).is_empty(),
             "closed by the JUnit proof"
         );
+    }
+
+    #[test]
+    fn a_rust_test_with_a_module_path_closes_when_a_selection_runs_it_green() {
+        const RUST: &str = "relay-core > legacy::tests::cubre_todos";
+        const RUST_ID: &str = "relay-core::legacy::tests::cubre_todos";
+        let (_t, db) = db();
+        let objeto = red_object("costos", RUST);
+        correr(&db, &[RUST.into()], &[RUST.into()]);
+        assert_eq!(abiertas(&db, &objeto).len(), 1);
+        // Skipped in a complete suite: it still exists and proved nothing.
+        let saltado = [detalle(RUST_ID, TestStatus::Skipped)];
+        correr_con(&db, &[], &[], &saltado, true, true);
+        assert_eq!(abiertas(&db, &objeto).len(), 1, "a skipped test stays owed");
+        let pasado = [detalle(RUST_ID, TestStatus::Passed)];
+        correr_con(&db, &[], &[], &pasado, false, true);
+        assert!(abiertas(&db, &objeto).is_empty(), "closed by its green run");
     }
 
     #[test]
