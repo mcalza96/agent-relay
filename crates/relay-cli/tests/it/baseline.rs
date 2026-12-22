@@ -149,7 +149,6 @@ fn desconocidos_nunca_delegan_a_python() {
         "barrido",
         "barrido_maquina",
         "frontera",
-        "gate_cola",
         "harness",
         "proyectos",
         "roles",
