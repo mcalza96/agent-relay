@@ -1113,41 +1113,48 @@ static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::ne
 /// cwd/environ on macOS) read empty on their row, never as missing rows.
 #[must_use]
 pub fn listar() -> Option<Vec<ProcesoInfo>> {
-    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+    use sysinfo::{Pid, ProcessRefreshKind, System, UpdateKind};
+    let numeros = ProcessRefreshKind::new().with_cpu().with_memory();
+    let con_textos = |clase: ProcessRefreshKind| {
+        clase
+            .with_cwd(UpdateKind::Always)
+            .with_environ(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always)
+            .with_exe(UpdateKind::Always)
+    };
+    // On Linux `sysinfo` also reads every thread, and each one would keep
+    // its own copy of the environment of its process: thousands of threads
+    // cost megabytes nobody reads. There the first refresh takes numbers
+    // only and the second one adds the texts of the real processes.
     let fresco = |sistema: &mut System| {
-        sistema.refresh_processes_specifics(
-            ProcessRefreshKind::new()
-                .with_cpu()
-                .with_memory()
-                .with_cwd(UpdateKind::Always)
-                .with_environ(UpdateKind::Always)
-                .with_cmd(UpdateKind::Always)
-                .with_exe(UpdateKind::Always),
-        );
+        if cfg!(target_os = "linux") {
+            sistema.refresh_processes_specifics(numeros);
+            let reales: Vec<Pid> = sistema
+                .processes()
+                .values()
+                .filter(|p| es_proceso(p))
+                .map(sysinfo::Process::pid)
+                .collect();
+            let textos = con_textos(ProcessRefreshKind::new());
+            for pid in reales {
+                // A process that ended in between keeps its numbers only.
+                sistema.refresh_process_specifics(pid, textos);
+            }
+        } else {
+            sistema.refresh_processes_specifics(con_textos(numeros));
+        }
     };
     let mut guardia = SISTEMA.lock().ok()?;
     let recien_creado = guardia.is_none();
-    let sistema = guardia.get_or_insert_with(|| {
-        System::new_with_specifics(
-            RefreshKind::new().with_processes(
-                ProcessRefreshKind::new()
-                    .with_cpu()
-                    .with_memory()
-                    .with_cwd(UpdateKind::Always)
-                    .with_environ(UpdateKind::Always)
-                    .with_cmd(UpdateKind::Always)
-                    .with_exe(UpdateKind::Always),
-            ),
-        )
-    });
+    let sistema = guardia.get_or_insert_with(System::new);
     if recien_creado {
-        // cpu_usage is the delta between two snapshots. The construction
-        // above took the first one, which only seeds each process baseline:
-        // the next refresh still reads 0. Refresh now, wait the minimum
-        // interval and refresh again, so the first call in a process
-        // reports real CPU. Later calls have their baseline and refresh
-        // right away.
-        fresco(sistema);
+        // cpu_usage is the delta between two snapshots, and the first one
+        // only seeds each process baseline: the next refresh still reads 0.
+        // Refresh twice, wait the minimum interval and refresh again, so the
+        // first call in a process reports real CPU. Later calls have their
+        // baseline and refresh right away.
+        sistema.refresh_processes_specifics(numeros);
+        sistema.refresh_processes_specifics(numeros);
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     }
     fresco(sistema);
@@ -1778,6 +1785,29 @@ mod tests {
             !tabla.iter().any(|p| p.name == "relay-hilo"),
             "a thread is listed as a process"
         );
+    }
+
+    /// The kept snapshot holds the texts of the processes, never a copy of
+    /// them per thread: on Linux that was megabytes on a busy machine.
+    #[test]
+    fn listar_reads_the_texts_of_processes_but_not_of_their_threads() {
+        let (soltar, espera) = std::sync::mpsc::channel::<()>();
+        let hilo = std::thread::spawn(move || espera.recv().is_ok());
+        let tabla = super::listar().expect("snapshot readable");
+        let propio = std::process::id();
+        let fila = tabla.iter().find(|p| p.pid == propio).expect("own row");
+        assert!(!fila.environ.is_empty(), "own environment is read");
+        assert!(!fila.cmdline.is_empty(), "own argv is read");
+        let guardia = super::SISTEMA.lock().expect("snapshot");
+        let con_copia = guardia
+            .iter()
+            .flat_map(|s| s.processes().values())
+            .filter(|p| !super::es_proceso(p) && !p.environ().is_empty())
+            .count();
+        drop(guardia);
+        soltar.send(()).expect("thread waits");
+        assert!(hilo.join().expect("thread ends"));
+        assert_eq!(con_copia, 0, "threads keep a copy of the environment");
     }
 
     #[test]
