@@ -74,6 +74,35 @@ fn a_step_launches_as_many_children_as_the_slots_allow_and_writes_each_owner() {
     assert_eq!(filas.iter().filter(|p| p.estado == "encolado").count(), 1);
 }
 
+/// Stands for a child faster than its parent: at launch it reads whether
+/// the queue lock is already free, which is when it would claim its row.
+struct HijoRapido {
+    bloqueo_libre: bool,
+}
+
+impl Lanzador for HijoRapido {
+    fn lanzar(&mut self, gestion: &Path, _fila: &Entrada) -> Result<u32, String> {
+        let ruta = gestion.join(".sesiones").join(cola_io::BLOQUEO);
+        self.bloqueo_libre = relay_core::fs::try_lock_path(&ruta).is_ok();
+        Ok(9001)
+    }
+}
+
+/// A child that claimed its row before the owner was written refused it and
+/// left the row `corriendo` with a dead owner (mcview G-428, 20 minutes).
+#[test]
+fn a_child_cannot_claim_its_row_before_its_pid_is_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", "T-1"), "t").unwrap();
+    let mut hijo = HijoRapido {
+        bloqueo_libre: true,
+    };
+    paso::paso(dir.path(), cupo(1, 0), &mut hijo, 1).unwrap();
+    assert!(!hijo.bloqueo_libre, "the child starts under the queue lock");
+    let filas = cola_io::leer(dir.path()).unwrap();
+    assert_eq!(filas[0].resto.get("dueno"), Some(&Value::from(9001)));
+}
+
 #[test]
 fn a_full_queue_step_launches_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -211,7 +240,9 @@ fn rescue_leaves_a_row_with_a_live_owner_alone() {
         .unwrap()
         .unwrap();
     let yo = std::process::id();
-    cola_io::anotar_dueno(dir.path(), &tomada.id, yo).unwrap();
+    cola_io::lanzar_con_dueno(dir.path(), &tomada.id, || Ok(yo))
+        .unwrap()
+        .unwrap();
     let hechos = paso::rescatar(dir.path(), 2.0, "2030-01-01T00:00:00+00:00").unwrap();
     assert!(hechos.is_empty());
     let filas = cola_io::leer(dir.path()).unwrap();
