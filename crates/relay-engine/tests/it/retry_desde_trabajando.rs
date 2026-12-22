@@ -66,6 +66,7 @@ fn cabeza(project: &Path) -> String {
 fn mundo() -> Mundo {
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     let (project, gestion) = (base.join("app"), base.join("gestion"));
     let root = gestion.join("inbox");
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();

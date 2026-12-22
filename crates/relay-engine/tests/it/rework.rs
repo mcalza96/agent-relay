@@ -28,6 +28,7 @@ struct Caso {
 fn caso() -> Caso {
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");

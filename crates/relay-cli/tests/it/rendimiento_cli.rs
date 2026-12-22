@@ -54,6 +54,9 @@ impl Mundo {
         for d in [&gestion, &machine, &home, &repo] {
             std::fs::create_dir_all(d).expect("dir");
         }
+        // The in-process worktrees_root and the spawned rendimiento
+        // resolve through the same registry dir.
+        std::env::set_var("AGENT_RELAY_DIR", &machine);
         std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
         // Un repo de verdad: la raíz de worktrees se resuelve con git.
         let estado = Command::new("git")
@@ -408,7 +411,9 @@ fn disco_mide_las_rutas_administradas() {
     );
     assert_eq!(de("sesiones")["bytes"], serde_json::json!(100));
     assert_eq!(de("inbox/.relay")["bytes"], serde_json::json!(200));
-    assert_eq!(de("~/.agent-relay")["bytes"], serde_json::json!(300));
+    // The registry dir now also holds the planted worktree file
+    // (400) next to its own registro (300).
+    assert_eq!(de("~/.agent-relay")["bytes"], serde_json::json!(700));
     let cache_fila = de("cache ([resources.cache])");
     assert_eq!(cache_fila["bytes"], serde_json::json!(600));
     assert_eq!(

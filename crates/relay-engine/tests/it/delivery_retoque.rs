@@ -26,6 +26,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", root.join(".agent-relay"));
     let app = root.join("app");
     let base = relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
     let dir = relay_core::fs::worktrees_root(&app).join(ID);

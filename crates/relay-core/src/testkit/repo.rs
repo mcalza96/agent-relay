@@ -280,9 +280,17 @@ impl Builder {
     }
 
     /// Materializes a cheap copy of its own in a new dir.
+    ///
+    /// Pins the process `AGENT_RELAY_DIR` at `<base>/.agent-relay`:
+    /// the registry dir `relay_in` hands spawned binaries, so the
+    /// in-process path spellings (`worktrees_root`, which resolves
+    /// through that same variable) and the spawned relay agree on
+    /// where this test's worktrees live, each test in its own base.
+    /// A test that needs another registry pins it again itself.
     pub fn build(self) -> FixtureResult<Repo> {
         let template = template()?;
         let base = unique_dir("test")?;
+        std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
         write_tree(&template.entries, &base)?;
         let app = base.join("app");
         let origin = base.join("origin.git");

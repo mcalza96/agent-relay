@@ -22,6 +22,7 @@ const ID: &str = "EJ-1--PM-x--1";
 fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", root.join(".agent-relay"));
     let app = root.join("app");
     let base = relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
     let dir = relay_core::fs::worktrees_root(&app).join(ID);
@@ -121,15 +122,7 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
             f.dir.display()
         )
     );
-    let app = f
-        .dir
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("app");
+    let app = PathBuf::from(f.entry["project"].as_str().unwrap());
     assert_eq!(
         validate(&GitCli, f.entry.clone(), "HEAD", &f.dir, None).unwrap_err(),
         format!(
@@ -219,15 +212,7 @@ fn a_retry_lane_delivers_its_rescued_commit_and_a_plain_valid_head() {
 fn the_worktree_marker_must_match_the_launch_record() {
     let f = fixture();
     assert_eq!(live_entry(f.entry.clone()).unwrap()["id"], ID);
-    let marker = f
-        .dir
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("app")
+    let marker = PathBuf::from(f.entry["project"].as_str().unwrap())
         .join(".git")
         .join("worktrees")
         .join(ID)
@@ -549,6 +534,7 @@ struct Rebased {
 fn fixture_rebased() -> Rebased {
     let tmp = tempfile::tempdir().unwrap();
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", root.join(".agent-relay"));
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     relay_core::testkit::repo::init(&app).unwrap();

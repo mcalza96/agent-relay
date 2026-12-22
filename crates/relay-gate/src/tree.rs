@@ -269,7 +269,9 @@ pub fn seal(origin: &Path) -> i128 {
         .fold(stamp(meta), i128::max)
 }
 
-/// Warm slots root, next to the dev worktrees.
+/// Warm slots root, under the project's (new) worktrees root: a warm
+/// slot is a regenerable cache, so it is born in the new folder and
+/// the legacy slots are simply left cold.
 #[must_use]
 pub fn warm_root(project: &Path) -> PathBuf {
     relay_core::fs::worktrees_root(project).join(".gate-tibio")
@@ -1576,5 +1578,18 @@ mod tests {
         let shared = Path::new("/compartido/registry/src/lib.rs");
         assert!(shared_input_with_roots(shared, Some(cargo), None));
         assert!(!foreign_input_with_roots(shared, tree, Some(cargo), None));
+    }
+
+    #[test]
+    fn warm_slots_are_born_in_the_new_worktrees_root() {
+        let guard = relay_core::testkit::IsolatedHome::new().with_registry_dir();
+        let Some(home) = guard.path() else {
+            panic!("the isolated home has a path");
+        };
+        let casa = home.join(".agent-relay");
+        assert_eq!(
+            warm_root(Path::new("/x/app")),
+            casa.join("worktrees/app/.gate-tibio")
+        );
     }
 }

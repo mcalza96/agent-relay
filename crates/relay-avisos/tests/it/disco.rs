@@ -122,6 +122,12 @@ fn candidates_cover_the_engine_extras() {
     std::fs::create_dir_all(tmp.join("scratch")).unwrap();
     let wt = relay_core::fs::worktrees_dir(&home).join("app/wt-1");
     std::fs::create_dir_all(&wt).unwrap();
+    // The new parent under the machine registry dir counts too, while
+    // the legacy one drains: pin the registry at this fake home.
+    let previo = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", home.join(".agent-relay"));
+    let wt_nuevo = home.join(".agent-relay/worktrees/app/wt-2");
+    std::fs::create_dir_all(&wt_nuevo).unwrap();
     let extra = base.path().join("cache");
     std::fs::create_dir_all(&extra).unwrap();
     std::os::unix::fs::symlink(&extra, tmp.join("link")).unwrap();
@@ -135,11 +141,16 @@ fn candidates_cover_the_engine_extras() {
     assert!(out.contains(&home.join("notes.txt")), "{out:?}");
     assert!(out.contains(&tmp.join("scratch")), "{out:?}");
     assert!(out.contains(&wt), "{out:?}");
+    assert!(out.contains(&wt_nuevo), "{out:?}");
     assert!(
         !out.iter().any(|p| p.ends_with("link")),
         "no symlinks: {out:?}"
     );
-    assert_eq!(out.len(), 6, "{out:?}");
+    match previo {
+        Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
+    }
+    assert_eq!(out.len(), 8, "{out:?}");
     assert!(out.windows(2).all(|w| w[0] <= w[1]), "sorted: {out:?}");
 }
 

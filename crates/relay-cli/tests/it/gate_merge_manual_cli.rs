@@ -39,6 +39,9 @@ impl Mundo {
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
         let casa = base.join("casa");
+        // The in-process ubicacion and the spawned gate resolve the
+        // worktrees root through the same registry dir.
+        std::env::set_var("AGENT_RELAY_DIR", &casa);
         let home = base.join("home");
         let ghbin = base.join("ghbin");
         let skill = base.join("skill");

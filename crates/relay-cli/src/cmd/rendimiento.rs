@@ -771,31 +771,47 @@ fn repo_actual() -> Option<PathBuf> {
 }
 
 /// Worktrees root of this project (`worktrees_root` of the main checkout);
-/// without a readable repo, the machine root (`worktrees_dir` of home).
+/// without a readable repo, the machine parent (`worktrees_parents` of
+/// home, new folder first).
 fn raiz_worktrees() -> PathBuf {
-    let maquina = || relay_core::fs::worktrees_dir(&casa().unwrap_or_else(|| PathBuf::from(".")));
-    let Some(cwd) = std::env::current_dir().ok() else {
-        return maquina();
+    let maquina = || {
+        let home = casa().unwrap_or_else(|| PathBuf::from("."));
+        relay_core::fs::worktrees_parents(&home)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| relay_core::fs::worktrees_dir(&home))
     };
-    let Ok(comun) = GitCli.correr(&cwd, &["rev-parse", "--git-common-dir"]) else {
-        return maquina();
-    };
+    main_checkout().map_or_else(maquina, |main| relay_core::fs::worktrees_root(&main))
+}
+
+/// The main checkout behind the current directory, when git resolves it.
+fn main_checkout() -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let comun = GitCli
+        .correr(&cwd, &["rev-parse", "--git-common-dir"])
+        .ok()?;
     let comun = PathBuf::from(comun);
     let comun = if comun.is_absolute() {
         comun
     } else {
         cwd.join(comun)
     };
-    let Ok(comun) = relay_core::fs::canonical(&comun) else {
-        return maquina();
-    };
-    let Some(main) = comun.parent() else {
-        return maquina();
-    };
-    if main.file_name().is_none() {
-        return maquina();
+    let comun = relay_core::fs::canonical(&comun).ok()?;
+    let main = comun.parent()?.to_path_buf();
+    main.file_name()?;
+    Some(main)
+}
+
+/// The legacy root of this project while it still exists on disk (it
+/// drains on its own); `None` once nothing is left there.
+fn raiz_worktrees_legada() -> Option<PathBuf> {
+    let main = main_checkout()?;
+    let legada = relay_core::fs::legacy_worktrees_root(&main);
+    if legada != relay_core::fs::worktrees_root(&main) && legada.is_dir() {
+        Some(legada)
+    } else {
+        None
     }
-    relay_core::fs::worktrees_root(main)
 }
 
 /// `CARGO_TARGET_DIR` efectivo: el del usuario manda, luego `[entorno_dev]`
@@ -875,6 +891,9 @@ fn disco(gestion: &Path, repo: Option<&Path>) -> (Vec<FilaDisco>, f64) {
         entrada("worktrees", Some(raiz_worktrees())),
         entrada("target (CARGO_TARGET_DIR)", target_efectivo(repo)),
     ];
+    if let Some(legada) = raiz_worktrees_legada() {
+        rutas.push(entrada("worktrees (legacy)", Some(legada)));
+    }
     rutas.extend(
         targets_del_gate(repo)
             .into_iter()

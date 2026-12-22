@@ -84,18 +84,31 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
         for bd in &build_dirs {
             agrega(&mut out, repo.join(bd), en_vivo);
         }
-        let raiz = relay_core::fs::worktrees_root(repo);
-        let Ok(rd) = std::fs::read_dir(&raiz) else {
-            continue;
-        };
-        let mut wts: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
+        // Both roots count while the legacy one drains (the list is
+        // owned by `relay_core::fs`); unreadable roots contribute none.
+        let mut wts: Vec<PathBuf> = Vec::new();
+        for raiz in relay_core::fs::worktrees_roots(repo) {
+            if let Ok(rd) = std::fs::read_dir(&raiz) {
+                wts.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+            }
+        }
         wts.sort();
+        wts.dedup();
         for wt in wts {
             let marker = crate::delivery::marker(&wt).ok().flatten();
+            // Two repositories with the same name share the new root:
+            // a worktree whose marker names another project is not
+            // this repo's to judge (its own project lists it again).
+            if let Some(ajeno) = marker
+                .as_ref()
+                .and_then(|m| m.get("project"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                if !relay_core::fs::misma_ruta(Path::new(ajeno), repo) {
+                    continue;
+                }
+            }
             let protegido = match &marker {
                 Some(m) => {
                     let puerto = crate::recursos::puerto_real(&gestion.join("inbox"));

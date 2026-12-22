@@ -32,6 +32,7 @@ impl Puerto for Falso {
 fn mundo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(tmp.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     let gestion = base.join("gestion");
     let epic = gestion.join("epic-x");
     std::fs::create_dir_all(epic.join("tickets")).unwrap();

@@ -55,6 +55,7 @@ fn mundo() -> (tempfile::TempDir, PathBuf) {
     // The platform spelling: Windows canonicalize returns `\\?\…`, which
     // git and the relay binary cannot use.
     let base = relay_core::fs::canonical(tmp.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     (tmp, base)
 }
 

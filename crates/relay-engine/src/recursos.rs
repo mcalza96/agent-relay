@@ -1577,7 +1577,8 @@ fn retire_orphan(
 }
 
 /// Orphan sweep (PODA-PAREJA), once per motor tick over the managed
-/// worktrees of `project` (`<parent>/.scrum-worktrees/<project>/<id>`):
+/// worktrees of `project` (both roots of
+/// [`relay_core::fs::worktrees_roots`] while the legacy one drains):
 /// a worktree whose receipt is final retires under the terminal guards
 /// (through the launch entry when one stands, through its marker/receipt
 /// fields when it does not); a worktree with no receipt retires only when
@@ -1605,19 +1606,25 @@ pub fn sweep_orphans_con_tope(
     ahora: f64,
     tope: usize,
 ) -> PruneOutcome {
-    let raiz = relay_core::fs::worktrees_root(project);
-    let Ok(rd) = std::fs::read_dir(&raiz) else {
+    // Both roots count while the legacy one drains (the list is owned
+    // by `relay_core::fs`); no readable root at all keeps the pass
+    // empty, exactly as a missing root did before.
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut alguna_raiz = false;
+    for raiz in relay_core::fs::worktrees_roots(project) {
+        if let Ok(rd) = std::fs::read_dir(&raiz) {
+            alguna_raiz = true;
+            dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        }
+    }
+    if !alguna_raiz {
         return PruneOutcome::default();
-    };
+    }
     let Ok(receipts) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
-    let mut dirs: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
     dirs.sort();
+    dirs.dedup();
     let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let mut revision = PodaRevision::cargar(root);
@@ -1647,6 +1654,25 @@ pub fn sweep_orphans_con_tope(
             }
         }
         let receipt = receipts.get(&id);
+        // Two repositories with the same name share the new root: a
+        // worktree whose marker (else receipt) names another project
+        // is not this sweep's to touch, whatever folder it stands in.
+        let dueno = marker
+            .as_ref()
+            .and_then(|m| m.get("project"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                receipt
+                    .and_then(|r| r.get("project"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            });
+        if let Some(dueno) = dueno {
+            if !relay_core::fs::misma_ruta(Path::new(dueno), project) {
+                continue;
+            }
+        }
         let Some(receipt) = receipt else {
             // No receipt: only a managed worktree (its marker stands) whose
             // branch already reached main may go.
