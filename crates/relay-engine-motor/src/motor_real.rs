@@ -698,6 +698,13 @@ impl Mundo for MundoReal<'_> {
             .map(|a| a.to_string())
     }
 
+    fn commit_contained_in(&self, proyecto: &str, commit: &str, head: &str) -> Result<bool, Falla> {
+        relay_git::ancestro_verified(&GitCli, Path::new(proyecto), commit, head).map_err(|e| {
+            Falla::Error(format!(
+                "{proyecto}: no se pudo comprobar la ascendencia: {e}"
+            ))
+        })
+    }
     fn asegurar(
         &mut self,
         nombre: &str,
