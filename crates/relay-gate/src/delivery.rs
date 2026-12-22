@@ -2005,8 +2005,10 @@ pub fn already_green(
             fila.verde = green(&r);
             fila
         })
+        // The mark means a full green: a partial one never restores it.
+        .filter(|f| !(f.verde && f.partial()))
         .collect();
-    own.is_empty() || crate::evidencia::verde_vigente(&own, tree, "seleccion").is_some()
+    own.is_empty() || crate::evidencia::verde_vigente(&own, tree).is_some()
 }
 
 fn mark_green(git: &dyn relay_git::arbol::Git, project: &Path, gestion: &Path, tree: &str) {
