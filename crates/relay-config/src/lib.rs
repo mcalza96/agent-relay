@@ -25,7 +25,7 @@ pub use proyecto::{
     DevLimitsCfg, EntregaCfg, FuenteCfg, HeavyResources, LoteCfg, MapaCfg, MapasCfg,
     ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor,
 };
-pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
+pub use registro::{leer_registro, registrar_proyecto, EntradaRegistro, Pausado, Registro};
 pub use roles::{
     es_alias_de_rol, es_nombre_po, exigir, harness, modelo, puede, RolEntrada, ACCIONES,
 };

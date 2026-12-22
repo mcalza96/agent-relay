@@ -1,7 +1,8 @@
 //! `relay setup [proyecto]`: guided composition of the commands a fresh
 //! project needs, in order, without rewriting any of their logic:
 //! `init` (management), the minimal config, `generar`, `install`
-//! (entries and plugins), `motor instalar`, the PO registration when the
+//! (entries and plugins), registering the project in the machine registry
+//! the motor reads, `motor instalar`, the PO registration when the
 //! caller is inside an agent session, and `verificar` last. It never
 //! installs programs and never commits: requirements it cannot satisfy
 //! are named with their fix before anything is touched, and the files
@@ -200,6 +201,23 @@ fn es_repositorio(proyecto: &Path) -> bool {
         return false;
     };
     salida.status.success() && String::from_utf8_lossy(&salida.stdout).trim() == "true"
+}
+
+/// The machine dir the motor will use, resolved exactly as `motor`
+/// resolves it: `--casa` when given, else `AGENT_RELAY_DIR`, else
+/// `~/.agent-relay`. Setup registers the project in that same dir, so the
+/// motor installed right after already sees it.
+fn casa_maquina(opciones: &Opciones, sistema: &impl Entorno) -> PathBuf {
+    if let Some(casa) = &opciones.casa {
+        return casa.clone();
+    }
+    if let Some(dir) = sistema
+        .var("AGENT_RELAY_DIR")
+        .filter(|d| !d.trim().is_empty())
+    {
+        return PathBuf::from(dir);
+    }
+    PathBuf::from(sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
 }
 
 /// Adapters checkout behind the harness check: `--adapters-dir`, else
@@ -1042,6 +1060,32 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             "resolve the entries install named above, then re-run `relay setup`",
         );
     }
+    // Before installing the motor: the project must already be visible in
+    // the machine registry (`proyectos.toml`) of the very casa that motor
+    // will use, or its first pass sweeps zero projects.
+    let casa = casa_maquina(&opciones, sistema);
+    let registro = casa.join("proyectos.toml");
+    match relay_config::registrar_proyecto(&registro, &proyecto, &gestion) {
+        Ok(true) => {
+            println!("relay setup: project registered in {}", registro.display());
+        }
+        Ok(false) => {
+            println!(
+                "relay setup: project already registered in {}",
+                registro.display()
+            );
+        }
+        Err(e) => {
+            return paso_fallido(
+                "register project",
+                1,
+                &format!(
+                    "fix {} ({e}), then re-run `relay setup`",
+                    registro.display()
+                ),
+            );
+        }
+    }
     let mut motor_args: Vec<String> = vec!["instalar".to_string()];
     if let Some(casa) = &opciones.casa {
         motor_args.push("--casa".to_string());
@@ -1309,6 +1353,35 @@ mod pruebas {
 
     fn vars_sin_env() -> Vars {
         Vars(std::collections::HashMap::new())
+    }
+
+    #[test]
+    fn casa_maquina_usa_flag_env_o_home_en_ese_orden() {
+        let mut tabla = std::collections::HashMap::new();
+        tabla.insert("AGENT_RELAY_DIR".to_string(), "/tmp/env-casa".to_string());
+        tabla.insert("HOME".to_string(), "/tmp/home".to_string());
+        let vars = Vars(tabla);
+        let con_flag =
+            parsear(&["--casa".to_string(), "/tmp/flag-casa".to_string()]).expect("flag casa");
+        assert_eq!(
+            casa_maquina(&con_flag, &vars),
+            PathBuf::from("/tmp/flag-casa")
+        );
+        let sin_flag = parsear(&[]).expect("sin flag");
+        assert_eq!(
+            casa_maquina(&sin_flag, &vars),
+            PathBuf::from("/tmp/env-casa")
+        );
+        let mut solo_home = std::collections::HashMap::new();
+        solo_home.insert("HOME".to_string(), "/tmp/home".to_string());
+        assert_eq!(
+            casa_maquina(&sin_flag, &Vars(solo_home)),
+            PathBuf::from("/tmp/home").join(".agent-relay")
+        );
+        assert_eq!(
+            casa_maquina(&sin_flag, &vars_sin_env()),
+            PathBuf::from(".agent-relay")
+        );
     }
 
     #[test]

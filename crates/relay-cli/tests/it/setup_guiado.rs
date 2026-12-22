@@ -234,6 +234,24 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
         servicio_instalado(&mundo),
         "motor installed with the double"
     );
+    // The machine registry of the casa the motor uses already names this
+    // project (setup writes it before installing the motor), so the
+    // motor's first pass is not blind.
+    assert!(t.contains("project registered in"), "{t}");
+    let registro_ruta = mundo.home.join(".agent-relay/proyectos.toml");
+    let registro_txt = std::fs::read_to_string(&registro_ruta).expect("registry");
+    let reg = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    assert_eq!(reg.proyecto.len(), 1, "{registro_txt}");
+    assert_eq!(
+        reg.proyecto[0].repo,
+        mundo.repo.to_string_lossy(),
+        "{registro_txt}"
+    );
+    assert_eq!(
+        reg.proyecto[0].gestion,
+        mundo.base.join("app-gestion").to_string_lossy(),
+        "{registro_txt}"
+    );
     assert!(
         t.contains(".agent-relay/proyecto.toml"),
         "to-commit list: {t}"
@@ -245,6 +263,7 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
     assert!(!head.status.success(), "setup must not commit");
 
     let antes = foto(&mundo.repo);
+    let registro_antes = std::fs::read(&registro_ruta).expect("registry");
     let o2 = relay(
         &mundo,
         &["setup", "--yes", mundo.repo.to_str().unwrap()],
@@ -254,6 +273,27 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
     assert!(o2.status.success(), "{t2}");
     assert!(t2.contains("files to commit: none"), "{t2}");
     assert_eq!(foto(&mundo.repo), antes, "second run changed files");
+    assert!(
+        t2.contains("project already registered in"),
+        "second run reports the existing entry: {t2}"
+    );
+    assert_eq!(
+        std::fs::read(&registro_ruta).expect("registry"),
+        registro_antes,
+        "second run leaves the registry byte-identical"
+    );
+    let reg2 = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    assert_eq!(reg2.proyecto.len(), 1, "still a single entry");
+
+    // The motor, over the same casa, sweeps this one project: without the
+    // registry entry the pass would answer zero.
+    let tick = relay(&mundo, &["motor", "tick"], &[]);
+    let tt = texto(&tick);
+    assert!(tick.status.success(), "{tt}");
+    assert!(
+        tt.contains("tick: 1 proyectos"),
+        "the motor sees the registered project: {tt}"
+    );
 }
 
 /// Point 5: an existing config is preserved byte for byte when it
@@ -496,4 +536,48 @@ fn setup_verificar_falla_por_skill_remite_al_arreglo_impreso() {
         !t.contains("first fix: run `relay registrar --rol po`"),
         "{t}"
     );
+}
+
+/// With `--casa`, setup registers the project in that machine dir (the
+/// one the installed motor will use), not in the env-resolved casa.
+#[test]
+fn setup_con_casa_flag_registra_en_esa_carpeta_de_maquina() {
+    let mundo = mundo(true);
+    let casa_flag = mundo.base.join("casa-explicita");
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--yes",
+            "--casa",
+            casa_flag.to_str().unwrap(),
+            mundo.repo.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains(&format!(
+            "project registered in {}",
+            casa_flag.join("proyectos.toml").display()
+        )),
+        "{t}"
+    );
+    let reg = relay_config::leer_registro(&casa_flag.join("proyectos.toml"))
+        .expect("registry in the --casa dir");
+    assert_eq!(reg.proyecto.len(), 1);
+    assert_eq!(reg.proyecto[0].repo, mundo.repo.to_string_lossy());
+    assert!(
+        !mundo.home.join(".agent-relay/proyectos.toml").exists(),
+        "the env-resolved casa got no registry"
+    );
+    let tick = relay(
+        &mundo,
+        &["motor", "tick", "--casa", casa_flag.to_str().unwrap()],
+        &[],
+    );
+    let tt = texto(&tick);
+    assert!(tick.status.success(), "{tt}");
+    assert!(tt.contains("tick: 1 proyectos"), "{tt}");
 }
