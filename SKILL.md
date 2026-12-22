@@ -4,7 +4,7 @@ description: "Agent Relay coordinates software delivery among dev agents, review
 license: AGPL-3.0-only
 metadata:
   version: 0.10.0
-  tags: [scrum, kanban, supervisor, agents, verification, delegation, evaluation]
+  tags: [agent-relay, kanban, supervisor, agents, verification, delegation, evaluation]
 ---
 
 # Agent Relay — verified delivery with agents

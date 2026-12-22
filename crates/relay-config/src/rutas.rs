@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
 
-use crate::proyecto::{self, ProyectoConfig, RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA};
+use crate::proyecto::{self, ProyectoConfig, RUTA_CONFIG, RUTA_LOCAL};
 use crate::roles::{self, RolEntrada};
 
 fn real(p: &Path) -> PathBuf {
@@ -200,9 +200,8 @@ fn config_de_gestion(config: &ProyectoConfig) -> Option<ProyectoConfig> {
     let dir = if rel.is_absolute() {
         rel.to_path_buf()
     } else {
-        // The config file lives in `<proyecto>/.agent-relay/` (or is the
-        // legacy `<proyecto>/.scrum.toml`): a relative gestion joins the
-        // project checkout.
+        // The config file lives in `<proyecto>/.agent-relay/`: a relative
+        // gestion joins the project checkout.
         let ruta = config.ruta.as_deref()?;
         let carpeta = ruta.parent()?;
         let base = if carpeta.file_name().is_some_and(|n| n == ".agent-relay") {
@@ -321,8 +320,7 @@ pub fn repo_de(gestion: &Path, raiz: &Path) -> PathBuf {
         .filter(|p| {
             p.is_dir()
                 && (p.join(".agent-relay/proyecto.toml").is_file()
-                    || p.join(".agent-relay/local.toml").is_file()
-                    || p.join(".scrum.toml").is_file())
+                    || p.join(".agent-relay/local.toml").is_file())
         })
         .collect();
     repos.sort();
@@ -415,7 +413,7 @@ pub fn resolver_base(desde: &Path) -> PathBuf {
         desde.to_path_buf()
     };
     loop {
-        if [RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA]
+        if [RUTA_CONFIG, RUTA_LOCAL]
             .iter()
             .any(|nombre| nivel.join(nombre).is_file())
         {

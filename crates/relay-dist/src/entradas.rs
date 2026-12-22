@@ -58,7 +58,7 @@ pub fn stub(modulo: &str) -> String {
     format!(
         "// Generado por relay install. Lógica en la skill.\n\
          import {{ fileURLToPath }} from \"node:url\";\n\
-         import {{ load }} from \"../lib/scrum.js\";\n\
+         import {{ load }} from \"../lib/relay.js\";\n\
          const {{ crear }} = await load(\"{modulo}\");\n\
          export default crear(fileURLToPath(new URL(\"../../\", import.meta.url)));\n"
     )
@@ -105,7 +105,7 @@ pub fn entradas_enganches(adapters_dir: &Path, base: &Path) -> BTreeMap<String, 
                 continue;
             }
             nombres.sort();
-            salida.insert(format!("{familia}/lib/scrum.js"), JS_LOADER.to_string());
+            salida.insert(format!("{familia}/lib/relay.js"), JS_LOADER.to_string());
             for nombre in nombres {
                 let tallo = nombre.strip_suffix(".js").unwrap_or(&nombre);
                 let modulo = format!("{nombre_adapters}/{}/{nombre}", &familia[1..]);
@@ -115,7 +115,7 @@ pub fn entradas_enganches(adapters_dir: &Path, base: &Path) -> BTreeMap<String, 
     }
     if salida.is_empty() {
         let familia = ".opencode";
-        salida.insert(format!("{familia}/lib/scrum.js"), JS_LOADER.to_string());
+        salida.insert(format!("{familia}/lib/relay.js"), JS_LOADER.to_string());
         for nombre in ["guard", "inbox"] {
             let modulo = format!("{nombre_adapters}/{}/{nombre}.js", &familia[1..]);
             salida.insert(format!("{familia}/plugin/{nombre}.js"), stub(&modulo));
@@ -150,6 +150,34 @@ pub fn entrada_vigente(
     );
     texto.trim() == contenido.trim()
         || texto.replace(&vieja, super::skill::SKILL_DIR_REL).trim() == contenido.trim()
+}
+
+/// Filename of the shared loader before it was renamed to `relay.js`.
+/// Only the entry check below knows it, so a project installed with
+/// the old filename keeps launching until the next install.
+pub const LOADER_VIEJO: &str = "scrum.js";
+
+/// Old relative path of a canonical loader entry (`<family>/lib/relay.js`).
+#[must_use]
+pub fn ruta_loader_vieja(rel: &str) -> Option<String> {
+    rel.strip_suffix("/lib/relay.js")
+        .map(|base| format!("{base}/lib/{LOADER_VIEJO}"))
+}
+
+/// Whether an entry written under the old loader filename still counts:
+/// its content compares after undoing the old loader import path (the
+/// old skill path is [`entrada_vigente`]'s own undo). Any other
+/// difference still fails.
+#[must_use]
+pub fn entrada_vigente_loader_viejo(
+    texto: &str,
+    contenido: &str,
+    es_proyecto: bool,
+    puntero: &str,
+) -> bool {
+    let import_viejo = format!("../lib/{LOADER_VIEJO}");
+    let normalizado = texto.replace(&import_viejo, "../lib/relay.js");
+    entrada_vigente(Some(&normalizado), contenido, es_proyecto, puntero)
 }
 
 /// Serves the `skill.vigentes` bridge call; `Err` is a usage error.

@@ -127,8 +127,9 @@ impl Mundo {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        std::fs::create_dir_all(gestion.join(".agent-relay")).unwrap();
         std::fs::write(
-            gestion.join(".scrum.toml"),
+            gestion.join(".agent-relay/proyecto.toml"),
             format!("gestion = '{}'\n", gestion.display()),
         )
         .unwrap();

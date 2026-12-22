@@ -403,7 +403,7 @@ pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// Rewrites the old skill path in the config files `proyecto` carries
 /// (loader stubs and Claude/OpenCode settings) to [`SKILL_NAME`]. Only
-/// files named `scrum.js`, `settings.json`, `settings.local.json` or
+/// files named `scrum.js`, `relay.js`, `settings.json`, `settings.local.json` or
 /// `opencode.json` are touched, skipping `.git`, `target` and
 /// `node_modules`; anything else keeps its bytes. Idempotent: a second
 /// run rewrites nothing. Returns how many files changed.
@@ -452,7 +452,7 @@ pub fn migrar_configs(proyecto: &Path) -> Result<usize, String> {
                 .unwrap_or_default();
             if !matches!(
                 nombre.as_str(),
-                "scrum.js" | "settings.json" | "settings.local.json" | "opencode.json"
+                "scrum.js" | "relay.js" | "settings.json" | "settings.local.json" | "opencode.json"
             ) {
                 continue;
             }

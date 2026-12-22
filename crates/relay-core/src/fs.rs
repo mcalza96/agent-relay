@@ -529,8 +529,8 @@ pub fn skill_dir() -> PathBuf {
 }
 
 /// Name of the legacy directory, beside each repository, that held its
-/// managed worktrees: the single owner of the `.scrum-worktrees`
-/// spelling. New worktrees are born under [`WORKTREES_HOME`]; this name
+/// managed worktrees: the single owner of the legacy folder name.
+/// New worktrees are born under [`WORKTREES_HOME`]; this name
 /// only remains so the legacy roots can still be read while they drain.
 pub const WORKTREES: &str = ".scrum-worktrees";
 
@@ -539,7 +539,7 @@ pub const WORKTREES: &str = ".scrum-worktrees";
 /// [`worktrees_root`]: new managed worktrees are born here.
 pub const WORKTREES_HOME: &str = "worktrees";
 
-/// `<parent>/.scrum-worktrees`: the legacy directory beside every
+/// `<parent>/<legacy folder>`: the legacy directory beside every
 /// repository (or under the user's home, for the machine-wide roots)
 /// that held each repository's worktrees before they moved under the
 /// machine registry dir. Reading only; nothing new is born here.
@@ -548,7 +548,7 @@ pub fn worktrees_dir(parent: &Path) -> PathBuf {
     parent.join(WORKTREES)
 }
 
-/// `<parent>/.scrum-worktrees/<repo>`: where the managed worktrees of
+/// `<parent>/<legacy folder>/<repo>`: where the managed worktrees of
 /// `project` lived before [`worktrees_root`] moved under the machine
 /// registry dir. The legacy root drains on its own: a worktree there
 /// retires with its request and is never recreated here.
@@ -607,7 +607,7 @@ pub fn worktree_dir(project: &Path, id: &str) -> PathBuf {
 
 /// The machine-wide parents whose direct children are the per-repo
 /// worktrees roots: the new `<casa>/worktrees` first, then the legacy
-/// `<home>/.scrum-worktrees`. The single list the disk notice sizes,
+/// folder under home. The single list the disk notice sizes,
 /// so both generations count while the legacy one drains.
 #[must_use]
 pub fn worktrees_parents(home: &Path) -> Vec<PathBuf> {

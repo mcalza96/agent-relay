@@ -79,7 +79,7 @@ fn plugins_son_solo_lo_de_opencode() {
     let adapters = adapters_vacios();
     let plugins = entradas::entries(adapters.path(), adapters.path());
     assert!(!plugins.keys().any(|k| k.starts_with("scripts/")));
-    assert!(plugins.contains_key(".opencode/lib/scrum.js"));
+    assert!(plugins.contains_key(".opencode/lib/relay.js"));
     assert!(plugins.contains_key(".opencode/plugin/guard.js"));
     assert!(plugins.contains_key(".opencode/plugin/inbox.js"));
     assert_eq!(plugins["AGENTS.md"], entradas::PUNTERO);
@@ -101,7 +101,7 @@ fn enganches_salen_del_arbol_y_nunca_del_hook_ni_del_test() {
     std::fs::write(muda.join("harness.py"), "H = 1\n").expect("old mark");
     std::fs::write(muda.join("guard.js"), "G = 1\n").expect("guard");
     let mapa = entradas::entradas_enganches(&adapters, &adapters);
-    assert!(mapa.contains_key(".opencode/lib/scrum.js"));
+    assert!(mapa.contains_key(".opencode/lib/relay.js"));
     let stub = &mapa[".opencode/plugin/guard.js"];
     assert!(stub.contains("misadapters/opencode/guard.js"), "{stub}");
     assert!(!mapa.keys().any(|k| k.contains("hook")));
@@ -122,7 +122,7 @@ fn instalar_escribe_y_verifica_en_dos_pasadas() {
     assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
     assert!(!hecho.escritos.is_empty());
     assert!(!project.join("scripts/inbox.py").exists());
-    assert!(project.join(".opencode/lib/scrum.js").is_file());
+    assert!(project.join(".opencode/lib/relay.js").is_file());
     p.check = true;
     let re = instalar::instalar(&p).expect("verifica");
     assert!(re.errores.is_empty(), "{:?}", re.errores);
@@ -148,7 +148,7 @@ fn instalar_es_idempotente() {
 fn instalar_reescribe_el_loader_con_el_nombre_viejo() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
-    let loader = tmp.path().join(".opencode/lib/scrum.js");
+    let loader = tmp.path().join(".opencode/lib/relay.js");
     std::fs::create_dir_all(loader.parent().expect("parent")).expect("mkdir");
     let viejo = entradas::JS_LOADER.replace("AGENT_RELAY_SKILL", "SCRUM_SKILL");
     assert!(
@@ -160,7 +160,7 @@ fn instalar_reescribe_el_loader_con_el_nombre_viejo() {
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
     assert!(
-        hecho.escritos.iter().any(|e| e == ".opencode/lib/scrum.js"),
+        hecho.escritos.iter().any(|e| e == ".opencode/lib/relay.js"),
         "loader rewritten: {:?}",
         hecho.escritos
     );
@@ -173,7 +173,7 @@ fn instalar_reescribe_el_loader_con_el_nombre_viejo() {
         !segunda
             .escritos
             .iter()
-            .any(|e| e == ".opencode/lib/scrum.js"),
+            .any(|e| e == ".opencode/lib/relay.js"),
         "idempotent: {:?}",
         segunda.escritos
     );
@@ -275,6 +275,44 @@ fn legado_solo_sale_con_replace() {
         .errores
         .contains(&".opencode/lib/gestion.js".to_string()));
     assert!(!legado.exists());
+}
+
+#[test]
+fn el_install_reemplaza_el_juego_del_loader_viejo_y_borra_el_generado() {
+    let tmp = proyecto();
+    let adapters = adapters_vacios();
+    let escribir = |rel: &str, texto: &str| {
+        let ruta = tmp.path().join(rel);
+        std::fs::create_dir_all(ruta.parent().expect("padre")).expect("mkdir");
+        std::fs::write(&ruta, texto).expect("escribe");
+    };
+    let loader_viejo = entradas::ruta_loader_vieja(".opencode/lib/relay.js").expect("loader");
+    let import_viejo = format!("../lib/{}", entradas::LOADER_VIEJO);
+    let skill_vieja = format!("skills/{}", relay_dist::skill::SKILL_NAME_VIEJA);
+    for (rel, contenido) in entradas::entries(adapters.path(), adapters.path()) {
+        if let Some(vieja) = entradas::ruta_loader_vieja(&rel) {
+            let texto = contenido.replace("skills/agent-relay", &skill_vieja);
+            escribir(&vieja, &texto);
+        } else {
+            escribir(&rel, &contenido.replace("../lib/relay.js", &import_viejo));
+        }
+    }
+    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let hecho = instalar::instalar(&p).expect("instala");
+    assert!(!tmp.path().join(&loader_viejo).exists());
+    assert!(tmp.path().join(".opencode/lib/relay.js").exists());
+    assert!(hecho.escritos.contains(&loader_viejo), "{hecho:?}");
+    let stub = std::fs::read_to_string(tmp.path().join(".opencode/plugin/guard.js")).expect("stub");
+    assert!(stub.contains("../lib/relay.js"), "{stub}");
+
+    // A hand-edited old loader is left in place and said so.
+    escribir(&loader_viejo, "// mío\n");
+    let hecho = instalar::instalar(&p).expect("reinstala");
+    assert!(tmp.path().join(&loader_viejo).exists());
+    assert!(
+        hecho.warnings.iter().any(|w| w.contains(&loader_viejo)),
+        "{hecho:?}"
+    );
 }
 
 #[test]

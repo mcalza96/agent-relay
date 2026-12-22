@@ -132,6 +132,50 @@ fn cleanup_legacy_shortcuts(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(),
     Ok(())
 }
 
+/// Removes the generated loader under its old filename.
+///
+/// Install already wrote `relay.js` and the new stubs, so nobody
+/// imports the old file any more. A byte-generated old loader is
+/// install-owned and is deleted (reported in `escritos`); `check`
+/// only reports it. Any other content is the user's own file: it is
+/// left untouched and warns once.
+fn cleanup_legacy_loader(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(), Error> {
+    let vieja_skill = format!(
+        "{}/{}",
+        super::skill::SKILL_BASES[0],
+        super::skill::SKILL_NAME_VIEJA
+    );
+    let generados = [
+        super::entradas::JS_LOADER.to_string(),
+        super::entradas::JS_LOADER.replace(super::skill::SKILL_DIR_REL, &vieja_skill),
+    ];
+    for (rel, _) in super::entradas::entries(p.adapters_dir, p.adapters_base) {
+        let Some(vieja) = super::entradas::ruta_loader_vieja(&rel) else {
+            continue;
+        };
+        let path = p.project.join(&vieja);
+        let Some(texto) = leer_viejo(&path)? else {
+            continue;
+        };
+        if generados.iter().any(|g| g.trim() == texto.trim()) {
+            if p.check {
+                hecho.errores.push(vieja);
+            } else {
+                std::fs::remove_file(&path).map_err(|e| Error::Falla {
+                    paso: "escribir",
+                    detalle: format!("no se puede escribir {} ({e})", path.display()),
+                })?;
+                hecho.escritos.push(vieja);
+            }
+        } else {
+            hecho
+                .warnings
+                .push(format!("{vieja} tiene contenido propio y no se tocó"));
+        }
+    }
+    Ok(())
+}
+
 /// Reads one entry, `None` when absent; any other IO error fails closed.
 fn leer_viejo(path: &Path) -> Result<Option<String>, Error> {
     match std::fs::read_to_string(path) {
@@ -205,6 +249,7 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
         hecho.escritos.push(relative);
     }
     cleanup_legacy_shortcuts(p, &mut hecho)?;
+    cleanup_legacy_loader(p, &mut hecho)?;
     if p.modo == Modo::Binario {
         let falta = match p.pyz {
             Some(pyz) if pyz.is_file() => None,

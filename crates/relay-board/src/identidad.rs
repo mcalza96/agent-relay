@@ -63,11 +63,7 @@ pub fn valores_de(config: &ProyectoConfig) -> Valores {
 }
 
 /// Nombres de config que deciden la raíz (`contrato.NOMBRES` en Python).
-const NOMBRES: [&str; 3] = [
-    ".agent-relay/proyecto.toml",
-    ".agent-relay/local.toml",
-    ".scrum.toml",
-];
+const NOMBRES: [&str; 2] = [".agent-relay/proyecto.toml", ".agent-relay/local.toml"];
 
 /// ¿Tiene `nivel` algún archivo de config (`contrato.ruta`)?
 fn tiene_config(nivel: &Path) -> bool {
