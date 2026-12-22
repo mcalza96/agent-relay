@@ -219,7 +219,7 @@ status_md|crates/relay-cli/src/cmd/status_escrituras.rs|cmd_reactivar|"STATUS.md
 status_md|crates/relay-cli/src/cmd/status_escrituras.rs|cmd_reasignar|"STATUS.md"
 status_md|crates/relay-cli/src/cmd/status_escrituras.rs|cmd_sincronizar|"STATUS.md"
 status_md|crates/relay-cli/src/cmd/status_escrituras.rs|escribe_decision|"STATUS.md"
-status_md|crates/relay-cli/tests/it/bases_sueltas_cli.rs|gestion_root_with_board_wins_over_scrum_gestion|"STATUS.md"
+status_md|crates/relay-cli/tests/it/bases_sueltas_cli.rs|gestion_root_with_board_wins_over_agent_relay_gestion|"STATUS.md"
 status_md|crates/relay-cli/tests/it/cerrar_sin_merge_cli.rs|status|"STATUS.md"
 status_md|crates/relay-cli/tests/it/encargo_obligacion.rs|prepare_gestion|"STATUS.md"
 status_md|crates/relay-cli/tests/it/estado_rapido.rs|gestion_fixture|"STATUS.md"

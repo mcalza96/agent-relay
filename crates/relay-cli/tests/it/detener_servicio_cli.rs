@@ -194,7 +194,7 @@ impl Mundo {
             ("OPENCODE_FAKE_FLIP".to_string(), flip.to_string()),
             ("OPENCODE_FAKE_REACTIVA".to_string(), "0".to_string()),
             (
-                "SCRUM_GESTION".to_string(),
+                "AGENT_RELAY_GESTION".to_string(),
                 self.root.parent().unwrap().to_string_lossy().to_string(),
             ),
         ])

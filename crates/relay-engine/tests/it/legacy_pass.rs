@@ -5,7 +5,9 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine_base::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
+use relay_engine_base::instalacion::{
+    describe, install_plan, plist, self_hosted_para_instalar, LEGACY_LABEL, MOTOR_LABEL,
+};
 use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine_servicio::legacy_pass::{
     ChildOutcome, ChildRunner, LegacyPass, LiveRunner, LEGACY_EVENT, LEGACY_LATCH,
@@ -424,7 +426,7 @@ fn plist_is_byte_for_byte_the_old_one() {
         "\t\t<string>/Users/po/.agent-relay</string>\n",
         "\t\t<key>PATH</key>\n",
         "\t\t<string>/usr/bin:/bin</string>\n",
-        "\t\t<key>SCRUM_SELF_HOSTED</key>\n",
+        "\t\t<key>AGENT_RELAY_SELF_HOSTED</key>\n",
         "\t\t<string>/src/app</string>\n",
         "\t</dict>\n",
         "\t<key>KeepAlive</key>\n",
@@ -457,6 +459,89 @@ fn plist_is_byte_for_byte_the_old_one() {
     assert_eq!(
         spec.command,
         vec!["/opt/relay/bin/relay".to_string(), "motor".to_string()]
+    );
+}
+
+/// NOMBRE-2-ENV migration: a motor plist written by an older install
+/// (carrying the old `SCRUM_SELF_HOSTED` key) is rewritten by the install
+/// plan's write step with the new name, starting from that plist and no
+/// `AGENT_RELAY_SELF_HOSTED` in the environment (`None`, as `motor
+/// instalar` resolves it), and a second run is byte-identical.
+#[test]
+fn install_rewrites_old_env_name_in_motor_plist_idempotently() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home
+        .path()
+        .join("Library/LaunchAgents")
+        .join(format!("{MOTOR_LABEL}.plist"));
+    std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
+    let viejo = plist(
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        "/src/app",
+    )
+    .replace("AGENT_RELAY_SELF_HOSTED", "SCRUM_SELF_HOSTED");
+    assert!(
+        viejo.contains("<key>SCRUM_SELF_HOSTED</key>"),
+        "fixture carries the old name"
+    );
+    std::fs::write(&dest, &viejo).expect("fixture");
+    // No env var: the value has to come from the installed plist itself.
+    let resuelto = self_hosted_para_instalar(home.path(), None);
+    assert_eq!(resuelto, "/src/app", "the old plist's value is preserved");
+    let plan = install_plan(
+        home.path(),
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        &resuelto,
+        false,
+    );
+    let (plan_dest, text) = plan
+        .iter()
+        .find_map(|action| match action {
+            relay_engine_base::instalacion::InstallAction::WriteMotor { dest, text } => {
+                Some((dest.clone(), text.clone()))
+            }
+            _ => None,
+        })
+        .expect("write step");
+    assert_eq!(plan_dest, dest);
+    // The write step `relay motor instalar` performs on the plist.
+    std::fs::write(&dest, &text).expect("install writes");
+    let migrated = std::fs::read_to_string(&dest).expect("read migrated");
+    assert!(
+        migrated.contains("<key>AGENT_RELAY_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"),
+        "{migrated}"
+    );
+    assert!(!migrated.contains("SCRUM_SELF_HOSTED"), "{migrated}");
+    // Second run: still no env var; the resolver now reads the value back
+    // from the migrated plist (new name), and the plan is byte-identical.
+    let resuelto2 = self_hosted_para_instalar(home.path(), None);
+    assert_eq!(resuelto2, "/src/app");
+    let plan2 = install_plan(
+        home.path(),
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        &resuelto2,
+        false,
+    );
+    let text2 = plan2
+        .iter()
+        .find_map(|action| match action {
+            relay_engine_base::instalacion::InstallAction::WriteMotor { text, .. } => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("second write step");
+    std::fs::write(&dest, &text2).expect("second install writes");
+    assert_eq!(
+        std::fs::read_to_string(&dest).expect("read second"),
+        migrated,
+        "idempotent: a second run changes nothing"
     );
 }
 

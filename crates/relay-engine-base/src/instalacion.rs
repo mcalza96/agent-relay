@@ -50,7 +50,7 @@ pub struct ServiceSpec {
 
 /// The motor as a [`ServiceSpec`]: one daemon for the whole machine,
 /// reading the registry at `casa`. `self_hosted` carries
-/// `SCRUM_SELF_HOSTED` to the launcher the motor runs: without it a
+/// `AGENT_RELAY_SELF_HOSTED` to the launcher the motor runs: without it a
 /// self-hosted project fails the canonical-entries check.
 #[must_use]
 pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) -> ServiceSpec {
@@ -59,7 +59,10 @@ pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) 
         ("PATH".to_string(), path_gate.to_string()),
     ];
     if !self_hosted.is_empty() {
-        env.push(("SCRUM_SELF_HOSTED".to_string(), self_hosted.to_string()));
+        env.push((
+            "AGENT_RELAY_SELF_HOSTED".to_string(),
+            self_hosted.to_string(),
+        ));
     }
     ServiceSpec {
         label: MOTOR_LABEL.to_string(),
@@ -67,6 +70,116 @@ pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) 
         env,
         log: Some(PathBuf::from(casa).join("motor.log")),
     }
+}
+
+/// Names the installed motor file may carry the self-hosted value under,
+/// new name first: the migration reads either, but writes only the new
+/// one. This is migration of the generated file, not an alias: no reader
+/// (the launcher's `auto_hospedado`, say) accepts the old name.
+const SELF_HOSTED_NOMBRES: [&str; 2] = ["AGENT_RELAY_SELF_HOSTED", "SCRUM_SELF_HOSTED"];
+
+/// The self-hosted value an already-installed motor file (plist or
+/// systemd unit text) carries, under the new name if present, else the
+/// old one; `None` when the text carries neither.
+#[must_use]
+pub fn valor_self_hosted(texto: &str) -> Option<String> {
+    SELF_HOSTED_NOMBRES
+        .iter()
+        .find_map(|nombre| valor_en_plist(texto, nombre).or_else(|| valor_en_unit(texto, nombre)))
+}
+
+/// The value the install must write for `AGENT_RELAY_SELF_HOSTED`: the
+/// environment's when it carries one, else the value the already-installed
+/// motor plist/unit holds (under either name), else empty. An install on a
+/// machine that only has the old name — in the generated file and the
+/// shell alike — must not rewrite that file without the key: the motor
+/// would lose the self-hosted project it serves. The rewritten file always
+/// carries the new name ([`motor_spec`]).
+#[must_use]
+pub fn self_hosted_para_instalar(home: &Path, desde_entorno: Option<&str>) -> String {
+    if let Some(valor) = desde_entorno.filter(|v| !v.is_empty()) {
+        return valor.to_string();
+    }
+    let instalados = [
+        agents_dir(home).join(format!("{MOTOR_LABEL}.plist")),
+        home.join(".config")
+            .join("systemd")
+            .join("user")
+            .join("relay-motor.service"),
+    ];
+    for ruta in instalados {
+        if let Ok(texto) = std::fs::read_to_string(&ruta) {
+            if let Some(valor) = valor_self_hosted(&texto) {
+                return valor;
+            }
+        }
+    }
+    String::new()
+}
+
+/// `<key>`nombre`</key>` followed by its `<string>`value`</string>` in a plist.
+fn valor_en_plist(texto: &str, nombre: &str) -> Option<String> {
+    let resto = texto.split(&format!("<key>{nombre}</key>")).nth(1)?;
+    let ini = resto.find("<string>")? + "<string>".len();
+    let fin = resto[ini..].find("</string>")? + ini;
+    let valor = resto[ini..fin]
+        .trim()
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    (!valor.is_empty()).then_some(valor)
+}
+
+/// `Environment="NOMBRE=valor"` assignments in a systemd unit, undoing
+/// [`systemd_quote`]'s escapes.
+fn valor_en_unit(texto: &str, nombre: &str) -> Option<String> {
+    for linea in texto.lines() {
+        let Some(resto) = linea.trim().strip_prefix("Environment=") else {
+            continue;
+        };
+        for asignacion in asignaciones_env(resto) {
+            if let Some((clave, valor)) = asignacion.split_once('=') {
+                if clave == nombre && !valor.is_empty() {
+                    return Some(valor.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Splits one `Environment=` value into its assignments: quoted words
+/// (without the quotes, escapes undone), split on unquoted whitespace.
+fn asignaciones_env(resto: &str) -> Vec<String> {
+    let mut palabras = Vec::new();
+    let mut actual = String::new();
+    let mut dentro = false;
+    let mut escapado = false;
+    for c in resto.chars() {
+        if escapado {
+            actual.push(c);
+            escapado = false;
+        } else if c == '\\' && dentro {
+            escapado = true;
+        } else if c == '"' {
+            dentro = !dentro;
+        } else if c.is_whitespace() && !dentro {
+            if !actual.is_empty() {
+                palabras.push(std::mem::take(&mut actual));
+            }
+        } else {
+            actual.push(c);
+        }
+    }
+    if escapado {
+        actual.push('\\');
+    }
+    if !actual.is_empty() {
+        palabras.push(actual);
+    }
+    palabras.iter().map(|p| p.replace("%%", "%")).collect()
 }
 
 /// The retired Python job as a spec (label only: uninstalling needs
@@ -181,7 +294,7 @@ pub fn systemd_unit_path(home: &Path, spec: &ServiceSpec) -> PathBuf {
 
 /// The single per-machine plist: every registered project is served by one
 /// daemon reading the same registry. Printing only; never writes.
-/// `self_hosted` carries `SCRUM_SELF_HOSTED` to the launcher the motor runs:
+/// `self_hosted` carries `AGENT_RELAY_SELF_HOSTED` to the launcher the motor runs:
 /// without it a self-hosted project fails the canonical-entries check.
 #[must_use]
 pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> String {
@@ -590,8 +703,8 @@ fn service_exists_windows(label: &str) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::{
-        motor_spec, systemd_unit_from_spec, systemd_unit_path, task_xml, utf16le_with_bom,
-        ServiceSpec,
+        motor_spec, self_hosted_para_instalar, systemd_unit_from_spec, systemd_unit_path, task_xml,
+        utf16le_with_bom, valor_self_hosted, ServiceSpec,
     };
 
     #[test]
@@ -610,7 +723,7 @@ mod tests {
             "ExecStart=\"/opt/relay bin/relay\" \"motor\"\n",
             "Environment=\"AGENT_RELAY_DIR=/home/po/.relay\"\n",
             "Environment=\"PATH=/usr/bin:/bin\"\n",
-            "Environment=\"SCRUM_SELF_HOSTED=1\"\n",
+            "Environment=\"AGENT_RELAY_SELF_HOSTED=1\"\n",
             "StandardOutput=append:/home/po/.relay/motor.log\n",
             "StandardError=append:/home/po/.relay/motor.log\n",
             "Restart=always\n",
@@ -623,6 +736,32 @@ mod tests {
             systemd_unit_path(std::path::Path::new("/home/po"), &spec),
             std::path::PathBuf::from("/home/po/.config/systemd/user/relay-motor.service")
         );
+    }
+
+    /// NOMBRE-2-ENV round 1: without the new env var, the install keeps
+    /// the value the installed unit already carries under the old name
+    /// (written back under the new one by [`motor_spec`]); with the var,
+    /// the environment wins over the file.
+    #[test]
+    fn resolver_conserva_el_valor_de_la_unit_vieja_y_el_entorno_manda() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let unit = home.path().join(".config/systemd/user/relay-motor.service");
+        std::fs::create_dir_all(unit.parent().expect("parent")).expect("mkdir");
+        let vieja = systemd_unit_from_spec(&motor_spec(
+            "/opt/relay/bin/relay",
+            "/home/po/.relay",
+            "/usr/bin:/bin",
+            "/src/vieja",
+        ))
+        .replace("AGENT_RELAY_SELF_HOSTED", "SCRUM_SELF_HOSTED");
+        assert_eq!(valor_self_hosted(&vieja).as_deref(), Some("/src/vieja"));
+        std::fs::write(&unit, &vieja).expect("fixture");
+        assert_eq!(self_hosted_para_instalar(home.path(), None), "/src/vieja");
+        assert_eq!(
+            self_hosted_para_instalar(home.path(), Some("/src/nueva")),
+            "/src/nueva"
+        );
+        assert_eq!(valor_self_hosted("[Service]\nExecStart=\"relay\"\n"), None);
     }
 
     #[test]

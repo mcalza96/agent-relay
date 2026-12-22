@@ -34,7 +34,7 @@ fn gestion() -> PathBuf {
 const ENV_TURNO: [&str; 6] = [
     "AGENT_RELAY_BUZON",
     "PM_LINE",
-    "SCRUM_GESTION",
+    "AGENT_RELAY_GESTION",
     "GESTION",
     "AGENT_RELAY_TEST_REPO",
     "AGENT_RELAY_TEST_GESTION_DIR",

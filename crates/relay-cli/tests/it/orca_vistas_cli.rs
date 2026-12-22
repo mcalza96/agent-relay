@@ -72,7 +72,7 @@ fn orca_vistas_opens_one_tab_per_viewable_session_and_is_idempotent() {
                 format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
             .env("AGENT_RELAY_DIR", &casa)
-            .env("SCRUM_SKILL", &skill)
+            .env("AGENT_RELAY_SKILL", &skill)
             .output()
             .unwrap()
     };

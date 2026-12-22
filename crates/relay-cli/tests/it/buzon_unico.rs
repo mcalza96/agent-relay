@@ -69,7 +69,7 @@ fn relay(t: &Arbol, args: &[&str]) -> (i32, String, String) {
         .current_dir(&t.app)
         .env("AGENT_RELAY_TEST_REPO", &t.app)
         .env("AGENT_RELAY_TEST_GESTION_DIR", &t.gestion)
-        .env_remove("SCRUM_GESTION")
+        .env_remove("AGENT_RELAY_GESTION")
         .env_remove("GESTION")
         .env_remove("AGENT_RELAY_BUZON")
         .env_remove("AGENT_RELAY_SESION")
