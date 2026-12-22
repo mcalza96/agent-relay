@@ -295,6 +295,48 @@ fn motor_instalar_help_no_llama_a_launchctl_ni_escribe_el_plist() {
     );
 }
 
+/// `--retirar-fondo` es booleano: `--help`/`-h` tras él sigue siendo ayuda
+/// (nunca se ejecuta la instalación): sin llamar a `launchctl` ni escribir
+/// el plist o la unit.
+#[test]
+fn motor_instalar_retirar_fondo_help_no_instala() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let bin = tmp.path().join("bin");
+    let estado = tmp.path().join("estado");
+    for dir in [&home, &bin, &estado] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    #[cfg(target_os = "macos")]
+    doble_launchctl(&bin, &estado);
+
+    for flag in ["--help", "-h"] {
+        let mut cmd = relay_en(&home, &bin);
+        cmd.args(["motor", "instalar", "--retirar-fondo", flag]);
+        let (codigo, stdout, stderr) = correr(&mut cmd);
+        assert_eq!(codigo, 0, "{flag} {stdout}{stderr}");
+        assert!(stdout.contains("uso: relay motor"), "{flag} {stdout}");
+        assert!(!stdout.contains("installed"), "{flag} {stdout}");
+    }
+    #[cfg(target_os = "macos")]
+    assert!(
+        !estado.join("calls.log").exists(),
+        "la ayuda no llamó a launchctl"
+    );
+    assert!(
+        !home
+            .join("Library/LaunchAgents/cl.jitdata.relay.motor.plist")
+            .exists(),
+        "la ayuda no escribió el plist"
+    );
+    assert!(
+        !home
+            .join(".config/systemd/user/relay-motor.service")
+            .exists(),
+        "la ayuda no escribió la unit"
+    );
+}
+
 /// Lo que va después de `--` es del programa envuelto: su `--help` no es
 /// el nuestro y el programa corre.
 #[test]

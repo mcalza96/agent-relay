@@ -726,27 +726,22 @@ fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// True when `resto` asks for help: a `--help`/`-h` token before any `--`
-/// and not sitting in an option's value. What follows `--` belongs to the
-/// wrapped program (`recursos slot … -- cargo --help`) and is never ours;
-/// `--root --help` names the value of `--root`, not the help. An option
-/// spelled `--root=valor` carries its value inline, so the next token is
-/// free again. Resolved once, here, so no command can execute on `--help`
-/// (`motor instalar --help` rewrote the real plist and ran the load).
+/// True when `resto` asks for help: any `--help`/`-h` token before `--`
+/// is help and never executes, whatever precedes it. The dispatch does not
+/// know which options take a value — `--retirar-fondo` is boolean, so
+/// `motor instalar --retirar-fondo --help` is help, not its value — and
+/// treating every `-`-token as value-taking let `--help` be consumed as
+/// one. What follows `--` belongs to the wrapped program
+/// (`recursos slot … -- cargo --help`) and is never ours. Resolved once,
+/// here, so no command can execute on `--help`.
 fn pide_ayuda(resto: &[String]) -> bool {
-    let mut valor_de_opcion = false;
     for token in resto {
-        if valor_de_opcion {
-            valor_de_opcion = false;
-            continue;
-        }
         if token == "--" {
             return false;
         }
         if token == "--help" || token == "-h" {
             return true;
         }
-        valor_de_opcion = token.starts_with('-') && token.len() > 1 && !token.contains('=');
     }
     false
 }
@@ -799,12 +794,18 @@ fn main() {
     tiempos::empezar(canonical, &resto);
     // `--help`/`-h` never executes, in any command: answered here, once,
     // before the freshness gate and before routing, so the help cannot
-    // start, write or advance anything. One exception: `dev_worktree`
-    // with a known action keeps its router, which already answers the
-    // per-action usage without executing (e.g. `entregar --help`).
-    let accion_dev_worktree_conocida =
-        canonical == "dev_worktree" && dev_worktree_help::is_known(&resto);
-    if pide_ayuda(&resto) && !accion_dev_worktree_conocida {
+    // start, write or advance anything. `dev_worktree` with a known action
+    // answers here too, with that action's usage (the same text the bare
+    // action prints today, stderr/exit 2), or the general help when the
+    // action has none — never its router, which would execute a complete
+    // invocation (`entregar <root> --pedido ID --commit SHA --help`).
+    if pide_ayuda(&resto) {
+        if canonical == "dev_worktree" {
+            if let Some(uso) = dev_worktree_help::usage(&resto) {
+                eprintln!("{uso}");
+                tiempos::salir(2);
+            }
+        }
         print!("{}", texto_ayuda(canonical));
         tiempos::salir(0);
     }
@@ -1091,8 +1092,13 @@ mod pruebas_ayuda {
     }
 
     #[test]
-    fn el_valor_de_una_opcion_no_pide_ayuda() {
-        assert!(!pide_ayuda(&v(&[
+    fn un_flag_booleano_no_consume_la_ayuda() {
+        // `--retirar-fondo` is boolean: `--help` after it is help, not a
+        // value. The dispatch knows no option arities, so any `--help`/`-h`
+        // before `--` asks for help (`--root --help` included).
+        assert!(pide_ayuda(&v(&["instalar", "--retirar-fondo", "--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "--retirar-fondo", "-h"])));
+        assert!(pide_ayuda(&v(&[
             "anotar", "--root", "--help", "--tarea", "s"
         ])));
         assert!(!pide_ayuda(&v(&["sin", "ayuda"])));
