@@ -185,12 +185,8 @@ pub fn resolver(
             return match sin_trabajo {
                 None => Ok(fila),
                 Some(motivo) => {
-                    fila["motivo"] = json!(motivo);
-                    fila["accion_siguiente"] = json!(siguiente);
-                    fila["comando_siguiente"] = json!(siguiente);
                     if let Some(r) = fila.get_mut("rework") {
                         r["motivo"] = json!(motivo);
-                        r["accion_siguiente"] = json!(siguiente);
                         r["comando_siguiente"] = json!(siguiente);
                     }
                     Err(fila.to_string())
@@ -243,15 +239,19 @@ fn motivo_sin_relanche(actual: &Pedido) -> String {
 }
 
 /// The manual relaunch that follows a return without new work: the parked
-/// order's head over `--retry`.
+/// order's head over `--retry`. `--prompt <archivo>` and `--causa {...}` are
+/// markers the supervisor completes (the cause list is the owner's,
+/// [`relay_log::revision_choice_syntax`]): without them `inbox lanzar`
+/// refuses the command with its usage and queues nothing.
 fn siguiente_comando(inbox: &Path, actual: &Pedido, id: &PedidoId) -> String {
     let sha = head_del_pedido(actual, id, inbox)
         .map_or_else(|_| "<sha>".to_string(), |h| h.as_str().to_string());
     format!(
-        "relay inbox lanzar {} --ticket {} --retry {}",
+        "relay inbox lanzar {} --ticket {} --prompt <archivo> --retry {} --causa {}",
         inbox.display(),
         actual.ticket().as_str(),
-        sha
+        sha,
+        relay_log::revision_choice_syntax()
     )
 }
 

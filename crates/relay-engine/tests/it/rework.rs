@@ -494,6 +494,27 @@ fn la_devolucion_del_supervisor_tras_escalar_relanza_una_vuelta_extra() {
     assert!(!texto.contains("ronda 4 de 3"), "{texto}");
 }
 
+/// A late lens verdict (`Revisado`) landing between the `Escalated` and
+/// the supervisor's `Devuelto` does not hide that the return answers the
+/// escalation: the extra round still relaunches.
+#[test]
+fn la_vuelta_extra_reconoce_un_revisado_atrasado_tras_escalar() {
+    let c = caso();
+    hasta_escalado_por_tercera(&c);
+    revisado(&c, "inverso", 1, 1);
+    devuelto(
+        &c,
+        Some(ReturnCause::Supervisor),
+        "vuelta extra: corrige la invariante I1",
+    );
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    assert!(
+        matches!(obra, Obra::Relanzado { ref intento, .. } if intento == "I-4"),
+        "{obra:?}"
+    );
+    assert_eq!(estado(&c), "Encolado");
+}
+
 /// The extra round returned again (by a lens) escalates again, with no
 /// further launch: the cap did not move.
 #[test]

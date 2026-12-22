@@ -156,21 +156,29 @@ pub fn ronda(root: &Path, pedido: &str) -> Result<usize, String> {
 }
 
 /// Whether the pending return answers an escalation: the newest `Devuelto`
-/// is a supervisor return and the event right before it is `Escalated`.
+/// is a supervisor return and, walking back from it, the first of
+/// `Escalated` / `Devuelto` / `Reintentado` is `Escalated`. Every other
+/// type is skipped: a late lens verdict (`Revisado`, `RevisionCaida`,
+/// `RoundDecided`) can land between the escalation and the return.
 /// Deduced from the order's events alone, never from a parameter or a saved
-/// state: `resolve return` registers that `Devuelto` as the next fact after
-/// the escalation it answers, so exactly one extra round follows each
-/// answered escalation.
+/// state, so exactly one extra round follows each answered escalation.
 fn answers_an_escalation(root: &Path, pedido: &str, retorno: &Retorno) -> Result<bool, String> {
     if !matches!(retorno, Retorno::Supervisor(_)) {
         return Ok(false);
     }
     let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
     let tipos = relay_log::consultas::tipos_de_eventos(&base, pedido).map_err(|e| e.to_string())?;
-    Ok(matches!(
-        tipos.iter().rposition(|t| t == "Devuelto"),
-        Some(p) if p > 0 && tipos[p - 1].as_str() == "Escalated"
-    ))
+    let Some(p) = tipos.iter().rposition(|t| t == "Devuelto") else {
+        return Ok(false);
+    };
+    for tipo in tipos[..p].iter().rev() {
+        match tipo.as_str() {
+            "Escalated" => return Ok(true),
+            "Devuelto" | "Reintentado" => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 /// El último `Revisado` por lente, en orden de lente.

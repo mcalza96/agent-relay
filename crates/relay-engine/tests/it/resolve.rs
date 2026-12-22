@@ -330,18 +330,28 @@ fn resolve_return_con_tres_fallos_no_relanza_y_reporta_el_siguiente_comando() {
     assert_eq!(fila["estado"], "Escalated", "{err}");
     assert_eq!(fila["rework"]["resultado"], "escalado", "{err}");
     assert!(
-        fila["motivo"].as_str().unwrap().contains("cortacircuito"),
+        fila["rework"]["motivo"]
+            .as_str()
+            .unwrap()
+            .contains("cortacircuito"),
         "{err}"
     );
-    let siguiente = fila["accion_siguiente"].as_str().unwrap();
+    // One copy only, inside `rework`: neither the motivo nor the command
+    // is repeated at the top level (nor under a second name).
+    assert!(fila.get("motivo").is_none(), "{err}");
+    assert!(fila.get("accion_siguiente").is_none(), "{err}");
+    assert!(fila.get("comando_siguiente").is_none(), "{err}");
+    assert!(fila["rework"].get("accion_siguiente").is_none(), "{err}");
+    let siguiente = fila["rework"]["comando_siguiente"].as_str().unwrap();
     assert!(siguiente.contains("relay inbox lanzar"), "{siguiente}");
+    assert!(siguiente.contains("--prompt"), "{siguiente}");
+    assert!(siguiente.contains("--causa"), "{siguiente}");
+    assert!(
+        siguiente.contains(&relay_log::revision_choice_syntax()),
+        "{siguiente}"
+    );
     assert!(siguiente.contains("--retry"), "{siguiente}");
     assert!(siguiente.contains(&c.head), "{siguiente}");
-    assert_eq!(
-        fila["rework"]["accion_siguiente"],
-        json!(siguiente),
-        "{err}"
-    );
     // No launch beyond the three failed attempts' retries (I-2, I-3, I-4).
     assert_eq!(
         tipos_eventos(&c)
