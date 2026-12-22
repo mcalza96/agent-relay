@@ -499,8 +499,10 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         let propio = relay_engine_servicio::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
         let mut cursores = relay_engine_servicio::novedades::Cursores::nuevo();
-        // Object of the term whose expiry broke the wait: the next full
-        // pass runs as `vencimiento` for it (PASADA-CUENTA-REAL).
+        // Object of an expiry no scoped pass can name (no `ticket:`
+        // object): the next full pass runs as `vencimiento` for it.
+        // Named expiries run their own scoped pass below
+        // (VENCIMIENTO-ACOTADO) and never reach this.
         let mut vencimiento_sig: Option<String> = None;
         loop {
             if relay_engine_servicio::autoexec::debe_autoexec(&exe, &propio) {
@@ -597,13 +599,43 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 // `drenar` leaves no open row with `vence_ts` in the past, so
                 // a due row wakes the pass once and then moves on.
                 let ahora_s = relay_core::entorno::epoch_now() as i64;
-                if let Some(objeto) = cursores.vencido_objeto(casa, ahora_s) {
-                    vencimiento_sig = Some(objeto);
+                // VENCIMIENTO-ACOTADO: an expired term wakes a scoped pass
+                // over its own project and ticket, by the same path as an
+                // order event — never a full pass over every project. The
+                // periodic full pass (`respaldo`, every `cada`) remains the
+                // only full pass. An expiry whose object names no ticket
+                // keeps the old full-pass wake as its only fallback.
+                while let Some(v) = cursores.vencido(casa, ahora_s) {
+                    let ticket = v
+                        .objeto
+                        .strip_prefix("ticket:")
+                        .filter(|t| !t.is_empty());
+                    let Some(ticket) = ticket else {
+                        vencimiento_sig = Some(v.objeto);
+                        break;
+                    };
+                    let novedad = relay_engine_servicio::novedades::Novedad {
+                        gestion: v.gestion,
+                        repo: v.repo,
+                        alcance: relay_engine_servicio::novedades::Alcance(
+                            [ticket.to_string()].into(),
+                        ),
+                    };
+                    pasada_acotada(
+                        casa,
+                        &exe,
+                        &mut memoria,
+                        std::slice::from_ref(&novedad),
+                        "vencimiento",
+                        Some(&v.objeto),
+                    );
+                }
+                if vencimiento_sig.is_some() {
                     break;
                 }
                 let novedades = cursores.novedades(casa);
                 if !novedades.is_empty() {
-                    pasada_acotada(casa, &exe, &mut memoria, &novedades);
+                    pasada_acotada(casa, &exe, &mut memoria, &novedades, "evento", None);
                 }
             }
         }
@@ -636,6 +668,8 @@ fn pasada_acotada(
     exe: &Path,
     memoria: &mut relay_engine_motor::reconciliar::MemoriaFallos,
     novedades: &[relay_engine_servicio::novedades::Novedad],
+    motivo: &str,
+    objeto: Option<&str>,
 ) {
     let ahora = relay_core::entorno::epoch_now();
     let mut buzon = Buzon;
@@ -657,6 +691,8 @@ fn pasada_acotada(
         casa,
         ahora,
         novedades,
+        motivo,
+        vence_objeto: objeto,
         avisos: &mut buzon,
         reconciliar: Some(&mut paso),
         motor: Some(&mut reglas),

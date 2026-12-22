@@ -382,6 +382,10 @@ pub struct TickAcotado<'a> {
     pub ahora: f64,
     /// Projects with new order events and the tickets they name.
     pub novedades: &'a [relay_engine_servicio::novedades::Novedad],
+    /// Why this pass ran: `evento` or `vencimiento` (PASADA-CUENTA-REAL).
+    pub motivo: &'a str,
+    /// Object of the expired term that woke a `vencimiento` pass.
+    pub vence_objeto: Option<&'a str>,
     /// Alarm sink.
     pub avisos: &'a mut dyn Avisar,
     /// Receipts already in main, scoped; `None` skips.
@@ -390,15 +394,19 @@ pub struct TickAcotado<'a> {
     pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
 }
 
-/// One pass over the projects with new order events, only over the
-/// tickets those events name: deliver the notices the transitions queued,
-/// then reconcile and advance those receipts. No heartbeat, alarm, lease,
-/// cache trim or time-driven sweep: the periodic [`tick`] keeps them.
+/// One pass over the projects with new order events (or one expired
+/// term, VENCIMIENTO-ACOTADO), only over the tickets they name: deliver
+/// the notices the transitions queued, reconcile and advance those
+/// receipts, then run their scoped commitments ladder. No heartbeat,
+/// alarm, lease, cache trim, board sweep or other time-driven sweep: the
+/// periodic [`tick`] keeps them.
 pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
     let TickAcotado {
         casa,
         ahora,
         novedades,
+        motivo,
+        vence_objeto,
         avisos,
         mut reconciliar,
         mut motor,
@@ -406,7 +414,8 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
     // One gather per project for every consumer of this pass.
     let _pasada = relay_engine::proyeccion::diffs::Pasada::abrir();
     let mut reporte = ReporteTick {
-        motivo: "evento".to_string(),
+        motivo: motivo.to_string(),
+        vence_objeto: vence_objeto.map(str::to_string),
         ..ReporteTick::default()
     };
     let inicio = Instant::now();
@@ -448,6 +457,27 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
             &mut ms_reconciliar,
             &mut ms_reglas,
         );
+        // VENCIMIENTO-ACOTADO: the scoped commitments ladder of this
+        // project's named tickets runs on the same scoped pass (after the
+        // rules, so a fact they just wrote is seen), never a full pass.
+        if ruta.is_file() {
+            if let Ok(base) = relay_log::conectar(&ruta) {
+                let efectos = relay_engine::efectos_motor::EfectosMotor::new(&raiz);
+                let terminado =
+                    |de: &str| relay_engine::destinatario_envio::dev_terminado(&raiz, de);
+                if let Ok(rep) = relay_avisos::drenar::pasar_acotado(
+                    &base,
+                    &raiz,
+                    ahora as i64,
+                    &efectos,
+                    &terminado,
+                    &novedad.alcance.0,
+                ) {
+                    anotar_log(casa, &rep.lineas);
+                    reporte.alarmas += u32::try_from(rep.escalados).unwrap_or(u32::MAX);
+                }
+            }
+        }
         *reporte.ms_proyecto.entry(nombre).or_default() += ms_totales(marca_proyecto.elapsed());
     }
     reporte.ms.insert("drenar".into(), ms_totales(ms_drenar));
@@ -1141,6 +1171,8 @@ mod pasada_compartida {
             casa: &casa,
             ahora: AHORA as f64,
             novedades: &[novedad],
+            motivo: "evento",
+            vence_objeto: None,
             avisos: &mut SinAvisos,
             reconciliar: None,
             motor: Some(&mut guion),

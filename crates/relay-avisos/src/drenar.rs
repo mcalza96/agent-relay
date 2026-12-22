@@ -609,6 +609,7 @@ pub fn pasar(
         &cuando,
         ejecutor,
         terminado,
+        None,
         &mut reporte,
     )?;
     for linea in crate::terminados::pasar_si_toca(base, raiz, ahora, &|r| ejecutor.dev_vivo(r)) {
@@ -635,6 +636,37 @@ pub fn pasar(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
     ));
+    for buzon in &reporte.despertar {
+        ejecutor.despertar(buzon);
+    }
+    Ok(reporte)
+}
+
+/// Scoped commitments ladder (VENCIMIENTO-ACOTADO): the commitments of
+/// `tickets` only — due rows at `ahora` through the same ladder as
+/// [`pasar`], plus a wait sync of their open rows so the expected event
+/// lands here. No board sweep, motives, finished devs or disk: those stay
+/// with the periodic full pass.
+pub fn pasar_acotado(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    ejecutor: &dyn Ejecutor,
+    terminado: &dyn Fn(&str) -> bool,
+    tickets: &std::collections::BTreeSet<String>,
+) -> Result<Reporte, Error> {
+    let mut reporte = Reporte::default();
+    let cuando = relay_core::fmt_cuando(ahora);
+    pasar_compromisos(
+        base,
+        raiz,
+        ahora,
+        &cuando,
+        ejecutor,
+        terminado,
+        Some(tickets),
+        &mut reporte,
+    )?;
     for buzon in &reporte.despertar {
         ejecutor.despertar(buzon);
     }
@@ -850,25 +882,6 @@ fn asegurar_tablero(
     Ok(())
 }
 
-/// How often a row waiting on an external fact (gate queue, PO) looks at it
-/// again. The fact lives outside the commitment, so its end is not an event
-/// of the row; this is a polling interval, never longer than the term.
-const REVISION_ESPERA_SECS: i64 = 60;
-
-fn revisar_espera(
-    base: &Connection,
-    e: &relay_log::compromiso::Encargo,
-    ahora: i64,
-    plazo: i64,
-) -> Result<(), Error> {
-    relay_log::compromiso::fijar_vence(
-        base,
-        e,
-        Some(ahora.saturating_add(REVISION_ESPERA_SECS.min(plazo))),
-    )?;
-    Ok(())
-}
-
 /// COMPROMISO C1: close the commitments whose outcome happened, record the
 /// progress of the rest, and push the quiet ones up the ladder (holder,
 /// technical role, owner), once per quiet stretch.
@@ -944,7 +957,7 @@ impl Espera {
 fn pasar_esperas(
     base: &Connection,
     raiz: &Path,
-    ahora: i64,
+    _ahora: i64,
     cuando: &str,
     po: &str,
     e: &relay_log::compromiso::Encargo,
@@ -987,16 +1000,20 @@ fn pasar_esperas(
                 reporte.escalados += 1;
             }
         }
+        // VENCIMIENTO-ACOTADO: a standing wait keeps the commitment's
+        // normal term clock (the due pass re-arms it a term out, a change
+        // restarts it through `avanzar`); no short polling re-arm. The
+        // wait ends when its fact moves, seen on the pedido's event-scoped
+        // pass or at the term expiry. Only a retained row has no instant.
         if espera == Espera::Retenido {
             relay_log::compromiso::fijar_vence(base, e, None)?;
-        } else if !cambio {
-            revisar_espera(base, e, ahora, plazo)?;
         }
         return Ok(true);
     }
     Ok(false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pasar_compromisos(
     base: &Connection,
     raiz: &Path,
@@ -1004,6 +1021,7 @@ fn pasar_compromisos(
     cuando: &str,
     ejecutor: &dyn Ejecutor,
     terminado: &dyn Fn(&str) -> bool,
+    solo: Option<&std::collections::BTreeSet<String>>,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     use crate::compromiso::{
@@ -1020,7 +1038,12 @@ fn pasar_compromisos(
     // COMPROMISO-C2: the board opens the pass. Every live STATUS row with
     // a PM ensures its `ticket:` commitment; an ended row closes the
     // board's row and a reassigned lane moves it.
-    asegurar_tablero(base, raiz, ahora, plazo, cuando, ejecutor, reporte)?;
+    // VENCIMIENTO-ACOTADO: the board sweep (and the motive parking it
+    // feeds) stays with the periodic full pass; a scoped pass only walks
+    // the tickets its event or expiry names.
+    if solo.is_none() {
+        asegurar_tablero(base, raiz, ahora, plazo, cuando, ejecutor, reporte)?;
+    }
     // COMPROMISO-VENCE: time is data. Only the commitments whose `vence_ts`
     // has passed (`CompromisoVencido`) are looked at; there is no walk over
     // every open row on each pass.
@@ -1028,6 +1051,13 @@ fn pasar_compromisos(
         let Some(e) = relay_log::compromiso::obtener(base, &v.para, &v.id)? else {
             continue;
         };
+        // Scoped pass: a due row outside the scope is not even re-armed;
+        // its own project's expiry or the periodic pass will take it.
+        if let Some(tickets) = solo {
+            if !ticket_de(&e).is_some_and(|t| tickets.contains(t)) {
+                continue;
+            }
+        }
         // No row leaves the pass with `vence_ts` in the past: by default a
         // looked-at row is looked at again a term from now; the branches
         // below that know a better instant (the moment its quiet clock
@@ -1305,6 +1335,19 @@ fn pasar_compromisos(
             }
         }
         reporte.escalados += reporte.lineas.len() - antes;
+    }
+    // VENCIMIENTO-ACOTADO: a scoped pass also syncs the waits of its
+    // tickets' open rows that are not due yet, so the expected event
+    // (signature, gate verdict, release) changes the commitment on this
+    // pass instead of at the next term expiry. Rows of other tickets are
+    // not walked.
+    if let Some(tickets) = solo {
+        for ticket in tickets {
+            let objeto = format!("ticket:{ticket}");
+            for e in relay_log::compromiso::abiertas_objeto(base, &objeto)? {
+                pasar_esperas(base, raiz, ahora, cuando, &po, &e, plazo, reporte)?;
+            }
+        }
     }
     Ok(())
 }

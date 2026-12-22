@@ -48,6 +48,18 @@ pub struct Novedad {
     pub alcance: Alcance,
 }
 
+/// The earliest commitment due across the projects (VENCIMIENTO-ACOTADO):
+/// the one project whose scoped pass the expiry wakes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vencido {
+    /// Gestion folder of the project that owns the expired term.
+    pub gestion: PathBuf,
+    /// Project repo of that project.
+    pub repo: String,
+    /// Object of the expired commitment (`ticket:<name>` or its id).
+    pub objeto: String,
+}
+
 /// Event cursors, one per gestion, with the open read connections.
 #[derive(Default)]
 pub struct Cursores {
@@ -74,14 +86,14 @@ impl Cursores {
         }
     }
 
-    /// Object of the earliest commitment due at `ahora` across the
-    /// projects (PASADA-CUENTA-REAL): the object whose expiry woke the
-    /// pass, for the motor log line. Compares `vence_ts` between
-    /// projects and keeps the smallest; a database that cannot be read
-    /// counts as nothing due.
-    pub fn vencido_objeto(&mut self, casa: &Path, ahora: i64) -> Option<String> {
-        let mut mejor: Option<(i64, String)> = None;
-        for (gestion, _) in proyectos(casa) {
+    /// Earliest commitment due at `ahora` across the projects
+    /// (VENCIMIENTO-ACOTADO): its project and object, so the motor runs
+    /// one scoped pass over them instead of a full pass over every
+    /// project. Compares `vence_ts` between projects and keeps the
+    /// smallest; a database that cannot be read counts as nothing due.
+    pub fn vencido(&mut self, casa: &Path, ahora: i64) -> Option<Vencido> {
+        let mut mejor: Option<(i64, Vencido)> = None;
+        for (gestion, repo) in proyectos(casa) {
             let Some(base) = abrir(&mut self.bases, &gestion) else {
                 continue;
             };
@@ -91,11 +103,18 @@ impl Cursores {
                     Some((m, _)) => vence < *m,
                 };
                 if gana {
-                    mejor = Some((vence, objeto));
+                    mejor = Some((
+                        vence,
+                        Vencido {
+                            gestion,
+                            repo,
+                            objeto,
+                        },
+                    ));
                 }
             }
         }
-        mejor.map(|(_, objeto)| objeto)
+        mejor.map(|(_, v)| v)
     }
 
     /// Projects with order events past their cursor, advancing it. A
@@ -204,9 +223,13 @@ mod tests {
         // Both are due long after; repo-b (`SEGUNDO`, +60s) expired
         // before repo-a (`PRIMERO`, +3600s).
         assert_eq!(
-            cursores.vencido_objeto(casa, 2_000_000_000),
-            Some("ticket:SEGUNDO".to_string()),
-            "the earliest expiry across projects names the object"
+            cursores.vencido(casa, 2_000_000_000),
+            Some(super::Vencido {
+                gestion: casa.join("gestion-b"),
+                repo: casa.join("repo-b").to_string_lossy().into_owned(),
+                objeto: "ticket:SEGUNDO".to_string(),
+            }),
+            "the earliest expiry across projects names its project and object only"
         );
     }
 }
