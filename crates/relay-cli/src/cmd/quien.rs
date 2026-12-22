@@ -4,7 +4,9 @@
 //! command, so the JSON shape is fixed (`buzon` is null when no mailbox
 //! resolves). `Ok` prints the JSON and exits 0; an unresolvable session
 //! exits 1; misuse exits 2. The mailbox comes from the registry rows,
-//! `AGENT_RELAY_BUZON` or `.pm-sessions.json`, in that order.
+//! `AGENT_RELAY_BUZON` or `.pm-sessions.json`, in that order; when the
+//! session row carries a role, the mailbox the config declares for that
+//! role wins (QUIEN-BUZON-DEL-ROL).
 
 use crate::args::tomar;
 use relay_core::entorno::{Entorno, Sistema};
@@ -64,7 +66,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     let token = relay_core::identidad::token_de(sistema);
     // Primera fuente: las filas del registro por sesión. Con token, una fila
     // de otro token no resuelve: el id es un atributo, no la identidad.
-    let mut buzon = super::verificar::registrados(raiz.parent().unwrap_or(raiz.as_path()))
+    let fila = super::verificar::registrados(raiz.parent().unwrap_or(raiz.as_path()))
         .into_iter()
         .filter(|f| {
             sesion
@@ -74,8 +76,13 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         .find(|f| match (token.as_deref(), f.token.as_deref()) {
             (Some(token), Some(dueño)) => token == dueño,
             _ => true,
-        })
-        .and_then(|f| f.buzon);
+        });
+    let registrado = fila.as_ref().and_then(|f| f.buzon.clone());
+    let rol_fila = fila
+        .as_ref()
+        .and_then(|f| f.rol.clone())
+        .filter(|r| !r.trim().is_empty());
+    let mut buzon = registrado.clone();
     // Si la sesión cambió (`/clear`), se anota la sucesora en el linaje del
     // registro. El hook de inicio reporta token + id del proveedor: se anota en
     // la fila de la sesión (idempotente, nunca pisa otro token) para que un
@@ -137,6 +144,28 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
                     .find(|(_, id)| id == &s)
                     .map(|(buzon, _)| buzon.clone())
             });
+        }
+    }
+    // QUIEN-BUZON-DEL-ROL: con rol en la fila, responde el buzón que la
+    // config declara para ese rol (el mismo resolver que usa el motor para
+    // escribir). Si el registrado difiere, avisa una línea por stderr con
+    // los dos nombres; el JSON no cambia de forma. Sin rol en la fila, o
+    // con un rol sin buzón declarado, queda el resultado de arriba.
+    if let Some(rol) = rol_fila.as_deref() {
+        let gestion = raiz.parent().unwrap_or(raiz.as_path());
+        if let Some(declarado) =
+            relay_config::buzon_de_rol_en_gestion(Path::new(&tope), gestion, rol)
+        {
+            if let Some(reg) = registrado.as_deref() {
+                if reg != declarado {
+                    eprintln!(
+                        "relay quien: el buzón registrado {reg} difiere del \
+                         declarado para el rol {rol} ({declarado}); \
+                         se responde el declarado"
+                    );
+                }
+            }
+            buzon = Some(declarado);
         }
     }
     println!(

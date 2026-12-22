@@ -206,3 +206,95 @@ fn una_fila_de_sesion_con_token_ajeno_no_resuelve_ni_se_reescribe() {
         .expect("fila de la sesión");
     assert_eq!(fila.get("token").and_then(Value::as_str), Some("tok-1"));
 }
+
+/// Mundo QUIEN-BUZON-DEL-ROL: fila en `eventos.db` con (`rol`, `buzon`) para
+/// `ses_1`, app git con `.agent-relay/proyecto.toml` = `config_app`.
+fn mundo_rol(
+    rol: &str,
+    buzon: Option<&str>,
+    config_app: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = tmp.path().join("gestion");
+    let inbox = gestion.join("inbox");
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+        relay_log::sesiones::registrar(
+            &base,
+            rol,
+            "hash",
+            buzon,
+            "claude",
+            "ses_1",
+            "2026-12-19T00:00:00Z",
+        )
+        .expect("fila");
+    }
+    let app = tmp.path().join("app");
+    repo(&app);
+    std::fs::create_dir_all(app.join(".agent-relay")).expect(".agent-relay");
+    std::fs::write(app.join(".agent-relay/proyecto.toml"), config_app).expect("config");
+    (tmp, gestion, app)
+}
+
+fn quien_ses1(inbox: &Path, gestion: &Path, app: &Path) -> Output {
+    relay(
+        inbox,
+        &["quien", app.to_str().expect("utf8"), "--sesion", "ses_1"],
+        &[("AGENT_RELAY_GESTION", gestion.to_str().expect("utf8"))],
+    )
+}
+
+fn stderr_una_linea(out: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lineas: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lineas.len(), 1, "{stderr}");
+    lineas[0].to_string()
+}
+
+/// QUIEN-BUZON-DEL-ROL (1 y 3): fila con rol `po` y buzón `PO`, config
+/// `po → claude`: `quien` responde `claude` y avisa la diferencia en una
+/// línea de stderr con los dos nombres. El JSON conserva su forma.
+#[test]
+fn quien_responde_el_buzon_declarado_para_el_rol_y_avisa_la_diferencia() {
+    let (_tmp, gestion, app) = mundo_rol("po", Some("PO"), "[roles.po]\nbuzon = \"claude\"\n");
+    let out = quien_ses1(&gestion.join("inbox"), &gestion, &app);
+    assert!(out.status.success(), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(json["buzon"], "claude");
+    assert!(json.get("inbox").is_some());
+    let linea = stderr_una_linea(&out);
+    assert!(linea.contains("PO"), "{linea}");
+    assert!(linea.contains("claude"), "{linea}");
+}
+
+/// QUIEN-BUZON-DEL-ROL (2): fila sin rol conserva su buzón registrado, sin
+/// aviso, aunque la config declare otro buzón para `po`.
+#[test]
+fn quien_conserva_el_buzon_si_la_fila_no_tiene_rol() {
+    let (_tmp, gestion, app) = mundo_rol("", Some("PO-x"), "[roles.po]\nbuzon = \"claude\"\n");
+    let out = quien_ses1(&gestion.join("inbox"), &gestion, &app);
+    assert!(out.status.success(), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(json["buzon"], "PO-x");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).trim().is_empty(),
+        "{out:?}"
+    );
+}
+
+/// QUIEN-BUZON-DEL-ROL (2): fila con un rol sin buzón declarado conserva su
+/// buzón registrado, sin aviso.
+#[test]
+fn quien_conserva_el_buzon_si_el_rol_no_declara_buzon() {
+    let (_tmp, gestion, app) = mundo_rol("dev", Some("dev-T"), "[roles.po]\nbuzon = \"claude\"\n");
+    let out = quien_ses1(&gestion.join("inbox"), &gestion, &app);
+    assert!(out.status.success(), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(json["buzon"], "dev-T");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).trim().is_empty(),
+        "{out:?}"
+    );
+}
