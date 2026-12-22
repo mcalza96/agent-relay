@@ -663,12 +663,22 @@ pub fn abrir_lectura(ruta: &Path) -> Result<Connection, Error> {
 /// `PRAGMA user_version` of the store at `ruta`, read through
 /// [`abrir_lectura`] so the check neither creates nor migrates the
 /// base (`relay update --rollback` asks before reopening it with an
-/// older program, UPDATE-COMPLETO). `None` when no store is present.
-#[must_use]
-pub fn version_esquema_en(ruta: &Path) -> Option<i64> {
-    let base = abrir_lectura(ruta).ok()?;
-    base.query_row("PRAGMA user_version", [], |fila| fila.get(0))
-        .ok()
+/// older program, UPDATE-COMPLETO). `Ok(None)` only when no store
+/// file is present; a store that exists but cannot be read is an
+/// error naming `ruta`, never a silent absence.
+pub fn version_esquema_en(ruta: &Path) -> Result<Option<i64>, Error> {
+    if !ruta.is_file() {
+        return Ok(None);
+    }
+    let envuelve = |e: Error| Error::Io {
+        ruta: ruta.display().to_string(),
+        motivo: e.to_string(),
+    };
+    let base = abrir_lectura(ruta).map_err(envuelve)?;
+    let version = base
+        .query_row("PRAGMA user_version", [], |fila| fila.get(0))
+        .map_err(|e| envuelve(Error::Sql(e)))?;
+    Ok(Some(version))
 }
 
 /// Opens the DB at `ruta` only when the file already exists (FUENTE-UNICA-R3:

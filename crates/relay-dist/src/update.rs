@@ -231,15 +231,29 @@ fn validar_etapa(etapa: &Path) -> Result<(), String> {
     }
 }
 
-/// Downloads, verifies and swaps the whole installed folder.
-/// `esquema_anterior` is the running program's `eventos.db` schema
-/// version, stamped into the kept tree for the rollback gate.
+/// Downloads, verifies and swaps the whole installed folder;
+/// `esquema_anterior` is stamped into the kept tree for rollback.
 pub fn actualiza(
     forge: &impl super::forge::Forge,
     releases: &str,
     api: &str,
     skill: &Path,
     esquema_anterior: Option<i64>,
+) -> Result<ResultadoActualizacion, String> {
+    actualiza_con_puerta(forge, releases, api, skill, esquema_anterior, &|| Ok(()))
+}
+
+/// Like [`actualiza`], but `antes_del_swap` runs after the package is
+/// verified and extracted, just before the folder swap: a merge that
+/// started during the download still stops the swap, the staged tree
+/// is deleted and nothing changes.
+pub fn actualiza_con_puerta(
+    forge: &impl super::forge::Forge,
+    releases: &str,
+    api: &str,
+    skill: &Path,
+    esquema_anterior: Option<i64>,
+    antes_del_swap: &dyn Fn() -> Result<(), String>,
 ) -> Result<ResultadoActualizacion, String> {
     if es_clon_desarrollo(skill) {
         return Err(format!(
@@ -287,6 +301,10 @@ pub fn actualiza(
         let _ = std::fs::remove_dir_all(&etapa);
         return Err(detalle);
     }
+    if let Err(detalle) = antes_del_swap() {
+        let _ = std::fs::remove_dir_all(&etapa);
+        return Err(detalle);
+    }
     let anterior = anterior_de(skill);
     if anterior.exists() {
         std::fs::remove_dir_all(&anterior).map_err(|e| {
@@ -327,6 +345,13 @@ pub fn actualiza(
 /// ahead of the previous package's stamped schema, rollback is refused
 /// instead of opening the store with the older program.
 pub fn restaura(skill: &Path, version_db: Option<i64>) -> Result<(), Error> {
+    if es_clon_desarrollo(skill) {
+        return Err(error(format!(
+            "{} is a development clone; `relay update` does not touch it: \
+             skill_al_dia / git pull keeps it current; nothing changed",
+            skill.display()
+        )));
+    }
     let anterior = anterior_de(skill);
     if !anterior.is_dir() {
         return Err(error(format!(

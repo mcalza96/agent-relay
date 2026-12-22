@@ -15,6 +15,10 @@ use std::path::Path;
 /// `dist update` (public package download, over unauthenticated HTTPS:
 /// no `gh` and no token on that path, UPDATE-COMPLETO).
 pub trait Forge {
+    /// Is `gh` on the PATH (like Python `shutil.which`)? Kept as the
+    /// one PATH lookup SETUP-GUIADO reuses for any program name.
+    fn hay_gh(&self, gh: &str) -> bool;
+
     /// Does `gh release view <tag> --repo <releases>` exit 0?
     fn tag_existe(&self, gh: &str, releases: &str, tag: &str) -> Result<bool, String>;
 
@@ -88,10 +92,11 @@ pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update:
 /// Scripted forge double: the single `Forge` fake of the workspace.
 ///
 /// Keys mirror the `gh` invocation after the binary (`"existe <releases>
-/// <tag>"`, `"ultimo <releases>"`, `"crear"`, `"descargar <releases>
-/// <tag>"`); unknown calls fail closed, like a broken network.
+/// <tag>"`, `"crear"`); unknown calls fail closed, like a broken network.
 #[derive(Default)]
 pub struct FakeForge {
+    /// Whether `gh` is on the PATH.
+    pub con_gh: bool,
     /// Scripted answers (`Ok` body or `Err` detail).
     pub respuestas: HashMap<String, Result<String, String>>,
     /// Scripted `http_get` bodies by `(url, accept)`.
@@ -129,6 +134,10 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
+    fn hay_gh(&self, _gh: &str) -> bool {
+        self.con_gh
+    }
+
     fn tag_existe(&self, _gh: &str, releases: &str, tag: &str) -> Result<bool, String> {
         Ok(self.buscar(&format!("existe {releases} {tag}"))? == "si")
     }

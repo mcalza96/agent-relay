@@ -153,18 +153,19 @@ relay pendientes                   # the pending projection
 relay panel                        # the live swarm view
 ```
 
-The release binaries (`relay-macos-universal`, `relay-linux-x86_64`, each with its
-`.sha256`) are not installs: they are what `relay dist update` downloads to bring an
-already installed checkout up to date.
+The release packages (`relay-macos-universal.tar.gz`, `relay-linux-x86_64.tar.gz`, each
+with its `.sha256`) are what `relay dist update` downloads — no `gh`, no token — to
+bring an installed package up to date: binary, skill and adapters travel together in
+the one package, and the folder is swapped whole. It refuses development clones and
+checkouts outright; `skill_al_dia` / `git pull` keeps those current.
 
 ```sh
 relay dist update
 ```
 
-A bare binary on the `PATH` is not enough to run the skill (`adapters/`, `SKILL.md` and
-`references/` only exist in the checkout); shipping those alongside the binary is a later
-ticket. The skill id is `agent-relay`. `bin/relay` is the only
-entry point.
+A bare binary on the `PATH` is not enough to run the skill: only the package install
+above carries `adapters/`, `SKILL.md` and `references/` beside `bin/relay`. The skill
+id is `agent-relay`. `bin/relay` is the only entry point.
 
 ### macOS: keep system scanners out of the build loop
 

@@ -66,27 +66,55 @@ fn casa_registro() -> PathBuf {
     relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay"))
 }
 
-/// Registered projects (`proyectos.toml`), empty when none is recorded.
-fn registro() -> relay_config::Registro {
-    relay_config::leer_registro(&casa_registro().join("proyectos.toml")).unwrap_or_default()
+/// Registered projects (`proyectos.toml`), empty only when the file
+/// is absent; an unreadable registry refuses, naming the file.
+fn registro() -> Result<relay_config::Registro, String> {
+    let ruta = casa_registro().join("proyectos.toml");
+    relay_config::leer_registro(&ruta)
+        .map_err(|e| format!("{}: {e}; nothing changed", ruta.display()))
 }
 
 /// Newest `eventos.db` schema version across the registered projects,
-/// read through the store owner without migrating (rollback gate).
-fn version_db_registrada(reg: &relay_config::Registro) -> Option<i64> {
-    reg.lista()
-        .iter()
-        .filter_map(|e| {
-            let db = relay_log::ruta_db(&Path::new(&e.gestion).join("inbox"));
-            relay_log::version_esquema_en(&db)
-        })
-        .max()
+/// read through the store owner without migrating (rollback gate). A
+/// store that exists but cannot be read refuses, naming its file;
+/// only an absent store may be skipped.
+fn version_db_registrada(reg: &relay_config::Registro) -> Result<Option<i64>, String> {
+    let mut mas_nueva: Option<i64> = None;
+    for e in reg.lista() {
+        let db = relay_log::ruta_db(&Path::new(&e.gestion).join("inbox"));
+        let version = relay_log::version_esquema_en(&db)
+            .map_err(|err| format!("{}: {err}; nothing changed", db.display()))?;
+        if let Some(version) = version {
+            mas_nueva = Some(mas_nueva.map_or(version, |prev: i64| prev.max(version)));
+        }
+    }
+    Ok(mas_nueva)
 }
 
-/// Refreshes every registered project's entries through the one
-/// `relay install` path; a failing project is named and skipped, the
-/// rest still run (UPDATE-COMPLETO point 2).
-fn refresca_entradas(reg: &relay_config::Registro) -> Vec<String> {
+/// Runs the installed binary as a child (`<skill>/bin/relay ...`),
+/// never in this process: after the swap this process is the old
+/// program, and on Linux `/proc/self/exe` still resolves into
+/// `<skill>.anterior`, so only the child writes the new entries.
+/// `RELAY_REPO` is not inherited.
+fn corre_instalado(skill: &Path, args: &[&str]) -> i32 {
+    let binario = skill.join("bin").join("relay");
+    match std::process::Command::new(&binario)
+        .args(args)
+        .env_remove("RELAY_REPO")
+        .status()
+    {
+        Ok(estado) => estado.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("update: cannot run {} ({e})", binario.display());
+            1
+        }
+    }
+}
+
+/// Refreshes every registered project's entries through the installed
+/// binary's one `relay install` path; a failing project is named and
+/// skipped, the rest still run (UPDATE-COMPLETO point 2).
+fn refresca_entradas(skill: &Path, reg: &relay_config::Registro) -> Vec<String> {
     let mut fallos: Vec<String> = Vec::new();
     let mut vistos: Vec<String> = Vec::new();
     for entrada in reg.lista() {
@@ -94,8 +122,7 @@ fn refresca_entradas(reg: &relay_config::Registro) -> Vec<String> {
             continue;
         }
         vistos.push(entrada.repo.clone());
-        let codigo = crate::dist::install_cli(&["--repo".to_string(), entrada.repo.clone()]);
-        if codigo != 0 {
+        if corre_instalado(skill, &["install", "--repo", &entrada.repo]) != 0 {
             fallos.push(entrada.repo.clone());
         }
     }
@@ -138,7 +165,9 @@ fn reinicia_motor(skill: &Path) -> Result<(), String> {
         println!("motor: service not installed on this machine; skipping restart");
         return Ok(());
     }
-    if crate::motor_install::execute(&spec, false) != 0 {
+    // The installed binary reloads its own service as a child; this
+    // process is the old program after the swap (see corre_instalado).
+    if corre_instalado(skill, &["motor", "instalar"]) != 0 {
         return Err("motor service reload failed".to_string());
     }
     Ok(())
@@ -166,6 +195,12 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
         .var("AGENT_RELAY_RELEASES_API")
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| update::API.to_string());
+    // An unreadable registry refuses before anything is touched,
+    // on every arm; only an absent `proyectos.toml` reads as empty.
+    let reg = match registro() {
+        Ok(reg) => reg,
+        Err(detalle) => return falla(PROG, &detalle),
+    };
     if tiene(args, "--rollback") {
         if crate::skill_al_dia::origen::merge_locked() {
             return falla(
@@ -173,16 +208,31 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
                 "a merge is in course; not interrupting it, nothing changed",
             );
         }
-        let version_db = version_db_registrada(&registro());
+        let version_db = match version_db_registrada(&reg) {
+            Ok(version) => version,
+            Err(detalle) => return falla(PROG, &detalle),
+        };
         return match update::restaura(&skill, version_db) {
             Ok(()) => {
                 println!(
                     "rollback: {} is the previous package again",
                     skill.display()
                 );
-                match reinicia_motor(&skill) {
-                    Ok(()) => 0,
-                    Err(detalle) => falla(PROG, &detalle),
+                let fallos = refresca_entradas(&skill, &reg);
+                if !fallos.is_empty() {
+                    eprintln!("update: entry refresh failed for: {}", fallos.join(", "));
+                }
+                let motor_ok = match reinicia_motor(&skill) {
+                    Ok(()) => true,
+                    Err(detalle) => {
+                        eprintln!("update: {detalle}");
+                        false
+                    }
+                };
+                if fallos.is_empty() && motor_ok {
+                    0
+                } else {
+                    1
                 }
             }
             Err(e) => falla(PROG, &e.to_string()),
@@ -214,12 +264,23 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
             "a merge is in course; not interrupting it, nothing changed",
         );
     }
-    match update::actualiza(
+    // The merge lock is re-read just before the swap (inside
+    // `actualiza_con_puerta`): a merge that starts during the
+    // download deletes the staged tree instead of being cut by
+    // the motor restart.
+    match update::actualiza_con_puerta(
         &forge,
         &releases,
         &api,
         &skill,
         Some(relay_log::esquema::VERSION_ESQUEMA),
+        &|| {
+            if crate::skill_al_dia::origen::merge_locked() {
+                Err("a merge is in course; not interrupting it, nothing changed".to_string())
+            } else {
+                Ok(())
+            }
+        },
     ) {
         Ok(update::ResultadoActualizacion::AlDia { version }) => {
             println!(
@@ -238,7 +299,7 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
             if let Some(anterior) = &informe.anterior {
                 println!("update: previous package kept at {}", anterior.display());
             }
-            let fallos = refresca_entradas(&registro());
+            let fallos = refresca_entradas(&skill, &reg);
             if !fallos.is_empty() {
                 eprintln!("update: entry refresh failed for: {}", fallos.join(", "));
             }

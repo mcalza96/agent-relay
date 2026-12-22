@@ -410,6 +410,65 @@ fn rollback_sin_marca_con_base_presente_rechaza() {
 }
 
 #[test]
+fn restaura_rechaza_un_clon_de_desarrollo() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.3.0");
+    skill_instalada(&update::anterior_de(&skill), "0.1.0");
+    std::fs::create_dir_all(skill.join("crates/relay-cli")).expect("marca dev");
+    let antes = arbol(&skill);
+    let err = update::restaura(&skill, None).expect_err("clon en rollback");
+    assert!(err.to_string().contains("skill_al_dia"), "{err}");
+    assert_eq!(arbol(&skill), antes, "el clon intacto");
+    assert_eq!(
+        std::fs::read(update::anterior_de(&skill).join("bin/relay")).expect("anterior"),
+        stub_relay("0.1.0")
+    );
+}
+
+#[test]
+fn puerta_antes_del_swap_corta_sin_tocar_nada() {
+    // El candado se toma durante la descarga: la puerta previa al
+    // swap borra lo extraído y no cambia ni la carpeta ni el anterior.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let antes = arbol(&skill);
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+    let err = update::actualiza_con_puerta(&forge, RELEASES, API, &skill, Some(8), &|| {
+        Err("a merge is in course; not interrupting it, nothing changed".to_string())
+    })
+    .expect_err("merge durante la descarga");
+    assert!(err.contains("merge is in course"), "{err}");
+    assert_eq!(arbol(&skill), antes, "nada cambió");
+    assert!(!update::anterior_de(&skill).exists());
+    assert!(
+        !tmp.path().join("agent-relay.nuevo").exists(),
+        "lo extraído borrado"
+    );
+}
+
+#[test]
+fn hay_gh_busca_en_el_path_inyectado() {
+    use relay_dist::forge::Forge;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let gh = bin.join("gh");
+    std::fs::write(&gh, b"#!/bin/sh\n").expect("gh falso");
+    chmod_x(&gh);
+    let forge = relay_dist::forge_cli::ForgeCli::con_path(bin.to_string_lossy().into_owned());
+    assert!(forge.hay_gh("gh"), "gh ejecutable en el PATH inyectado");
+    assert!(!forge.hay_gh("programa-que-no-existe"));
+    assert!(forge.hay_gh(gh.to_string_lossy().as_ref()), "ruta directa");
+    let falso = FakeForge {
+        con_gh: true,
+        ..Default::default()
+    };
+    assert!(falso.hay_gh("gh"));
+}
+
+#[test]
 fn extraccion_rechaza_rutas_que_escapan() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let destino = tmp.path().join("fuera");

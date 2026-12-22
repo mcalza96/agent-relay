@@ -37,12 +37,38 @@ fn skill_vieja(dir: &Path, version: &str) {
     std::fs::write(dir.join("adapters/viejo.txt"), b"viejo\n").expect("adapter");
 }
 
+/// A `bin/relay` that records its own path, its arguments and
+/// `RELAY_REPO` in `log`, writes the entry `install` would write
+/// (failing when the repo is not a directory), and accepts `motor`.
+fn stub_que_anota(log: &Path) -> Vec<u8> {
+    format!(
+        "#!/bin/sh\nprintf '%s|%s|RELAY_REPO=%s\\n' \"$0\" \"$*\" \"${{RELAY_REPO-}}\" >> '{}'\n\
+         case \"$1\" in\n install) [ -d \"$3\" ] || exit 1; printf 'instalado\\n' > \"$3/AGENTS.md\" ;;\n esac\nexit 0\n",
+        log.display()
+    )
+    .into_bytes()
+}
+
+/// An installed motor service file under `home` (both unit layouts).
+fn servicio_motor(home: &Path) {
+    let unit = home.join(".config/systemd/user/relay-motor.service");
+    std::fs::create_dir_all(unit.parent().expect("padre")).expect("systemd");
+    std::fs::write(&unit, b"[Service]\n").expect("unit");
+    let plist = home.join("Library/LaunchAgents/cl.jitdata.relay.motor.plist");
+    std::fs::create_dir_all(plist.parent().expect("padre")).expect("launchagents");
+    std::fs::write(&plist, b"<plist/>\n").expect("plist");
+}
+
 /// New package bytes (binary + skill + adapters in one tarball).
 fn paquete_nuevo(version: &str) -> Vec<u8> {
+    paquete_con_binario(version, stub(version))
+}
+
+fn paquete_con_binario(version: &str, binario: Vec<u8>) -> Vec<u8> {
     let archivos: Vec<(String, Vec<u8>, u32)> = vec![
         (
             "bin/relay".to_string(),
-            stub(version),
+            binario,
             relay_dist::paquete::MODO_BINARIO,
         ),
         (
@@ -66,6 +92,17 @@ fn paquete_nuevo(version: &str) -> Vec<u8> {
 /// package and its `.sha256`, the same shape `curl` sees on GitHub.
 /// Returns the API base URL.
 fn sirve_release(tag: &str, paquete: &[u8]) -> String {
+    sirve_release_con(tag, paquete, None)
+}
+
+/// Like [`sirve_release`], but taking (and holding) the merge lock
+/// at `candado` when the package asset is requested: the lock
+/// starts during the download, after the update's first check.
+fn sirve_release_con_candado(tag: &str, paquete: &[u8], candado: &Path) -> String {
+    sirve_release_con(tag, paquete, Some(candado.to_path_buf()))
+}
+
+fn sirve_release_con(tag: &str, paquete: &[u8], candado: Option<PathBuf>) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let puerto = listener.local_addr().expect("addr").port();
     let nombre = relay_dist::update::paquete_objetivo().expect("paquete");
@@ -81,11 +118,28 @@ fn sirve_release(tag: &str, paquete: &[u8]) -> String {
     let nombre_pkg = nombre.clone();
     let nombre_sha = sha_nombre.clone();
     std::thread::spawn(move || {
+        let mut candado_tomado: Option<std::fs::File> = None;
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let mut buf = [0u8; 8192];
             let n = stream.read(&mut buf).unwrap_or(0);
             let peticion = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if candado_tomado.is_none()
+                && peticion.contains(&format!("/assets/{nombre_pkg}"))
+                && !peticion.contains(&nombre_sha)
+            {
+                if let Some(ruta) = &candado {
+                    if let Ok(archivo) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .truncate(false)
+                        .open(ruta)
+                    {
+                        let _ = archivo.try_lock();
+                        candado_tomado = Some(archivo);
+                    }
+                }
+            }
             let cuerpo: Vec<u8> = if peticion.contains("releases/latest") {
                 cuerpo_json.clone().into_bytes()
             } else if peticion.contains(&format!("/assets/{nombre_pkg}"))
@@ -200,8 +254,12 @@ fn args_update(esc: &Escena, extra: &[&str]) -> Vec<String> {
 fn update_actualiza_el_paquete_refresca_entradas_y_nombra_el_fallo() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let esc = escena(tmp.path(), true);
-    let api = sirve_release("v0.3.0", &paquete_nuevo("0.3.0"));
+    servicio_motor(&esc.home);
+    let log = tmp.path().join("llamadas.log");
+    let bin_nuevo = stub_que_anota(&log);
+    let api = sirve_release("v0.3.0", &paquete_con_binario("0.3.0", bin_nuevo.clone()));
     let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.env("RELAY_REPO", "/ruta/vieja");
     cmd.args(args_update(&esc, &[]));
     let (codigo, out, err) = correr(&mut cmd);
     assert_ne!(codigo, 0, "repo2 falla: sale distinto de 0\n{out}{err}");
@@ -211,10 +269,39 @@ fn update_actualiza_el_paquete_refresca_entradas_y_nombra_el_fallo() {
         err.contains(&esc.repo2.to_string_lossy().into_owned()),
         "nombra el proyecto que falló: {err}"
     );
+    // Tras el swap corrió el binario INSTALADO como hijo (su ruta y
+    // sus argumentos en el registro), nunca el proceso viejo ni el
+    // árbol `.anterior`, y sin `RELAY_REPO` heredado.
+    let llamadas = std::fs::read_to_string(&log).expect("registro de llamadas");
+    let instalado = esc.skill.join("bin/relay");
+    assert!(
+        llamadas.contains(&format!(
+            "{}|install --repo {}|RELAY_REPO=\n",
+            instalado.display(),
+            esc.repo1.display()
+        )),
+        "{llamadas}"
+    );
+    assert!(
+        llamadas.contains(&format!(
+            "{}|install --repo {}|RELAY_REPO=\n",
+            instalado.display(),
+            esc.repo2.display()
+        )),
+        "{llamadas}"
+    );
+    assert!(
+        llamadas.contains(&format!(
+            "{}|motor instalar|RELAY_REPO=\n",
+            instalado.display()
+        )),
+        "el motor se recarga con el binario instalado: {llamadas}"
+    );
+    assert!(!llamadas.contains(".anterior"), "{llamadas}");
     // Paquete completo: las tres piezas nuevas, la anterior guardada.
     assert_eq!(
         std::fs::read(esc.skill.join("bin/relay")).expect("binario"),
-        stub("0.3.0")
+        bin_nuevo
     );
     assert!(std::fs::read_to_string(esc.skill.join("SKILL.md"))
         .expect("skill")
@@ -231,8 +318,8 @@ fn update_actualiza_el_paquete_refresca_entradas_y_nombra_el_fallo() {
         esc.repo1.join("AGENTS.md").is_file(),
         "entradas de repo1 escritas"
     );
-    // Sin servicio instalado en este HOME falso: nada que reiniciar.
-    assert!(out.contains("skipping restart"), "{out}");
+    // Con servicio instalado, el motor se recargó vía el hijo (arriba).
+    assert!(!out.contains("skipping restart"), "{out}");
 }
 
 #[cfg(unix)]
@@ -355,5 +442,169 @@ fn clon_de_desarrollo_rechazado_por_la_cli() {
     assert_eq!(
         std::fs::read(clon.join("bin/relay")).expect("binario"),
         stub("0.1.0")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_tomado_durante_la_descarga_no_cambia_nada() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    let candado_dir = esc.gestion.join(".lanzar");
+    std::fs::create_dir_all(&candado_dir).expect("lanzar");
+    let candado = candado_dir.join(".merge.lock");
+    let api = sirve_release_con_candado("v0.3.0", &paquete_nuevo("0.3.0"), &candado);
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(codigo, 0, "{out}{err}");
+    assert!(err.contains("merge is in course"), "{err}");
+    assert_eq!(
+        std::fs::read(esc.skill.join("bin/relay")).expect("binario"),
+        stub("0.1.0"),
+        "el candado de durante la descarga frena el swap"
+    );
+    assert!(!relay_dist::update::anterior_de(&esc.skill).exists());
+    assert!(
+        !Path::new(&format!("{}.nuevo", esc.skill.display())).exists(),
+        "lo extraído se borra"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_refresca_con_el_binario_restaurado_y_nombra_el_fallo() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), true);
+    let log = tmp.path().join("llamadas-rollback.log");
+    let bin_viejo = stub_que_anota(&log);
+    std::fs::write(esc.skill.join("bin/relay"), &bin_viejo).expect("bin viejo que anota");
+    chmod_x(&esc.skill.join("bin/relay"));
+    let api = sirve_release("v0.3.0", &paquete_nuevo("0.3.0"));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_eq!(
+        codigo, 0,
+        "el update swappea (el stub nuevo no falla)\n{out}{err}"
+    );
+    assert_eq!(
+        std::fs::read(esc.skill.join("bin/relay")).expect("binario"),
+        stub("0.3.0")
+    );
+    servicio_motor(&esc.home);
+    let _ = std::fs::remove_file(&log);
+    let mut cmd = relay_en(&esc.home, &esc.casa, "http://127.0.0.1:1");
+    cmd.args(args_update(&esc, &["--rollback"]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(codigo, 0, "repo2 nombra el fallo del rollback\n{out}{err}");
+    assert!(err.contains("entry refresh failed"), "{err}");
+    assert!(
+        err.contains(&esc.repo2.to_string_lossy().into_owned()),
+        "nombra el proyecto que falló: {err}"
+    );
+    assert_eq!(
+        std::fs::read(esc.skill.join("bin/relay")).expect("binario restaurado"),
+        bin_viejo
+    );
+    let llamadas = std::fs::read_to_string(&log).expect("registro de llamadas");
+    let restaurado = esc.skill.join("bin/relay");
+    assert!(
+        llamadas.contains(&format!(
+            "{}|install --repo {}|RELAY_REPO=\n",
+            restaurado.display(),
+            esc.repo1.display()
+        )),
+        "refresca con el restaurado: {llamadas}"
+    );
+    assert!(
+        llamadas.contains(&format!(
+            "{}|install --repo {}|RELAY_REPO=\n",
+            restaurado.display(),
+            esc.repo2.display()
+        )),
+        "{llamadas}"
+    );
+    assert!(
+        llamadas.contains(&format!(
+            "{}|motor instalar|RELAY_REPO=\n",
+            restaurado.display()
+        )),
+        "{llamadas}"
+    );
+    assert!(!llamadas.contains(".anterior"), "{llamadas}");
+}
+
+#[cfg(unix)]
+#[test]
+fn registro_ilegible_rechazado_antes_de_tocar_nada() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    std::fs::write(esc.casa.join("proyectos.toml"), b"esto no es [[toml\n").expect("registro roto");
+    let api = sirve_release("v0.3.0", &paquete_nuevo("0.3.0"));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(codigo, 0, "{out}{err}");
+    assert!(err.contains("proyectos.toml"), "nombra el archivo: {err}");
+    assert_eq!(
+        std::fs::read(esc.skill.join("bin/relay")).expect("binario"),
+        stub("0.1.0"),
+        "nada se tocó"
+    );
+    assert!(!relay_dist::update::anterior_de(&esc.skill).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_con_registro_o_base_ilegibles_se_niega_nombrando_el_archivo() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    let api = sirve_release("v0.3.0", &paquete_nuevo("0.3.0"));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_eq!(codigo, 0, "{out}{err}");
+
+    // Registro ilegible: el rollback no restaura nada.
+    std::fs::write(esc.casa.join("proyectos.toml"), b"esto no es [[toml\n").expect("registro roto");
+    let mut cmd = relay_en(&esc.home, &esc.casa, "http://127.0.0.1:1");
+    cmd.args(args_update(&esc, &["--rollback"]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(codigo, 0, "{out}{err}");
+    assert!(err.contains("proyectos.toml"), "nombra el registro: {err}");
+    assert_eq!(
+        std::fs::read(esc.skill.join("bin/relay")).expect("binario"),
+        stub("0.3.0")
+    );
+
+    // Registro válido de nuevo, pero una eventos.db que existe y no
+    // se puede leer: tampoco cuenta como «sin base».
+    std::fs::write(
+        esc.casa.join("proyectos.toml"),
+        format!(
+            "[[proyecto]]\nrepo = {:?}\ngestion = {:?}\n[[proyecto]]\nrepo = {:?}\ngestion = {:?}\n",
+            esc.repo1.to_string_lossy(),
+            esc.gestion.to_string_lossy(),
+            esc.repo2.to_string_lossy(),
+            esc.gestion.to_string_lossy()
+        ),
+    )
+    .expect("registro valido");
+    let inbox = esc.gestion.join("inbox");
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    let db = relay_log::ruta_db(&inbox);
+    std::fs::create_dir_all(db.parent().expect("padre de la base")).expect("carpeta de la base");
+    std::fs::write(&db, b"esto no es una base sqlite").expect("base rota");
+    let mut cmd = relay_en(&esc.home, &esc.casa, "http://127.0.0.1:1");
+    cmd.args(args_update(&esc, &["--rollback"]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(codigo, 0, "{out}{err}");
+    assert!(err.contains("eventos.db"), "nombra la base: {err}");
+    assert!(err.contains(&db.to_string_lossy().into_owned()), "{err}");
+    assert_eq!(
+        std::fs::read(esc.skill.join("bin/relay")).expect("binario"),
+        stub("0.3.0"),
+        "nada se restauró"
     );
 }

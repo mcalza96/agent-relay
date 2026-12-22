@@ -8,14 +8,31 @@ use std::path::Path;
 
 /// The real forge: the `gh` CLI (publish) plus `curl` (the public
 /// package download of `update`, no token).
-pub struct ForgeCli;
+pub struct ForgeCli {
+    /// Value of `PATH` (injected: no `std::env` in libraries).
+    path: String,
+}
 
 impl ForgeCli {
-    /// Production forge; `_path` is accepted for call-site symmetry
-    /// with the old `gh`-on-PATH lookup and is no longer consulted.
+    /// Production forge over an injected `PATH`, kept for `hay_gh`:
+    /// the one PATH lookup SETUP-GUIADO reuses for any program name.
     #[must_use]
-    pub fn con_path(_path: String) -> Self {
-        Self
+    pub fn con_path(path: String) -> Self {
+        Self { path }
+    }
+
+    fn es_ejecutable(ruta: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(ruta)
+                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        }
+        #[cfg(not(unix))]
+        {
+            ruta.is_file()
+        }
     }
 
     fn correr(programa: &str, args: &[&str]) -> Result<String, String> {
@@ -31,6 +48,17 @@ impl ForgeCli {
 }
 
 impl Forge for ForgeCli {
+    fn hay_gh(&self, gh: &str) -> bool {
+        let candidato = Path::new(gh);
+        if candidato.components().count() > 1 {
+            return Self::es_ejecutable(candidato);
+        }
+        self.path
+            .split(':')
+            .map(|d| Path::new(d).join(gh))
+            .any(|c| Self::es_ejecutable(&c))
+    }
+
     fn tag_existe(&self, gh: &str, releases: &str, tag: &str) -> Result<bool, String> {
         let salida = std::process::Command::new(gh)
             .args(["release", "view", tag, "--repo", releases])
