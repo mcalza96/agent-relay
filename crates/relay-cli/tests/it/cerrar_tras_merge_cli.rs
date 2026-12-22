@@ -153,3 +153,117 @@ fn without_a_pm_the_merge_sends_the_po_nothing() {
     assert_eq!(cerrar(&m).0, 0);
     assert_eq!(avisos(&m, "PO", "integrado: PR #7"), 0);
 }
+
+/// Runs the motor's `relay dev_worktree …` children over the test world.
+struct Children<'a>(&'a Mundo, u32);
+
+impl relay_engine_servicio::legacy_pass::ChildRunner for Children<'_> {
+    fn run_pass(
+        &mut self,
+        argv: &[String],
+        _timeout_secs: u64,
+    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+        self.1 += 1;
+        // argv: relay dev_worktree <action> <root> <rest…>
+        let mut args = vec![argv[2].as_str()];
+        args.extend(argv[4..].iter().map(String::as_str));
+        let (code, _, output) = self.0.cli(&args);
+        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+            code,
+            output,
+            timed_out: false,
+        })
+    }
+}
+
+/// One reconcile pass of a freshly started motor: its output and how many
+/// children it ran.
+fn reconcile(m: &Mundo) -> (relay_engine_motor::reconciliar::SalidaPaso, u32) {
+    use relay_engine_motor::reconciliar::{MemoriaFallos, Paso, PasoReal};
+    let mut children = Children(m, 0);
+    let mut memoria = MemoriaFallos::nuevo();
+    let salida = PasoReal {
+        runner: &mut children,
+        relay: "relay".into(),
+        memoria: &mut memoria,
+        omitidos: 0,
+        listadas: None,
+    }
+    .pasar(&m.root, "app", 1_797_000_000.0, "2026-12-22T00:00:00Z");
+    (salida, children.1)
+}
+
+/// Leaves the order merged on the machine (projection `Mergeado`) with its
+/// receipt on `status`, and its worktree and local branch gone.
+fn merged_without_worktree(m: &Mundo, status: &str) {
+    let mut recibo = m.entry.clone();
+    recibo["status"] = json!("mergeado");
+    (recibo["commit"], recibo["pr_head"], recibo["pr"]) = (json!(m.tip), json!(m.tip), json!(7));
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base,
+        &m.root,
+        &relay_core::ids::PedidoId::nuevo(ID).unwrap(),
+        &recibo,
+        "2026-12-14T15:01:20Z",
+        "PM-a",
+        relay_log::Origen::numerado("test"),
+    )
+    .unwrap();
+    base.execute(
+        "UPDATE recibos SET datos = json_set(datos, '$.status', ?1) WHERE id = ?2",
+        [status, ID],
+    )
+    .unwrap();
+    drop(base);
+    let dir = m.dir.to_string_lossy();
+    correr(&m.app, "git", &["worktree", "remove", "--force", &dir]);
+    correr(&m.app, "git", &["branch", "-D", &format!("dev/{ID}")]);
+}
+
+/// CIERRE-MERGEADO: a close cut after the merge leaves the receipt on
+/// `mergeado` (or on `verified` with `Mergeada` recorded). One pass finishes
+/// it through the same close, without its worktree; the next does nothing.
+#[test]
+fn a_merged_receipt_left_half_closed_is_closed_by_one_pass() {
+    for status in ["mergeado", "verified"] {
+        let m = Mundo::nuevo();
+        let main = format!("{}:main", m.tip);
+        correr(&m.app, "git", &["push", "-q", "origin", &main]);
+        correr(&m.app, "git", &["fetch", "-q", "origin"]);
+        merged_without_worktree(&m, status);
+        let (salida, children) = reconcile(&m);
+        assert_eq!(
+            (salida.ok, salida.fallidos, children),
+            (1, 0, 1),
+            "{status}: {:?}",
+            salida.fallos
+        );
+        let recibo = m.recibo();
+        assert_eq!(recibo["status"], json!("closed"), "{status}: {recibo}");
+        assert_eq!(recibo["verified"], json!(m.tip), "{status}: {recibo}");
+        let (salida, children) = reconcile(&m);
+        assert_eq!((salida.ok, salida.fallidos, children), (0, 0, 0));
+        assert!(salida.avisos.is_empty());
+    }
+}
+
+/// CIERRE-MERGEADO: a `mergeado` receipt whose commit is not in main stays
+/// open and is noticed once, also across motor restarts.
+#[test]
+fn a_merged_receipt_outside_main_stays_open_with_one_notice() {
+    let m = Mundo::nuevo();
+    merged_without_worktree(&m, "mergeado");
+    let (salida, children) = reconcile(&m);
+    assert_eq!(children, 0);
+    assert_eq!(salida.avisos.len(), 1, "{:?}", salida.avisos);
+    assert_eq!(salida.avisos[0].0, "PM-a");
+    assert!(
+        salida.avisos[0].3.contains("not in origin/main"),
+        "{:?}",
+        salida.avisos
+    );
+    let (salida, children) = reconcile(&m);
+    assert_eq!((salida.avisos.len(), children), (0, 0));
+    assert_eq!(m.recibo()["status"], json!("mergeado"));
+}

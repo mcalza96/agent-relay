@@ -61,9 +61,22 @@ pub fn transicionar(
     recibo_escritor::actualizar(root, id, &cambio, "cerrar")
 }
 
-/// Moves the receipt to `verified` over the photo `foto`. When the photo no
-/// longer holds because another close already won, answers that close's
-/// receipt instead of failing; any other collision stays an error.
+/// Whether the merge of `id` is already recorded, by its receipt or by its
+/// stored projection.
+fn merge_registrado(root: &Path, id: &str, foto: &Value) -> bool {
+    crate::reconciliar::mergeado(foto)
+        || relay_core::ids::PedidoId::nuevo(id)
+            .ok()
+            .zip(relay_log::connect_if_present(&relay_log::ruta_db(root)))
+            .and_then(|(pid, base)| relay_log::proyeccion::leer(&base, &pid).ok().flatten())
+            .is_some_and(|p| matches!(p.estado(), relay_core::estado::Estado::Mergeado))
+}
+
+/// Moves the receipt to `verified` over the photo `foto`; an order already
+/// merged stays `mergeado` (the table never takes it back to review) and only
+/// gains the fields. When the photo no longer holds because another close
+/// already won, answers that close's receipt instead of failing; any other
+/// collision stays an error.
 pub fn verificar_o_releer(
     git: &dyn Git,
     root: &Path,
@@ -73,7 +86,12 @@ pub fn verificar_o_releer(
     cambios: Map<String, Value>,
     foto: Value,
 ) -> Result<Option<Value>, String> {
-    match transicionar(root, id, "verified", cambios, Some(foto)) {
+    let destino = if merge_registrado(root, id, &foto) {
+        "mergeado"
+    } else {
+        "verified"
+    };
+    match transicionar(root, id, destino, cambios, Some(foto)) {
         Ok(_) => Ok(None),
         Err(e) => releer_ya_cerrado(git, root, id, project, sha)?
             .map(Some)
