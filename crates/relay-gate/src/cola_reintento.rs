@@ -272,6 +272,7 @@ const NO_HEREDA_FIRMA: &[&str] = &[
     "espera",
     crate::cola::REENCOLADO_FIRMA,
     "fusion",
+    "fusion_tree",
     "empujado",
     "base",
 ];

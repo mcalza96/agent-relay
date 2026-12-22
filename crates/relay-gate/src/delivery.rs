@@ -961,16 +961,19 @@ pub fn load_1m() -> Option<f64> {
 }
 
 /// `GATE_BASE`/`GATE_HEAD` from the tree, never from the environment.
-/// Commit of `tip` merged over the destination (`origin/main` unless the
-/// request names a line), or `None` when the tip already contains it, the
-/// destination is unknown or the fusion has conflicts (`mergear` rejects
-/// those itself): then the tip alone is tested, as before.
+/// `(fusion commit, fusion tree)` of `tip` merged over the destination
+/// (`origin/main` unless the request names a line), or `None` when the tip
+/// already contains it, the destination is unknown or the fusion has
+/// conflicts (`mergear` rejects those itself): then the tip alone is
+/// tested, as before. The fusion tree is the `merge-tree` tree itself —
+/// it identifies the tested content across runs, unlike the fusion
+/// commit, whose hash varies with its parents and message.
 fn sobre_destino(
     git: &dyn relay_git::arbol::Git,
     project: &Path,
     tip: &str,
     destino: Option<&str>,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let destino = destino.unwrap_or("refs/remotes/origin/main");
     let main = git
         .correr(
@@ -1004,7 +1007,7 @@ fn sobre_destino(
     ];
     git.correr(project, &args)
         .ok()
-        .map(|f| f.trim().to_string())
+        .map(|f| (f.trim().to_string(), arbol))
 }
 
 /// `GATE_BASE`/`GATE_HEAD` of a judged commit: the merge-base with the
@@ -1570,7 +1573,9 @@ pub fn deliver(
     // GATE-ENTREGA-SOBRE-MAIN: the selection runs on the fusion with the
     // destination, the same F `mergear` tests; a stale dev tip alone hid the
     // reds the newer main brings, found only by the full suite at merge.
-    let probado = sobre_destino(git, &req.project, &tip, req.base.as_deref());
+    let probado_fusion = sobre_destino(git, &req.project, &tip, req.base.as_deref());
+    let probado_tree = probado_fusion.as_ref().map(|(_, arbol)| arbol.clone());
+    let probado = probado_fusion.map(|(fusion, _)| fusion);
     // The config comes from the judged tree (the fusion, else the tip),
     // never from the main checkout.
     let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
@@ -1764,8 +1769,14 @@ pub fn deliver(
         row.insert("fases".to_string(), Value::Object(timings));
     }
     if let Some(fusion) = &probado {
-        // The tree tested is this fusion, not the bare tip (/).
+        // The tree tested is this fusion, not the bare tip (/). `tree`
+        // still carries the tip's own tree; `fusion_tree` carries the
+        // tree actually proven, so flaky detection groups by the tested
+        // content and not by the bare commit (FLAKY-ARBOL-PROBADO).
         row.insert("fusion".to_string(), Value::from(fusion.clone()));
+        if let Some(arbol) = &probado_tree {
+            row.insert("fusion_tree".to_string(), Value::from(arbol.clone()));
+        }
     }
     record_test_split(&mut row, &run, elapsed_f64, &detail, no_data.as_ref());
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
