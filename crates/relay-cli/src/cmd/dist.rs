@@ -11,7 +11,7 @@
 //! view), `relay` mode from the flag or the project config, and the
 //! adapters checkout behind the hooks.
 
-use relay_core::entorno::{exe_real, Entorno, Sistema};
+use relay_core::entorno::{Entorno, Sistema};
 use relay_dist::{build, instalar, paquete, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub fn ayuda(nombre: &str) -> &'static str {
             "usage: relay publicar [--repo DIR] [--salida DIR] [--releases R] [--gh G] [--notas N]"
         }
         "update" => {
-            "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]"
+            "usage: relay update [--destino RUTA] [--releases R] [--rollback] [--check]"
         }
         "install" => {
             "usage: relay install [PROJECT] [--gestion G] [--adapters-dir D] [--check] (same as relay dist install --repo PROJECT)"
@@ -38,7 +38,7 @@ pub fn ayuda(nombre: &str) -> &'static str {
     }
 }
 
-fn falla(prog: &str, detalle: &str) -> i32 {
+pub(crate) fn falla(prog: &str, detalle: &str) -> i32 {
     eprintln!("{prog}: error: {detalle}");
     1
 }
@@ -221,22 +221,10 @@ fn publish_cli(args: &[String]) -> i32 {
     }
 }
 
-/// Implicit update target: the running binary, unless it lives in a checkout.
-fn destino_implicito() -> Option<PathBuf> {
-    let exe = exe_real()?;
-    // Dev checkout only: an installed skill (SKILL.md + bin/relay) is the
-    // update target, a binary built inside the tree never is.
-    let en_checkout = exe.ancestors().any(crate::raiz::es_checkout_dev);
-    if en_checkout {
-        return None;
-    }
-    Some(exe)
-}
-
 /// Release repo for `dist update`: `--releases`, else `releases` in the
 /// checkout's `proyecto.toml`, else [`update::RELEASES`]: never hard-coded
 /// at the call site (RELEASE-V02).
-fn releases_de(args: &[String]) -> String {
+pub(crate) fn releases_de(args: &[String]) -> String {
     if let Some(releases) = valor(args, "--releases") {
         return releases;
     }
@@ -251,54 +239,6 @@ fn releases_de(args: &[String]) -> String {
         }
     }
     update::RELEASES.to_string()
-}
-
-/// `relay dist update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]`.
-fn update_cli(args: &[String]) -> i32 {
-    const PROG: &str = "relay dist update";
-    let destino = match valor(args, "--destino")
-        .map(PathBuf::from)
-        .or_else(destino_implicito)
-    {
-        Some(destino) => destino,
-        None => {
-            return falla(
-                PROG,
-                "corre desde el checkout, no desde el binario instalado: pasa --destino RUTA con el binario instalado",
-            );
-        }
-    };
-    if tiene(args, "--rollback") {
-        return match update::restaura(&destino) {
-            Ok(()) => {
-                println!(
-                    "rollback: {} vuelve a la versión anterior",
-                    destino.display()
-                );
-                0
-            }
-            Err(e) => falla(PROG, &e.to_string()),
-        };
-    }
-    let releases = releases_de(args);
-    let gh = valor(args, "--gh").unwrap_or_else(|| "gh".to_string());
-    let var = valor(args, "--token-env").unwrap_or_else(|| update::TOKEN_ENV.to_string());
-    let token = Sistema.var(&var).filter(|t| !t.is_empty());
-    let forge = relay_dist::forge_cli::ForgeCli::con_path(path_sistema());
-    match update::actualizar(
-        &forge,
-        &destino,
-        &gh,
-        &releases,
-        token.as_deref(),
-        update::API,
-    ) {
-        Ok(tag) => {
-            println!("update: {} ahora es {tag}", destino.display());
-            0
-        }
-        Err(detalle) => falla(PROG, &detalle),
-    }
 }
 
 /// Raw `relay` config value of the project (`--modo` wins over it).
@@ -329,7 +269,7 @@ fn adapters_de(args: &[String], repo: &Path) -> PathBuf {
 }
 
 /// `relay dist install`: entradas del proyecto (`--check` verifica, `--replace` reescribe).
-fn install_cli(args: &[String]) -> i32 {
+pub(crate) fn install_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist install";
     let Some(repo) = repo_arg(args) else {
         return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
@@ -500,7 +440,7 @@ pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("build") => build_cli(&args[1..]),
         Some("publish") => publish_cli(&args[1..]),
-        Some("update") => update_cli(&args[1..]),
+        Some("update") => crate::dist_update::update_cli(&args[1..]),
         Some("install") => install_cli(&args[1..]),
         _ => {
             eprintln!("{USO}");

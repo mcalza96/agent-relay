@@ -51,7 +51,7 @@ pub use consultas::{
     ultimo_id_evento, vivos, QueueRow,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
-pub use esquema::{abrir_lectura, conectar, connect_if_present, ruta_db};
+pub use esquema::{abrir_lectura, conectar, connect_if_present, ruta_db, version_esquema_en};
 pub use importar::{importar, importar_recibo, importar_seco, Informe, SinMapear};
 pub use origen::Origen;
 pub use proyeccion::{guardar, leer, sembrar};

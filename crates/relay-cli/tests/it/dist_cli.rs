@@ -128,13 +128,17 @@ fn no_dev_pasa_la_puerta_y_falla_en_git() {
 #[test]
 fn rollback_sin_anterior_falla() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"solo").expect("solo");
+    let destino = tmp.path().join("agent-relay");
+    std::fs::create_dir_all(destino.join("bin")).expect("bin");
+    std::fs::write(destino.join("bin/relay"), b"solo").expect("binario");
     let arg = destino.to_string_lossy().to_string();
     let (code, _, err) = relay(&["dist", "update", "--destino", &arg, "--rollback"], &[]);
     assert_ne!(code, 0);
-    assert!(err.contains("anterior"), "{err}");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"solo");
+    assert!(err.contains("previous"), "{err}");
+    assert_eq!(
+        std::fs::read(destino.join("bin/relay")).expect("lee"),
+        b"solo"
+    );
 }
 
 #[test]

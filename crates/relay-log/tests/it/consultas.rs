@@ -558,3 +558,35 @@ fn tickets_desde_names_order_events_past_the_cursor() {
     let (igual, nada) = valor(relay_log::tickets_desde(&base, hasta));
     assert_eq!((igual, nada.len()), (hasta, 0), "no new rows: same cursor");
 }
+
+#[test]
+fn version_esquema_en_lee_sin_migrar() {
+    // UPDATE-COMPLETO rollback gate: the read reports the stored
+    // version and leaves it (and the absent store) untouched.
+    let tmp = valor(tempdir());
+    let raiz = tmp.path().join("inbox");
+    valor(std::fs::create_dir_all(&raiz));
+    let db = ruta_db(&raiz);
+    assert_eq!(
+        relay_log::version_esquema_en(&db).expect("sin base lee"),
+        None,
+        "sin base no hay versión"
+    );
+    assert!(!db.exists(), "la lectura no crea la base");
+    let base = valor(conectar(&db));
+    assert_eq!(
+        relay_log::version_esquema_en(&db).expect("base recién creada lee"),
+        Some(VERSION_ESQUEMA),
+        "recién creada queda en la versión actual"
+    );
+    valor(base.execute_batch("PRAGMA user_version = 99;"));
+    assert_eq!(
+        relay_log::version_esquema_en(&db).expect("base creada lee"),
+        Some(99)
+    );
+    // Una base que existe y no se puede leer no cuenta como ausente.
+    let rota = tmp.path().join("rota.db");
+    valor(std::fs::write(&rota, b"esto no es una base sqlite"));
+    let err = relay_log::version_esquema_en(&rota).expect_err("base ilegible");
+    assert!(err.to_string().contains("rota.db"), "{err}");
+}

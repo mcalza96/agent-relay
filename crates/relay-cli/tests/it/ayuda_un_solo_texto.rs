@@ -94,14 +94,14 @@ fn los_alias_de_dist_muestran_su_sintaxis() {
         ),
         (
             "update",
-            "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]",
+            "usage: relay update [--destino RUTA] [--releases R] [--rollback] [--check]",
         ),
         ("install", "usage: relay install [PROJECT]"),
-        ("build", "usage: relay build [--repo DIR] [--salida DIR] [--binario BIN] [--plataforma NAME]"),
         (
-            "trinquete",
-            "relay trinquete suite --junit <report> <list>",
+            "build",
+            "usage: relay build [--repo DIR] [--salida DIR] [--binario BIN] [--plataforma NAME]",
         ),
+        ("trinquete", "relay trinquete suite --junit <report> <list>"),
         (
             "panel",
             "usage: relay panel [--cada S] [--json] [--una-vez] [--refrescos N] [--foto]",

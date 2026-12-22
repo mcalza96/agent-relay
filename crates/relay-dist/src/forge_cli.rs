@@ -3,17 +3,19 @@
 //! Lives apart from [`super::forge`] so each file stays under the 400-line
 //! cap; tests script [`super::forge::FakeForge`] instead of this.
 
-use super::forge::{Descarga, Forge};
+use super::forge::Forge;
 use std::path::Path;
 
-/// The real forge: the `gh` CLI plus `curl` for the token fallback.
+/// The real forge: the `gh` CLI (publish) plus `curl` (the public
+/// package download of `update`, no token).
 pub struct ForgeCli {
     /// Value of `PATH` (injected: no `std::env` in libraries).
     path: String,
 }
 
 impl ForgeCli {
-    /// Production forge over an injected `PATH`.
+    /// Production forge over an injected `PATH`, kept for `hay_gh`:
+    /// the one PATH lookup SETUP-GUIADO reuses for any program name.
     #[must_use]
     pub fn con_path(path: String) -> Self {
         Self { path }
@@ -65,15 +67,6 @@ impl Forge for ForgeCli {
         Ok(salida.status.success())
     }
 
-    fn ultimo_tag(&self, gh: &str, releases: &str) -> Result<String, String> {
-        Self::correr(
-            gh,
-            &[
-                "release", "view", "--repo", releases, "--json", "tagName", "-q", ".tagName",
-            ],
-        )
-    }
-
     fn crear_release(
         &self,
         gh: &str,
@@ -100,41 +93,6 @@ impl Forge for ForgeCli {
             ],
         )
         .map(|_| ())
-    }
-
-    fn descargar(
-        &self,
-        gh: &str,
-        releases: &str,
-        tag: &str,
-        destino: &Path,
-    ) -> Result<Descarga, String> {
-        let esperado = super::update::activo_objetivo().map_err(|e| e.to_string())?;
-        let sha_esperado = super::update::sha_objetivo().map_err(|e| e.to_string())?;
-        Self::correr(
-            gh,
-            &[
-                "release",
-                "download",
-                tag,
-                "--repo",
-                releases,
-                "--pattern",
-                esperado,
-                "--pattern",
-                &sha_esperado,
-                "--dir",
-                &destino.to_string_lossy(),
-            ],
-        )?;
-        let binario = destino.join(esperado);
-        let sha = destino.join(&sha_esperado);
-        match (binario.is_file(), sha.is_file()) {
-            (true, true) => Ok(Descarga { binario, sha }),
-            _ => Err(format!(
-                "la descarga no trajo {esperado} + .sha256 (tag {tag}); sin cambios"
-            )),
-        }
     }
 
     fn http_get(&self, url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> {

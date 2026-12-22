@@ -76,6 +76,8 @@ mod dev_worktree_sin_merge;
 mod dev_worktree_tras_merge;
 #[path = "cmd/dist.rs"]
 mod dist;
+#[path = "cmd/dist_update.rs"]
+mod dist_update;
 #[path = "cmd/focus.rs"]
 mod focus;
 #[path = "cmd/focus_escrituras.rs"]
