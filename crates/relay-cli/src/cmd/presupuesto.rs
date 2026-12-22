@@ -27,8 +27,7 @@ pub fn run(args: &[String]) -> i32 {
             "uso: relay presupuesto <gestion> [--dias N] [--ahora RFC3339] [--json]",
         );
     };
-    let Some(gestion) = Path::new(&gestion)
-        .canonicalize()
+    let Some(gestion) = relay_core::fs::canonical(Path::new(&gestion))
         .ok()
         .filter(|p| p.is_dir())
     else {

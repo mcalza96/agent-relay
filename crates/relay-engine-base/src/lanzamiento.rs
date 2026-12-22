@@ -18,7 +18,7 @@ pub fn ubicacion(project: &Path, id: &str) -> (PathBuf, String) {
 }
 
 fn real(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// Whether `ruta` is the installed skill or a gate snapshot of it.

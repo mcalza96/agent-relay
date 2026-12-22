@@ -798,6 +798,69 @@ fn no_raw_os_files_outside_fs() {
     );
 }
 
+/// WIN-CANONICAL-UNICO: canonicalization lives only in
+/// `relay_core::fs::canonical` (`relay-core/src/fs.rs`), the owner that
+/// preserves the caller's spelling on Windows. A raw
+/// `std::fs::canonicalize` (qualified or as a `Path::canonicalize()`
+/// method call) anywhere else in production code reintroduces the
+/// verbatim-prefix spelling that no other comparison can match.
+/// Production lines only (`#[cfg(test)]` to end of file is out of scope,
+/// like the locks above); the owner must still call it.
+/// No exceptions: the list starts empty and only shrinks.
+#[test]
+fn no_raw_canonicalize_outside_relay_core_fs() {
+    const OWNER: &str = "relay-core/src/fs.rs";
+    const PATTERNS: &[&str] = &["::canonicalize", ".canonicalize("];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    let mut owner_hits = 0usize;
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for pattern in PATTERNS {
+                if line.contains(pattern) {
+                    if rel == OWNER {
+                        owner_hits += 1;
+                    } else {
+                        violations.push(format!(
+                            "{rel}:{}: raw canonicalize `{pattern}` outside relay_core::fs::canonical",
+                            i + 1
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        owner_hits > 0,
+        "relay-core/src/fs.rs canonicalizes nothing (stale lock?)"
+    );
+    assert!(
+        violations.is_empty(),
+        "canonicalize paths only through relay_core::fs::canonical:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// TESTKIT-REPO: ningún test crea su propio repo git (`git init`) fuera de
 /// `relay-core/src/testkit/repo.rs`, la primitiva que arma la plantilla una
 /// vez por binario y entrega una copia propia por test. Cubre

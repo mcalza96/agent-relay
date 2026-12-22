@@ -423,7 +423,10 @@ pub fn run(args: &[String]) -> i32 {
         },
     };
     let gestion = PathBuf::from(gestion);
-    let Some(gestion) = gestion.canonicalize().ok().filter(|p| p.is_dir()) else {
+    let Some(gestion) = relay_core::fs::canonical(&gestion)
+        .ok()
+        .filter(|p| p.is_dir())
+    else {
         eprintln!("tests-avisar: no such gestion {}", gestion.display());
         return 2;
     };

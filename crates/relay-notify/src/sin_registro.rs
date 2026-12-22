@@ -18,7 +18,7 @@ use crate::mailbox::{mailboxes, seconds, Mailbox};
 
 /// `realpath` that never fails: canonical form, raw path when missing.
 fn ruta_real(ruta: &Path) -> PathBuf {
-    std::fs::canonicalize(ruta).unwrap_or_else(|_| {
+    relay_core::fs::canonical(ruta).unwrap_or_else(|_| {
         let mut salida = PathBuf::new();
         for comp in ruta.components() {
             salida.push(comp.as_os_str());

@@ -293,5 +293,5 @@ pub fn prune(git: &impl Git, repo: &Path) {
 
 /// Best-effort canonical path: falls back to the input when it does not exist.
 fn real(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    relay_core::fs::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }

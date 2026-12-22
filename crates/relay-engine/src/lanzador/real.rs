@@ -511,10 +511,8 @@ impl<G: Git> Mundo for Real<'_, G> {
             "{relay} dev_worktree {}",
             cita(&[
                 "cerrar",
-                &self
-                    .root
-                    .canonicalize()
-                    .unwrap_or_else(|_| self.root.into())
+                &relay_core::fs::canonical(self.root)
+                    .unwrap_or_else(|_| self.root.to_path_buf())
                     .to_string_lossy(),
                 "--pedido",
                 id,
@@ -612,7 +610,10 @@ mod tests {
     fn relay_for_a_project_without_zipapp_is_the_native_binary() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let relay = super::relay_para(dir.path());
-        assert!(relay.trim_matches('\'').ends_with("/bin/relay"), "{relay}");
+        assert!(
+            std::path::Path::new(relay.trim_matches('\'')).ends_with("bin/relay"),
+            "{relay}"
+        );
         assert!(!relay.contains("python"), "{relay}");
         Ok(())
     }

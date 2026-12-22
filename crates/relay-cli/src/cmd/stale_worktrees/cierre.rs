@@ -68,9 +68,9 @@ pub(crate) fn sweep_close(
     if entry.is_none() && FINAL_STATES.contains(&relay_log::consultas::normalizar(estado)) {
         terminal = true;
     }
-    let real_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let real_path = relay_core::fs::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     if busy.iter().any(|d| {
-        let r = std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+        let r = relay_core::fs::canonical(d).unwrap_or_else(|_| d.to_path_buf());
         r == real_path || r.starts_with(real_path.join(""))
     }) {
         return Some(format!("kept {}: in use", path.display()));

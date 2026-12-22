@@ -325,7 +325,10 @@ pub fn is_home(has_git: bool, declared_inbox: Option<&str>, root: &Path) -> bool
     let Some(inbox) = declared_inbox else {
         return false;
     };
-    let (Ok(a), Ok(b)) = (std::fs::canonicalize(inbox), std::fs::canonicalize(root)) else {
+    let (Ok(a), Ok(b)) = (
+        relay_core::fs::canonical(Path::new(inbox)),
+        relay_core::fs::canonical(root),
+    ) else {
         return false;
     };
     a == b

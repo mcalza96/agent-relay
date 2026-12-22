@@ -11,7 +11,7 @@ use crate::proyecto::{self, ProyectoConfig, RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERV
 use crate::roles::{self, RolEntrada};
 
 fn real(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// The gestion a root belongs to: its parent when the root is `inbox`,

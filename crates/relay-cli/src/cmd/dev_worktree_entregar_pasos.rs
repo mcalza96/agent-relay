@@ -521,8 +521,9 @@ fn rechazar_sesion_ajena(
             .collect()
     };
     let mismo = |otro: &str| {
-        let a = std::fs::canonicalize(otro).unwrap_or_else(|_| PathBuf::from(otro));
-        let b = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let a = relay_core::fs::canonical(std::path::Path::new(otro))
+            .unwrap_or_else(|_| PathBuf::from(otro));
+        let b = relay_core::fs::canonical(&dir).unwrap_or_else(|_| dir.to_path_buf());
         !otro.is_empty() && a == b
     };
     // A session's launch record carries its registered dev process

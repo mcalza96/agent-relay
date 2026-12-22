@@ -583,7 +583,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
 /// other binary only on a database under the system temp dir, where tests
 /// build their stores. Unknown paths fail closed.
 fn puede_migrar(ruta: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let real = |p: &Path| relay_core::fs::canonical(p).ok();
     migra(
         std::env::current_exe()
             .ok()

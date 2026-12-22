@@ -30,7 +30,7 @@ impl Drop for Guardia {
 }
 
 fn llave(ruta: &Path) -> PathBuf {
-    std::fs::canonicalize(ruta).unwrap_or_else(|_| ruta.to_path_buf())
+    relay_core::fs::canonical(ruta).unwrap_or_else(|_| ruta.to_path_buf())
 }
 
 /// The launch queue lock (`inbox.launch_lock`): the same flock Python takes.

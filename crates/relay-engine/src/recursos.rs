@@ -458,7 +458,7 @@ pub fn trabajo_en_curso(
     else {
         return false;
     };
-    let top = std::fs::canonicalize(top).unwrap_or_else(|_| top.clone());
+    let top = relay_core::fs::canonical(top).unwrap_or_else(|_| top.clone());
     let mut fuera = relay_core::proceso::ancestros(tabla, propio);
     fuera.extend(arbol(tabla, vigilado));
     tabla.iter().any(|p| es_trabajo(p, &top, &fuera, desde))
@@ -496,7 +496,7 @@ pub fn trabajo_suelto_en(
     propio: u32,
     desde: u64,
 ) -> Vec<(u32, u64, String)> {
-    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let top = relay_core::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     let fuera = relay_core::proceso::ancestros(tabla, propio);
     let mut filas: Vec<(u32, u64, String)> = tabla
         .iter()
@@ -557,7 +557,7 @@ fn own_chain(tabla: &[relay_core::proceso::ProcesoInfo]) -> Vec<u32> {
 /// frees). A process whose cwd the platform does not expose reads as
 /// nowhere, like the old probe missing it.
 fn live_pids_bajo(dir: &Path) -> Option<Vec<u32>> {
-    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let top = relay_core::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     let tabla = relay_core::proceso::listar()?;
     let chain = own_chain(&tabla);
     let mut pids: Vec<u32> = tabla
@@ -584,7 +584,7 @@ fn mismo_directorio(dir: &Path, valor: &str) -> bool {
     if otro.as_os_str().is_empty() {
         return false;
     }
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon = |p: &Path| relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf());
     canon(dir) == canon(otro)
 }
 
@@ -652,7 +652,7 @@ impl ProcessTable for SystemProcesses {
 /// signalling failures never fail the caller (a failed signal is a
 /// warning on stderr).
 pub fn terminate_inside(dir: &Path, ps: &dyn ProcessTable, grace: Duration) -> Vec<u32> {
-    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let top = relay_core::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     let inside = || {
         ps.list().map(|rows| {
             let mut pids: Vec<u32> = rows
@@ -2080,7 +2080,7 @@ pub fn sweep_tmp_orphans(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for root in roots {
-        let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let canon_root = relay_core::fs::canonical(root).unwrap_or_else(|_| root.clone());
         let Ok(entries) = std::fs::read_dir(&canon_root) else {
             continue;
         };
@@ -2100,7 +2100,7 @@ pub fn sweep_tmp_orphans(
             }
             // Never leave the root: the child must resolve to a direct
             // child of it, so a swapped symlink cannot smuggle a target in.
-            let canon = std::fs::canonicalize(&child).unwrap_or_else(|_| child.clone());
+            let canon = relay_core::fs::canonical(&child).unwrap_or_else(|_| child.clone());
             if canon.parent() != Some(canon_root.as_path()) {
                 continue;
             }

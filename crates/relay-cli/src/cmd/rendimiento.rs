@@ -790,7 +790,7 @@ fn raiz_worktrees() -> PathBuf {
     } else {
         cwd.join(comun)
     };
-    let Ok(comun) = std::fs::canonicalize(&comun) else {
+    let Ok(comun) = relay_core::fs::canonical(&comun) else {
         return maquina();
     };
     let Some(main) = comun.parent() else {
@@ -851,7 +851,7 @@ fn targets_del_gate(repo: Option<&Path>) -> Vec<(String, PathBuf)> {
         .filter_map(|l| l.strip_prefix("worktree "))
         .map(PathBuf::from)
     {
-        let real = std::fs::canonicalize(&arbol).unwrap_or_else(|_| arbol.clone());
+        let real = relay_core::fs::canonical(&arbol).unwrap_or_else(|_| arbol.clone());
         if !temporales.iter().any(|r| real.starts_with(r)) {
             continue;
         }
@@ -1300,8 +1300,7 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn imprimir(gestion: &str, dias: Option<i64>, desde: Option<i64>, json: bool) -> i32 {
-    let Some(gestion) = Path::new(gestion)
-        .canonicalize()
+    let Some(gestion) = relay_core::fs::canonical(Path::new(gestion))
         .ok()
         .filter(|p| p.is_dir())
     else {

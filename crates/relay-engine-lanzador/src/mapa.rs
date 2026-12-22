@@ -1230,9 +1230,7 @@ pub fn primitivas_de_entrega_con(
 ) -> ResultadoPrimitivas {
     let inicio = Instant::now();
     let args = ["--primitives".to_string(), "--json".to_string()];
-    let base_lineas: Vec<String> = Path::new(worktree)
-        .join(base)
-        .canonicalize()
+    let base_lineas: Vec<String> = relay_core::fs::canonical(&Path::new(worktree).join(base))
         .ok()
         .and_then(|ruta| std::fs::read_to_string(ruta).ok())
         .map(|texto| {
@@ -1402,7 +1400,7 @@ fn huella(texto: &str) -> u32 {
 /// (falling back to the given one) hashed, so two checkouts of the
 /// same project never share a row.
 fn archivos_preparar(proyecto: &Path) -> (String, String) {
-    let clave = std::fs::canonicalize(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
+    let clave = relay_core::fs::canonical(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
     let h = huella(&clave.to_string_lossy());
     (
         format!("mapa-preparar-{h:08x}.json"),

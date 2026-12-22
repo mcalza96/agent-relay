@@ -150,7 +150,7 @@ pub fn systemd_unit_from_spec(spec: &ServiceSpec) -> String {
         .map(|(k, v)| format!("Environment={}\n", systemd_quote(&format!("{k}={v}"))))
         .collect();
     let log = spec.log.as_ref().map_or_else(String::new, |l| {
-        let l = l.display();
+        let l = relay_core::fs::ruta_externa(l);
         format!("StandardOutput=append:{l}\nStandardError=append:{l}\n")
     });
     let label = &spec.label;

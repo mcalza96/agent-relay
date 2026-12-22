@@ -199,13 +199,13 @@ pub(crate) fn repo_principal(gestion: &Path) -> Option<String> {
             Path::new(&Sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
         });
     let registro = relay_config::leer_registro(&casa.join("proyectos.toml")).ok()?;
-    let aqui = std::fs::canonicalize(gestion).unwrap_or_else(|_| gestion.to_path_buf());
+    let aqui = relay_core::fs::canonical(gestion).unwrap_or_else(|_| gestion.to_path_buf());
     registro
         .lista()
         .into_iter()
         .find(|e| {
             Path::new(&e.repo).join(".git").exists()
-                && std::fs::canonicalize(&e.gestion).is_ok_and(|g| g == aqui)
+                && relay_core::fs::canonical(Path::new(&e.gestion)).is_ok_and(|g| g == aqui)
         })
         .map(|e| e.repo.clone())
 }

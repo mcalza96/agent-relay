@@ -197,7 +197,7 @@ pub fn agent_relay_dir() -> Option<std::path::PathBuf> {
 pub fn exe_real() -> Option<std::path::PathBuf> {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| std::fs::canonicalize(exe).ok())
+        .and_then(|exe| crate::fs::canonical(&exe).ok())
 }
 
 /// Current epoch seconds (the wall clock as `f64`, `0.0` when the system

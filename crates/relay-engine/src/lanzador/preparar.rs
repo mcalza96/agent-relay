@@ -29,7 +29,7 @@ pub fn preparar(
     entry: &Value,
 ) -> Result<Value, String> {
     let id = texto(entry, "id");
-    let gestion = root.canonicalize().map_err(|e| e.to_string())?;
+    let gestion = relay_core::fs::canonical(&root).map_err(|e| e.to_string())?;
     let gestion = gestion.parent().unwrap_or(&gestion).to_path_buf();
     let main = c.main_fresco(project)?;
     let rama_pr = texto(entry, "rama_pr");
@@ -257,8 +257,8 @@ pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<
             .map(str::to_string)
             .or(declarado)
             .unwrap_or_else(|| {
-                let real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-                real.join("target").to_string_lossy().to_string()
+                let real = relay_core::fs::canonical(&dir).unwrap_or_else(|_| dir.to_path_buf());
+                relay_core::fs::ruta_externa(&real.join("target"))
             });
         let mut build = toml::Table::new();
         build.insert("target-dir".into(), toml::Value::String(destino));

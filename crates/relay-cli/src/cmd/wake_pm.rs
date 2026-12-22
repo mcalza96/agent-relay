@@ -219,7 +219,7 @@ impl Puerto {
 }
 
 fn canon(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// The app checkout: a git tree (not a worktree) whose declared gestion

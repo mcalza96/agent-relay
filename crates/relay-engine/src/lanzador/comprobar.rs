@@ -19,7 +19,7 @@ pub fn skill() -> PathBuf {
 /// project authorizes it.
 #[must_use]
 pub fn auto_hospedado(project: &Path) -> bool {
-    let Ok(esperado) = project.canonicalize() else {
+    let Ok(esperado) = relay_core::fs::canonical(&project) else {
         return false;
     };
     let crudo = std::env::var("SCRUM_SELF_HOSTED").unwrap_or_default();
@@ -28,7 +28,7 @@ pub fn auto_hospedado(project: &Path) -> bool {
         .map(|p| p.trim().trim_matches(['"', '\'']))
         .filter(|t| !t.is_empty())
         .filter(|t| !["1", "true", "sí", "si", "yes", "on"].contains(&t.to_lowercase().as_str()))
-        .any(|t| Path::new(t).canonicalize().is_ok_and(|c| c == esperado))
+        .any(|t| relay_core::fs::canonical(&Path::new(t)).is_ok_and(|c| c == esperado))
 }
 
 /// `config.ruta_binario`: `Some(pyz)` when the project runs the binary.

@@ -68,7 +68,7 @@ fn raiz_absoluta(gestion: &Path, fila: &mut Entrada) {
         return;
     }
     let unida = gestion.join(root);
-    let resuelta = fs::canonicalize(&unida).unwrap_or(unida);
+    let resuelta = relay_core::fs::canonical(&unida).unwrap_or(unida);
     fila.resto
         .insert("root".into(), Value::from(resuelta.display().to_string()));
 }

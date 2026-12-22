@@ -108,7 +108,7 @@ pub fn limpiar(
         );
         return;
     }
-    let tope = std::fs::canonicalize(dir)
+    let tope = relay_core::fs::canonical(std::path::Path::new(dir))
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| dir.to_string());
     for pid in candidatos(&tope) {

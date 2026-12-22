@@ -34,7 +34,7 @@ fn declara_autoriza(r: &HashMap<String, RolEntrada>) -> bool {
 }
 
 fn real(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// The repo under `raiz/*` whose config declares `gestion`, or `gestion`.

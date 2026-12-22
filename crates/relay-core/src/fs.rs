@@ -191,7 +191,7 @@ pub fn temp_roots() -> Vec<PathBuf> {
     }
     let mut seen = Vec::new();
     for root in out {
-        let key = std::fs::canonicalize(&root).unwrap_or(root);
+        let key = canonical(&root).unwrap_or(root);
         if !seen.contains(&key) {
             seen.push(key);
         }
@@ -552,8 +552,8 @@ pub fn trim_target_profile(target: &Path, keep: &str) -> u64 {
         }
         // Never leave the target: the child must resolve inside it, so a
         // swapped symlink cannot smuggle a target in.
-        let canon_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let canon_target = canonical(target).unwrap_or_else(|_| target.to_path_buf());
+        let canon = canonical(&path).unwrap_or_else(|_| path.clone());
         if canon.parent() != Some(canon_target.as_path()) {
             continue;
         }

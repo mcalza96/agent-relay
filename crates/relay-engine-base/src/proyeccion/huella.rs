@@ -59,7 +59,7 @@ fn sellar_arbol(h: &mut DefaultHasher, dir: &Path) {
 /// The resolved gestion: two spellings of one path (a symlinked temp
 /// root, the registry's resolved form) fingerprint alike.
 fn real(gestion: &Path) -> std::path::PathBuf {
-    std::fs::canonicalize(gestion).unwrap_or_else(|_| gestion.to_path_buf())
+    relay_core::fs::canonical(gestion).unwrap_or_else(|_| gestion.to_path_buf())
 }
 
 fn es_md(nombre: &str) -> bool {

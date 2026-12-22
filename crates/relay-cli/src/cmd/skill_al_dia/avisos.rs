@@ -139,7 +139,7 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
     let is_pm = relay_engine_servicio::wakeup_config::leer_para(Some(base))
         .map(|cfg| relay_config::roles::es_pm(buzon, &cfg))
         .unwrap_or(false);
-    let base_real = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let base_real = relay_core::fs::canonical(base).unwrap_or_else(|_| base.to_path_buf());
     let gestion = relay_config::gestion_de(&base_real);
     let receipts = relay_log::receipts_at(base);
     for entry in crate::stale_worktrees::launch_records(base) {

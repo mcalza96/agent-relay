@@ -46,7 +46,7 @@ fn changed_opcional(git: &dyn Git, d: &Delivery) -> Option<Vec<String>> {
 
 /// No changed path is a byte copy of the same path in the gestion (COPIA-POR-HASH).
 pub fn no_gestion_copies(git: &dyn Git, d: &Delivery, changed: &[String]) -> Result<(), String> {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = |p: &Path| relay_core::fs::canonical(&p).unwrap_or_else(|_| p.to_path_buf());
     let gestion = real(d.gestion);
     if gestion == real(d.project) {
         return Ok(());

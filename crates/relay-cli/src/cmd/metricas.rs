@@ -154,8 +154,7 @@ pub fn run(args: &[String]) -> i32 {
             "uso: relay metricas <gestion> [--dias N] [--ahora RFC3339] [--json]",
         );
     };
-    let Some(gestion) = Path::new(&gestion)
-        .canonicalize()
+    let Some(gestion) = relay_core::fs::canonical(Path::new(&gestion))
         .ok()
         .filter(|p| p.is_dir())
     else {
@@ -223,7 +222,7 @@ pub fn run(args: &[String]) -> i32 {
         supervisor::measures(&supervisor::Fuente::leer(&gestion, informe.repo.as_deref()));
     if args.iter().any(|a| a == "--json") {
         let mut j = informe.json();
-        j["escrito"] = destino.display().to_string().into();
+        j["escrito"] = relay_core::fs::ruta_externa(&destino).into();
         j["revisores"] = revisores.iter().map(|m| m.json()).collect::<Value>();
         j["supervisor"] = supervisor.iter().map(|m| m.json()).collect::<Value>();
         println!("{j}");
@@ -244,7 +243,7 @@ pub fn run(args: &[String]) -> i32 {
     println!();
     println!("{}", tabla(&supervisor));
     println!();
-    println!("escrito: {}", destino.display());
+    println!("escrito: {}", relay_core::fs::ruta_externa(&destino));
     0
 }
 

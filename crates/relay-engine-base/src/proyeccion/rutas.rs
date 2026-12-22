@@ -5,8 +5,12 @@
 use std::path::{Path, PathBuf};
 
 pub fn realpath(p: &Path) -> String {
-    std::fs::canonicalize(p)
-        .map(|c| c.to_string_lossy().into_owned())
+    relay_core::fs::canonical(p)
+        .map(|c| {
+            relay_core::fs::sin_verbatim(&c)
+                .to_string_lossy()
+                .into_owned()
+        })
         .unwrap_or_else(|_| p.to_string_lossy().into_owned())
 }
 

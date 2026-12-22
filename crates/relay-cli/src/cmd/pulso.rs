@@ -459,12 +459,12 @@ pub fn gestiones(casa: &Path) -> Vec<Gestion> {
 /// por `relay_core::fs`, que resuelve alias como `/tmp` en macOS) o la
 /// primera registrada.
 pub fn elegir(gestiones: &[Gestion], actual: &Path) -> usize {
-    let canon = std::fs::canonicalize(actual).unwrap_or_else(|_| actual.to_path_buf());
+    let canon = relay_core::fs::canonical(actual).unwrap_or_else(|_| actual.to_path_buf());
     let canon_s = relay_core::fs::resolve_alias(&canon.to_string_lossy());
     gestiones
         .iter()
         .position(|g| {
-            let ruta = std::fs::canonicalize(&g.ruta).unwrap_or_else(|_| g.ruta.clone());
+            let ruta = relay_core::fs::canonical(&g.ruta).unwrap_or_else(|_| g.ruta.clone());
             let ruta_s = relay_core::fs::resolve_alias(&ruta.to_string_lossy());
             canon_s == ruta_s || canon_s.starts_with(format!("{ruta_s}/").as_str())
         })

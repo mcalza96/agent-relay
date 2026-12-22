@@ -35,7 +35,7 @@ fn normalizar(ruta: &str) -> PathBuf {
     let mut cola: Vec<std::ffi::OsString> = vec![];
     loop {
         if actual.exists() {
-            if let Ok(resuelta) = std::fs::canonicalize(&actual) {
+            if let Ok(resuelta) = relay_core::fs::canonical(&actual) {
                 let mut salida = resuelta;
                 for tramo in cola.iter().rev() {
                     salida.push(tramo);

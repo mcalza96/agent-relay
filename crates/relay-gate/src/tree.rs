@@ -302,7 +302,7 @@ fn common_dir(dir: &Path) -> Option<PathBuf> {
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
-    .map(|p| std::fs::canonicalize(&p).unwrap_or_else(|_| PathBuf::from(p)))
+    .map(|p| relay_core::fs::canonical(Path::new(&p)).unwrap_or_else(|_| PathBuf::from(p)))
 }
 
 /// Leave `wt` clean at `tip`; keep only the dependencies whose seal held.
@@ -844,7 +844,7 @@ pub fn target_para(
         .or_else(|| explicito.filter(|v| !v.is_empty()))
         .or_else(|| declarado.filter(|v| !v.is_empty()))
         .map(str::to_string)
-        .unwrap_or_else(|| tree.join("target").display().to_string())
+        .unwrap_or_else(|| relay_core::fs::ruta_externa(&tree.join("target")))
 }
 
 /// The project's `[entorno_dev]` merged under an explicit per-run `extra`:
@@ -1004,7 +1004,7 @@ fn registered_worktrees(project: &Path, git: &dyn Git) -> Vec<(PathBuf, PathBuf)
         .filter_map(|line| line.strip_prefix("worktree "))
         .map(|p| {
             let listed = PathBuf::from(p);
-            let canon = std::fs::canonicalize(&listed).unwrap_or_else(|_| listed.clone());
+            let canon = relay_core::fs::canonical(&listed).unwrap_or_else(|_| listed.clone());
             (listed, canon)
         })
         .collect()
@@ -1023,7 +1023,7 @@ fn retire_in(
     let mut removed: usize = 0;
     let mut freed: u64 = 0;
     for root in roots {
-        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let key = relay_core::fs::canonical(root).unwrap_or_else(|_| root.clone());
         if seen_roots.contains(&key) {
             continue;
         }
@@ -1046,7 +1046,7 @@ fn retire_in(
                 continue;
             }
             let bytes = tree_bytes(&path);
-            let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let canon = relay_core::fs::canonical(&path).unwrap_or_else(|_| path.clone());
             for (listed, wt) in registered {
                 if wt == &canon || wt.starts_with(&canon) {
                     let text = listed.display().to_string();
