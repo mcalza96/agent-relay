@@ -361,7 +361,6 @@ pub fn run(args: &[String]) -> i32 {
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let ruta_config = relay_gate::arbol_config::RUTA_CONFIG;
     let propio = std::fs::read_to_string(proyecto.join(ruta_config)).ok();
-    let legacy = std::fs::read_to_string(proyecto.join(relay_gate::arbol_config::RUTA_LEGACY)).ok();
     if propio.is_none() {
         println!("sin config que migrar: {}", proyecto.display());
         return 0;
@@ -370,15 +369,13 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("relay generar: {e}");
         return 1;
     }
-    let valor =
-        match relay_gate::arbol_config::fusionar_config(propio.as_deref(), None, legacy.as_deref())
-        {
-            Ok(v) => v,
-            Err(motivo) => {
-                eprintln!("relay generar: {motivo}");
-                return 1;
-            }
-        };
+    let valor = match relay_gate::arbol_config::fusionar_config(propio.as_deref(), None) {
+        Ok(v) => v,
+        Err(motivo) => {
+            eprintln!("relay generar: {motivo}");
+            return 1;
+        }
+    };
     let mut cambios = completar_config(&proyecto, &valor);
     match relay_gate::arbol_config::escribir_vigente(&proyecto) {
         Ok(escritos) => cambios.extend(escritos),

@@ -1277,7 +1277,7 @@ fn probar_reuses_the_gate_green_of_the_tree_without_running() -> Result<(), Stri
     let sha = m.config_en_worktree(&config)?;
     let arbol = m.arbol(&sha);
     std::fs::write(
-        m.app.join(".git").join("scrum-gate-verde"),
+        m.app.join(".git").join("relay-gate-verde"),
         format!("{arbol}\n"),
     )
     .map_err(|e| e.to_string())?;

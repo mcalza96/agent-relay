@@ -5,9 +5,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve, isAbsolute, normalize } from "node:path";
 
 const ENV_VARS = ["AGENT_RELAY_GESTION", "GESTION"];
-// Mismo orden que core/config.leer: local (instalación) y proyecto antes que el
-// `.scrum.toml` sin migrar, que solo se lee como reserva (CONFIG-RETIRO).
-const CONFIG_NAMES = [".agent-relay/local.toml", ".agent-relay/proyecto.toml", ".scrum.toml", "scrum.toml"];
+// Mismo orden que core/config.leer: local (instalación) y proyecto.
+const CONFIG_NAMES = [".agent-relay/local.toml", ".agent-relay/proyecto.toml"];
 
 function fromEnv() {
   for (const k of ENV_VARS) {

@@ -11,11 +11,7 @@ use relay_core::entorno::Entorno;
 use thiserror::Error;
 
 /// Config file names, same order as `core/config.py::NOMBRES`.
-pub const NOMBRES: [&str; 3] = [
-    ".agent-relay/proyecto.toml",
-    ".agent-relay/local.toml",
-    ".scrum.toml",
-];
+pub const NOMBRES: [&str; 2] = [".agent-relay/proyecto.toml", ".agent-relay/local.toml"];
 
 /// Focus marker files.
 pub const PROJECT: &str = "PROJECT.md";

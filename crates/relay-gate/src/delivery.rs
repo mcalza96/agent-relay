@@ -28,8 +28,7 @@ pub fn no_junit(origen: &str) -> String {
 
 /// The config of the judged tree: the versioned `proyecto.toml` of `rev`
 /// (the worktree of the commit at delivery, the merge F at merge), never
-/// the checkout of main. The legacy `.scrum.toml` of the tree rules when
-/// the versioned file is absent there; a tree with neither falls back to
+/// the checkout of main. A tree without it falls back to
 /// the checkout config (local-only projects keep today's behaviour).
 /// Returns the config and where it was read from. The tree's text parses
 /// tolerantly: keys this binary does not know yet are ignored at any depth,
@@ -41,16 +40,12 @@ pub fn config_del_arbol(
     project: &Path,
     rev: &str,
 ) -> Result<(ProyectoConfig, String), Error> {
-    for ruta in [
-        relay_config::proyecto::RUTA_CONFIG,
-        relay_config::proyecto::RUTA_RESERVA,
-    ] {
-        if let Ok(texto) = git.correr(project, &["show", &format!("{rev}:{ruta}")]) {
-            let origen = format!("{rev}:{ruta}");
-            let config = relay_config::proyecto::desde_texto_tolerante(&texto, Path::new(&origen))
-                .map_err(fail)?;
-            return Ok((config, origen));
-        }
+    let ruta = relay_config::proyecto::RUTA_CONFIG;
+    if let Ok(texto) = git.correr(project, &["show", &format!("{rev}:{ruta}")]) {
+        let origen = format!("{rev}:{ruta}");
+        let config = relay_config::proyecto::desde_texto_tolerante(&texto, Path::new(&origen))
+            .map_err(fail)?;
+        return Ok((config, origen));
     }
     let config = relay_config::proyecto::leer(project).map_err(fail)?;
     Ok((config, format!("checkout {}", project.display())))
@@ -1818,7 +1813,7 @@ pub const NO_GATE: &str = "sin gate para el proyecto: declara gate = \"<comando>
 /// Legacy gate of projects without `gate`: run in the checkout with the sha.
 pub const VERIFIER: &str = "scripts/verificar-commit.sh";
 /// Green-by-tree cache under the git common dir.
-pub const GREEN_CACHE: &str = "scrum-gate-verde";
+pub const GREEN_CACHE: &str = "relay-gate-verde";
 
 /// One full gate request: the whole declared suite over one commit.
 #[derive(Debug, Clone, Default)]

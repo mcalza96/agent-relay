@@ -4,7 +4,9 @@
 //! stale. Paths that depend on the config (the `relay.pyz` of a binary
 //! project, the gestion folder) come from the caller.
 
-use crate::entradas::entrada_vigente;
+use crate::entradas::{
+    entrada_vigente, entrada_vigente_loader_viejo, ruta_loader_vieja, LOADER_VIEJO,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,22 +32,70 @@ pub struct Instalacion<'a> {
     pub gestion: &'a Path,
 }
 
+/// Whether one entry is current within a single generation of the set:
+/// the new one reads the new path and compares against the new content;
+/// the old one reads the old loader path and compares against the old
+/// content. The old skill folder name still counts in both generations
+/// (that tolerance lives in [`entrada_vigente`]). `leer` supplies the
+/// text for a relative path (the filesystem on disk, or a commit).
+fn entrada_vigente_en_generacion<F>(rel: &str, contenido: &str, leer: &F, viejo: bool) -> bool
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let ruta = if viejo {
+        ruta_loader_vieja(rel).unwrap_or_else(|| rel.to_string())
+    } else {
+        rel.to_string()
+    };
+    let Some(texto) = leer(&ruta) else {
+        return false;
+    };
+    let es_proyecto = DEL_PROYECTO.contains(&rel);
+    if !viejo {
+        return entrada_vigente(Some(&texto), contenido, es_proyecto, PUNTERO);
+    }
+    // In the old generation a stub that canonically imports the new loader
+    // must actually import the old one; merely normalizing to the new
+    // content would let a mixed set through with a dangling import.
+    let import_viejo = format!("../lib/{LOADER_VIEJO}");
+    (!contenido.contains("../lib/relay.js") || texto.contains(&import_viejo))
+        && entrada_vigente_loader_viejo(&texto, contenido, es_proyecto, PUNTERO)
+}
+
+/// The stale entries of the whole set, empty when it is current. Currency
+/// is decided per complete generation, not per entry: first against the
+/// new set (new paths, new content); if anything is missing there,
+/// against the complete old set (old loader path, stubs importing it).
+/// A complete old set counts as current; otherwise the new generation's
+/// missing entries are the answer, so a mixed set — new loader with stubs
+/// importing the old file, or the reverse — is refused instead of passing
+/// entry by entry while its imports dangle.
+fn entradas_faltantes<F>(mapa: &BTreeMap<String, String>, leer: &F) -> Vec<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let faltan_nuevo: Vec<String> = mapa
+        .iter()
+        .filter(|(rel, contenido)| !entrada_vigente_en_generacion(rel, contenido, leer, false))
+        .map(|(rel, _)| rel.clone())
+        .collect();
+    if faltan_nuevo.is_empty()
+        || mapa
+            .iter()
+            .all(|(rel, contenido)| entrada_vigente_en_generacion(rel, contenido, leer, true))
+    {
+        Vec::new()
+    } else {
+        faltan_nuevo
+    }
+}
+
 /// `install(project, check=True)`: the stale entries, empty when canonical.
 #[must_use]
 pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
-    let mut errores = Vec::new();
-    for (rel, contenido) in entradas(i.adapters) {
-        let viejo = std::fs::read_to_string(project.join(&rel)).ok();
-        if entrada_vigente(
-            viejo.as_deref(),
-            &contenido,
-            DEL_PROYECTO.contains(&rel.as_str()),
-            PUNTERO,
-        ) {
-            continue;
-        }
-        errores.push(rel);
-    }
+    let mut errores = entradas_faltantes(&entradas(i.adapters), &|ruta: &str| {
+        std::fs::read_to_string(project.join(ruta)).ok()
+    });
     if i.binario && !i.pyz.is_some_and(Path::is_file) {
         let p = i
             .pyz
@@ -95,16 +145,11 @@ fn commiteada(rel: &str) -> String {
 
 /// `_validar_base_consumidor`: every canonical entry committed in `main`.
 pub fn validar_consumidor(project: &Path, main: &str, adapters: &Path) -> Result<(), String> {
-    for (rel, contenido) in entradas(adapters) {
-        let texto = en_commit(project, main, &rel).ok_or_else(|| commiteada(&rel))?;
-        if !entrada_vigente(
-            Some(&texto),
-            &contenido,
-            DEL_PROYECTO.contains(&rel.as_str()),
-            PUNTERO,
-        ) {
-            return Err(commiteada(&rel));
-        }
+    let mapa = entradas(adapters);
+    if let Some(rel) =
+        entradas_faltantes(&mapa, &|ruta: &str| en_commit(project, main, ruta)).first()
+    {
+        return Err(commiteada(rel));
     }
     Ok(())
 }
@@ -119,16 +164,11 @@ pub fn validar_auto_hospedada(
     adapters: &Path,
     skill: &Path,
 ) -> Result<(), String> {
-    for (rel, contenido) in entradas(adapters) {
-        let texto = en_commit(project, base, &rel);
-        if !entrada_vigente(
-            texto.as_deref(),
-            &contenido,
-            DEL_PROYECTO.contains(&rel.as_str()),
-            PUNTERO,
-        ) {
-            return Err(commiteada(&rel));
-        }
+    let mapa = entradas(adapters);
+    if let Some(rel) =
+        entradas_faltantes(&mapa, &|ruta: &str| en_commit(project, base, ruta)).first()
+    {
+        return Err(commiteada(rel));
     }
     for rel in FUENTES {
         let fuente = std::fs::read_to_string(skill.join(rel))
