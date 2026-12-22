@@ -676,7 +676,7 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
             EstadoCheck::Warning,
             observado,
             format!(
-                "lower `heavy_slots` or the dev thread cap in ~/.agent-relay/config.toml: {} heavy jobs x {} threads = {hilos} threads over {} cores",
+                "lower `heavy_slots` in ~/.agent-relay/config.toml: {} heavy jobs x {} threads = {hilos} threads over {} cores",
                 m.pesados, m.hilos_por_pesado, m.nucleos
             ),
             "human",
@@ -1330,16 +1330,24 @@ fn tmp_en_memoria(_ruta: &Path) -> Option<bool> {
 }
 
 /// Gathers the machine reading without writing anything: free disk
-/// at the worktrees root (`espacio_libre_gb` against
-/// `topes::disco_min_gb_en` of the casa), the gates' temp directory
+/// at the received casa's worktrees folder (`espacio_libre_gb`
+/// against `topes::disco_min_gb_en` of that same casa), the gates' temp directory
 /// (the machine's `[resources] tmp_dir`, else the system default),
 /// the quotas (`cupo_maquina`, `ranuras::limite_maquina`, the thread
 /// cap `threads_for` computes, cores and RAM) and the motor status
 /// (`instalacion::estado_servicio` plus its last-pass mark).
 fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> LecturaMaquina {
-    // The worktrees root may not exist yet (first check on a fresh
-    // machine): probe its nearest existing ancestor, same volume.
-    let mut ruta_disco = relay_core::fs::worktrees_root(proyecto);
+    // Free disk is measured at the received casa's worktrees folder
+    // (`<casa>/worktrees/<repo>`, the `worktrees_root` shape with the
+    // casa injected instead of the environment's): `worktrees_root`
+    // resolves its own casa and would ignore `--casa`, comparing
+    // another casa's volume against this casa's floor.
+    // `fs::worktrees_dir` does not serve here: it spells the legacy
+    // `.scrum-worktrees` folder under a parent, not the new root.
+    // The folder may not exist yet (first check on a fresh machine):
+    // probe its nearest existing ancestor, same volume.
+    let nombre = proyecto.file_name().unwrap_or_default();
+    let mut ruta_disco = casa.join(relay_core::fs::WORKTREES_HOME).join(nombre);
     while !ruta_disco.exists() {
         if !ruta_disco.pop() {
             break;

@@ -58,7 +58,7 @@ fn servicio_double(bin: &Path, estado: &Path) {
         &format!(
             "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
              case \"$1\" in\n\
-             list) [ -f \"{estado_txt}/loaded\" ] && exit 0 || exit 1 ;;\n\
+             list) echo \"launchd job ficha: $2\"; [ -f \"{estado_txt}/loaded\" ] && exit 0 || exit 1 ;;\n\
              unload) rm -f \"{estado_txt}/loaded\"; exit 0 ;;\n\
              load) touch \"{estado_txt}/loaded\"; exit 0 ;;\n\
              esac\nexit 0\n"

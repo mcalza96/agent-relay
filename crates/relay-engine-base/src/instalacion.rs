@@ -526,11 +526,22 @@ fn launchctl(args: &[String]) -> Result<std::process::ExitStatus, String> {
 const ESPERA_DESCARGA: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// True when launchd holds `label` (`launchctl list <label>` succeeds).
-/// A launchctl that cannot even run counts as not loaded here; the load
-/// that follows surfaces that failure on its own.
+/// The child's output is discarded: `list` prints the job's whole
+/// plist, and callers that only probe (the `--check` reading, the
+/// unload wait) must not leak it -- `--json` prints nothing but its
+/// JSON. `load`/`unload` keep going through [`launchctl`], which
+/// inherits the terminal so their own output still shows. A launchctl
+/// that cannot even run counts as not loaded here; the load that
+/// follows surfaces that failure on its own.
 #[cfg(target_os = "macos")]
 fn etiqueta_cargada(label: &str) -> bool {
-    launchctl(&["list".to_string(), label.to_string()]).is_ok_and(|estado| estado.success())
+    std::process::Command::new("launchctl")
+        .args(["list", label])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|estado| estado.success())
 }
 
 /// Waits, with a top, for `label` to leave launchd after an unload.
