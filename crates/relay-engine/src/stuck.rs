@@ -66,6 +66,139 @@ pub const MARCA_DEV_MUERTO: &str = "dev_muerto";
 /// landing the launcher reap already writes for a failed turn).
 pub const CAIDO_STATUS: &str = "sin_entrega";
 
+pub use relay_engine_base::lanzador::reintento::TOPE_REINTENTOS_AUTO;
+
+/// Closed-list cause of one dead launch (RELANZAR-MOTIVO): a session existed
+/// but never delivered (`sin-avance`), or no session ever opened
+/// (`sin-sesion`) — the same derivation `causa_derivada` applies to a
+/// `Caido`, named here from the recorded facts only.
+#[must_use]
+pub fn causa_muerte(entry: &Value, receipt: &Value) -> &'static str {
+    let sesion = |v: &Value| {
+        v.get("session")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    };
+    if sesion(entry) || sesion(receipt) {
+        relay_log::causa_derivada::Causa::SinAvance.nombre()
+    } else {
+        relay_log::causa_derivada::Causa::SinSesion.nombre()
+    }
+}
+
+/// Prior deaths of `ticket` with `causa`, counted over the receipts the
+/// event store projects: the automatic-retry counter of a chain. A death
+/// counts twice over its life — landed `sin_entrega` (cause derived from
+/// the recorded session) and, once a `--retry` supersedes it, as the
+/// `descartado`/`superseded` receipt carrying that same cause and its
+/// `superseded_by` successor — so the count survives the relaunch it
+/// authorized. A plain discard (no successor) is not a spent death. The
+/// death being swept is not counted yet (its receipt still reads
+/// `lanzado` when this runs), and its own id never counts.
+#[must_use]
+pub fn muertes_previas<'a>(
+    receipts: impl Iterator<Item = &'a Value>,
+    ticket: &str,
+    causa: &str,
+    excluir: &str,
+) -> u32 {
+    let consumida = |r: &Value| {
+        // A superseded predecessor: the retry that replaced it spent the
+        // death, and the receipt kept the closed cause it was relaunched
+        // with plus the successor that replaced it.
+        matches!(
+            r.get("status").and_then(Value::as_str),
+            Some("descartado" | "discarded" | "superseded")
+        ) && r.get("causa").and_then(Value::as_str) == Some(causa)
+            && r.get("superseded_by")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+    };
+    receipts
+        .filter(|r| {
+            r.get("ticket").and_then(Value::as_str) == Some(ticket)
+                && r.get("id").and_then(Value::as_str) != Some(excluir)
+                && (consumida(r)
+                    || (matches!(
+                        r.get("status").and_then(Value::as_str),
+                        Some("sin_entrega" | "excepcion" | "caido")
+                    ) && causa_muerte(&Value::Null, r) == causa))
+        })
+        .count() as u32
+}
+
+/// The argv of one automatic `--retry` relaunch: the same CLI a person
+/// runs, with every flag `encolar` refuses to do without under launchd
+/// (cwd `/`): `--repo` from the dead attempt's `project` (without it
+/// `validar` rejects the enqueue), `--harness`/`--modelo` when the dead
+/// attempt carried them (without `--modelo` the retry silently falls back
+/// to `[roles.dev]`), and the closed `--causa`. Empty optional fields are
+/// omitted, so callers that cannot launch (no prompt, no project) pass
+/// nothing here at all and take the notice path instead.
+/// The dead attempt's own launch fields a retry inherits: its prompt, its
+/// project (the `--repo`), and its harness/model when it was launched
+/// with them. Empty fields are omitted from the argv (see
+/// [`argv_reintento`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Relanzamiento<'a> {
+    pub prompt: &'a str,
+    pub project: &'a str,
+    pub harness: &'a str,
+    pub modelo: &'a str,
+}
+
+#[must_use]
+pub fn argv_reintento(
+    inbox: &Path,
+    ticket: &str,
+    causa: &str,
+    relanzamiento: Relanzamiento<'_>,
+) -> Vec<String> {
+    let mut args = vec![
+        "inbox".to_string(),
+        "lanzar".to_string(),
+        inbox.display().to_string(),
+        "--ticket".to_string(),
+        ticket.to_string(),
+    ];
+    for (flag, valor) in [
+        ("--prompt", relanzamiento.prompt),
+        ("--repo", relanzamiento.project),
+        ("--harness", relanzamiento.harness),
+        ("--modelo", relanzamiento.modelo),
+    ] {
+        if !valor.is_empty() {
+            args.push(flag.to_string());
+            args.push(valor.to_string());
+        }
+    }
+    args.push("--retry".to_string());
+    args.push("--causa".to_string());
+    args.push(causa.to_string());
+    args
+}
+
+/// The one escalation notice when the automatic retries run out: names the
+/// ticket, the cause and the exact relaunch command a person runs, built by
+/// [`argv_reintento`] — the very argv the motor fires automatically — so the
+/// command in the one message that needs human judgment is executable as
+/// written (`--prompt` and `--repo` included, as the CLI demands).
+#[must_use]
+pub fn mensaje_escalamiento(
+    ticket: &str,
+    id: &str,
+    causa: &str,
+    inbox: &Path,
+    relanzamiento: Relanzamiento<'_>,
+) -> String {
+    let comando = argv_reintento(inbox, ticket, causa, relanzamiento).join(" ");
+    format!(
+        "[stuck] {ticket}: {id} ended without delivery ({causa}) after \
+         {TOPE_REINTENTOS_AUTO} automatic retries; escalated to the PO. \
+         Relaunch with `relay {comando}` if still wanted."
+    )
+}
+
 /// Terminal fields every Caido path writes in the same step: the receipt
 /// status the single writer derives to `Caido` (`sin_entrega`) plus its
 /// motive. Like [`discard_fields`], each path adds its own clock stamp on
@@ -390,7 +523,74 @@ pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path) -> Strin
 
 #[cfg(test)]
 mod pruebas {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn la_causa_de_muerte_separa_sesion_de_sin_sesion() {
+        let sin = Value::Null;
+        assert_eq!(
+            causa_muerte(&sin, &json!({"session": "ses-1"})),
+            "sin-avance"
+        );
+        assert_eq!(
+            causa_muerte(&json!({"session": "ses-2"}), &json!({})),
+            "sin-avance"
+        );
+        assert_eq!(causa_muerte(&sin, &json!({})), "sin-sesion");
+        assert_eq!(causa_muerte(&sin, &json!({"session": ""})), "sin-sesion");
+    }
+
+    #[test]
+    fn las_muertes_previas_cuentan_solo_la_misma_causa_del_ticket() {
+        let recibos = [
+            json!({"id": "a", "ticket": "T", "status": "sin_entrega", "session": "s"}),
+            json!({"id": "b", "ticket": "T", "status": "sin_entrega", "session": "s"}),
+            json!({"id": "c", "ticket": "T", "status": "sin_entrega"}),
+            json!({"id": "d", "ticket": "OTRO", "status": "sin_entrega", "session": "s"}),
+            json!({"id": "e", "ticket": "T", "status": "lanzado", "session": "s"}),
+            // Superseded by the retry it authorized: still a spent death.
+            json!({"id": "f", "ticket": "T", "status": "descartado", "causa": "sin-avance", "superseded_by": "g"}),
+            // A plain discard without successor is not a spent death.
+            json!({"id": "h", "ticket": "T", "status": "descartado", "causa": "sin-avance"}),
+        ];
+        assert_eq!(muertes_previas(recibos.iter(), "T", "sin-avance", "z"), 3);
+        assert_eq!(muertes_previas(recibos.iter(), "T", "sin-sesion", "z"), 1);
+        assert_eq!(muertes_previas(recibos.iter(), "T", "sin-avance", "a"), 2);
+    }
+
+    #[test]
+    fn el_mensaje_de_escalamiento_nombra_el_comando_con_la_causa() {
+        let relanzamiento = Relanzamiento {
+            prompt: "/g/prompts/T-1.md",
+            project: "/repo",
+            harness: "harness-x",
+            modelo: "modelo-x",
+        };
+        let texto = mensaje_escalamiento(
+            "T-1",
+            "P-1",
+            "sin-avance",
+            Path::new("/g/inbox"),
+            relanzamiento,
+        );
+        assert!(
+            texto.contains(
+                "relay inbox lanzar /g/inbox --ticket T-1 --prompt /g/prompts/T-1.md \
+                 --repo /repo --harness harness-x --modelo modelo-x \
+                 --retry --causa sin-avance"
+            ),
+            "{texto}"
+        );
+        assert!(texto.contains("escalated to the PO"), "{texto}");
+        // The named command is the automatic argv itself, flag for flag.
+        let argv = argv_reintento(Path::new("/g/inbox"), "T-1", "sin-avance", relanzamiento);
+        assert!(
+            texto.contains(&format!("relay {}", argv.join(" "))),
+            "{texto}"
+        );
+    }
 
     /// CAUSA-DERIVADA: los avisos no dictan la causa del PM; el motor la
     /// deriva del hecho registrado.

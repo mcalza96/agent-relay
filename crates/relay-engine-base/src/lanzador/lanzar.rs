@@ -1,6 +1,8 @@
 //! One request's launch (RUST-91A-LANZADOR L3): ports the control flow of
 //! `launch._launch_entry`. Before the CLI starts a failure blocks the
-//! request; after it, without a session id, the adapter's typed cause
+//! request, except a transient preparation failure (a git fetch the network
+//! did not answer), which returns to the queue behind the retry deadline
+//! with no notice; after it, without a session id, the adapter's typed cause
 //! decides (LANZAMIENTO-SIN-DEV): the service down waits and retries, a dev
 //! failure returns to the queue or holds the claim uncertain after the
 //! bound, so nobody launches a duplicate; a quota refusal returns the
@@ -63,6 +65,14 @@ pub trait Mundo {
     fn omitir_tick(&mut self, motivo: &str);
     /// The dev prompt for the prepared entry.
     fn prompt(&mut self, entry: &Value) -> String;
+    /// Preparation failed before the CLI for a transient reason (a git
+    /// fetch the network did not answer): put the entry back in the queue
+    /// behind the retry deadline and say nothing. `true` when handled; the
+    /// caller then skips the blocked notice. Default: not handled, so the
+    /// refusal blocks the request as before.
+    fn reintentar_preparacion(&mut self, _entry: &mut Value, _error: &str) -> bool {
+        false
+    }
 }
 
 fn poner(entry: &mut Value, pares: &[(&str, Value)]) {
@@ -108,6 +118,13 @@ pub fn lanzar(m: &mut impl Mundo, entry: &mut Value, ahora: i64) -> Option<Strin
     let prompt = match antes {
         Ok(p) => p,
         Err(e) => {
+            // A fetch the network did not answer is not the request's
+            // defect: it goes back to the queue behind the retry deadline
+            // (growing wait) and nobody is told; only a preparation that
+            // keeps failing past the bound ever reaches a human.
+            if m.reintentar_preparacion(entry, &e) {
+                return None;
+            }
             poner(entry, &[("status", json!("blocked")), ("error", json!(e))]);
             let _ = m.escribir(entry);
             let _ = m.mover(entry, ".blocked");

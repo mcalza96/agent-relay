@@ -191,11 +191,14 @@ impl<G: Git> Tick for TickReal<'_, G> {
         self.candado_maquina = None;
     }
     fn espera_servicio(&mut self) -> Option<String> {
-        relay_engine_base::lanzador::reintento::servicio_esperando(
-            self.root,
-            relay_core::entorno::epoch_now(),
-        )
-        .then(|| relay_engine_base::lanzador::reintento::SERVICIO_CAIDO.to_string())
+        let ahora = relay_core::entorno::epoch_now();
+        if relay_engine_base::lanzador::reintento::servicio_esperando(self.root, ahora) {
+            return Some(relay_engine_base::lanzador::reintento::SERVICIO_CAIDO.to_string());
+        }
+        // A fetch the network did not answer waits out its deadline the
+        // same way: no launch (every launch fetches first) until it fires.
+        relay_engine_base::lanzador::reintento::fetch_esperando(self.root, ahora)
+            .then(|| relay_engine_base::lanzador::reintento::FETCH_FALLIDO.to_string())
     }
     fn reconciliar(&mut self) {
         let stamp = ahora_iso()

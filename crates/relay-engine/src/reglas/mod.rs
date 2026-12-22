@@ -106,6 +106,13 @@ pub trait Mundo {
         let _ = (entry, datos);
         false
     }
+    /// Deaths already recorded for (`ticket`, `causa`) in the event store:
+    /// the automatic-retry counter the stuck sweep reads before relaunching
+    /// a dead dev (production counts the store's `sin_entrega` receipts;
+    /// doubles decide). Default: none spent.
+    fn reintentos_auto(&self, _ticket: &str, _causa: &str) -> u32 {
+        0
+    }
     /// Whether the request's dev lives idle between turns
     /// (DEV-VIDA-INTENTO point 2): `None` when it does not live
     /// ([`crate::reacciones::viveza_de`] is not `Viva`), `Some(true)` when

@@ -203,7 +203,16 @@ impl<G: Git> Mundo for Real<'_, G> {
             self.root,
             Path::new(texto(entry, "project")),
             &pedido,
-        )?;
+        )
+        .map_err(|e| {
+            // A fetch the network did not answer keeps its mark in the
+            // error text: `reintentar_preparacion` reads it back there.
+            if relay_engine_base::lanzador::reintento::es_fallo_fetch(&e) {
+                format!("fetch: {e}")
+            } else {
+                e
+            }
+        })?;
         if let (Some(m), Some(e)) = (
             marca.as_object_mut(),
             extra.as_ref().and_then(Value::as_object),
@@ -212,7 +221,39 @@ impl<G: Git> Mundo for Real<'_, G> {
                 m.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
+        // The fetch landed: a later fetch failure is a new episode, so
+        // its automatic-retry count starts over (the caller merges this
+        // marker back into the entry).
+        if let Some(m) = marca.as_object_mut() {
+            m.insert("fetch_intentos".into(), json!(0));
+        }
         Ok(marca)
+    }
+
+    fn reintentar_preparacion(&mut self, entry: &mut Value, error: &str) -> bool {
+        if !relay_engine_base::lanzador::reintento::es_fallo_fetch(error) {
+            return false;
+        }
+        // Counted, never free: each fetch failure spends one automatic
+        // retry of this request (`fetch_intentos`, separate from the CLI
+        // counter, which a network fact must not burn). Past the tope
+        // this returns `false` and the caller takes the blocked path
+        // with its notice, so a permanent fetch error escalates instead
+        // of requeueing in silence forever.
+        if !relay_engine_base::lanzador::reintento::registrar_fallo_fetch(entry) {
+            return false;
+        }
+        // The fetch did not land (network down): wait behind the growing
+        // deadline and put the request back in the queue, keeping the
+        // attempt. Nobody is told yet: a transient network fact is not a
+        // request defect, and the deadline fires the launcher again.
+        relay_engine_base::lanzador::reintento::registrar(
+            self.root,
+            relay_engine_base::lanzador::reintento::FETCH_FALLIDO,
+            relay_core::entorno::epoch_now(),
+        );
+        self.devolver(entry, error, false);
+        true
     }
 
     fn escribir(&mut self, entry: &Value) -> Result<(), String> {
@@ -429,8 +470,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         );
         if hecho.is_ok() {
             // A session really started: the service-down episode is over, so
-            // the next one notifies again.
+            // the next one notifies again; a fetch went through too, so its
+            // wait is over as well.
             relay_engine_base::lanzador::reintento::limpiar_servicio(self.root);
+            relay_engine_base::lanzador::reintento::limpiar_fetch(self.root);
         }
         hecho
     }

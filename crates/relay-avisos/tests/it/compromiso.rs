@@ -1409,6 +1409,37 @@ fn one_open_commitment_per_object_whoever_ensures_it() {
     assert_eq!(nuevo.encargo.head.as_deref(), Some("h2"));
 }
 
+/// RELANZAR-ACOTADO ronda 1: the top role taking over through
+/// `asegurar_para_arriba` outranks even a dev holder — the launch opened
+/// the ticket row for its dev and `Caido` does not close it, so an
+/// escalation ensured plainly would merge (`is_new = false`) and the PO
+/// would never be told. A non-top role still loses to the live dev.
+#[test]
+fn the_top_role_takes_the_ticket_from_its_dev() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = relay_log::conectar(&relay_log::ruta_db(tmp.path())).expect("db");
+
+    asegurar(&base, "dev-T", "T--PM-x--1", "ticket:T");
+    let claude = asegurar(&base, "claude", "M-20038", "ticket:T");
+    assert!(!claude.is_new, "a live dev keeps its ticket against a role");
+    let po = asegurar_arriba(&base, "po", "M-20039", "ticket:T", "po");
+    assert!(po.is_new, "the escalation hands the ticket to the PO");
+    assert_eq!(po.encargo.para, "po");
+    assert_eq!(
+        abiertas_en(&base, "ticket:T"),
+        vec![(
+            "po".to_string(),
+            "M-20039".to_string(),
+            "ticket:T".to_string()
+        )],
+        "one row, held by the PO"
+    );
+    // And the PO never loses it back to the dev's rung by a plain ensure
+    // from a role: only a launch (dev holder) takes it again.
+    let pm = asegurar(&base, "PM-x", "tablero:T@9", "ticket:T");
+    assert!(!pm.is_new, "a PM does not take the ticket from the PO");
+}
+
 /// Board row with a launch motive, as `relay lanzables` words it.
 fn board_row_motivo(ticket: &str, waiting: bool, motivo: &str) -> BoardRow {
     BoardRow {

@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use relay_core::entorno::Reloj as _;
+
 use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
 use relay_core::json::texto_lleno;
 
@@ -169,20 +171,164 @@ impl Regla for Stuck<'_> {
                     .or_else(|| texto_lleno(datos, clave))
                     .unwrap_or("")
             };
-            let dir = campo("directory");
-            let rama = campo("branch");
+            let dir = campo("directory").to_string();
+            let rama = campo("branch").to_string();
             let viva = self.mundo.borrow().sesion_viva(datos);
             let liberado = if !viva && !dir.is_empty() {
-                crate::recursos::liberar_target(Path::new(dir))
+                crate::recursos::liberar_target(Path::new(&dir))
             } else {
                 0
             };
+            // The motor relaunching alone: a death with a closed cause
+            // (`sin-sesion`/`sin-avance`) and retries left is relaunched
+            // `--retry` from its branch tip by the same CLI a person runs,
+            // and nobody is told. The counter is read before this death is
+            // projected `Caido`, so it counts only prior deaths. Without a
+            // recorded prompt or project there is no relaunch to fire —
+            // `encolar` rejects a launch with no `--repo` under launchd's
+            // cwd `/` — and the legacy notice path below stands.
+            let causa = crate::stuck::causa_muerte(entry, datos);
+            let previos = self.mundo.borrow().reintentos_auto(&ticket, causa);
+            let prompt = campo("prompt").to_string();
+            let project = campo("project").to_string();
+            let harness = campo("harness").to_string();
+            let modelo = campo("modelo").to_string();
+            let relanzamiento = crate::stuck::Relanzamiento {
+                prompt: &prompt,
+                project: &project,
+                harness: &harness,
+                modelo: &modelo,
+            };
+            let mut campos = crate::stuck::caido_fields(&motivo);
+            campos.insert("causa".into(), json!(causa));
+            campos.insert("avisado_ts".into(), ctx.ahora.into());
+            campos.insert("target_liberado".into(), liberado.into());
+            if con_trabajo {
+                campos.insert(
+                    crate::stuck::MARCA_DEV_MUERTO.into(),
+                    json!({"avisado_ts": ctx.ahora}),
+                );
+            }
+            *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
+            if previos < crate::stuck::TOPE_REINTENTOS_AUTO {
+                if !prompt.is_empty() && !project.is_empty() {
+                    // `--retry` without a SHA resumes at the previous
+                    // attempt's tip on its branch (encolar's own rule).
+                    // `--repo`/`--modelo`/`--harness` ride along from the
+                    // dead attempt's own fields: under launchd (cwd `/`)
+                    // an enqueue without `--repo` is rejected a priori,
+                    // and a `--modelo` born launch would come back on
+                    // `[roles.dev]` instead of its model.
+                    let argv =
+                        crate::stuck::argv_reintento(ctx.inbox, &ticket, causa, relanzamiento);
+                    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+                    if self.mundo.borrow_mut().relay(&args).is_ok() {
+                        return Ok(());
+                    }
+                    // The relaunch refused: fall through to the notice, so
+                    // a death never vanishes silently.
+                }
+            } else {
+                // The third death with this cause needs judgment: one
+                // escalation to the PO (compromiso, once per pedido) naming
+                // the command, and the `Escalated` fact in the store.
+                let po = ctx.po.to_string();
+                let objeto = format!("ticket:{ticket}");
+                let mut avisar = false;
+                let mut asegurado = false;
+                if relay_log::compromiso::objeto_valido(&objeto) {
+                    if let Ok(mut base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
+                        let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
+                        let synthetic_id = format!("motor-reintento-agotado:{id}");
+                        let facts = relay_avisos::siguiente::Hechos::default();
+                        // Para arriba, not a plain ensure: the ticket row
+                        // is already open for the (dead) dev since the
+                        // launch (`encolar`), and `Caido` does not close
+                        // it, so a plain ensure would merge with
+                        // `is_new = false` and nobody would be told.
+                        //
+                        // The notice is decided by THIS pedido's
+                        // `Escalated` fact, not by `is_new`: the ladder
+                        // may already have climbed the ticket row onto
+                        // the PO (the 30 min rung), where re-ensuring
+                        // merges with `is_new = false` — yet this death
+                        // is still the escalation nobody has been told
+                        // about. A pedido the store already shows
+                        // escalated says nothing twice.
+                        let ya_escalado = relay_log::consultas::escaladas(&base)
+                            .iter()
+                            .any(|e| e.pedido == id);
+                        if relay_avisos::compromiso::asegurar_para_arriba(
+                            &base,
+                            &relay_avisos::compromiso::EnsureRequest {
+                                holder: &po,
+                                message_id: &synthetic_id,
+                                sender: "motor",
+                                when: &cuando,
+                                object: &objeto,
+                                origin: "reintento-agotado",
+                                facts: &facts,
+                            },
+                            &po,
+                        )
+                        .is_ok()
+                        {
+                            asegurado = true;
+                            avisar = !ya_escalado;
+                        }
+                        if !ya_escalado {
+                            if let Ok(pedido) = relay_core::ids::PedidoId::nuevo(&id) {
+                                if let Ok(actor) = relay_core::evento::Actor::nuevo("motor") {
+                                    let evento = relay_core::evento::Evento::Escalated {
+                                        pedido,
+                                        class:
+                                            relay_core::estado::EscalationClass::UnclassifiedFailure,
+                                        detail: format!(
+                                            "{causa}: {} automatic retries without delivery",
+                                            crate::stuck::TOPE_REINTENTOS_AUTO
+                                        ),
+                                        actor,
+                                        en: relay_core::entorno::Sistema.ahora(),
+                                    };
+                                    let _ = relay_log::registrar(
+                                        &mut base,
+                                        &evento,
+                                        relay_log::Origen::numerado(format!(
+                                            "motor-reintento/{id}"
+                                        )),
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                if avisar {
+                    ctx.efectos.avisar(
+                        &po,
+                        &ticket,
+                        Some("reintento-agotado"),
+                        &crate::stuck::mensaje_escalamiento(
+                            &ticket,
+                            &id,
+                            causa,
+                            ctx.inbox,
+                            relanzamiento,
+                        ),
+                    );
+                }
+                if asegurado {
+                    return Ok(());
+                }
+                // The escalation could not be recorded: fall through to
+                // the legacy notice so the death is never silent.
+            }
             if con_trabajo {
                 ctx.efectos.avisar(
                     &pm,
                     &ticket,
                     Some("dev-muerto"),
-                    &crate::stuck::dead_dev_notice(&ticket, &id, dir, rama, ctx.inbox),
+                    &crate::stuck::dead_dev_notice(&ticket, &id, &dir, &rama, ctx.inbox),
                 );
                 let objeto = format!("ticket:{ticket}");
                 if relay_log::compromiso::objeto_valido(&objeto) {
@@ -204,20 +350,8 @@ impl Regla for Stuck<'_> {
                         );
                     }
                 }
-                let mut campos = crate::stuck::caido_fields(&motivo);
-                campos.insert("avisado_ts".into(), ctx.ahora.into());
-                campos.insert("target_liberado".into(), liberado.into());
-                campos.insert(
-                    crate::stuck::MARCA_DEV_MUERTO.into(),
-                    json!({"avisado_ts": ctx.ahora}),
-                );
-                *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
                 return Ok(());
             }
-            let mut campos = crate::stuck::caido_fields(&motivo);
-            campos.insert("avisado_ts".into(), ctx.ahora.into());
-            campos.insert("target_liberado".into(), liberado.into());
-            *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
             ctx.efectos.avisar(
                 &pm,
                 &ticket,
