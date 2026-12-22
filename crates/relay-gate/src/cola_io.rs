@@ -304,20 +304,29 @@ pub fn claim(
     })
 }
 
-/// Writes the child's pid as the owner of a running row, under the lock.
-/// False when the row is gone or no longer running (nothing is written).
-pub fn anotar_dueno(gestion: &Path, id: &str, pid: u32) -> Result<bool, Error> {
+/// Starts the child of a running row and writes its pid as the owner, both
+/// under one lock: the child claims its row under the same lock, so it never
+/// reads the row before its own pid is there and leaves without running.
+/// A child that cannot start, or a row no longer running, writes nothing.
+pub fn lanzar_con_dueno(
+    gestion: &Path,
+    id: &str,
+    lanzar: impl FnOnce() -> Result<u32, String>,
+) -> Result<Result<u32, String>, Error> {
     con_bloqueo(gestion, || {
+        let pid = match lanzar() {
+            Ok(pid) => pid,
+            Err(motivo) => return Ok(Err(motivo)),
+        };
         let mut filas = leer(gestion)?;
-        let Some(fila) = filas
+        if let Some(fila) = filas
             .iter_mut()
             .find(|p| p.id == id && p.estado == "corriendo")
-        else {
-            return Ok(false);
-        };
-        fila.resto.insert("dueno".into(), Value::from(pid));
-        escribir(gestion, &filas)?;
-        Ok(true)
+        {
+            fila.resto.insert("dueno".into(), Value::from(pid));
+            escribir(gestion, &filas)?;
+        }
+        Ok(Ok(pid))
     })
 }
 

@@ -63,19 +63,39 @@ fn backstop_ignores_an_empty_queue() {
     assert_eq!(llamadas.get(), 0, "no wake without queued rows");
 }
 
-/// Running rows alone do not wake: their finish already wakes the drainer.
+/// Running rows with a live owner do not wake: their finish already wakes the drainer.
 #[test]
 fn backstop_ignores_a_queue_without_queued_rows() {
     let dir = tempfile::tempdir().unwrap();
     cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
     let mut filas = cola_io::leer(dir.path()).unwrap();
     filas[0].estado = "corriendo".to_string();
+    filas[0]
+        .resto
+        .insert("dueno".into(), std::process::id().into());
     cola_io::escribir(dir.path(), &filas).unwrap();
     let llamadas = Cell::new(0);
     relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
         llamadas.set(llamadas.get() + 1);
     });
     assert_eq!(llamadas.get(), 0, "no wake without queued rows");
+}
+
+/// A running row whose owner died is stuck until a step rescues it, and
+/// nothing else wakes one: mcview G-428 sat alone in its queue 20 minutes.
+#[test]
+fn backstop_wakes_for_a_running_row_with_a_dead_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
+    let mut filas = cola_io::leer(dir.path()).unwrap();
+    filas[0].estado = "corriendo".to_string();
+    filas[0].resto.insert("dueno".into(), i32::MAX.into());
+    cola_io::escribir(dir.path(), &filas).unwrap();
+    let llamadas = Cell::new(0);
+    relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
+        llamadas.set(llamadas.get() + 1);
+    });
+    assert_eq!(llamadas.get(), 1, "the orphan row wakes the drainer");
 }
 
 /// Child runner that never runs: the pass under test launches nothing.
