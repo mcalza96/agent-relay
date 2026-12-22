@@ -875,6 +875,7 @@ pub(crate) fn remate_entrega(
                     sha_dev: None,
                     candados_ok: None,
                     seleccion_desde: None,
+                    lote: None,
                     complete_suite: true,
                     disco: relay_gate::tree::Disco::Maquina,
                 },

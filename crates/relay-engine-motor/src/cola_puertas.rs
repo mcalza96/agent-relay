@@ -191,6 +191,7 @@ impl Place {
         candados_ok: Option<String>,
         espera_s: f64,
         (fusion, base, desde): (&str, &str, Option<&str>),
+        lote: Option<relay_gate::delivery::Lote>,
     ) -> relay_engine_merge::merge_cadena::Puerta {
         let g = relay_engine_merge::merge_cadena::PuertaMerge {
             project: &self.project,
@@ -199,6 +200,7 @@ impl Place {
             numero,
             ticket: None,
             candados_ok,
+            lote,
             espera_s,
         };
         relay_engine_merge::merge_cadena::puerta_completa(&g, fusion, base, desde)
@@ -256,6 +258,7 @@ impl relay_engine_merge::merge_cadena::Mundo for MergeWorld {
             self.candados_ok.clone(),
             self.espera_s,
             (fusion, base, desde),
+            None,
         )
     }
 

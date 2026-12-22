@@ -127,6 +127,44 @@ pub fn rechazo_candado_pr(
     rechazo_candado_gate(git, project, &base, head, candados_ok)
 }
 
+/// [`rechazo_candado_gate`] over a whole merge batch: every fusion of the
+/// first-parent chain `origen..tip` against the one before it, each under
+/// the seal of its own PR (its second parent). The last PR's seal never
+/// covers a key an earlier PR changed.
+fn rechazo_candado_lote(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    origen: &str,
+    tip: &str,
+    sellos: &BTreeMap<String, String>,
+) -> Result<Option<String>, Error> {
+    let cadena = git
+        .correr(
+            project,
+            &[
+                "rev-list",
+                "--first-parent",
+                "--parents",
+                "--reverse",
+                &format!("{origen}..{tip}"),
+            ],
+        )
+        .map_err(fail)?;
+    for eslabon in cadena.lines() {
+        let ids: Vec<&str> = eslabon.split_whitespace().collect();
+        let [fusion, previa, resto @ ..] = ids.as_slice() else {
+            return Err(fail(format!("batch chain without a parent: {eslabon}")));
+        };
+        let sello = resto.first().and_then(|head| sellos.get(*head));
+        let rechazo =
+            rechazo_candado_gate(git, project, previa, fusion, sello.map(String::as_str))?;
+        if rechazo.is_some() {
+            return Ok(rechazo);
+        }
+    }
+    Ok(None)
+}
+
 /// Motive of a run without results (JUnit missing, invalid or empty).
 pub const NO_RESULTS: &str =
     "gate incremental sin resultados: JUnit declarado ausente, inválido o vacío";
@@ -1822,6 +1860,15 @@ pub const VERIFIER: &str = "scripts/verificar-commit.sh";
 /// Green-by-tree cache under the git common dir.
 pub const GREEN_CACHE: &str = "relay-gate-verde";
 
+/// The merge batch a fusion belongs to: what the gate of Fn measures from.
+#[derive(Debug, Clone, Default)]
+pub struct Lote {
+    /// Main the batch was built from (the first parent of F1).
+    pub origen: String,
+    /// The `candados-ok` motive of each member that has one, by PR head.
+    pub sellos: BTreeMap<String, String>,
+}
+
 /// One full gate request: the whole declared suite over one commit.
 #[derive(Debug, Clone, Default)]
 pub struct FullRequest {
@@ -1848,6 +1895,10 @@ pub struct FullRequest {
     /// suite; when the head contains it and the project declares
     /// `gate_entrega`, only that selection over `desde..head` runs.
     pub seleccion_desde: Option<String>,
+    /// The batch behind `head`: the selection over F and the gate-key lock
+    /// measure from its origin, so every PR of the batch counts and not
+    /// only the last one. `gate_base` keeps deciding what red is inherited.
+    pub lote: Option<Lote>,
     /// Run the whole declared suite over this head even when the selection
     /// over F would apply: the inherited-red base run judges main's own
     /// tree whole, and the inline delivery gate is a full gate.
@@ -1863,7 +1914,7 @@ pub struct FullRequest {
 pub const OUTSIDE_ADVANCE: &str = "main avanzó fuera de la cola: selección";
 
 /// Motive of a merge gate that ran the selection over its own F (first
-/// parent..F) with no green base.
+/// parent, or batch origin..F) with no green base.
 pub const SELECTION_OVER_F: &str = "selección sobre F";
 
 /// The resolved base and the declared selection phases when the request may
@@ -1882,33 +1933,44 @@ fn selection_since(
     if steps.is_empty() || steps.iter().any(|c| bare_gate_var(c).is_some()) {
         return None;
     }
-    let desde = git
-        .correr(
-            &req.project,
-            &["rev-parse", "--verify", &format!("{desde}^{{commit}}")],
-        )
-        .ok()?;
-    if !relay_git::ancestro(git, &req.project, &desde, tip).unwrap_or(false) {
-        return None;
-    }
+    let desde = contained_commit(git, &req.project, desde, tip)?;
     Some((desde, with_gate_fusion(config, steps)?))
 }
 
+/// The commit `rev` names when it reads and `tip` contains it.
+fn contained_commit(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    rev: &str,
+    tip: &str,
+) -> Option<String> {
+    let sha = git
+        .correr(
+            project,
+            &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+        )
+        .ok()?;
+    relay_git::ancestro(git, project, &sha, tip)
+        .unwrap_or(false)
+        .then_some(sha)
+}
+
 /// The selection over the merge F itself when no green base applies
-/// ([`selection_since`]): base is F's first parent and the seed is
-/// `first_parent..F`, so a change the F carries from main selects its
-/// dependents too, never only the PR's own diff. `None` — the full suite —
-/// when no `gate_entrega` is declared, the first parent cannot be read,
-/// the selection declares no `{seleccion}`, its measure is unreadable
-/// (every unit) or it reaches the declared `amplia` share.
+/// ([`selection_since`]): `base` is F's first parent, or the main a batch
+/// was built from, and the seed is `base..F`, so a change the F carries
+/// from main selects its dependents too, never only the PR's own diff.
+/// `None` — the full suite — when no `gate_entrega` is declared, that base
+/// cannot be read, the selection declares no `{seleccion}`, its measure is
+/// unreadable (every unit) or it reaches the declared `amplia` share.
 fn selection_over_f(
     req: &FullRequest,
     config: &relay_config::proyecto::ProyectoConfig,
     git: &dyn relay_git::arbol::Git,
+    base: Option<&str>,
     tip: &str,
 ) -> Option<(String, Vec<String>)> {
     config.gate_entrega.as_ref()?;
-    let base = first_parent_of_merge(git, &req.project, tip)?;
+    let base = base?.to_string();
     let declared = phases(&selection(config));
     if declared.is_empty()
         || !declared.iter().any(|c| c.contains(crate::seleccion::MARCA))
@@ -2133,15 +2195,27 @@ pub fn full(
     // The config comes from the judged tree (F), never from the main
     // checkout: a PR that declares its gate and JUnit is judged by them.
     let (config, origen) = config_del_arbol(git, &req.project, &tip)?;
+    let padre = first_parent_of_merge(git, &req.project, &tip);
+    // The main a batch was built from; `None` when it does not read.
+    let origen_lote = req
+        .lote
+        .as_ref()
+        .and_then(|l| contained_commit(git, &req.project, &l.origen, &tip));
     // Lock rule (rule 4): F against the main it was built over (its first
-    // parent). A changed gate key needs the `candados-ok` seal on this
-    // head; without it this refusal names the keys and nothing runs.
-    if let Some(main) = first_parent_of_merge(git, &req.project, &tip) {
-        if let Some(motivo) =
-            rechazo_candado_gate(git, &req.project, &main, &tip, req.candados_ok.as_deref())?
-        {
-            return Err(Error::Payload(motivo));
+    // parent, or the origin of its batch). A changed gate key needs the
+    // `candados-ok` seal on the head that changes it; without it this
+    // refusal names the keys and nothing runs.
+    let rechazo = match (&req.lote, &origen_lote, &padre) {
+        (Some(lote), Some(origen), _) => {
+            rechazo_candado_lote(git, &req.project, origen, &tip, &lote.sellos)?
         }
+        (_, _, Some(main)) => {
+            rechazo_candado_gate(git, &req.project, main, &tip, req.candados_ok.as_deref())?
+        }
+        _ => None,
+    };
+    if let Some(motivo) = rechazo {
+        return Err(Error::Payload(motivo));
     }
     if config.junit.is_empty() {
         return Err(Error::Payload(no_junit(&origen)));
@@ -2268,15 +2342,29 @@ pub fn full(
     let desde = (!in_place)
         .then(|| selection_since(req, &config, git, &tip))
         .flatten();
-    // Without a green base, the selection over F itself (first
-    // parent..F) replaces the full suite when it resolves narrowly;
+    // What this F brings to main starts at its first parent, or at the
+    // origin of its batch; an unreadable origin never falls back to the
+    // parent, which would leave the earlier PRs out.
+    let medida = if req.lote.is_some() {
+        origen_lote.as_deref()
+    } else {
+        padre.as_deref()
+    };
+    // Without a green base, the selection over F itself (`medida..F`)
+    // replaces the full suite when it resolves narrowly;
     // a `complete_suite` request always runs the whole declared suite.
     let sobre_f = if desde.is_none() && !in_place && !req.complete_suite {
-        selection_over_f(req, &config, git, &tip)
+        selection_over_f(req, &config, git, medida, &tip)
     } else {
         None
     };
     let seleccion = desde.clone().or(sobre_f);
+    // The diff the phase guards of a whole suite judge.
+    let diff_base = if req.lote.is_some() {
+        origen_lote.clone()
+    } else {
+        gate_base.clone()
+    };
     if let Some((base, selection)) = &seleccion {
         steps = selection.clone();
         extra.insert("GATE_BASE".to_string(), base.clone());
@@ -2294,7 +2382,7 @@ pub fn full(
             );
             row.insert("seleccion_desde".to_string(), Value::from(base.clone()));
         }
-    } else if let Some(base) = &gate_base {
+    } else if let Some(base) = &diff_base {
         if base != &tip {
             // The full branch exports the same pair (the base resolved above
             // and the tip), so a phase guard can read the diff it must judge;
@@ -2344,9 +2432,7 @@ pub fn full(
     let inherited = if in_place {
         None
     } else {
-        let base = gate_base
-            .clone()
-            .or_else(|| first_parent_of_merge(git, &req.project, &tip));
+        let base = gate_base.clone().or(padre);
         inherit_red_phase(&setup, &mut run, summary.as_ref(), base.as_deref(), git)?
     };
     let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();

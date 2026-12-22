@@ -80,6 +80,7 @@ struct Falso {
     rojos: Vec<(String, String)>,
     llamadas: RefCell<usize>,
     bases: RefCell<Vec<String>>,
+    origenes: RefCell<Vec<String>>,
     vetos: Vec<(u64, String)>,
 }
 
@@ -90,15 +91,17 @@ impl Falso {
             rojos: Vec::new(),
             llamadas: RefCell::new(0),
             bases: RefCell::new(Vec::new()),
+            origenes: RefCell::new(Vec::new()),
             vetos: Vec::new(),
         }
     }
 }
 
 impl MundoLote for Falso {
-    fn puerta(&self, _numero: u64, fusion: &str, base: &str) -> Puerta {
+    fn puerta(&self, _numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
         *self.llamadas.borrow_mut() += 1;
         self.bases.borrow_mut().push(base.to_string());
+        self.origenes.borrow_mut().push(origen.to_string());
         for (archivo, contenido) in &self.rojos {
             let out = Command::new("git")
                 .arg("-C")
@@ -287,6 +290,7 @@ fn lote_rojo_biseca_pr1_merged_pr2_devuelto_pr3_en_cola() {
         rojos: vec![("b".to_string(), "pr1".to_string())],
         llamadas: RefCell::new(0),
         bases: RefCell::new(Vec::new()),
+        origenes: RefCell::new(Vec::new()),
         vetos: Vec::new(),
     };
     let salida: SalidaLote =
@@ -297,6 +301,11 @@ fn lote_rojo_biseca_pr1_merged_pr2_devuelto_pr3_en_cola() {
         mundo.llamadas.borrow()
     );
     assert_eq!(salida.suites, *mundo.llamadas.borrow());
+    assert_eq!(
+        *mundo.origenes.borrow(),
+        vec![main.clone(); 3],
+        "Fn and every bisect step are measured from the main of the batch"
+    );
     assert!(salida.error.is_none(), "{:?}", salida.error);
     // F3 rojo, F2 rojo, F1 verde: la primera roja es F2.
     assert_eq!(
