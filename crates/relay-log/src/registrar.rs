@@ -975,13 +975,6 @@ fn registrar_recibo_modo(
         motivo: e.to_string(),
     })?;
     let huella_actual = huella(texto.as_bytes());
-    // An identical rewrite is no write at all: the row (ts included) and
-    // the event log stay as stored, so a repeated pass counts no advance.
-    if let Some((guardado, sufijo_previo)) = &guardada {
-        if Value::Object(recibo.clone()) == *guardado && extension == sufijo_previo.as_str() {
-            return Ok(Value::Object(recibo));
-        }
-    }
     let actor_t = match Actor::nuevo(actor.to_string()) {
         Ok(a) => a,
         Err(_) => crate::importar::actor_de(datos)?,
@@ -1049,6 +1042,9 @@ fn registrar_recibo_modo(
             _ => destino.clone(),
         }
     };
+    // Whether this write emits a typed event decides the identical-rewrite
+    // shortcut below: only a write that emits nothing may skip the row.
+    let mut emitio = false;
     if historial {
         // History only: the importer's shortest-path walk (fill-ins live
         // there, never on the live path).
@@ -1082,6 +1078,7 @@ fn registrar_recibo_modo(
             let paso = relay_core::aplicar(&actual, evento)?;
             let origen_evento = origen.para_evento(k);
             escribir(&tx, evento, &paso, &origen_evento)?;
+            emitio = true;
             vigente = Some(paso.nuevo_pedido().clone());
         }
     } else if let Some(p) = vigente.as_ref() {
@@ -1092,6 +1089,7 @@ fn registrar_recibo_modo(
             let paso = relay_core::aplicar(p, &evento)
                 .map_err(|e| jump(id, p.estado().nombre(), &destino, e.to_string()))?;
             escribir(&tx, &evento, &paso, &origen)?;
+            emitio = true;
         }
         // Otherwise only the payload changes: the row below is the write.
     } else {
@@ -1134,6 +1132,7 @@ fn registrar_recibo_modo(
                     let paso = relay_core::aplicar(&semilla, &evento)
                         .map_err(|e| jump(id, "Alta", &destino, e.to_string()))?;
                     escribir(&tx, &evento, &paso, &origen)?;
+                    emitio = true;
                 }
             }
             Estado::Detenido | Estado::Devuelto | Estado::Descartado => {}
@@ -1145,6 +1144,17 @@ fn registrar_recibo_modo(
                     "sin proyección guardada: el primer evento debe ser Lanzado y este recibo necesitaría más de un paso"
                         .to_string(),
                 ));
+            }
+        }
+    }
+    // An identical live rewrite that emitted no event is no write at all:
+    // the row (ts included) stays as stored, so a repeated pass counts no
+    // advance. History never shortcuts — deriving its events is the point,
+    // even over an already-identical row, whose projection may lag behind.
+    if !historial && !emitio {
+        if let Some((guardado, sufijo_previo)) = &guardada {
+            if Value::Object(recibo.clone()) == *guardado && extension == sufijo_previo.as_str() {
+                return Ok(Value::Object(recibo));
             }
         }
     }
