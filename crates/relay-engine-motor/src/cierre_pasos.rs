@@ -563,7 +563,7 @@ mod tests {
         // Never `std::env::temp_dir()` itself: retire removes its `target/`
         // and, on a failed remove, may take the directory directly.
         let tmp = tempfile::tempdir().unwrap();
-        let top = relay_core::fs::canonical(&tmp.path()).unwrap();
+        let top = relay_core::fs::canonical(tmp.path()).unwrap();
         let ps = fake(&[(7, top.to_str().unwrap())], flags);
         let git = Falso::default().con(&format!("worktree remove {}", top.display()), remove);
         let out = retire_with(&git, Path::new("/p"), &top, false, &ps);
