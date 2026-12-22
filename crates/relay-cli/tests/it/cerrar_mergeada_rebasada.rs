@@ -60,7 +60,7 @@ impl Mundo {
         correr(&app, "git", &["push", "-q", "origin", "main"])?;
         let base_sha = repo.head().to_string();
         // The delivery: tip over the base, on its managed worktree.
-        let dir = base.join(".scrum-worktrees").join("app").join(ID);
+        let dir = relay_core::fs::worktrees_root(&app).join(ID);
         let rama = format!("dev/{ID}");
         let dir_s = dir.to_string_lossy().to_string();
         correr(

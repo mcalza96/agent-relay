@@ -96,7 +96,7 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
     }
     let e = serde_json::json!({"id": "P1"});
     let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
-    let dir = d.join(".scrum-worktrees/app/P1");
+    let dir = relay_core::fs::worktrees_root(&repo).join("P1");
     assert_eq!(m["directory"], dir.to_string_lossy().as_ref());
     assert_eq!(m["branch"], "dev/P1");
     assert!(GitCli
@@ -159,7 +159,7 @@ fn prepare_recovers_a_marker_whose_paths_a_previous_binary_spelled_differently()
     }
     let e = serde_json::json!({"id": "P1"});
     let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
-    let dir = d.join(".scrum-worktrees/app/P1");
+    let dir = relay_core::fs::worktrees_root(&repo).join("P1");
     let gitdir = GitCli
         .correr(&dir, &["rev-parse", "--path-format=absolute", "--git-dir"])
         .unwrap();
@@ -240,7 +240,7 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
     assert!(err.contains(&rescatado), "names the sha: {err}");
     assert!(err.contains(&viejo), "names the branch tip: {err}");
     assert!(
-        !d.join(".scrum-worktrees/app/P1").exists(),
+        !relay_core::fs::worktrees_root(&repo).join("P1").exists(),
         "fails before touching disk"
     );
     // A branch that does not exist is not the same case: the ancestry check
@@ -252,7 +252,7 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
     assert!(err.contains(&rescatado), "names the sha: {err}");
     assert!(err.contains("no existen"), "says they do not exist: {err}");
     assert!(
-        !d.join(".scrum-worktrees/app/P3").exists(),
+        !relay_core::fs::worktrees_root(&repo).join("P3").exists(),
         "fails before touching disk"
     );
     // GREEN normal case: the inherited branch is the rescued commit plus the
@@ -276,7 +276,7 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
     let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
     assert_eq!(m["branch"], "feat/contiene");
     assert_eq!(m["retry_sha"], rescatado.as_str());
-    let dir = d.join(".scrum-worktrees/app/P2");
+    let dir = relay_core::fs::worktrees_root(&repo).join("P2");
     assert_eq!(
         GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
         punta
@@ -365,7 +365,7 @@ fn a_retry_with_no_local_branch_starts_from_the_remote_pr_head() {
         cabeza_remota.as_str(),
         "the retry base is the remote PR head"
     );
-    let dir = d.join(".scrum-worktrees/app/P1");
+    let dir = relay_core::fs::worktrees_root(&repo).join("P1");
     assert_eq!(
         GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
         cabeza_remota,
@@ -608,7 +608,7 @@ fn a_resumed_tree_merges_fresh_main_or_names_the_conflict() {
     let e = serde_json::json!({"id": "P1", "retry_sha": limpio});
     let m = preparar(&GitCli, &C(main.clone()), &root, &repo, &e).unwrap();
     assert!(m.get(CHOQUE_MAIN).is_none(), "clean merge: {m}");
-    let dir = d.join(".scrum-worktrees/app/P1");
+    let dir = relay_core::fs::worktrees_root(&repo).join("P1");
     let corre = |args: &[&str]| GitCli.correr(&dir, args).unwrap().trim().to_string();
     corre(&["merge-base", "--is-ancestor", &main, "HEAD"]);
     corre(&["merge-base", "--is-ancestor", &limpio, "HEAD"]);
@@ -616,7 +616,7 @@ fn a_resumed_tree_merges_fresh_main_or_names_the_conflict() {
     let e = serde_json::json!({"id": "P2", "retry_sha": choca});
     let m = preparar(&GitCli, &C(main.clone()), &root, &repo, &e).unwrap();
     assert_eq!(m[CHOQUE_MAIN], serde_json::json!(["a.txt"]), "{m}");
-    let dir = d.join(".scrum-worktrees/app/P2");
+    let dir = relay_core::fs::worktrees_root(&repo).join("P2");
     assert_eq!(
         GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
         choca,

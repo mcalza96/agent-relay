@@ -300,13 +300,7 @@ fn retry_sobre_entregado_libera_target() {
     .unwrap();
     // A real registered worktree at the managed location, clean except for
     // untracked build output; its branch sits at the launch base.
-    let dir = m
-        .project
-        .parent()
-        .unwrap()
-        .join(".scrum-worktrees")
-        .join("app")
-        .join(PID);
+    let dir = relay_core::fs::worktrees_root(&m.project).join(PID);
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
     git(
         &m.project,

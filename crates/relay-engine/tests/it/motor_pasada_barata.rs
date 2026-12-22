@@ -226,7 +226,7 @@ impl Poda {
             ),
         )
         .unwrap();
-        let dir = base.join(".scrum-worktrees").join("app").join(ID);
+        let dir = relay_core::fs::worktrees_root(&app).join(ID);
         std::fs::create_dir_all(&dir).unwrap();
         let rama = format!("dev/{ID}");
         let entry = json!({"id": ID, "project": app.to_string_lossy(),
