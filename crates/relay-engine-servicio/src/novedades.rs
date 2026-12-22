@@ -161,6 +161,7 @@ fn proyectos(casa: &Path) -> Vec<(PathBuf, String)> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::Cursores;
 
