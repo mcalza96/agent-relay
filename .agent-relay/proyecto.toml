@@ -410,8 +410,8 @@ codigo = ["rs"]
 # worktree del pedido). VEREDICTO-COMBINADO: la ronda se combina en un
 # veredicto; `decide` (por defecto "off") dice si mueve el pedido: "off" lo
 # deja como decisión sombra que mide `relay metricas`, "fuera_de_zona" aprueba
-# o devuelve los heads fuera de las zonas [firma]. Sin `[revisores]` no corre
-# nada.
+# o devuelve los heads fuera de las zonas [firma] y "aprobar_fuera_de_zona"
+# solo aprueba. Sin `[revisores]` no corre nada.
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]
@@ -425,6 +425,10 @@ lentes_zona = []
 # CONFIANZA-CALIBRADA: a unanimous round approves from `medium` up; a vote
 # below it still escalates as low_confidence. Absent: `high`.
 confianza_min = "medium"
+# DECIDE-FUERA-DE-ZONA (owner 2026-12-21): the round approves on its own only
+# outside every `[firma]` zone and with no deleted assertions; returns and
+# escalations stay with the PO.
+decide = "aprobar_fuera_de_zona"
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).
