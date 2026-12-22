@@ -614,6 +614,7 @@ fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
     let reporte = tick(Tick {
         casa: &casa,
         ahora: 1_700_000_000.0,
+        scheduled_wait_s: 60.0,
         sin_latido_min: SIN_LATIDO_MIN,
         drenar: false,
         fuente: &fuente,

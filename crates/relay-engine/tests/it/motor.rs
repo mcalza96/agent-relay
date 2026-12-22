@@ -85,6 +85,9 @@ impl Casa {
         tick(Tick {
             casa: &self.casa,
             ahora,
+            // Simulated passes run a minute apart unless a test says the
+            // scheduled wait itself is the variable under test.
+            scheduled_wait_s: 60.0,
             sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &fuente,
@@ -109,6 +112,7 @@ impl Casa {
         tick(Tick {
             casa: &self.casa,
             ahora,
+            scheduled_wait_s: 60.0,
             sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &fuente,
@@ -116,6 +120,31 @@ impl Casa {
             relay_procesos: 0,
             relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
             sleep_hold: Some(hold),
+            legacy: None,
+            reconciliar: None,
+            motor: None,
+            tmp_roots: &[],
+        })
+    }
+
+    fn pasar_con_espera(
+        &self,
+        ahora: f64,
+        avisos: &mut Graba,
+        scheduled_wait_s: f64,
+    ) -> ReporteTick {
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        tick(Tick {
+            casa: &self.casa,
+            ahora,
+            scheduled_wait_s,
+            sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
+            drenar: false,
+            fuente: &fuente,
+            avisos,
+            relay_procesos: 0,
+            relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
+            sleep_hold: None,
             legacy: None,
             reconciliar: None,
             motor: None,
@@ -276,6 +305,81 @@ fn tick_desplaza_plazos_ante_un_salto_de_reloj() {
     let log = std::fs::read_to_string(casa.casa.join("motor.log")).expect("motor.log");
     assert!(log.contains("suspensión"), "the jump is logged: {log}");
     assert!(hold.held, "the lease is still open work");
+}
+
+/// One jump scenario: a lease open since `ts=0`, one tick at `ahora`
+/// with the given scheduled wait. Returns the persisted sleep discount
+/// of the lease and the motor log text.
+fn corrida_con_salto(ahora: f64, scheduled_wait_s: f64) -> (f64, String) {
+    let casa = Casa::nueva(1);
+    let dir = casa.gestion(0).join(".sesiones").join(".consumidores");
+    std::fs::create_dir_all(&dir).expect("consumidores");
+    std::fs::write(
+        dir.join("t.plazo"),
+        serde_json::json!({"pid": 2_000_000_000, "fin": 20000.0}).to_string(),
+    )
+    .expect("arriendo");
+    std::fs::create_dir_all(casa.casa.join("motor")).expect("estado");
+    std::fs::write(casa.casa.join("motor").join("ultimo.json"), r#"{"ts":0.0}"#).expect("ultimo");
+    let mut graba = Graba::default();
+    casa.pasar_con_espera(ahora, &mut graba, scheduled_wait_s);
+    let plazos: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(casa.casa.join("motor").join("plazos.json")).expect("plazos"),
+    )
+    .expect("plazos json");
+    let dormido = plazos
+        .as_object()
+        .expect("plazos object")
+        .values()
+        .filter_map(|v| v.get("dormido_s"))
+        .filter_map(serde_json::Value::as_f64)
+        .next()
+        .expect("lease discount row");
+    let log = std::fs::read_to_string(casa.casa.join("motor.log")).unwrap_or_default();
+    (dormido, log)
+}
+
+#[test]
+fn normal_wait_is_not_a_suspension() {
+    // A 602 s jump after a 600 s scheduled wait is the motor's own pause
+    // plus jitter: no deadline shifts and no suspension line is written.
+    let (dormido, log) = corrida_con_salto(602.0, 600.0);
+    assert_eq!(dormido, 0.0, "the normal wait never shifts a deadline");
+    assert!(
+        !log.contains("suspensión"),
+        "no suspension line for a normal wait: {log}"
+    );
+}
+
+#[test]
+fn real_suspension_shifts_only_the_excess() {
+    // A 9000 s jump after a 600 s wait shifts only the excess over the
+    // wait plus margin (9000 - 600 - 120), never the whole jump.
+    let (dormido, log) = corrida_con_salto(9000.0, 600.0);
+    assert_eq!(dormido, 8280.0, "only the excess shifts");
+    assert!(log.contains("suspensión"), "the jump is logged: {log}");
+    assert!(
+        log.contains("8280 s"),
+        "the logged span is the excess: {log}"
+    );
+}
+
+#[test]
+fn threshold_moves_with_scheduled_wait() {
+    // The same 300 s jump: a suspension after a 60 s scheduled wait,
+    // the normal pause after a 600 s one. The threshold follows `--cada`.
+    let (con_espera_corta, log_corto) = corrida_con_salto(300.0, 60.0);
+    assert_eq!(con_espera_corta, 120.0, "300 - 60 - margin");
+    assert!(
+        log_corto.contains("suspensión"),
+        "logged against a short wait: {log_corto}"
+    );
+    let (con_espera_larga, log_largo) = corrida_con_salto(300.0, 600.0);
+    assert_eq!(con_espera_larga, 0.0, "inside a long scheduled wait");
+    assert!(
+        !log_largo.contains("suspensión"),
+        "not logged against a long wait: {log_largo}"
+    );
 }
 
 #[test]

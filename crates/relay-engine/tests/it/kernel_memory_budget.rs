@@ -221,6 +221,7 @@ fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i
             let _ = tick(Tick {
                 casa: &casa,
                 ahora: AHORA,
+                scheduled_wait_s: 60.0,
                 sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
                 drenar: true,
                 fuente: &fuente,

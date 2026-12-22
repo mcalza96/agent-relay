@@ -250,6 +250,7 @@ pub fn run(args: &[String]) -> i32 {
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
+                scheduled_wait_s: cada_s(&args[1..]) as f64,
                 sin_latido_min: daemon::SIN_LATIDO_MIN,
                 drenar: true,
                 fuente: &fuente,
@@ -540,6 +541,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let mut reporte = daemon::tick(Tick {
                 casa,
                 ahora,
+                scheduled_wait_s: cada as f64,
                 sin_latido_min: daemon::SIN_LATIDO_MIN,
                 drenar: true,
                 fuente: &fuente,
@@ -745,6 +747,15 @@ mod pruebas_marca {
             panic!("an unknown subcommand must not start the motor");
         };
         assert_eq!(codigo, 2);
+    }
+
+    /// The default scheduled wait is unchanged, and `--cada` overrides
+    /// it: the value that reaches the suspension rule is this one.
+    #[test]
+    fn cada_default_unchanged_and_flag_overrides() {
+        assert_eq!(cada_s(&[]), 600);
+        assert_eq!(cada_s(&["--cada".to_string(), "300".to_string()]), 300);
+        assert_eq!(cada_s(&["--cada".to_string(), "0".to_string()]), 600);
     }
 
     /// The help text the `--help` path prints.
