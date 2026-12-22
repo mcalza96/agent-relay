@@ -337,6 +337,30 @@ fn devuelto_reencola_el_mismo_head_y_nada_mas() {
     );
 }
 
+/// The delivery gate's red returns a first delivery, still `Trabajando`; a
+/// review never returns an attempt that has not delivered.
+#[test]
+fn only_the_gate_red_returns_a_working_attempt() {
+    use relay_core::evento::ReturnCause;
+    let con = |causa: Option<ReturnCause>| {
+        let mut e = all_events(false)[11].clone();
+        if let Evento::Devuelto { cause, .. } = &mut e {
+            *cause = causa;
+        }
+        relay_core::aplicar(&probe(&Estado::Trabajando, &e), &e)
+            .map(|t| t.nuevo_pedido().estado().clone())
+    };
+    assert_eq!(con(Some(ReturnCause::MergeRed)), Ok(Estado::Devuelto));
+    for causa in [
+        None,
+        Some(ReturnCause::Review),
+        Some(ReturnCause::Supervisor),
+        Some(ReturnCause::Conflict),
+    ] {
+        assert!(con(causa).is_err(), "{causa:?}");
+    }
+}
+
 // REUBICAR-TRAS-ROJO-MERGE: un `Devuelto` reabre la misma PR con un head
 // nuevo (`PrAbierta`); la firma del head viejo no vuelve.
 #[test]
