@@ -381,6 +381,49 @@ fn recibo_entregado(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usi
     }
 }
 
+/// One delivery of `pedido` landed as an open PR: pending, launched,
+/// in-gate, verified, then registered with its PR number, so the
+/// projection stands `PrAbierta` — the state that waits on the PO's
+/// signature (EMPUJE-ESPERA-PO).
+fn recibo_pr_abierta(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usize) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str, commit: &str, pr: Option<u64>| {
+        let mut v = serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses_1",
+            "status": status, "commit": commit, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        });
+        if let Some(pr) = pr {
+            v["pr"] = serde_json::json!(pr);
+        }
+        v
+    };
+    for (i, (status, commit, pr)) in [
+        ("pending", BASE, None),
+        ("lanzado", BASE, None),
+        ("en_gate", head, None),
+        ("verified", head, None),
+        ("registrado", head, Some(7)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status, commit, pr),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("p-{n}-{i}"),
+        )
+        .expect("receipt write");
+    }
+}
+
 /// One launched attempt with no delivery event yet: pending then launched.
 /// The delivery lane enqueues the gate without writing a receipt, so this is
 /// what the store shows while the gate holds the delivery
@@ -484,6 +527,240 @@ fn gate_encolado_quiets_the_ticket() {
         "escalated a ticket waiting in the gate"
     );
     assert_eq!(reporte.escalados, 0, "{reporte:?}");
+}
+
+/// `vence_ts` of the open commitment (`para`, `id`) in the store.
+fn vence_ts(inbox: &Path, para: &str, id: &str) -> Option<i64> {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    base.query_row(
+        "SELECT vence_ts FROM compromiso WHERE para = ?1 AND id = ?2",
+        [para, id],
+        |f| f.get(0),
+    )
+    .expect("row")
+}
+
+fn pasa_acotada_t(inbox: &Path, t: i64, tickets: &[&str]) -> relay_avisos::drenar::Reporte {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let tickets: std::collections::BTreeSet<String> =
+        tickets.iter().map(|t| t.to_string()).collect();
+    relay_avisos::drenar::pasar_acotado(&base, inbox, t, &Tecnica, &|_: &str| false, &tickets)
+        .expect("scoped pass")
+}
+
+/// VENCIMIENTO-ACOTADO: a commitment waiting on the gate keeps the normal
+/// term clock, not a 60 s polling re-arm — ten simulated minutes after a
+/// due pass the row is not due again.
+#[test]
+fn waiting_gate_keeps_the_normal_term_clock() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "encolado", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let debido = t0 + 2 * PLAZO_SECS;
+    pasa_t(inbox, debido);
+    assert_eq!(
+        vence_ts(inbox, "PM-x", "M-9"),
+        Some(debido + PLAZO_SECS),
+        "a standing gate wait re-arms a full term out, never seconds"
+    );
+    assert!(
+        vence_ts(inbox, "PM-x", "M-9").expect("due") > debido + 600,
+        "ten minutes later the commitment is not due again"
+    );
+}
+
+/// VENCIMIENTO-ACOTADO: the gate verdict is the wait's ending event; the
+/// scoped pass for the ticket syncs it at once, far before the term.
+#[test]
+fn scoped_pass_changes_the_commitment_when_the_gate_event_arrives() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "encolado", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    pasa_t(inbox, t0 + 3 * PLAZO_SECS);
+    assert_eq!(
+        hechos_de(&abierto_t(inbox)).espera_gate.as_deref(),
+        Some("G-3926"),
+        "the wait stands"
+    );
+
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "verde", "T", "T--PM-x--1", HEAD)],
+    );
+    let evento = t0 + 3 * PLAZO_SECS + 300;
+    let reporte = pasa_acotada_t(inbox, evento, &["T"]);
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l.contains("espera-gate soltado")),
+        "the scoped pass released the wait: {:?}",
+        reporte.lineas
+    );
+    let e = abierto_t(inbox);
+    assert!(
+        hechos_de(&e).espera_gate.is_none(),
+        "the wait fact cleared on the scoped pass"
+    );
+    assert_eq!(
+        vence_ts(inbox, "PM-x", "M-9"),
+        Some(evento + PLAZO_SECS),
+        "the change restarts the normal term clock"
+    );
+}
+
+/// VENCIMIENTO-ACOTADO: a scoped pass walks only its tickets; another
+/// ticket's due commitment is not even re-armed.
+#[test]
+fn scoped_pass_does_not_walk_other_tickets() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+        relay_log::compromiso::abrir(
+            &base,
+            "PM-x",
+            "M-10",
+            "lanzador",
+            CUANDO,
+            Some("ticket:U"),
+            1,
+        )
+        .expect("open other ticket");
+    }
+    let antes = vence_ts(inbox, "PM-x", "M-10");
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_acotada_t(inbox, t0 + PLAZO_SECS, &["T"]);
+    assert_eq!(
+        vence_ts(inbox, "PM-x", "M-10"),
+        antes,
+        "the other ticket's commitment was not walked"
+    );
+    assert!(
+        vence_ts(inbox, "PM-x", "M-10").expect("due") <= t0 + PLAZO_SECS,
+        "still due for its own pass"
+    );
+}
+
+/// VENCIMIENTO-ACOTADO (review round 1): a due row asked by a dev
+/// (`de` = dev-T, `para` = PM-x, object `ticket:T`) is in the scope its
+/// object names even though `ticket_de`/`por_resultado` answers None for
+/// it: one scoped look terminates, re-arms the row a term out, and the
+/// following event (the delivery) is still attended on the next look.
+#[test]
+fn scoped_pass_looks_at_and_rearms_a_dev_asked_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+        relay_log::compromiso::abrir(
+            &base,
+            "PM-x",
+            "M-7",
+            "dev-T",
+            CUANDO,
+            Some("ticket:T"),
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .expect("open dev-asked commitment");
+    }
+    let t0 = epoch_of(CUANDO).expect("epoch");
+    let debido = t0 + PLAZO_SECS;
+
+    pasa_acotada_t(inbox, debido, &["T"]);
+    assert_eq!(
+        vence_ts(inbox, "PM-x", "M-7"),
+        Some(debido + PLAZO_SECS),
+        "the dev-asked due row was looked at and re-armed, not skipped"
+    );
+    assert_eq!(
+        relay_log::compromiso::vencido_objeto(
+            &relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db"),
+            debido
+        )
+        .expect("query"),
+        None,
+        "no due commitment remains for the motor to spin on"
+    );
+
+    // The following event is attended: the delivery closes the row.
+    {
+        const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+        let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+        let id = relay_core::ids::PedidoId::nuevo("T--PM-x--1").expect("pedido id");
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &serde_json::json!({
+                "ticket": "T", "branch": "dev/T--PM-x--1",
+                "base": BASE, "intento": "I-1", "session": "ses_1",
+                "status": "en_gate", "commit": HEAD, "por": "test",
+                "_ruta": inbox.join(".lanzar/T--PM-x--1.delivery").to_string_lossy(),
+            }),
+            "2026-12-12T00:00:00Z",
+            "test",
+            "e-9-0",
+        )
+        .expect("receipt write");
+    }
+    pasa_acotada_t(inbox, debido + PLAZO_SECS, &["T"]);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    assert!(
+        relay_log::compromiso::abiertos(&base)
+            .expect("rows")
+            .is_empty(),
+        "the delivered ticket's dev-asked commitment closed on the scoped pass"
+    );
+}
+
+/// VENCIMIENTO-ACOTADO point 4 (round 6): the scoped pass over a row that
+/// is not due yet syncs its PO-wait fact but sends nothing to the PO; the
+/// same row, once due, escalates exactly once. When the PO is told does
+/// not move — only the due row escalates.
+#[test]
+fn scoped_pass_syncs_a_po_wait_without_escalating_until_due() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_pr_abierta(inbox, "T--PM-x--1", "T", HEAD, 0);
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    // Not due yet: the scoped sync records the wait fact, sends nothing.
+    pasa_acotada_t(inbox, t0 + 300, &["T"]);
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "the PO was told before the term ran out"
+    );
+    assert!(
+        hechos_de(&abierto_t(inbox)).waiting_po.is_some(),
+        "the wait fact synced on the scoped pass"
+    );
+
+    // Due: exactly one message to the PO.
+    let debido = vence_ts(inbox, "PM-x", "M-9").expect("due stamp");
+    pasa_acotada_t(inbox, debido, &["T"]);
+    let po = textos(inbox, "claude");
+    assert_eq!(po.len(), 1, "one PO notice at the term: {po:?}");
+    assert!(po[0].contains("[encargo]"), "{po:?}");
 }
 
 #[test]
@@ -671,10 +948,12 @@ fn gate_row_finished_restarts_the_quiet_clock() {
     );
 
     // The row finishes: clearing the fact is progress, so the quiet clock
-    // runs again instead of firing at once.
+    // runs again instead of firing at once. VENCIMIENTO-ACOTADO: the
+    // finish is seen on the ticket's event-scoped pass, not by polling
+    // the row every minute until it is due again.
     let t1 = quieto + 4 * PLAZO_SECS + 120;
     cola_gate(inbox, &[fila_gate("G-3926", "ok", "T", "T--PM-x--1", HEAD)]);
-    pasa_t(inbox, t1);
+    let _ = pasa_acotada_t(inbox, t1, &["T"]);
     assert!(
         textos(inbox, "PM-x").is_empty(),
         "fired right after the row closed"

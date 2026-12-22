@@ -269,6 +269,12 @@ fn vigia(args: &[String]) -> i32 {
         desde: u64::try_from(relay_core::entorno::epoch_now_millis() / 1000).unwrap_or(0),
     };
     v.vigilar(&mut o, &mut Vigilado::nuevo(pid), Duration::from_secs(5));
+    // VENCIMIENTO-ACOTADO point 3 (round 6): the watched process ended, so
+    // wake this mailbox's `lanzar` consumer now — the same consumer event
+    // `relay inbox lanzar` fires. Its scoped pass records what the ending
+    // left behind (lens verdicts `Revisado`/`RoundDecided`) at once,
+    // instead of those facts waiting for the periodic full pass.
+    relay_engine_base::lanzador::reintento::disparar(&root);
     0
 }
 
@@ -375,6 +381,55 @@ mod fondo_guard {
                 .fondo(0)
                 .is_empty(),
             "verified is the same delivered state"
+        );
+    }
+
+    /// VENCIMIENTO-ACOTADO point 3 (round 6): when the watched process has
+    /// ended, `vigia` fires this mailbox's `lanzar` consumer — its
+    /// generation rises by one — so verdicts left behind are recorded by a
+    /// scoped pass at once instead of waiting for the periodic full pass.
+    #[test]
+    fn vigia_fires_the_lanzar_consumer_when_the_watched_process_ended() {
+        let root = tempfile::tempdir().unwrap();
+        // Mailbox marker the positional-root guard requires.
+        std::fs::write(root.path().join(".relay"), "").unwrap();
+        let salida = root.path().join("salida.txt");
+        std::fs::write(&salida, "").unwrap();
+        // The fire needs an installed `relay`: a stand-in, so the test does
+        // not depend on the skill of the machine it runs on.
+        let skill = root.path().join("skill");
+        std::fs::create_dir_all(skill.join("bin")).unwrap();
+        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        std::env::set_var("AGENT_RELAY_SKILL", &skill);
+        // A watched process that is already over.
+        let mut hijo = Command::new("true").spawn().unwrap();
+        let pid = hijo.id();
+        hijo.wait().unwrap();
+        // Consumer generation seeded at a known value.
+        let gen = root.path().join(".consumidores").join("lanzar.gen");
+        std::fs::create_dir_all(gen.parent().unwrap()).unwrap();
+        std::fs::write(&gen, "3").unwrap();
+
+        let args = vec![
+            root.path().to_string_lossy().into_owned(),
+            "--sid".into(),
+            "s1".into(),
+            "--pid".into(),
+            pid.to_string(),
+            "--salida".into(),
+            salida.to_string_lossy().into_owned(),
+            "--dir".into(),
+            root.path().to_string_lossy().into_owned(),
+        ];
+        assert_eq!(vigia(&args), 0);
+        let g: i64 = std::fs::read_to_string(&gen)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            g, 4,
+            "the lanzar consumer generation must rise when the watched process ends"
         );
     }
 }
