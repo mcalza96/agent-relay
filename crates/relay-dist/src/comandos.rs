@@ -154,7 +154,11 @@ pub fn referencia() -> String {
          se declaran juntos en `crates/relay-dist/src/comandos.rs`, la misma \
          tabla que construye `relay --help`.\n\n\
          ## {}\n\n{}\n\n\
-         ## {}\n\n{}\n",
+         ## {}\n\n\
+         Los comandos internos los corre el motor, un hook o el lanzador: \
+         nadie los corre a mano. Si una tarea te pide uno, el planteo está \
+         mal: escálalo al supervisor en vez de correrlo.\n\n\
+         {}\n",
         Grupo::Diario.titulo(),
         bloque(Grupo::Diario),
         Grupo::Interno.titulo(),

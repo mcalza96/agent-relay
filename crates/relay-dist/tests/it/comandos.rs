@@ -108,6 +108,45 @@ fn una_cita_inventada_falla_nombrando_archivo_y_linea() {
     assert!(comandos::citas_rotas("notas.md", "el argv de relay llega en;\n").is_empty());
 }
 
+/// SKILL-CUANDO-USAR: todo comando de uso diario aparece en la tabla
+/// «When to run what» de `SKILL.md`, y ningún interno aparece en esa
+/// sección (los internos quedan solo en `references/commands.md`).
+#[test]
+fn todo_comando_diario_esta_en_la_tabla_cuando_usar() {
+    let skill = std::fs::read_to_string(raiz().join("SKILL.md")).expect("SKILL.md");
+    let inicio = skill
+        .find("## When to run what")
+        .expect("sección «When to run what» en SKILL.md");
+    let resto = &skill[inicio..];
+    let fin = resto[1..]
+        .find("\n## ")
+        .map(|i| i + 1)
+        .unwrap_or(resto.len());
+    let seccion = &resto[..fin];
+    let faltan: Vec<&str> = comandos::COMANDOS
+        .iter()
+        .filter(|c| c.grupo == Grupo::Diario)
+        .filter(|c| !seccion.contains(&format!("relay {}", c.nombre)))
+        .map(|c| c.nombre)
+        .collect();
+    assert!(
+        faltan.is_empty(),
+        "comandos diarios fuera de la tabla «When to run what»: {}",
+        faltan.join(", ")
+    );
+    let de_mas: Vec<&str> = comandos::COMANDOS
+        .iter()
+        .filter(|c| c.grupo == Grupo::Interno)
+        .filter(|c| seccion.contains(&format!("relay {}", c.nombre)))
+        .map(|c| c.nombre)
+        .collect();
+    assert!(
+        de_mas.is_empty(),
+        "comandos internos en la tabla «When to run what» (van solo en references/commands.md): {}",
+        de_mas.join(", ")
+    );
+}
+
 /// Punto 3: ni `relay candados` ni `relay auditoria` quedan citados.
 #[test]
 fn sin_candados_ni_auditoria_citados_en_la_skill() {
