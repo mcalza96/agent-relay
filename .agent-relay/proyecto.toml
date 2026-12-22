@@ -17,8 +17,8 @@
 # head); a missing GATE_BASE runs both (fail-closed). The core exports
 # the pair on the full branch too and knows nothing of either phase.
 gate = [
-  "CARGO_BUILD_JOBS=4 cargo nextest run --workspace --profile ci",
-  'if scripts/gate-fases.sh clippy; then CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings; fi',
+  "CARGO_BUILD_JOBS=3 cargo nextest run --workspace --profile ci",
+  'if scripts/gate-fases.sh clippy; then CARGO_BUILD_JOBS=3 cargo clippy --workspace --all-targets -- -D warnings; fi',
   'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
@@ -31,7 +31,8 @@ gate = [
 # atrape la entrega y no solo el merge.
 # GATE-RUST-LIVIANO: `cargo deny` (licenses, advisories, bans) only judges the
 # manifests and the lockfile, so it runs only when one of them changed.
-# CARGO_BUILD_JOBS caps rustc at 4 of 10 cores: two heavy slots x 4 jobs fit the machine (owner 2026-12-21).
+# CARGO_BUILD_JOBS caps rustc per heavy slot (two slots). 3 since 2026-12-22 (owner): a one-hour trial on the
+# Ubuntu laptop, held at 95-100 C by heat; it was 4 (2026-12-21).
 # GATE-CRATES-BORRADOS: a crate rename deletes directories that still appear in
 # --no-renames; only crates present in the tree can be passed to `-p`. The
 # filter uses `if` so a deleted crate sorted last does not fail the loop.
@@ -62,8 +63,8 @@ gate = [
 gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
   { cmd = "salida=$(mcview --locks) && ! printf '%s' \"$salida\" | grep -q BROKEN", quick = true },
-  "CARGO_BUILD_JOBS=4 cargo clippy {seleccion} --all-targets -- -D warnings",
-  "CARGO_BUILD_JOBS=4 cargo nextest run --profile ci {seleccion}",
+  "CARGO_BUILD_JOBS=3 cargo clippy {seleccion} --all-targets -- -D warnings",
+  "CARGO_BUILD_JOBS=3 cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
 # MERGE-SELECCION-WINDOWS: when a merge runs the delivery selection over F
@@ -276,9 +277,9 @@ build_dirs = ["target"]
 RUSTC_WRAPPER = "sccache"
 CARGO_INCREMENTAL = "0"
 # Each cargo takes every core by default: six devs compiling at once on 10
-# cores pushed the load to 37 (owner 2026-12-09). Four jobs per dev (two heavy slots, owner 2026-12-21) keeps
+# cores pushed the load to 37 (owner 2026-12-09). Three jobs per dev (two heavy slots, owner 2026-12-22) keep
 # the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.
-CARGO_BUILD_JOBS = "4"
+CARGO_BUILD_JOBS = "3"
 
 # GATE-TARGET-SEMBRADO pilot (owner 2026-12-21): seed each gate tree's
 # `target/` from the store keyed by Cargo.lock, so the registry units stop
