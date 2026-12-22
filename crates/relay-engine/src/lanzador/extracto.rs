@@ -55,11 +55,12 @@ mod pruebas {
 
         std::fs::remove_file(proyecto.path().join(".agent-relay").join(extracto::ARCHIVO))
             .expect("rm");
+        std::fs::create_dir_all(skill.path().join("references")).expect("mkdir");
         std::fs::write(
-            skill.path().join("SKILL.md"),
+            skill.path().join("references/rules.md"),
             "## The thirteen rules\n\n1. **Evidencia.** Literal.\n2. **x**\n3. **x**\n4. **x**\n5. **x**\n6. **Tests.** Rápidos.\n7. **x**\n8. **Uno.** Un encargo.\n9. **x**\n10. **x**\n11. **x**\n12. **x**\n13. **Orientar.** mcview.\n",
         )
-        .expect("skill");
+        .expect("rules");
         for (archivo, titulo) in [
             ("references/file-mode.md", "Dev: commit y entrega"),
             ("references/traceability.md", "2. The logbook"),
