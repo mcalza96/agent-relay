@@ -320,6 +320,20 @@ pub fn analyze(
     window: &Ventana,
     vigente: &dyn Fn(&str, &str) -> bool,
 ) -> Vec<ProjectReport> {
+    analyze_inner(gates, window, &|prueba, rev, _es_commit| {
+        vigente(prueba, rev)
+    })
+}
+
+/// [`analyze`] with the row's own answer to whether `rev` arrived as its
+/// tested commit (`true`) or as the tree fallback (`false`): only a commit
+/// can be absent from the repo, and only then does absence discount the
+/// failure. The public [`analyze`] callback keeps its two-argument shape.
+fn analyze_inner(
+    gates: &[Gate],
+    window: &Ventana,
+    vigente: &dyn Fn(&str, &str, bool) -> bool,
+) -> Vec<ProjectReport> {
     let mut projects: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for gate in gates {
         if !window.dentro(gate.ts) {
@@ -351,52 +365,158 @@ fn desnudo(prueba: &str) -> &str {
     prueba.rsplit("::").next().unwrap_or(prueba).trim()
 }
 
-/// Last commit that mentions `prueba`: the files naming the test, newest
-/// touch first. `None` when git cannot answer: the caller then counts every
-/// failure (never hide a flake on a git doubt).
-pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
+/// How resolving a test's last touch ended. `git grep` answers "no file
+/// names this test" with exit 1 and nothing on stderr — the same empty
+/// detail [`relay_git::ancestro`] reads as a plain "no" — while any real
+/// git failure carries a message. That difference separates "the test no
+/// longer exists" from "git did not answer".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToqueResolucion {
+    /// Last commit that mentions the test.
+    Encontrado(String),
+    /// No file in the tree names the test: it does not exist any more.
+    NoExiste,
+    /// Git could not answer (a failure with a message, or no commit yet
+    /// touches the files that name it): callers count, never hide.
+    Desconocido,
+}
+
+/// Resolve `prueba`'s touch without deciding anything: the one place that
+/// reads git's "no match" (exit 1, empty detail) apart from a real error.
+fn resolver_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> ToqueResolucion {
     let bare = desnudo(prueba);
     if bare.is_empty() {
-        return None;
+        return ToqueResolucion::Desconocido;
     }
-    let lista = git.correr(repo, &["grep", "-l", "--", bare]).ok()?;
+    let lista = match git.correr(repo, &["grep", "-l", "--", bare]) {
+        Ok(lista) => lista,
+        Err(relay_git::Error::Git { detalle, .. }) if detalle.trim().is_empty() => {
+            return ToqueResolucion::NoExiste;
+        }
+        Err(_) => return ToqueResolucion::Desconocido,
+    };
     let mut archivos: Vec<&str> = lista
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
     if archivos.is_empty() {
-        return None;
+        return ToqueResolucion::NoExiste;
     }
     archivos.sort_unstable();
     archivos.dedup();
     archivos.truncate(64);
     let mut args = vec!["log", "--format=%H", "-n", "1", "--"];
     args.extend(archivos);
-    let sha = git.correr(repo, &args).ok()?;
-    let sha = sha.lines().next().map(str::trim).unwrap_or("");
-    (!sha.is_empty()).then(|| sha.to_string())
-}
-
-/// Whether a failure of `prueba` at `rev` is current: `rev` is the
-/// tested commit when known (else the tree) and counts when it is the
-/// touch itself or descends from it ([`relay_git::ancestro`]). Unknown
-/// touch or unanswered ancestry counts: fail-open, never hide.
-pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, rev: &str) -> bool {
-    let Some(toque) = ultimo_toque(git, repo, prueba) else {
-        return true;
-    };
-    if toque == rev {
-        return true;
+    match git.correr(repo, &args) {
+        Ok(salida) => {
+            let sha = salida.lines().next().map(str::trim).unwrap_or("");
+            if sha.is_empty() {
+                ToqueResolucion::Desconocido
+            } else {
+                ToqueResolucion::Encontrado(sha.to_string())
+            }
+        }
+        Err(_) => ToqueResolucion::Desconocido,
     }
-    relay_git::ancestro(git, repo, &toque, rev).unwrap_or(true)
 }
 
-/// One bare test name's touch, with the repo tip that resolved it.
+/// Last commit that mentions `prueba`: the files naming the test, newest
+/// touch first. `None` when the test does not exist any more or git cannot
+/// answer; [`MemoriaToques::toque_resuelto`] keeps those two apart for the
+/// callers that must (discounting a deleted test, closing its commitment).
+pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
+    match resolver_toque(git, repo, prueba) {
+        ToqueResolucion::Encontrado(toque) => Some(toque),
+        ToqueResolucion::NoExiste | ToqueResolucion::Desconocido => None,
+    }
+}
+
+/// How ancestry between a touch and a tested revision ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ancestria {
+    /// The revision is the touch or descends from it.
+    Vigente,
+    /// Both commits exist and the revision predates the touch.
+    Anterior,
+    /// The tested commit is not in this clone at all.
+    CommitAusente,
+    /// Git could not answer, or the revision is a tree fallback.
+    Desconocida,
+}
+
+/// Ancestry of `toque` in `rev`, telling a commit absent from the repo
+/// apart from a git error: `merge-base` fails on both, so an error against
+/// a tested commit (`es_commit`) is settled by `rev-parse --verify -q`,
+/// whose exit 1 with empty detail means "not a commit here" while any
+/// other failure carries a message. A tree fallback never asks: rows
+/// without a commit behave as before. The one place this rule lives,
+/// shared by [`vigente`] and [`MemoriaToques::vigente`].
+fn resolver_ancestria(
+    git: &dyn relay_git::Git,
+    repo: &Path,
+    toque: &str,
+    rev: &str,
+    es_commit: bool,
+) -> Ancestria {
+    if toque == rev {
+        return Ancestria::Vigente;
+    }
+    match relay_git::ancestro(git, repo, toque, rev) {
+        Ok(true) => Ancestria::Vigente,
+        Ok(false) => Ancestria::Anterior,
+        Err(_) => {
+            if !es_commit {
+                return Ancestria::Desconocida;
+            }
+            let buscado = format!("{rev}^{{commit}}");
+            match git.correr(repo, &["rev-parse", "--verify", "-q", &buscado]) {
+                Ok(_) => Ancestria::Desconocida,
+                Err(relay_git::Error::Git { detalle, .. }) if detalle.trim().is_empty() => {
+                    Ancestria::CommitAusente
+                }
+                Err(_) => Ancestria::Desconocida,
+            }
+        }
+    }
+}
+
+/// Whether a failure of `prueba` at `rev` is current: `rev` is the tested
+/// commit when `es_commit` (else the tree fallback) and counts when it is
+/// the touch itself or descends from it ([`relay_git::ancestro`]). A test
+/// that no longer exists and a tested commit absent from the repo do not
+/// count; an unknown touch or unanswered ancestry counts: fail-open,
+/// never hide on a git doubt.
+pub fn vigente(
+    git: &dyn relay_git::Git,
+    repo: &Path,
+    prueba: &str,
+    rev: &str,
+    es_commit: bool,
+) -> bool {
+    match resolver_toque(git, repo, prueba) {
+        ToqueResolucion::NoExiste => false,
+        ToqueResolucion::Desconocido => true,
+        ToqueResolucion::Encontrado(toque) => {
+            matches!(
+                resolver_ancestria(git, repo, &toque, rev, es_commit),
+                Ancestria::Vigente | Ancestria::Desconocida
+            )
+        }
+    }
+}
+
+/// One bare test name's resolution, with the repo tip that resolved it.
+/// `inexistente` marks the definitive "git grep finds no such test":
+/// entries stored before it existed carry `false`, so their bare `None`
+/// touch reads back as what it was — an answer git may have owed to an
+/// error, never a definitive "gone" — and is resolved again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ToqueResuelto {
     punta: String,
     toque: Option<String>,
+    #[serde(default)]
+    inexistente: bool,
 }
 
 /// Memory the notice pass keeps between runs, stored under
@@ -478,37 +598,88 @@ impl MemoriaToques {
     /// Touch of `prueba` at the current tip: the stored answer when it was
     /// resolved at this same tip, else git (and stored for the next pass).
     pub fn toque(&mut self, git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
+        match self.toque_resuelto(git, repo, prueba) {
+            ToqueResolucion::Encontrado(toque) => Some(toque),
+            ToqueResolucion::NoExiste | ToqueResolucion::Desconocido => None,
+        }
+    }
+
+    /// Resolution of `prueba` at the current tip, as [`ToqueResolucion`]
+    /// keeps "the test is gone" apart from "git did not answer": a stored
+    /// definitive answer (a touch, or a test grep no longer finds) answers
+    /// at this same tip without git; an answer that came from a git error
+    /// is never stored as definitive, so the next ask goes to git again.
+    /// Legacy entries (a stored `None` from before the distinction) fall
+    /// through and are resolved again.
+    pub fn toque_resuelto(
+        &mut self,
+        git: &dyn relay_git::Git,
+        repo: &Path,
+        prueba: &str,
+    ) -> ToqueResolucion {
         let bare = desnudo(prueba).to_string();
         if bare.is_empty() {
-            return None;
+            return ToqueResolucion::Desconocido;
         }
         if let Some(resuelto) = self.toques.get(&bare) {
             if !self.punta.is_empty() && resuelto.punta == self.punta {
-                return resuelto.toque.clone();
+                if resuelto.inexistente {
+                    return ToqueResolucion::NoExiste;
+                }
+                if let Some(toque) = &resuelto.toque {
+                    return ToqueResolucion::Encontrado(toque.clone());
+                }
+                // Stored without proof either way: resolve it again below.
             }
         }
-        let toque = ultimo_toque(git, repo, prueba);
+        let resolucion = resolver_toque(git, repo, prueba);
         if !self.punta.is_empty() {
-            self.toques.insert(
-                bare,
-                ToqueResuelto {
+            let guardado = match &resolucion {
+                ToqueResolucion::Encontrado(toque) => Some(ToqueResuelto {
                     punta: self.punta.clone(),
-                    toque: toque.clone(),
-                },
-            );
-            self.sucia = true;
+                    toque: Some(toque.clone()),
+                    inexistente: false,
+                }),
+                ToqueResolucion::NoExiste => Some(ToqueResuelto {
+                    punta: self.punta.clone(),
+                    toque: None,
+                    inexistente: true,
+                }),
+                // An answer born of a git error is not definitive: the
+                // next pass asks git again instead of trusting it.
+                ToqueResolucion::Desconocido => None,
+            };
+            if let Some(guardado) = guardado {
+                self.toques.insert(bare, guardado);
+                self.sucia = true;
+            }
         }
-        toque
+        resolucion
     }
 
-    /// Whether `rev` is at or after `toque`: memoized forever, because
-    /// ancestry between two fixed commits never changes.
+    /// Whether `prueba` definitively no longer exists at the current tip
+    /// (the point-1 criterion, asked of the memory): a git error answers
+    /// `false`, so it closes nothing.
+    pub fn ya_no_existe(&mut self, git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> bool {
+        matches!(
+            self.toque_resuelto(git, repo, prueba),
+            ToqueResolucion::NoExiste
+        )
+    }
+
+    /// Whether `rev` is at or after `toque`: a settled ancestry answer
+    /// (current or earlier, both commits present) is memoized forever,
+    /// because ancestry between two fixed commits never changes. Answers
+    /// born of git errors are not stored: an absent commit may be fetched
+    /// later, and an unanswered one may yet answer — both count or
+    /// discount only for this ask (fail-open, never hide, on a doubt).
     pub fn vigente(
         &mut self,
         git: &dyn relay_git::Git,
         repo: &Path,
         toque: &str,
         rev: &str,
+        es_commit: bool,
     ) -> bool {
         if toque == rev {
             return true;
@@ -517,20 +688,22 @@ impl MemoriaToques {
         if let Some(v) = self.pares.get(&clave) {
             return *v;
         }
-        match relay_git::ancestro(git, repo, toque, rev) {
-            Ok(v) => {
-                if self.pares.len() >= TOPE_PARES {
-                    if let Some(primera) = self.pares.keys().next().cloned() {
-                        self.pares.remove(&primera);
-                    }
+        let (valor, definitiva) = match resolver_ancestria(git, repo, toque, rev, es_commit) {
+            Ancestria::Vigente => (true, true),
+            Ancestria::Anterior => (false, true),
+            Ancestria::CommitAusente => (false, false),
+            Ancestria::Desconocida => (true, false),
+        };
+        if definitiva {
+            if self.pares.len() >= TOPE_PARES {
+                if let Some(primera) = self.pares.keys().next().cloned() {
+                    self.pares.remove(&primera);
                 }
-                self.pares.insert(clave, v);
-                self.sucia = true;
-                v
             }
-            // Unknown answers count (fail-open, never hide a flake).
-            Err(_) => true,
+            self.pares.insert(clave, valor);
+            self.sucia = true;
         }
+        valor
     }
 }
 
@@ -540,8 +713,10 @@ impl MemoriaToques {
 /// touch, shared by the ids carrying the same bare name, because
 /// [`report_of`] never asks about a test that always passed. Ancestry
 /// answers are memoized inside this pass only. Rows with no commit fall
-/// back to the tree (fail-open). No repo (or no git answer) counts
-/// everything, like before.
+/// back to the tree (fail-open). A test git no longer finds and a failure
+/// whose tested commit is absent from the repo do not count (a
+/// runner-flagged failure follows the same rule, in [`report_of`]); a git
+/// doubt still counts. No repo counts everything, like before.
 pub fn analyze_en(
     gates: &[Gate],
     window: &Ventana,
@@ -567,28 +742,36 @@ pub fn analyze_con(
     for gate in gates {
         nombres_con_fallo(&gate.dato, &mut pruebas);
     }
-    // One touch per bare name: ids sharing it share the answer.
-    let mut resueltos: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut toques: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // One resolution per bare name: ids sharing it share the answer.
+    let mut resueltos: BTreeMap<String, ToqueResolucion> = BTreeMap::new();
+    let mut toques: BTreeMap<String, ToqueResolucion> = BTreeMap::new();
     for prueba in pruebas {
         let bare = desnudo(&prueba).to_string();
         let toque = resueltos
             .entry(bare)
-            .or_insert_with(|| memoria.toque(git, repo, &prueba))
+            .or_insert_with(|| memoria.toque_resuelto(git, repo, &prueba))
             .clone();
         toques.insert(prueba, toque);
     }
     let memoria = std::cell::RefCell::new(memoria);
-    analyze(gates, window, &|prueba, rev| match toques.get(prueba) {
-        None | Some(None) => true,
-        Some(Some(toque)) => memoria.borrow_mut().vigente(git, repo, toque, rev),
-    })
+    analyze_inner(
+        gates,
+        window,
+        &|prueba, rev, es_commit| match toques.get(prueba) {
+            // A test git no longer finds does not count; a git doubt does.
+            None | Some(ToqueResolucion::Desconocido) => true,
+            Some(ToqueResolucion::NoExiste) => false,
+            Some(ToqueResolucion::Encontrado(toque)) => memoria
+                .borrow_mut()
+                .vigente(git, repo, toque, rev, es_commit),
+        },
+    )
 }
 
 fn report_of(
     project: &str,
     rows: &[&Value],
-    vigente: &dyn Fn(&str, &str) -> bool,
+    vigente: &dyn Fn(&str, &str, bool) -> bool,
 ) -> ProjectReport {
     let mut suite_s = 0.0;
     let mut preparation_s = 0.0;
@@ -613,6 +796,7 @@ fn report_of(
         // `merge-base --is-ancestor` rejects it. Rows with no commit fall
         // back to the tree (fail-open).
         let commit = commit_of(row);
+        let es_commit = !commit.is_empty();
         let rev = if commit.is_empty() { &tree } else { &commit };
         let cases = cases_of(row);
         if cases.is_empty() {
@@ -629,14 +813,14 @@ fn report_of(
             if case.failed {
                 // Old commits still count as runs (the pass leg below), never
                 // as failures: a pre-fix failure cannot make the test flaky.
-                if vigente(&case.id, rev) {
+                if vigente(&case.id, rev, es_commit) {
                     counts.0 += 1;
                     entry.3.insert(tree.clone());
                 }
             } else {
                 counts.1 += 1;
             }
-            if case.flaky && vigente(&case.id, rev) {
+            if case.flaky && vigente(&case.id, rev, es_commit) {
                 entry.1 = true;
             }
             entry.2 += case.seconds;
@@ -648,7 +832,7 @@ fn report_of(
                         continue;
                     }
                     let test = canonical_key(name);
-                    if vigente(&test, rev) {
+                    if vigente(&test, rev, es_commit) {
                         *named_failures.entry((tree.clone(), test)).or_insert(0) += 1;
                     }
                 }
@@ -1729,5 +1913,223 @@ mod tests {
         let vuelta = MemoriaToques::de_texto(&memoria.a_texto());
         assert!(vuelta.a_texto().contains("wobbly"));
         assert!(vuelta.a_texto().contains("tip-1"));
+    }
+
+    #[test]
+    fn deleted_test_failures_do_not_count() {
+        // `git grep` exits 1 with empty detail when no file names the
+        // test: the double answers like real git, `Err("")`. Red and green
+        // over the same tree, plus a runner-flagged case: none of it earns
+        // a notice for a test that no longer exists.
+        let git = Contador::con(&[("grep -l -- fantasma", Err(""))]);
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 1000.0)],
+                    json!([
+                        case("m::fantasma", 1.0, "failed", false),
+                        case("m::fantasma", 1.0, "passed", true),
+                    ]),
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 1000.0)],
+                    json!([case("m::fantasma", 1.0, "passed", false)]),
+                ),
+            ),
+        ];
+        let reports = analyze_en(
+            &gates,
+            &window(),
+            &git,
+            Some(std::path::Path::new("/tmp/no-repo")),
+        );
+        assert_eq!(reports[0].runs, 2, "the runs still count");
+        assert!(
+            reports[0].flaky.is_empty(),
+            "a deleted test's old failures are not flaky: {:?}",
+            reports[0].flaky
+        );
+        assert!(
+            plan(&reports[0], &Thresholds::default(), &BTreeMap::new()).is_empty(),
+            "no notice for a deleted test"
+        );
+    }
+
+    #[test]
+    fn missing_commit_failures_do_not_count() {
+        // The tested commit is absent from this clone: `merge-base` fails
+        // and `rev-parse --verify -q` settles it (exit 1, empty detail).
+        // Red and green over the same tree earn no notice; the same shape
+        // with the commit present still does.
+        fn prod_row(status: &str) -> Value {
+            json!({
+                "proyecto": "demo",
+                "tree": "tree-a",
+                "sha": "commit-ausente",
+                "resultado": "ok",
+                "espera_s": 1.0,
+                "duracion_s": 1002.0,
+                "suite_s": 1000.0,
+                "preparacion_s": 2.0,
+                "fases": {"suite": 1000.0},
+                "pruebas": [case("m::wobbly", 1.0, status, false)],
+            })
+        }
+        let gates = vec![
+            gate("2026-12-14T10:00:00Z", prod_row("failed")),
+            gate("2026-12-14T12:00:00Z", prod_row("passed")),
+        ];
+        let repo = std::path::Path::new("/tmp/no-repo");
+        let ausente = Contador::con(&[
+            ("grep -l -- wobbly", Ok("tests/test_wobbly.py\n")),
+            (
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            ),
+            (
+                "merge-base --is-ancestor touch-commit commit-ausente",
+                Err("fatal: Not a valid commit name commit-ausente"),
+            ),
+            ("rev-parse --verify -q commit-ausente^{commit}", Err("")),
+        ]);
+        let reports = analyze_en(&gates, &window(), &ausente, Some(repo));
+        assert_eq!(reports[0].runs, 2, "the runs still count");
+        assert!(
+            reports[0].flaky.is_empty(),
+            "a failure on a commit absent from the repo is not flaky: {:?}",
+            reports[0].flaky
+        );
+        assert!(
+            plan(&reports[0], &Thresholds::default(), &BTreeMap::new()).is_empty(),
+            "no notice for a missing commit"
+        );
+        // Control: commit present and descended from the touch counts.
+        let presente = Contador::con(&[
+            ("grep -l -- wobbly", Ok("tests/test_wobbly.py\n")),
+            (
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            ),
+            (
+                "merge-base --is-ancestor touch-commit commit-ausente",
+                Ok(""),
+            ),
+        ]);
+        let reports = analyze_en(&gates, &window(), &presente, Some(repo));
+        assert_eq!(reports[0].flaky.len(), 1, "a present commit still counts");
+        assert_eq!(reports[0].flaky[0].name, "m::wobbly");
+    }
+
+    #[test]
+    fn memory_keeps_gone_apart_from_unanswered() {
+        // The pass memory distinguishes "no existe" from "git no
+        // respondió" and never stores an error-born answer as definitive:
+        // an unanswered name is asked of git again, a definitively gone
+        // one answers from memory (and round-trips), and a legacy stored
+        // `None` still reads — then is resolved again.
+        let repo = std::path::Path::new("/tmp/no-repo");
+        let git_error =
+            Contador::con(&[("grep -l -- fantasma", Err("fatal: not a git repository"))]);
+        let mut memoria = MemoriaToques::de_texto("");
+        memoria.ubicar("tip-1");
+        assert_eq!(memoria.toque(&git_error, repo, "m::fantasma"), None);
+        assert_eq!(memoria.toque(&git_error, repo, "m::fantasma"), None);
+        assert_eq!(
+            git_error.llamadas(),
+            2,
+            "an error-born answer is asked again, not stored as definitive"
+        );
+
+        let git_gone = Contador::con(&[("grep -l -- fantasma", Err(""))]);
+        let mut memoria = MemoriaToques::de_texto("");
+        memoria.ubicar("tip-1");
+        assert_eq!(memoria.toque(&git_gone, repo, "m::fantasma"), None);
+        assert_eq!(memoria.toque(&git_gone, repo, "m::fantasma"), None);
+        assert_eq!(
+            git_gone.llamadas(),
+            1,
+            "a definitive gone answers from memory"
+        );
+        let mut vuelta = MemoriaToques::de_texto(&memoria.a_texto());
+        vuelta.ubicar("tip-1");
+        let sin_respuestas = Contador::con(&[]);
+        assert_eq!(vuelta.toque(&sin_respuestas, repo, "m::fantasma"), None);
+        assert_eq!(
+            sin_respuestas.llamadas(),
+            0,
+            "the stored gone round-trips without git"
+        );
+
+        // Legacy shape, written before the distinction existed.
+        let mut legado = MemoriaToques::de_texto(
+            r#"{"ultimo_id":0,"toques":{"fantasma":{"punta":"tip-1","toque":null}},"pares":{}}"#,
+        );
+        legado.ubicar("tip-1");
+        let git_gone = Contador::con(&[("grep -l -- fantasma", Err(""))]);
+        assert_eq!(legado.toque(&git_gone, repo, "m::fantasma"), None);
+        assert_eq!(
+            git_gone.llamadas(),
+            1,
+            "a legacy stored None is resolved again, not trusted"
+        );
+    }
+
+    #[test]
+    fn git_doubt_still_counts_absence_does_not() {
+        // The doubt/absence line, in the one place it lives: a real git
+        // error (on the grep, or on ancestry with the commit present)
+        // still counts the failure; only a definitive absence discounts.
+        let repo = std::path::Path::new("/tmp/no-repo");
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 10.0)],
+                    json!([case("m::wobbly", 1.0, "failed", false)]),
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 8.0)],
+                    json!([case("m::wobbly", 1.0, "passed", false)]),
+                ),
+            ),
+        ];
+        let git_error = Contador::con(&[("grep -l -- wobbly", Err("fatal: not a git repository"))]);
+        let reports = analyze_en(&gates, &window(), &git_error, Some(repo));
+        assert_eq!(reports[0].flaky.len(), 1, "a grep error still counts");
+        assert_eq!(reports[0].flaky[0].name, "m::wobbly");
+
+        let git_ancestry_error = Contador::con(&[
+            ("grep -l -- wobbly", Ok("tests/test_wobbly.py\n")),
+            (
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            ),
+            (
+                "merge-base --is-ancestor touch-commit tree-a",
+                Err("fatal: not a git repository"),
+            ),
+            ("rev-parse --verify -q tree-a^{commit}", Ok("tree-a\n")),
+        ]);
+        let reports = analyze_en(&gates, &window(), &git_ancestry_error, Some(repo));
+        assert_eq!(
+            reports[0].flaky.len(),
+            1,
+            "an ancestry error with the commit present still counts"
+        );
     }
 }
