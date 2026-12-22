@@ -66,6 +66,7 @@ mod motor_instalar_recarga;
 mod motor_unico;
 mod nextest_tope;
 mod orca_vistas_cli;
+mod paquete_desde_repo;
 mod pulso_cli;
 mod quien_worktree_cli;
 mod raiz_symlink;

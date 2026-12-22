@@ -82,6 +82,7 @@ jobs:
             relay-linux-x86_64.sha256
             relay-linux-x86_64.tar.gz
             relay-linux-x86_64.tar.gz.sha256
+            install.sh
 
   release:
     name: publish GitHub release
@@ -103,4 +104,5 @@ jobs:
             dist/relay-linux-x86_64.sha256
             dist/relay-linux-x86_64.tar.gz
             dist/relay-linux-x86_64.tar.gz.sha256
+            dist/install.sh
           generate_release_notes: true

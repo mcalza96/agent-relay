@@ -274,3 +274,35 @@ fn nombre_del_paquete_y_manifiesto() {
     assert!(texto.contains("\n  bin/relay\n"));
     assert!(texto.contains("\n  adapters/demo/hook.js\n"));
 }
+
+#[test]
+fn seco_valida_plataforma_entradas_y_binario() {
+    // INSTALAR-UN-COMANDO point 8: `dist build --seco --binario` must
+    // fail exactly where the real build fails — a dry run used to exit
+    // 0 with `--plataforma Linux`, which the build rejects.
+    let tmp = repo_demo();
+    let binario = binario_demo(tmp.path());
+    let rutas = paquete::listar(&relay_git::GitCli, tmp.path()).expect("listar");
+
+    let err = paquete::validar_armado(&rutas, &binario, "Linux")
+        .expect_err("uppercase platform must be rejected");
+    assert!(err.to_string().contains("invalid platform name"), "{err}");
+
+    let sin_templates: Vec<String> = rutas
+        .into_iter()
+        .filter(|r| !r.starts_with("templates"))
+        .collect();
+    let err = paquete::validar_armado(&sin_templates, &binario, "linux-x86_64")
+        .expect_err("missing required entry must be rejected");
+    assert!(err.to_string().contains("templates"), "{err}");
+
+    let rutas = paquete::listar(&relay_git::GitCli, tmp.path()).expect("listar");
+    let err = paquete::validar_armado(&rutas, &tmp.path().join("no-existe"), "linux-x86_64")
+        .expect_err("missing binary must be rejected");
+    assert!(err.to_string().contains("binary does not exist"), "{err}");
+
+    assert_eq!(
+        paquete::validar_armado(&rutas, &binario, "linux-x86_64").expect("valid"),
+        "relay-linux-x86_64.tar.gz"
+    );
+}
