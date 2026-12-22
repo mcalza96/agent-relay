@@ -18,6 +18,7 @@ mod flujos_skill;
 mod instalar;
 mod instalar_un_comando;
 mod install_sin_atajos_py;
+mod install_windows;
 mod nombre_skill;
 mod skill_atomica;
 mod skill_decisiones;

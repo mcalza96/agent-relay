@@ -83,6 +83,7 @@ jobs:
             relay-linux-x86_64.tar.gz
             relay-linux-x86_64.tar.gz.sha256
             install.sh
+            install.ps1
 
   build-windows:
     name: build Windows x86_64 (experimental)
@@ -134,6 +135,7 @@ jobs:
             dist/relay-linux-x86_64.tar.gz
             dist/relay-linux-x86_64.tar.gz.sha256
             dist/install.sh
+            dist/install.ps1
           generate_release_notes: true
       # The Windows assets ride along only when the experimental job
       # produced them; a missing package never fails the release.

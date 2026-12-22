@@ -96,12 +96,12 @@ command to run and what you should see.
 
 ### 1. Requirements
 
-- macOS, or Linux on `x86_64` (Windows is not supported).
+- macOS, or Linux on `x86_64`; Windows on `x86_64` is experimental (see step 2).
 - `git`, and your project inside a git repository.
 - `gh` (the GitHub CLI), installed and logged in: run `gh auth login` if it is not.
 - A supported agent harness on your `PATH` (see `adapters/` — for example opencode or
   Claude Code).
-- For the installer in step 2: `curl`, `tar` and a SHA-256 tool (`sha256sum` or `shasum`).
+- For the Unix installer in step 2: `curl`, `tar` and a SHA-256 tool (`sha256sum` or `shasum`); the Windows installer uses the `tar` that ships with Windows. On Windows, Git for Windows must be installed (relay uses its `sh`).
 
 `relay setup` (step 3) checks these and names the fix for each missing one; it never
 installs programs for you.
@@ -113,6 +113,13 @@ to run.
 
 ```sh
 curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh
+relay --version
+```
+
+On Windows (experimental), in PowerShell:
+
+```powershell
+irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex
 relay --version
 ```
 
