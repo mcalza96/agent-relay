@@ -1833,15 +1833,18 @@ fn gh_falso(bin: &Path, marker: &Path) {
          else echo 'gh falso: no' >&2; exit 1; fi\n",
         marker.display()
     );
-    let gh = bin.join("gh");
-    std::fs::write(&gh, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permisos = std::fs::metadata(&gh).unwrap().permissions();
-        permisos.set_mode(0o755);
-        std::fs::set_permissions(&gh, permisos).unwrap();
-    }
+    // On Windows a shebang script on PATH is not executable: the double
+    // goes through `write_double`, which writes the `.cmd` spelling.
+    let cmd = format!(
+        "@echo off\n\
+         if not \"%~1\"==\"pr\" exit /b 1\n\
+         if not \"%~2\"==\"view\" exit /b 1\n\
+         if exist \"{}\" echo {{\"state\":\"MERGED\",\"mergeCommit\":null}}\n\
+         if not exist \"{}\" echo {{\"state\":\"OPEN\",\"mergeCommit\":null}}\n",
+        marker.display(),
+        marker.display()
+    );
+    relay_core::testkit::bin::write_double(bin, "gh", &script, &cmd);
 }
 
 // GATE-CANCELA-MERGEADA: a PR merged mid-run aborts at the next phase

@@ -90,7 +90,7 @@ impl State {
             && (self
                 .keys
                 .iter()
-                .any(|k| std::fs::read(tree.join(k)).ok() != std::fs::read(project.join(k)).ok())
+                .any(|k| clave_bytes(&tree.join(k)) != clave_bytes(&project.join(k)))
                 || self
                     .dependencies
                     .iter()
@@ -98,10 +98,83 @@ impl State {
     }
 }
 
+/// A `clave` file as the key sees it: line endings normalized, so the same
+/// lockfile checked out with CRLF (autocrlf on Windows) and written with LF
+/// (an editor, a hand fixture) is still the same key.
+fn clave_bytes(path: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(normalize_line_endings(&String::from_utf8_lossy(&bytes)).into_bytes())
+}
+
+fn normalize_line_endings(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Whether `text` spells an absolute path in either family: `/...` or
+/// `\...` rooted, a drive path (`C:\...` / `C:/...`), or a UNC path. A
+/// drive-relative `C:foo` is not absolute. String-based on purpose:
+/// dep-info text follows the platform that wrote it, and this decision
+/// must read Windows text the same on every agent machine.
+fn is_absolute_path_text(text: &str) -> bool {
+    if text.starts_with('/') || text.starts_with('\\') {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || bytes[2] == b'/' || bytes[2] == b'\\')
+}
+
+fn is_windows_path_text(text: &str) -> bool {
+    text.starts_with("\\\\")
+        || (text.len() >= 2
+            && text.as_bytes()[0].is_ascii_alphabetic()
+            && text.as_bytes()[1] == b':')
+}
+
+/// One spelling for comparing path text: `/` separators, no verbatim
+/// prefix, no trailing slash, and lowercased when the text is a Windows
+/// path (that family compares case-insensitively).
+fn normalized_path_text(text: &str) -> String {
+    let windows = is_windows_path_text(text);
+    let mut normalized = text.replace('\\', "/");
+    if let Some(rest) = normalized.strip_prefix("//?/UNC/") {
+        normalized = format!("//{rest}");
+    } else if let Some(rest) = normalized.strip_prefix("//?/") {
+        normalized = format!("/{rest}");
+    } else if let Some(rest) = normalized.strip_prefix("//./") {
+        normalized = format!("/{rest}");
+    }
+    while normalized.len() > 1 && normalized.ends_with('/') {
+        normalized.pop();
+    }
+    if windows {
+        normalized.to_lowercase()
+    } else {
+        normalized
+    }
+}
+
+/// Whether the path text `text` is `root` or below it, segment by segment.
+fn path_text_under(text: &str, root: &str) -> bool {
+    if root.is_empty() {
+        return false;
+    }
+    let input = normalized_path_text(text);
+    let root = normalized_path_text(root);
+    if root.is_empty() {
+        return false;
+    }
+    input == root
+        || input.starts_with(&format!("{root}/"))
+        || (root == "/" && input.starts_with('/'))
+}
+
 /// Relative path inside the tree: not empty, not absolute, no `..`.
 #[must_use]
 pub fn relative(path: &str) -> bool {
-    !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|p| p == "..")
+    !path.is_empty() && !is_absolute_path_text(path) && !path.split(['/', '\\']).any(|p| p == "..")
 }
 
 /// Free-disk measurement and floor the gate guard reads.
@@ -435,7 +508,9 @@ fn store(project: &Path, tree: &Path, keys: &[String]) -> Option<(PathBuf, PathB
     let mut content = String::new();
     for name in keys {
         content.push_str(name);
-        content.push_str(&std::fs::read_to_string(tree.join(name)).unwrap_or_default());
+        content.push_str(&normalize_line_endings(
+            &std::fs::read_to_string(tree.join(name)).unwrap_or_default(),
+        ));
     }
     let hex: String = Sha256::digest(content.as_bytes())
         .iter()
@@ -568,9 +643,29 @@ fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBu
 fn dep_info_inputs(text: &str) -> Vec<PathBuf> {
     dep_info_tokens(text)
         .into_iter()
-        .filter(|p| p.starts_with('/'))
+        .filter(|p| is_absolute_path_text(p))
         .map(PathBuf::from)
         .collect()
+}
+
+/// The deps side of one dep-info line: everything after the rule colon.
+/// A drive colon (`C:`) belongs to the path, never to the rule, so the
+/// first colon that is not a drive colon separates the rule.
+fn dep_info_deps(line: &str) -> &str {
+    for (index, ch) in line.char_indices() {
+        if ch != ':' {
+            continue;
+        }
+        let drive = index == 1
+            && line
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic());
+        if !drive {
+            return &line[index + 1..];
+        }
+    }
+    ""
 }
 
 /// Every input token of one make-style dep-info text, absolute or
@@ -611,7 +706,7 @@ fn dep_info_tokens(text: &str) -> Vec<String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let deps = line.split_once(':').map(|(_, d)| d).unwrap_or("");
+        let deps = dep_info_deps(line);
         inputs.extend(deps.split_whitespace().map(|p| p.replace(SPACE, " ")));
     }
     inputs
@@ -676,9 +771,15 @@ fn tree_root(profile: &Path) -> PathBuf {
 /// the rustup home, and the `/rustc/<commit>/` sysroot sources dep-info
 /// may record. Anything else absolute recorded outside this tree was
 /// recorded by another tree.
-fn shared_input(input: &Path) -> bool {
+fn shared_input_text(text: &str) -> bool {
     let (cargo_home, rustup_home) = shared_roots();
-    shared_input_with_roots(input, cargo_home.as_deref(), rustup_home.as_deref())
+    let cargo = cargo_home
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned());
+    let rustup = rustup_home
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned());
+    shared_input_text_with_roots(text, cargo.as_deref(), rustup.as_deref())
 }
 
 /// The shared roots resolved from the environment: the variable when set
@@ -696,23 +797,37 @@ fn shared_roots() -> (Option<PathBuf>, Option<PathBuf>) {
 }
 
 /// Pure shared-root decision over roots already resolved: a missing (or
-/// empty) root never counts as shared.
+/// empty) root never counts as shared. Text-based, so a Windows path
+/// (`C:\...`, `C:/...`) reads the same on every platform: on Windows a
+/// `Path` built from `/otro` is rooted but not absolute, and a token that
+/// never starts with `/` would never be classified at all.
+#[cfg(test)]
 fn shared_input_with_roots(
     input: &Path,
     cargo_home: Option<&Path>,
     rustup_home: Option<&Path>,
 ) -> bool {
-    if input.starts_with("/rustc") {
+    let text = input.to_string_lossy().into_owned();
+    let cargo = cargo_home.map(|p| p.to_string_lossy().into_owned());
+    let rustup = rustup_home.map(|p| p.to_string_lossy().into_owned());
+    shared_input_text_with_roots(&text, cargo.as_deref(), rustup.as_deref())
+}
+
+fn shared_input_text_with_roots(
+    text: &str,
+    cargo_home: Option<&str>,
+    rustup_home: Option<&str>,
+) -> bool {
+    let key = normalized_path_text(text);
+    if key == "/rustc" || key.starts_with("/rustc/") {
         return true;
     }
-    let under = |root: Option<&Path>| {
-        root.is_some_and(|r| !r.as_os_str().is_empty() && input.starts_with(r))
-    };
+    let under = |root: Option<&str>| root.is_some_and(|r| path_text_under(text, r));
     under(cargo_home) || under(rustup_home)
 }
 
 /// An absolute dep-info input that belongs to another tree: not under
-/// this tree and not under a shared root (see [`shared_input`]).
+/// this tree and not under a shared root (see [`shared_input_text`]).
 fn foreign_input(input: &Path, tree: &Path) -> bool {
     let (cargo_home, rustup_home) = shared_roots();
     foreign_input_with_roots(input, tree, cargo_home.as_deref(), rustup_home.as_deref())
@@ -726,9 +841,22 @@ fn foreign_input_with_roots(
     cargo_home: Option<&Path>,
     rustup_home: Option<&Path>,
 ) -> bool {
-    input.is_absolute()
-        && !input.starts_with(tree)
-        && !shared_input_with_roots(input, cargo_home, rustup_home)
+    let text = input.to_string_lossy().into_owned();
+    let tree = tree.to_string_lossy().into_owned();
+    let cargo = cargo_home.map(|p| p.to_string_lossy().into_owned());
+    let rustup = rustup_home.map(|p| p.to_string_lossy().into_owned());
+    foreign_input_text_with_roots(&text, &tree, cargo.as_deref(), rustup.as_deref())
+}
+
+fn foreign_input_text_with_roots(
+    text: &str,
+    tree: &str,
+    cargo_home: Option<&str>,
+    rustup_home: Option<&str>,
+) -> bool {
+    is_absolute_path_text(text)
+        && !path_text_under(text, tree)
+        && !shared_input_text_with_roots(text, cargo_home, rustup_home)
 }
 
 /// Drop every compile unit that is not provably tree-independent
@@ -760,7 +888,7 @@ fn only_shared(tokens: &[String]) -> bool {
     !tokens.is_empty()
         && tokens
             .iter()
-            .all(|t| t.starts_with('/') && shared_input(Path::new(t)))
+            .all(|t| is_absolute_path_text(t) && shared_input_text(t))
 }
 
 /// Current layout: one unit per `build/<pkg>/<unit>/` directory.
@@ -2074,6 +2202,76 @@ mod tests {
         let shared = Path::new("/compartido/registry/src/lib.rs");
         assert!(shared_input_with_roots(shared, Some(cargo), None));
         assert!(!foreign_input_with_roots(shared, tree, Some(cargo), None));
+    }
+
+    #[test]
+    fn windows_dep_info_text_is_classified_on_any_platform() {
+        // Windows cargo dep-info: drive-letter target and deps, `\`
+        // separators, a CRLF continuation, and a forward-slash shared
+        // input. The same text must classify identically everywhere.
+        let text = concat!(
+            r"C:\Users\synthetic\trees\alpha\target\debug\deps\libsynthetic-1abc.rlib: C:\Users\synthetic\trees\alpha\src\lib.rs \",
+            "\r\n",
+            r"C:/Users/Synthetic/.cargo/registry/src/libsynthetic/lib.rs src\relative.rs",
+            "\n",
+        );
+        let alpha_src = r"C:\Users\synthetic\trees\alpha\src\lib.rs";
+        let shared_src = "C:/Users/Synthetic/.cargo/registry/src/libsynthetic/lib.rs";
+        assert_eq!(
+            dep_info_tokens(text),
+            vec![
+                alpha_src.to_string(),
+                shared_src.to_string(),
+                r"src\relative.rs".to_string(),
+            ]
+        );
+        let inputs = dep_info_inputs(text);
+        assert_eq!(inputs.len(), 2, "only the absolute inputs: {inputs:?}");
+        assert!(is_absolute_path_text(alpha_src));
+        assert!(is_absolute_path_text(shared_src));
+        assert!(!is_absolute_path_text(r"src\relative.rs"));
+        assert!(!is_absolute_path_text("C:relative.rs"));
+        let beta = r"C:\Users\synthetic\trees\beta";
+        let cargo = r"c:\users\synthetic\.cargo";
+        assert!(foreign_input_text_with_roots(
+            alpha_src,
+            beta,
+            Some(cargo),
+            None
+        ));
+        assert!(!foreign_input_text_with_roots(
+            shared_src,
+            beta,
+            Some(cargo),
+            None
+        ));
+        assert!(!foreign_input_text_with_roots(
+            r"C:\Users\synthetic\trees\beta\src\lib.rs",
+            beta,
+            Some(cargo),
+            None
+        ));
+        assert!(shared_input_text_with_roots(shared_src, Some(cargo), None));
+        assert!(!shared_input_text_with_roots(alpha_src, Some(cargo), None));
+    }
+
+    #[test]
+    fn clave_files_with_different_line_endings_are_the_same_key() {
+        let project = tempfile::tempdir().unwrap();
+        let tree = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tree.path().join("vendor")).unwrap();
+        std::fs::write(tree.path().join("lock.txt"), "v2\r\n").unwrap();
+        std::fs::write(project.path().join("lock.txt"), "v2\n").unwrap();
+        let state = State {
+            dependencies: vec!["vendor".to_string()],
+            caches: Vec::new(),
+            keys: vec!["lock.txt".to_string()],
+            install: Some("true".to_string()),
+        };
+        assert!(!state.needs_install(project.path(), tree.path()));
+        std::fs::write(project.path().join("lock.txt"), "v1\n").unwrap();
+        assert!(state.needs_install(project.path(), tree.path()));
+        assert_eq!(normalize_line_endings("a\r\nb\rc\n"), "a\nb\nc\n");
     }
 
     #[test]

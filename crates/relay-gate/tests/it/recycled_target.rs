@@ -433,13 +433,17 @@ fn a_switched_off_pilot_validates_but_reads_as_absent() {
     );
 }
 
-/// The shared cargo home the way the reader resolves it (test mirror).
+/// The shared cargo home the way the reader resolves it (test mirror):
+/// `CARGO_HOME`, else `casa()` plus `.cargo` — on Windows `casa()` finds
+/// `USERPROFILE` when `HOME` is unset, which a bare `HOME` read misses.
 fn shared_root_like() -> PathBuf {
     std::env::var_os("CARGO_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cargo")
+            relay_core::entorno::casa()
+                .unwrap_or_default()
+                .join(".cargo")
         })
 }
 
@@ -568,7 +572,10 @@ fn a_target_seeded_from_another_tree_rebuilds_this_trees_code() {
     let removed = sanitize_recycled_target(&b.path().join("target"));
     assert!(
         removed.iter().any(|p| {
-            p.extension().is_some_and(|e| e == "d") || p.to_string_lossy().contains("/fingerprint/")
+            p.extension().is_some_and(|e| e == "d")
+                || p.to_string_lossy()
+                    .replace('\\', "/")
+                    .contains("/fingerprint/")
         }),
         "the foreign units are dropped, got {removed:?}"
     );
@@ -576,9 +583,22 @@ fn a_target_seeded_from_another_tree_rebuilds_this_trees_code() {
     assert!(ok, "the seeded target rebuilds: {output}");
     let (ok, output) = cargo(b.path(), &["run", "-q"]);
     assert!(ok, "the binary runs: {output}");
-    let b_root = std::fs::canonicalize(b.path()).unwrap();
+    // `WHERE` is the manifest dir as cargo spelled it (short names and
+    // verbatim prefixes differ from `canonicalize` on Windows): compare
+    // the final segment, which names this temp tree and no other.
+    let normalized = output.replace('\\', "/");
+    let where_val = normalized
+        .split("WHERE=")
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let ends_with = |dir: &Path| {
+        dir.file_name()
+            .is_some_and(|n| where_val.ends_with(&format!("/{}", n.to_string_lossy())))
+    };
     assert!(
-        output.contains("VAL=2") && output.contains(&format!("WHERE={}", b_root.display())),
+        output.contains("VAL=2") && ends_with(b.path()) && !ends_with(a.path()),
         "B runs its own code, not A's: {output}"
     );
 }
