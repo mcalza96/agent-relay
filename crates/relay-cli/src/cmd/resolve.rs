@@ -2,8 +2,10 @@
 //! the supervisor's single exit from an escalated order (ESTADO-ESCALADO).
 //!
 //! The act lives in [`relay_engine_entrega::resolve`]; this module only parses the
-//! arguments and wires the real git and forge.
+//! arguments and wires the real git, forge and signing identity.
 
+use crate::identidad::Identidad;
+use relay_engine_entrega::resolve::{resolver, Resolucion};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::Path;
@@ -33,15 +35,32 @@ pub fn run(args: &[String]) -> i32 {
     let motivo = (posiciones.len() > 3).then(|| posiciones[3..].join(" "));
     let relay =
         relay_core::entorno::exe_actual().unwrap_or_else(|| Path::new("relay").to_path_buf());
-    match relay_engine_entrega::resolve::resolver(
-        Path::new(inbox),
+    let root = match relay_core::inbox::require_inbox(Path::new(inbox)) {
+        Ok(root) => root,
+        Err(e) => {
+            eprintln!("relay resolve: {e}");
+            return 1;
+        }
+    };
+    let identidad = match crate::raiz::raiz_repo() {
+        Some(repo) => Identidad::de(&repo),
+        None if *accion == "approve" => {
+            eprintln!("relay resolve: {}", crate::raiz::ROOT_NOT_FOUND);
+            return 1;
+        }
+        None => Identidad::default(),
+    };
+    let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
+    match resolver(&Resolucion {
         pedido,
         accion,
-        motivo.as_deref(),
-        &GitCli,
-        &GhCli,
-        &relay,
-    ) {
+        motivo: motivo.as_deref(),
+        buzon: buzon.trim(),
+        firmante: &identidad.firmante(&root),
+        git: &GitCli,
+        forja: &GhCli,
+        relay: &relay,
+    }) {
         Ok(fila) => {
             println!("{fila}");
             0

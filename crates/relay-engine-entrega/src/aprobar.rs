@@ -64,7 +64,7 @@ fn sin_preview_de_pr(a: &Aprobacion) -> Result<(), String> {
 }
 
 /// Roles the signing mailbox holds (both when po and tecnica coincide).
-fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
+pub(crate) fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
     let ocupados: Vec<String> = ["po", "tecnica"]
         .iter()
         .filter(|r| !buzon.is_empty() && buzon_de_rol_en(root, r).as_deref() == Some(buzon))

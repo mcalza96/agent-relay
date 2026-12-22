@@ -5,9 +5,6 @@
 //! without waiting for the review lenses and records its motive.
 
 use crate::args::{flag_present, flag_validado, posicional};
-use relay_config::roles;
-use relay_engine::avisos_real::config_de;
-use relay_engine_base::firmante::{adapters, dir_adapters, Firmante, SistemaReal};
 use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
 use relay_engine_servicio::decision_dueno::{exigir_decision_dueno, Exigencia};
 use relay_git::arbol::GitCli;
@@ -99,16 +96,8 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         })?;
     }
     let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
-    let lista = adapters(&dir_adapters(&repo));
-    let propio = roles::harness(&config_de(&repo).roles_vigentes(), "dev")
-        .unwrap_or_default()
-        .to_string();
-    let firmante = Firmante {
-        root,
-        adapters: &lista,
-        propio: &propio,
-        sistema: &SistemaReal,
-    };
+    let identidad = crate::identidad::Identidad::de(&repo);
+    let firmante = identidad.firmante(root);
     let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     aprobar(&Aprobacion {
         root,
