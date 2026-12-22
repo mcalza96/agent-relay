@@ -1,10 +1,8 @@
 //! `Harness` trait: the seam the engine wakes through.
 //!
-//! Ports the driver contract from `wakeup/wake_core.py`: three operations
-//! (`encontrar_sesion`, `ocupada`, `entregar`) plus the anchor-compaction
-//! probe. The nucleus never names a harness and never reads its store:
-//! everything harness-specific arrives injected here. Only the trait lives
-//! in this ticket; adapters implement it in RUST-90/91.
+//! Three operations (`encontrar_sesion`, `ocupada`, `entregar`) plus the
+//! optional ones a harness may support. The nucleus never names a harness
+//! and never reads its store: everything harness-specific arrives here.
 
 #![forbid(unsafe_code)]
 

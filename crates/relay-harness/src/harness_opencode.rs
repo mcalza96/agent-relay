@@ -1,9 +1,7 @@
 //! The opencode `Harness`: registry bindings over the store + service CLI.
 //!
-//! Ports the driver side of `adapters/opencode/harness.py`: session lookup
-//! from the registry (`sessions.sesion`/`current`: bound while the entry
-//! names this harness and no creation is pending), busyness and compaction
-//! from the store ([`Opencode`][crate::sesion::Opencode]), delivery through
+//! Session lookup from the registry (bound while the entry names this harness
+//! and no creation is pending), busyness and compaction from the store ([`Opencode`][crate::sesion::Opencode]), delivery through
 //! the injected [`ApiOpencode`] seam. Production shells `opencode api …`
 //! ([`CliApi`], mirroring `sessions.api` plus M-2445). Only the wake nucleus
 //! drives this; quota pauses stay with the launcher.
@@ -222,8 +220,7 @@ struct Registro {
 }
 
 /// The opencode adapter of [`Harness`]: registry on top, store below,
-/// service behind. `session.compact` and `session.interrupt` ride the same
-/// seam; they arrive with the callers that own them (RUST-91B owns `wake.py`).
+/// service behind.
 pub struct OpencodeHarness<A> {
     tienda: Opencode,
     registros: HashMap<String, Registro>,

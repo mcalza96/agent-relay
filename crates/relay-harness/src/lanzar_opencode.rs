@@ -1,6 +1,5 @@
-//! How the launcher starts an opencode dev (RUST-91A-LANZADOR): ports the
-//! command of `adapters/opencode/lanzar.py::lanzar` and `harness._session_id`.
-//! Running the process lives with the launcher.
+//! How the launcher starts an opencode dev: its command and the session id
+//! its output carries. Running the process lives with the launcher.
 
 use serde_json::{json, Value};
 
