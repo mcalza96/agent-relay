@@ -523,6 +523,172 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     assert_eq!(book(g.path())[1]["modo"], "completa");
 }
 
+// GATE-FASES-POR-DIFF: the full branch exports the resolved base and the
+// tip to its phases, so a phase guard can diff what it must judge even
+// when no selection ran.
+#[test]
+fn a_full_gate_without_selection_exports_gate_base_and_head() {
+    let out = tempfile::tempdir().unwrap();
+    let rango = out.path().join("rango.txt");
+    let (r, g, base) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
+            rango.display()
+        ),
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("otro"), "x").unwrap();
+    r.git(&["add", "otro"]).unwrap();
+    r.git(&["commit", "-q", "-m", "head over base"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let req = FullRequest {
+        gate_base: Some(base.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(
+        std::fs::read_to_string(&rango).unwrap().trim(),
+        format!("{base}..{head}")
+    );
+}
+
+// GATE-FASES-POR-DIFF round 2: a gate_base resolved to the tip itself
+// (the inherited-red rerun of the base tree, heredado.rs) must not export
+// the pair: an empty base..tip diff would let every guarded phase skip
+// and read the base tree as a complete green. With both absent the
+// guards fail closed and run, as they did before the pair existed.
+#[cfg(unix)]
+#[test]
+fn a_full_gate_with_gate_base_equal_to_head_leaves_guards_to_run() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("guardas.txt");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let (r, g, head) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && if bash {} clippy; then echo clippy >> {}; fi && if bash {} windows; then echo windows >> {}; fi\"\njunit = \"r/a.xml\"\n",
+            script.display(),
+            runs.display(),
+            script.display(),
+            runs.display(),
+        ),
+        &[],
+    );
+    let req = FullRequest {
+        gate_base: Some(head.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(
+        std::fs::read_to_string(&runs).unwrap(),
+        "clippy\nwindows\n",
+        "both guards fail closed when gate_base resolves to the tip"
+    );
+}
+
+#[cfg(unix)] // the guard is the bash script the POSIX merge gate runs
+fn gate_phase_runs(app: &Path, phase: &str, base: Option<&str>, head: &str) -> bool {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script)
+        .arg(phase)
+        .current_dir(app)
+        .env("GATE_HEAD", head);
+    match base {
+        Some(base) => {
+            cmd.env("GATE_BASE", base);
+        }
+        None => {
+            cmd.env_remove("GATE_BASE");
+        }
+    }
+    cmd.status().unwrap().success()
+}
+
+// GATE-FASES-POR-DIFF: docs-only diff skips both phases, a plain `.rs`
+// runs clippy only, a platform-marked `.rs` and a manifest change run
+// both, and a missing GATE_BASE fails closed to both.
+#[cfg(unix)]
+#[test]
+fn gate_phases_script_skips_only_what_the_diff_cannot_change() {
+    let (mut r, _g, base) = repo("junit = \"r/a.xml\"\n", &[]);
+    let app = r.app().to_path_buf();
+
+    r.write("docs.md", "x").unwrap();
+    let head = r.commit("docs only").unwrap();
+    assert!(!gate_phase_runs(&app, "clippy", Some(&base), &head));
+    assert!(!gate_phase_runs(&app, "windows", Some(&base), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub fn x() {}\n").unwrap();
+    let head = r.commit("plain rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(!gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "#[cfg(unix)]\npub fn x() {}\n")
+        .unwrap();
+    let head = r.commit("marked rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    // A large marked `.rs` whose marker sits on line 1 must still run
+    // windows: `git grep` without a pipe cannot die of SIGPIPE there.
+    let prev = head;
+    let mut grande = String::from("#[cfg(unix)]\npub fn g() {}\n");
+    grande.push_str(&"// padding\n".repeat(20_000));
+    assert!(grande.len() > 200 * 1024);
+    r.write("crates/demo/lib.rs", &grande).unwrap();
+    let head = r.commit("large marked rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write(
+        "crates/demo/lib.rs",
+        "#[cfg(not(windows))]\npub fn n() {}\n",
+    )
+    .unwrap();
+    let head = r.commit("cfg not windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub const W: bool = cfg!(windows);\n")
+        .unwrap();
+    let head = r.commit("cfg bang windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub const U: bool = cfg!(unix);\n")
+        .unwrap();
+    let head = r.commit("cfg bang unix rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write(
+        "crates/demo/lib.rs",
+        "#[cfg(not(any(unix, windows)))]\npub fn n() {}\n",
+    )
+    .unwrap();
+    let head = r.commit("cfg not any unix windows rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("Cargo.lock", "version = 4\n").unwrap();
+    let head = r.commit("lockfile").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    assert!(gate_phase_runs(&app, "clippy", None, &head));
+    assert!(gate_phase_runs(&app, "windows", None, &head));
+}
+
 /// One unit of the selection tests: a crate manifest (with `deps` as
 /// dev-dependencies) and an empty library.
 fn unidad(nombre: &str, deps: &[&str]) -> Vec<(String, String)> {
