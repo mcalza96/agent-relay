@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 pub mod autoexec;
-pub mod capacidades_harness;
 pub mod checks_registro;
 pub mod decision_dueno;
 pub mod decisiones_entrega;
@@ -17,7 +16,6 @@ pub mod ops_worktree;
 pub mod reencolar;
 pub mod registro_git;
 pub mod registro_preview;
-pub mod registro_reemplazo;
 pub mod reposo_macos;
 pub mod sondeo;
 pub mod wakeup_config;

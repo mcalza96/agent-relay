@@ -79,7 +79,6 @@ fn correr(c: &Caso, reciente: &str) -> Result<Value, String> {
         reciente_head: reciente,
         base: Some("b4se"),
         cupo: json!({"estado": "ok"}),
-        cambia_matriz: false,
         excepcion: None,
         git: &GitCli,
         forja: &f,

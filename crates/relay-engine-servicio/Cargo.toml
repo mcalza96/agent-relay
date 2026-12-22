@@ -11,7 +11,6 @@ workspace = true
 relay-avisos = { path = "../relay-avisos" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
-relay-dist = { path = "../relay-dist" }
 relay-engine-base = { path = "../relay-engine-base" }
 relay-gate = { path = "../relay-gate" }
 relay-git = { path = "../relay-git" }

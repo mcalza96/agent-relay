@@ -31,7 +31,6 @@ pub struct Completar<'a> {
     pub reciente_head: &'a str,
     pub base: Option<&'a str>,
     pub cupo: Value,
-    pub cambia_matriz: bool,
     pub excepcion: Option<&'a str>,
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
@@ -297,9 +296,6 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         ));
     }
     let mut datos = c.observado.clone();
-    if c.cambia_matriz {
-        datos.insert("harness_matrix_gate".into(), Value::Bool(true));
-    }
     match c.excepcion {
         Some(e) => datos.insert("sin_rojo".into(), Value::String(e.to_string())),
         None => datos.insert("rojo".into(), json!({"base": c.base, "head": head})),

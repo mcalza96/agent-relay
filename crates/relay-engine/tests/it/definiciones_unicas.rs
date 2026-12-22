@@ -194,16 +194,15 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-rules/src/trailer.rs",
         ],
     ),
-    // `es_id` names four different domains: `D-<n>` directives
-    // (`ancla_check`), ticket ids (`core::ticket_id`), `M-N`/`D-N` word ids
-    // with prefix (`decision_dueno`) and identifier chars (`token`).
+    // `es_id` names three different domains: `D-<n>` directives
+    // (`ancla_check`), ticket ids (`core::ticket_id`) and `M-N`/`D-N` word
+    // ids with prefix (`decision_dueno`).
     (
         "es_id",
         &[
             "relay-board/src/ancla_check.rs",
             "relay-core/src/ticket_id.rs",
             "relay-engine-servicio/src/decision_dueno.rs",
-            "relay-rules/src/token.rs",
         ],
     ),
     ("head_registrado", &["relay-request/src/recibos.rs"]),

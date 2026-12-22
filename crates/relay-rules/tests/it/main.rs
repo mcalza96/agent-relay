@@ -4,7 +4,6 @@
 //! `sh scripts/consolidate-tests.sh relay-rules`; re-run it after
 //! adding a file instead of hand-editing).
 
-mod capacidades;
 mod ci_windows_bloqueante;
 mod paridad;
 mod snapshots;

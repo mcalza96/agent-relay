@@ -93,7 +93,6 @@ fn registrar(c: &Caso, id: &str, data: &Value, head: &str) -> Result<Value, Stri
         reciente_head: head,
         base: Some("b4se"),
         cupo: json!({"estado": "ok"}),
-        cambia_matriz: false,
         excepcion: None,
         git: &GitCli,
         forja: &f,
