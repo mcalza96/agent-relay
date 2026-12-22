@@ -17,7 +17,7 @@ fn deja_el_buzon_tal_cual() {
     for marca in [".relay", ".lanzar"] {
         let buzon = tmp.path().join(marca.trim_start_matches('.'));
         std::fs::create_dir_all(buzon.join(marca)).expect("buzon");
-        let esperado = relay_core::fs::canonical(&buzon).expect("canonico");
+        let esperado = relay_core::fs::absolute_as_typed(&buzon).expect("canonico");
         assert_eq!(require_inbox(&buzon), Ok(esperado), "{marca}");
     }
 }
@@ -28,7 +28,7 @@ fn resuelve_la_gestion_a_su_inbox() {
     let gestion = tmp.path().join("gestion");
     let inbox = gestion.join("inbox");
     std::fs::create_dir_all(inbox.join(".lanzar")).expect("inbox");
-    let esperado = relay_core::fs::canonical(&inbox).expect("canonico");
+    let esperado = relay_core::fs::absolute_as_typed(&inbox).expect("canonico");
     assert_eq!(require_inbox(&gestion), Ok(esperado.clone()));
     // El inbox mismo no se re-resuelve.
     assert_eq!(require_inbox(&inbox), Ok(esperado));
@@ -100,7 +100,7 @@ fn arg_mailbox_markers_pass_through() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let relay = tmp.path().join("mbox");
     std::fs::create_dir_all(relay.join(".relay")).expect("relay marker");
-    let expected = relay_core::fs::canonical(&relay).expect("canonical");
+    let expected = relay_core::fs::absolute_as_typed(&relay).expect("canonical");
     assert_eq!(
         require_inbox_arg(Some(&relay.to_string_lossy()), USAGE),
         Ok(expected)
@@ -108,7 +108,7 @@ fn arg_mailbox_markers_pass_through() {
     let view = tmp.path().join("view");
     std::fs::create_dir_all(&view).expect("view");
     std::fs::write(view.join("claude.md"), "view\n").expect("claude.md");
-    let expected = relay_core::fs::canonical(&view).expect("canonical");
+    let expected = relay_core::fs::absolute_as_typed(&view).expect("canonical");
     assert_eq!(
         require_inbox_arg(Some(&view.to_string_lossy()), USAGE),
         Ok(expected)
@@ -120,7 +120,7 @@ fn arg_gestion_resolves_to_its_marked_inbox() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let gestion = tmp.path().join("gestion");
     std::fs::create_dir_all(gestion.join("inbox").join(".relay")).expect("inbox");
-    let expected = relay_core::fs::canonical(&gestion.join("inbox")).expect("canonical");
+    let expected = relay_core::fs::absolute_as_typed(&gestion.join("inbox")).expect("canonical");
     assert_eq!(
         require_inbox_arg(Some(&gestion.to_string_lossy()), USAGE),
         Ok(expected)

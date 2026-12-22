@@ -79,11 +79,16 @@ fn old_tagged_dir_without_holder_goes() {
     }
     let root = tempfile::tempdir().unwrap();
     let dir = build_dir(root.path(), "base-19m", false, true);
+    // The sweep names the resolved path; the temp root may be spelled short.
+    let resolved = relay_core::fs::canonical(&dir).unwrap();
     let lines = sweep_tmp_orphans(&roots(&root), &live_none(), THRESHOLD_H, now());
     assert!(!dir.exists(), "swept: {lines:?}");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("tmp-orphan "), "{lines:?}");
-    assert!(lines[0].contains(&dir.display().to_string()), "{lines:?}");
+    assert!(
+        lines[0].contains(&resolved.display().to_string()),
+        "{lines:?}"
+    );
     assert!(lines[0].contains("freed"), "{lines:?}");
     assert!(lines[0].contains("bytes"), "{lines:?}");
 }
