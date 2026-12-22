@@ -127,6 +127,10 @@ impl<G: Git> Real<'_, G> {
                 m.insert("error".into(), Value::Null);
             }
         }
+        // `entry` no longer carries the claim keys, and `reserva::escribir`
+        // removes whatever the stored row still has that the document does
+        // not name; the `mover` write below then merges over the row this
+        // write just cleaned (the trait's `mover` takes no removals).
         let _ = self.escribir(entry);
         if retener {
             self.avisar(

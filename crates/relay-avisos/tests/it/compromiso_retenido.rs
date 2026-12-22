@@ -61,11 +61,25 @@ fn recibo(
     if let Some(motivo) = retenido {
         datos["retenido"] = serde_json::Value::String(motivo.to_string());
     }
-    relay_log::registrar_recibo(
+    // RECIBO-QUITA-CAMPOS: this helper writes complete documents, so the
+    // keys the stored row carries and this document does not (the
+    // `soltar` case: no `retenido`) leave through the explicit removal —
+    // the one way a live write drops a key.
+    let guardado = relay_log::mostrar_recibo(&base, inbox, &id)
+        .expect("stored row")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let quitar: Vec<&str> = guardado
+        .keys()
+        .filter(|c| datos.get(*c).is_none() && !c.starts_with('_'))
+        .map(String::as_str)
+        .collect();
+    relay_log::registrar_recibo_con_quitar(
         &mut base,
         inbox,
         &id,
         &datos,
+        &quitar,
         "2026-12-12T00:00:00Z",
         "test",
         &format!("r-{n}"),

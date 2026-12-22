@@ -888,7 +888,9 @@ fn proyectar(
     // The reader prefers the live `.delivery`: write back where it reads, not
     // to the state's suffix. A `lanzado` receipt in `.delivery` got its
     // resume count in `.json.claim`, read 1 every tick, and resumed one
-    // delivered dev 18 times in 30 minutes (MEC_OP, 12-11).
+    // delivered dev 18 times in 30 minutes (MEC_OP, 12-11). The `_ruta`
+    // only carries that suffix now; the removed keys travel explicitly
+    // below, so they stay removed even with no `.delivery` file.
     let viva = inbox.join(".lanzar").join(format!("{id}.delivery"));
     if viva.is_file() && !mapa.contains_key("_ruta") {
         mapa.insert("_ruta".to_string(), Value::from(viva.display().to_string()));
@@ -908,11 +910,12 @@ fn proyectar(
     // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro de
     // su transacción; un prefijo fijo hacía fallar toda proyección
     // posterior a la primera.
-    relay_log::registrar_recibo(
+    relay_log::registrar_recibo_con_quitar(
         &mut base,
         inbox,
         &pid,
         &actual,
+        quitar,
         cuando,
         "motor",
         relay_log::Origen::numerado(format!("motor-avanzar/{id}")),

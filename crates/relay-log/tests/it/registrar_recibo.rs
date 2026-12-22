@@ -4,8 +4,8 @@ use relay_core::ids::PedidoId;
 use relay_log::{
     conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
     recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
-    recibos_vivos_con_ruta, registrar_latido, registrar_recibo, ruta_db, show_deliveries,
-    show_queue, verificar, Error,
+    recibos_vivos_con_ruta, registrar_latido, registrar_recibo, registrar_recibo_con_quitar,
+    ruta_db, show_deliveries, show_queue, verificar, Error,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -125,15 +125,40 @@ fn proyecto_datos(
             .collect()
     };
     for (k, paso) in pasos.iter().enumerate() {
-        valor(registrar_recibo(
-            &mut base,
-            &raiz,
-            &id,
-            paso,
-            "2026-12-03T00:00:00Z",
-            "dev-test",
-            &format!("{origen}#{k}"),
-        ));
+        // The final step is the caller's document verbatim (Python parity):
+        // the identity an intermediate step carried and the final document
+        // does not name leaves through the explicit removal, the one way a
+        // live write drops a key.
+        let ultimo = k + 1 == pasos.len() && pasos.len() > 1;
+        if ultimo {
+            let previo = opcion(pasos[k - 1].as_object());
+            let actual = opcion(paso.as_object());
+            let quitar: Vec<&str> = previo
+                .keys()
+                .filter(|c| !actual.contains_key(*c) && !c.starts_with('_'))
+                .map(String::as_str)
+                .collect();
+            valor(registrar_recibo_con_quitar(
+                &mut base,
+                &raiz,
+                &id,
+                paso,
+                &quitar,
+                "2026-12-03T00:00:00Z",
+                "dev-test",
+                &format!("{origen}#{k}"),
+            ));
+        } else {
+            valor(registrar_recibo(
+                &mut base,
+                &raiz,
+                &id,
+                paso,
+                "2026-12-03T00:00:00Z",
+                "dev-test",
+                &format!("{origen}#{k}"),
+            ));
+        }
     }
     (temporal, raiz, base)
 }

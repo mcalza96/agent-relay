@@ -683,6 +683,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["expected"] = json!(e);
         }
         let ruta = qd.join(format!("{uniq}.json"));
+        // RECIBO-QUITA-CAMPOS: `data` is a fresh queue document, so the
+        // stored attempt's un-named keys leave through `reserva::escribir`,
+        // which computes that removal once for every queue write.
         crate::lanzador::reserva::escribir(
             &root,
             &ruta,

@@ -381,11 +381,16 @@ pub fn actualizar_con(
         )
         .map_err(|e| format!("projection of {id} failed: {e}"))?;
     }
-    relay_log::registrar_recibo(
+    relay_log::registrar_recibo_con_quitar(
         &mut base,
         root,
         &pid,
         &Value::Object(carga),
+        &cambio
+            .quitar
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<&str>>(),
         &ahora_txt,
         &actor,
         relay_log::Origen::numerado("relay-request.recibo"),

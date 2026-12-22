@@ -4,7 +4,7 @@
 //! `{"status":"lanzado","id":…}` and wiped the launch identity).
 
 use relay_core::ids::PedidoId;
-use relay_log::{conectar, mostrar_recibo, registrar_recibo, ruta_db};
+use relay_log::{conectar, mostrar_recibo, registrar_recibo, registrar_recibo_con_quitar, ruta_db};
 use serde_json::{json, Value};
 use std::fmt::Debug;
 use tempfile::tempdir;
@@ -184,4 +184,130 @@ fn primera_proyeccion_sin_ruta_proyecta_la_fila() {
     assert_eq!(sufijo, ".delivery");
     let leido = opcion(valor(mostrar_recibo(&base, raiz, &id)));
     assert_eq!(leido["project"], "/tmp/app");
+}
+
+fn ts_guardado(base: &rusqlite::Connection) -> String {
+    valor(
+        base.query_row("SELECT ts FROM recibos WHERE id = ?1", [ID], |fila| {
+            fila.get(0)
+        }),
+    )
+}
+
+fn eventos_guardados(base: &rusqlite::Connection) -> i64 {
+    valor(base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE pedido = ?1",
+        [ID],
+        |fila| fila.get(0),
+    ))
+}
+
+/// RECIBO-QUITA-CAMPOS: an explicit removal over a receipt with no
+/// `.delivery` file deletes the key for good (the merge cannot resurrect
+/// it), and writing the same receipt again neither rewrites the row nor
+/// adds an event.
+#[test]
+fn quitar_explicito_borra_espera_y_la_segunda_pasada_no_escribe() {
+    let (temporal, mut base) = lanzamiento();
+    let raiz = temporal.path();
+    let id = valor(PedidoId::nuevo(ID));
+    assert!(
+        !raiz.join(".lanzar").join(format!("{ID}.delivery")).exists(),
+        "no `.delivery` file: the motor door has no `_ruta` to lean on"
+    );
+    valor(registrar_recibo(
+        &mut base,
+        raiz,
+        &id,
+        &json!({"id": ID, "espera": {"commit": None::<String>, "motivo": "test"}}),
+        "2026-12-12T00:01:00Z",
+        "motor",
+        "motor-espera-1",
+    ));
+    let quitado = valor(registrar_recibo_con_quitar(
+        &mut base,
+        raiz,
+        &id,
+        &json!({"id": ID}),
+        &["espera"],
+        "2026-12-12T00:02:00Z",
+        "motor",
+        "motor-quita-1",
+    ));
+    assert!(quitado.get("espera").is_none(), "espera removed: {quitado}");
+    assert_eq!(quitado["branch"], format!("dev/{ID}"), "identity kept");
+    let leido = opcion(valor(mostrar_recibo(&base, raiz, &id)));
+    assert!(leido.get("espera").is_none(), "espera stays out: {leido}");
+    let (ts, eventos) = (ts_guardado(&base), eventos_guardados(&base));
+    let repetido = valor(registrar_recibo_con_quitar(
+        &mut base,
+        raiz,
+        &id,
+        &json!({"id": ID}),
+        &["espera"],
+        "2026-12-12T00:03:00Z",
+        "motor",
+        "motor-quita-2",
+    ));
+    assert_eq!(
+        repetido, leido,
+        "the identical write answers the stored row"
+    );
+    assert_eq!(ts_guardado(&base), ts, "the row is not rewritten");
+    assert_eq!(eventos_guardados(&base), eventos, "no advance is counted");
+}
+
+/// RECIBO-QUITA-CAMPOS: `_ruta` no longer signals "do not merge". A
+/// payload carrying it still merges over the stored row (unnamed keys
+/// survive), and only an explicit removal drops one.
+#[test]
+fn con_ruta_tambien_fusiona_y_solo_quita_lo_nombrado() {
+    let (temporal, mut base) = lanzamiento();
+    let raiz = temporal.path();
+    let id = valor(PedidoId::nuevo(ID));
+    let con_ruta = |extra: Value| {
+        let mut doc = json!({"id": ID, "_ruta": raiz.join(".lanzar").join(format!("{ID}.delivery")).to_string_lossy()});
+        opcion(doc.as_object_mut()).extend(opcion(extra.as_object()).clone());
+        doc
+    };
+    let fusionado = valor(registrar_recibo(
+        &mut base,
+        raiz,
+        &id,
+        &con_ruta(json!({"commit": "b".repeat(40), "espera": {"motivo": "test"}})),
+        "2026-12-12T00:01:00Z",
+        "motor",
+        "motor-con-ruta-1",
+    ));
+    assert_eq!(fusionado["commit"], "b".repeat(40));
+    assert_eq!(
+        fusionado["branch"],
+        format!("dev/{ID}"),
+        "identity survives `_ruta`"
+    );
+    assert!(
+        fusionado.get("espera").is_some(),
+        "unnamed in the removal: kept"
+    );
+    let quitado = valor(registrar_recibo_con_quitar(
+        &mut base,
+        raiz,
+        &id,
+        &con_ruta(json!({})),
+        &["espera"],
+        "2026-12-12T00:02:00Z",
+        "motor",
+        "motor-con-ruta-2",
+    ));
+    assert!(
+        quitado.get("espera").is_none(),
+        "named removal drops it: {quitado}"
+    );
+    assert_eq!(
+        quitado["branch"],
+        format!("dev/{ID}"),
+        "identity still kept"
+    );
+    let leido = opcion(valor(mostrar_recibo(&base, raiz, &id)));
+    assert!(leido.get("espera").is_none(), "espera stays out: {leido}");
 }

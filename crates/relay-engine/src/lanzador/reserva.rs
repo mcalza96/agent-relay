@@ -18,7 +18,11 @@ const SUFIJOS: [&str; 5] = [
     ".delivery",
 ];
 
-/// Writes `datos` as the queue file `ruta` of `inbox` through `relay-log`.
+/// Writes `datos` as the queue file `ruta` of `inbox` through `relay-log`:
+/// the single queue writer. Every caller hands the complete queue document,
+/// so the stored keys it does not name (except `_`-prefixed ones) leave as
+/// an explicit removal list — the wholesale drop the pre-merge `_ruta`
+/// replacement made, now computed once here instead of per caller.
 pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Result<Value, String> {
     let texto = ruta.display().to_string();
     let nombre = ruta
@@ -49,13 +53,28 @@ pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Resul
     carga.insert("_sufijo".into(), json!(sufijo));
     carga.insert("_ruta".into(), json!(texto));
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    // The stored keys this document does not name leave explicitly: the
+    // merge in `registrar_recibo_con_quitar` would otherwise resurrect
+    // every key the caller removed from its copy (claim keys of a returned
+    // request, the dead attempt's session of a requeued review, …).
+    let quitar: Vec<String> = relay_log::receipt_at_en(Some(&base), inbox, id)
+        .and_then(|d| d.as_object().cloned())
+        .map(|guardado| {
+            guardado
+                .keys()
+                .filter(|c| !c.starts_with('_') && !carga.contains_key(*c))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro de
     // su transacción; aquí solo va el prefijo.
-    relay_log::registrar_recibo(
+    relay_log::registrar_recibo_con_quitar(
         &mut base,
         inbox,
         &pid,
         &Value::Object(carga),
+        &quitar.iter().map(String::as_str).collect::<Vec<&str>>(),
         cuando,
         "lanzador",
         relay_log::Origen::numerado(format!("lanzador/{id}")),

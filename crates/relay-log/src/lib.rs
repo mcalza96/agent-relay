@@ -63,7 +63,7 @@ pub use proyectar_recibo::{
     recibos_vivos_con_ruta, show_deliveries, show_queue, verificar, Informe as InformeVerificacion,
     QueueEntry, CLAIM_SUFFIX, DELIVERY_SUFFIX, DISCARDED_SUFFIX,
 };
-pub use registrar::{registrar, registrar_latido, registrar_recibo};
+pub use registrar::{registrar, registrar_latido, registrar_recibo, registrar_recibo_con_quitar};
 pub use relaunch_cause::{
     discard_usage, launch_usage, parse_revision_cause, review_usage, revision_choice_syntax,
     REVISION_CAUSES,
