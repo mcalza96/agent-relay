@@ -428,38 +428,116 @@ fn remoto_leido(proyecto: &Path) -> LecturaRemoto {
 struct LecturaConfigCheck {
     existe: bool,
     error: Option<String>,
-    gate: Option<String>,
+    /// The declared gate commands as a list (`gate = "x"` is one
+    /// command; `gate = ["x", "y"]` is several shell phases): the row
+    /// decides on the commands themselves, never on their text form.
+    gate_comandos: Vec<String>,
     gate_deducido: Option<&'static str>,
     harness_dev: Option<String>,
 }
 
-/// Runs one git command in `proyecto`; `None` when it could not run.
-fn correr_git(proyecto: &Path, args: &[&str]) -> Option<std::process::Output> {
+/// Runs one git command in `proyecto`; `Err` names why it could not run
+/// (spawn failure), so a broken git is never read as a clean tree.
+fn correr_git(proyecto: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(proyecto)
         .args(args)
         .output()
-        .ok()
+        .map_err(|e| e.to_string())
 }
 
-/// Why `.agent-relay/proyecto.toml` is not committed cleanly, or `None`
-/// when it is tracked, in HEAD and without pending changes.
-fn detalle_config_sin_commit(proyecto: &Path) -> Option<String> {
-    let rel = ".agent-relay/proyecto.toml";
-    let tracked = correr_git(proyecto, &["ls-files", "--error-unmatch", "--", rel])
-        .is_some_and(|s| s.status.success());
-    if !tracked {
-        return Some("not tracked by git".to_string());
+/// Verdict of the committed-config probe: every file `relay setup`
+/// leaves versioned (the config plus the generated tree) tracked, in
+/// HEAD and clean — or which ones are not, or the git error that kept
+/// the probe from deciding (a warning, never a silent `ready`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CommitConfig {
+    Limpio,
+    Faltan(Vec<String>),
+    ErrorGit(String),
+}
+
+/// The versioned files the `config-committed` row guards, in `add`
+/// order: the project config and every generated file.
+fn archivos_versionados() -> Vec<String> {
+    let mut rutas = vec![".agent-relay/proyecto.toml".to_string()];
+    for nombre in relay_gate::arbol_generado::ARCHIVOS_GENERADOS {
+        rutas.push(format!(".agent-relay/{nombre}"));
     }
-    let en_head = correr_git(proyecto, &["cat-file", "-e", &format!("HEAD:{rel}")])
-        .is_some_and(|s| s.status.success());
-    if !en_head {
-        return Some("tracked but not in HEAD (staged but not committed)".to_string());
+    rutas
+}
+
+/// First non-empty line of a git command's stderr, for error messages.
+fn primera_linea(salida: &std::process::Output) -> String {
+    String::from_utf8_lossy(&salida.stderr)
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Probes each versioned file with `git ls-files` + `git status`. An
+/// untracked file (exit 1, pathspec) or pending changes are `Faltan`
+/// naming the file; a git that cannot run or fails otherwise is
+/// `ErrorGit` carrying its message.
+fn verificar_commit_config(proyecto: &Path) -> CommitConfig {
+    let mut faltan: Vec<String> = Vec::new();
+    for rel in archivos_versionados() {
+        let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", &rel]) {
+            Ok(s) => s,
+            Err(e) => {
+                return CommitConfig::ErrorGit(format!(
+                    "`git ls-files --error-unmatch -- {rel}` could not run: {e}"
+                ));
+            }
+        };
+        if !listado.status.success() {
+            let detalle = primera_linea(&listado);
+            // Exit 1 with a pathspec error is the plain untracked case;
+            // anything else (128/fatal, …) is git failing to answer.
+            if listado.status.code() != Some(1) || detalle.starts_with("fatal:") {
+                return CommitConfig::ErrorGit(format!(
+                    "`git ls-files --error-unmatch -- {rel}` failed: {}",
+                    if detalle.is_empty() {
+                        listado.status.to_string()
+                    } else {
+                        detalle
+                    }
+                ));
+            }
+            faltan.push(format!("{rel} (not tracked by git)"));
+            continue;
+        }
+        let estado = match correr_git(proyecto, &["status", "--porcelain", "--", &rel]) {
+            Ok(s) => s,
+            Err(e) => {
+                return CommitConfig::ErrorGit(format!(
+                    "`git status --porcelain -- {rel}` could not run: {e}"
+                ));
+            }
+        };
+        if !estado.status.success() {
+            let detalle = primera_linea(&estado);
+            return CommitConfig::ErrorGit(format!(
+                "`git status --porcelain -- {rel}` failed: {}",
+                if detalle.is_empty() {
+                    estado.status.to_string()
+                } else {
+                    detalle
+                }
+            ));
+        }
+        if !String::from_utf8_lossy(&estado.stdout).trim().is_empty() {
+            faltan.push(format!("{rel} (has uncommitted changes)"));
+        }
     }
-    let sucio = correr_git(proyecto, &["status", "--porcelain", "--", rel])
-        .is_some_and(|s| !String::from_utf8_lossy(&s.stdout).trim().is_empty());
-    sucio.then(|| "has uncommitted changes".to_string())
+    if faltan.is_empty() {
+        CommitConfig::Limpio
+    } else {
+        CommitConfig::Faltan(faltan)
+    }
 }
 
 /// Everything `--check` observed, gathered without writing anything:
@@ -475,7 +553,7 @@ struct LecturaCheck {
     config: LecturaConfigCheck,
     generado: Result<(), String>,
     install: Result<super::dist::ChequeoInstall, String>,
-    config_sin_commit: Option<String>,
+    config_commit: CommitConfig,
     registro: Result<Vec<(String, String)>, String>,
     registro_ruta: PathBuf,
     gestion: Result<PathBuf, String>,
@@ -688,17 +766,22 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     };
     empujar(fila_config, vec![]);
 
-    // gate (a real one: `true` proves nothing)
-    let gate_real = cfg
-        .gate
-        .as_deref()
-        .map(str::trim)
-        .filter(|g| !g.is_empty() && *g != "true");
-    let fila_gate = match gate_real {
-        Some(g) => fila_ready("gate", format!("gate is `{g}`")),
+    // gate (a real one: `true` proves nothing). Decided on the list
+    // of declared commands: ready only when some command is neither
+    // empty nor `true` — `["true"]` or `["true", "true"]` prove
+    // nothing, `["true", "cargo test"]` does.
+    let comandos_reales: Vec<&str> = cfg
+        .gate_comandos
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty() && *c != "true")
+        .collect();
+    let fila_gate = match comandos_reales.first() {
+        Some(_) => fila_ready("gate", format!("gate is `{}`", comandos_reales.join(", "))),
         None => {
-            let observado = if cfg.gate.as_deref().map(str::trim) == Some("true") {
-                "gate is `true`, which proves nothing".to_string()
+            let observado = if cfg.gate_comandos.iter().any(|c| !c.trim().is_empty()) {
+                "gate is `true`, which proves nothing (every declared command is `true` or empty)"
+                    .to_string()
             } else {
                 "no gate declared in .agent-relay/proyecto.toml".to_string()
             };
@@ -781,20 +864,30 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     };
     empujar(fila_install, vec!["config"]);
 
-    // config-committed
-    let fila_commit = match &lectura.config_sin_commit {
-        None => fila_ready(
+    // config-committed (config + generated files; a git that fails
+    // to answer is a warning carrying its error, never a clean row)
+    let fila_commit = match &lectura.config_commit {
+        CommitConfig::Limpio => fila_ready(
             "config-committed",
-            ".agent-relay/proyecto.toml is tracked, in HEAD and clean".to_string(),
+            ".agent-relay/proyecto.toml, README.md, ORG.md and FLUJO.md are tracked, in HEAD and clean"
+                .to_string(),
         ),
-        Some(detalle) => fila(
+        CommitConfig::Faltan(faltan) => fila(
             "config-committed",
             EstadoCheck::Pending,
-            format!(".agent-relay/proyecto.toml is not committed cleanly: {detalle}"),
+            format!("not committed cleanly: {}", faltan.join(", ")),
             format!(
-                "in {proyecto}: `git add .agent-relay/proyecto.toml && git commit -m \"relay setup: commit project config\"`"
+                "in {proyecto}: `git add {} && git commit -m \"relay setup: commit project config\"`",
+                archivos_versionados().join(" ")
             ),
             "agent",
+        ),
+        CommitConfig::ErrorGit(error) => fila(
+            "config-committed",
+            EstadoCheck::Warning,
+            format!("git could not verify the committed config: {error}"),
+            format!("fix git in {proyecto} ({error}), then re-run `relay setup --check`"),
+            "human",
         ),
     };
     empujar(fila_commit, vec!["git-repo", "config"]);
@@ -1028,14 +1121,14 @@ fn ejecutar_check(
         Ok(ex) => LecturaConfigCheck {
             existe: proyecto.join(".agent-relay/proyecto.toml").is_file(),
             error: None,
-            gate: ex.gate.clone(),
+            gate_comandos: ex.gate_comandos.clone(),
             gate_deducido: gate_deducido(proyecto),
             harness_dev: ex.harness_dev.clone(),
         },
         Err(error) => LecturaConfigCheck {
             existe: true,
             error: Some(error.clone()),
-            gate: None,
+            gate_comandos: Vec::new(),
             gate_deducido: gate_deducido(proyecto),
             harness_dev: None,
         },
@@ -1067,7 +1160,7 @@ fn ejecutar_check(
             opciones.gestion.clone(),
             opciones.adapters_dir.clone(),
         ),
-        config_sin_commit: detalle_config_sin_commit(proyecto),
+        config_commit: verificar_commit_config(proyecto),
         registro: registro.map_err(|e| e.to_string()),
         registro_ruta,
         gestion,
@@ -1091,6 +1184,8 @@ fn ejecutar_check(
 #[derive(Debug, Default)]
 struct Existente {
     gate: Option<String>,
+    /// The declared gate as a command list, for the `--check` row.
+    gate_comandos: Vec<String>,
     harness_dev: Option<String>,
     modelo_dev: Option<String>,
     gestion: Option<String>,
@@ -1112,9 +1207,15 @@ fn leer_existente(proyecto: &Path) -> Result<Existente, String> {
         }
         _ => None,
     });
+    let gate_comandos = match &cfg.gate {
+        Some(relay_config::StrOLista::Texto(t)) if !t.trim().is_empty() => vec![t.clone()],
+        Some(relay_config::StrOLista::Lista(l)) => l.clone(),
+        _ => Vec::new(),
+    };
     let roles = cfg.roles_vigentes();
     Ok(Existente {
         gate,
+        gate_comandos,
         harness_dev: roles
             .get("dev")
             .and_then(|r| r.harness.clone())
@@ -1989,7 +2090,7 @@ mod pruebas {
             config: LecturaConfigCheck {
                 existe: true,
                 error: None,
-                gate: Some("cargo test".to_string()),
+                gate_comandos: vec!["cargo test".to_string()],
                 gate_deducido: Some("cargo test"),
                 harness_dev: Some("opencode".to_string()),
             },
@@ -2001,7 +2102,7 @@ mod pruebas {
                     "dev checkout without bin/relay".to_string(),
                 ),
             }),
-            config_sin_commit: None,
+            config_commit: CommitConfig::Limpio,
             registro: Ok(vec![(
                 proyecto.to_string_lossy().into_owned(),
                 "/tmp/app-gestion".to_string(),
@@ -2103,7 +2204,7 @@ mod pruebas {
     fn check_gate_true_solo_marca_su_fila_y_propone_el_deducido() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut lectura = lectura_check_completa(dir.path());
-        lectura.config.gate = Some("true".to_string());
+        lectura.config.gate_comandos = vec!["true".to_string()];
         let filas = filas_check(&lectura);
         let gate = por_id(&filas, "gate");
         assert_eq!(gate.estado, EstadoCheck::Pending);
@@ -2119,7 +2220,7 @@ mod pruebas {
         );
 
         let mut sin_deducir = lectura_check_completa(dir.path());
-        sin_deducir.config.gate = Some("true".to_string());
+        sin_deducir.config.gate_comandos = vec!["true".to_string()];
         sin_deducir.config.gate_deducido = None;
         let filas = filas_check(&sin_deducir);
         assert!(
@@ -2128,6 +2229,40 @@ mod pruebas {
                 .contains("declare a real gate"),
             "{filas:?}"
         );
+    }
+
+    /// The gate row decides on the command list, not on its text:
+    /// every form whose commands are all `true` or empty is pending
+    /// (`"true"`, `["true"]`, `["true", "true"]`, `["", "true"]`), and
+    /// one real command anywhere (`["true", "cargo test"]`) is ready.
+    #[test]
+    fn check_gate_lista_todos_true_es_pending_y_uno_real_es_ready() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for comandos in [
+            vec!["true".to_string()],
+            vec!["true".to_string(), "true".to_string()],
+            vec![String::new(), "true".to_string()],
+            vec![" true ".to_string()],
+            Vec::new(),
+        ] {
+            let mut lectura = lectura_check_completa(dir.path());
+            lectura.config.gate_comandos = comandos.clone();
+            let filas = filas_check(&lectura);
+            assert_eq!(
+                por_id(&filas, "gate").estado,
+                EstadoCheck::Pending,
+                "{comandos:?}: {filas:?}"
+            );
+            assert_eq!(codigo_check(&filas), 1, "{comandos:?}");
+        }
+
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.config.gate_comandos = vec!["true".to_string(), "cargo test".to_string()];
+        let filas = filas_check(&lectura);
+        let gate = por_id(&filas, "gate");
+        assert_eq!(gate.estado, EstadoCheck::Ready, "{gate:?}");
+        assert!(gate.observado.contains("cargo test"), "{gate:?}");
+        assert_eq!(codigo_check(&filas), 0);
     }
 
     #[test]
@@ -2146,11 +2281,16 @@ mod pruebas {
         );
 
         let mut sin_commit = lectura_check_completa(dir.path());
-        sin_commit.config_sin_commit = Some("has uncommitted changes".to_string());
+        sin_commit.config_commit =
+            CommitConfig::Faltan(vec![".agent-relay/ORG.md (not tracked by git)".to_string()]);
         let filas = filas_check(&sin_commit);
-        assert_eq!(
-            por_id(&filas, "config-committed").estado,
-            EstadoCheck::Pending
+        let fila = por_id(&filas, "config-committed");
+        assert_eq!(fila.estado, EstadoCheck::Pending);
+        assert!(fila.observado.contains(".agent-relay/ORG.md"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains("git add .agent-relay/proyecto.toml")
+                && fila.arreglo.contains(".agent-relay/ORG.md"),
+            "{fila:?}"
         );
         assert!(
             filas
@@ -2158,6 +2298,42 @@ mod pruebas {
                 .filter(|f| f.id != "config-committed")
                 .all(|f| f.estado == EstadoCheck::Ready),
             "{filas:?}"
+        );
+    }
+
+    /// A git that cannot answer the committed-config probe is a
+    /// `warning` carrying its error — never `ready`, never a change
+    /// of exit code.
+    #[test]
+    fn check_config_commit_error_git_es_warning_y_no_cambia_el_codigo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.config_commit = CommitConfig::ErrorGit(
+            "`git status --porcelain -- .agent-relay/ORG.md` failed: fatal: not a git repository"
+                .to_string(),
+        );
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "config-committed");
+        assert_eq!(fila.estado, EstadoCheck::Warning, "{fila:?}");
+        assert!(
+            fila.observado.contains("fatal: not a git repository"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
+        let texto = render_texto_check(dir.path(), &filas);
+        assert!(texto.contains("[warning] config-committed:"), "{texto}");
+        assert!(!texto.contains("next step:"), "{texto}");
+    }
+
+    /// The probe itself: outside a git repository `git ls-files`
+    /// fails, and the verdict is `ErrorGit`, not a clean tree.
+    #[test]
+    fn verificar_commit_config_sin_repo_es_error_git() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let veredicto = verificar_commit_config(dir.path());
+        assert!(
+            matches!(veredicto, CommitConfig::ErrorGit(_)),
+            "{veredicto:?}"
         );
     }
 
@@ -2442,6 +2618,7 @@ mod pruebas {
         std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), conservada).expect("escribe");
         let existente = Existente {
             gate: Some("make check".to_string()),
+            gate_comandos: vec!["make check".to_string()],
             harness_dev: Some("claude".to_string()),
             modelo_dev: Some("m2".to_string()),
             gestion: Some("/tmp/otra".to_string()),
@@ -2565,6 +2742,7 @@ mod pruebas {
         std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), original).expect("escribe");
         let existente = Existente {
             gate: Some("make check".to_string()),
+            gate_comandos: vec!["make check".to_string()],
             harness_dev: Some("claude".to_string()),
             modelo_dev: None,
             gestion: None,

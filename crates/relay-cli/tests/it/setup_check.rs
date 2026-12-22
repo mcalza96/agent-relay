@@ -192,7 +192,16 @@ fn completar(mundo: &Mundo, con_remoto: bool) {
         );
         assert!(o.status.success(), "remote add: {}", texto(&o));
     }
-    let o = git(mundo, &["add", ".agent-relay/proyecto.toml"]);
+    let o = git(
+        mundo,
+        &[
+            "add",
+            ".agent-relay/proyecto.toml",
+            ".agent-relay/README.md",
+            ".agent-relay/ORG.md",
+            ".agent-relay/FLUJO.md",
+        ],
+    );
     assert!(o.status.success(), "git add: {}", texto(&o));
     let o = git(
         mundo,
@@ -318,7 +327,16 @@ fn check_gate_true_solo_marca_el_gate() {
     std::fs::write(&ruta, &config).expect("escribe gate true");
     let o = relay(&mundo, &["generar", mundo.repo.to_str().unwrap()], &[]);
     assert!(o.status.success(), "generar: {}", texto(&o));
-    let o = git(&mundo, &["add", ".agent-relay/proyecto.toml"]);
+    let o = git(
+        &mundo,
+        &[
+            "add",
+            ".agent-relay/proyecto.toml",
+            ".agent-relay/README.md",
+            ".agent-relay/ORG.md",
+            ".agent-relay/FLUJO.md",
+        ],
+    );
     assert!(o.status.success(), "git add: {}", texto(&o));
     let o = git(
         &mundo,
@@ -331,8 +349,6 @@ fn check_gate_true_solo_marca_el_gate() {
             "-q",
             "-m",
             "gate true",
-            "--",
-            ".agent-relay/proyecto.toml",
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
@@ -349,6 +365,58 @@ fn check_gate_true_solo_marca_el_gate() {
     assert!(pend[0].contains("[pending] gate:"), "{t}");
     assert!(t.contains("gate is `true`, which proves nothing"), "{t}");
     assert!(t.contains("set `gate = \"cargo test\"`"), "{t}");
+}
+
+/// Gate `["true"]` as a list (regenerated and committed, so nothing
+/// else is stale): decided on the commands, only the gate row falls.
+#[test]
+fn check_gate_lista_true_solo_marca_el_gate() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    let config = config.replace("gate = \"cargo test\"", "gate = [\"true\"]");
+    assert!(config.contains("gate = [\"true\"]"), "{config}");
+    std::fs::write(&ruta, &config).expect("escribe gate lista true");
+    let o = relay(&mundo, &["generar", mundo.repo.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "generar: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "add",
+            ".agent-relay/proyecto.toml",
+            ".agent-relay/README.md",
+            ".agent-relay/ORG.md",
+            ".agent-relay/FLUJO.md",
+        ],
+    );
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "gate lista true",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] gate:"), "{t}");
+    assert!(t.contains("gate is `true`, which proves nothing"), "{t}");
 }
 
 /// Remote absent in an otherwise complete project: only its row.
@@ -388,7 +456,41 @@ fn check_config_sin_commit_solo_marca_su_fila() {
     let pend = pendientes(&t);
     assert_eq!(pend.len(), 1, "{t}");
     assert!(pend[0].contains("[pending] config-committed:"), "{t}");
-    assert!(t.contains("has uncommitted changes"), "{t}");
+    assert!(
+        t.contains(".agent-relay/proyecto.toml (has uncommitted changes)"),
+        "{t}"
+    );
+}
+
+/// `proyecto.toml` committed but a generated file out of git
+/// (`ORG.md` removed from the index, content untouched): only
+/// `config-committed` is pending, naming `ORG.md`, and its fix adds
+/// every versioned file.
+#[test]
+fn check_org_sin_commit_solo_marca_su_fila() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let o = git(&mundo, &["rm", "--cached", "-q", ".agent-relay/ORG.md"]);
+    assert!(o.status.success(), "git rm --cached: {}", texto(&o));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] config-committed:"), "{t}");
+    assert!(
+        t.contains(".agent-relay/ORG.md (not tracked by git)"),
+        "{t}"
+    );
+    assert!(
+        t.contains("git add .agent-relay/proyecto.toml .agent-relay/FLUJO.md .agent-relay/ORG.md .agent-relay/README.md"),
+        "{t}"
+    );
 }
 
 /// Registered through a symlink spelling of the same folder: one
