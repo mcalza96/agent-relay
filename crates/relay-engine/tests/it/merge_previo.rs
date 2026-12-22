@@ -453,7 +453,8 @@ fn with_tests_arbol_declared_the_precheck_runs_no_phase_and_queues() {
         format!(
             "ui = false\ntests_arbol = [\"-p app --test arbol\"]\n\
              [entorno_dev]\nPATH = \"{}:/usr/bin:/bin\"\n",
-            bin.display()
+            // Slash spelling: a raw `C:\…` is an invalid TOML escape.
+            relay_core::fs::ruta_externa(&bin)
         ),
     )
     .unwrap();

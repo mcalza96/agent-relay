@@ -346,7 +346,9 @@ fn parity_snapshot_matches_the_python_report() {
     let tmp = esc.gestion().parent().unwrap().display().to_string();
     insta::assert_snapshot!(
         "parity_python_report",
-        informe.markdown().replace(&tmp, "<TMP>")
+        // Path separators are the platform spelling (`\` on Windows);
+        // normalize them so the snapshot compares content, not spelling.
+        informe.markdown().replace(&tmp, "<TMP>").replace('\\', "/")
     );
 }
 

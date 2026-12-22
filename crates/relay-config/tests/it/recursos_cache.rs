@@ -120,7 +120,8 @@ fn present_requires_injects_env_with_expanded_dir_and_creates_it() {
     let texto = format!(
         "[resources.cache]\ndir = \"{}\"\nrequires = \"{}\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}/sub\" }}\n",
-        dir.display(),
+        // Slash spelling: a raw `C:\…` is an invalid TOML escape.
+        relay_core::fs::ruta_externa(&dir),
         programa_del_sistema()
     );
     std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
@@ -132,7 +133,7 @@ fn present_requires_injects_env_with_expanded_dir_and_creates_it() {
         env.get("RUSTC_WRAPPER").map(String::as_str),
         Some("sccache")
     );
-    let esperado = format!("{}/sub", dir.display());
+    let esperado = format!("{}/sub", relay_core::fs::ruta_externa(&dir));
     assert_eq!(
         env.get("SCCACHE_DIR").map(String::as_str),
         Some(esperado.as_str())
@@ -147,7 +148,8 @@ fn missing_requires_injects_no_env_and_warns_once() {
     let texto = format!(
         "[resources.cache]\ndir = \"{}\"\nrequires = \"relay-cache-falta-xyz\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\" }}\n",
-        dir.display()
+        // Slash spelling: a raw `C:\…` is an invalid TOML escape.
+        relay_core::fs::ruta_externa(&dir)
     );
     std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
     std::fs::write(tmp.path().join(".agent-relay/proyecto.toml"), texto).expect("fixture");
