@@ -12,6 +12,76 @@ const MAIN: &str = "refs/remotes/origin/main";
 /// The identity card a launch writes in the worktree's gitdir.
 pub const MARKER: &str = "relay-dev.json";
 
+/// The marker name before the rename to [`MARKER`]. It lives only here,
+/// in the migration: the readers have no alias, so a worktree still
+/// carrying the old name is invisible until the install-time migration
+/// renames it.
+const MARCA_VIEJA: &str = "scrum-dev.json";
+
+/// Renames the old marker to [`MARKER`] in every linked worktree of
+/// `proyecto` (`<git-common-dir>/worktrees/*`); when a worktree already
+/// has the new marker, that one wins and the old file is deleted.
+/// Idempotent: a second run renames nothing and returns 0. Returns how
+/// many worktrees it touched; `Err` names the project or worktree that
+/// failed, so the caller can warn and move on to the next project.
+pub fn migrar_marca(proyecto: &Path) -> Result<usize, String> {
+    let git = GitCli;
+    let comun = git
+        .correr(proyecto, &["rev-parse", "--git-common-dir"])
+        .map_err(|e| e.to_string())?;
+    let comun = PathBuf::from(comun.trim());
+    let comun = if comun.is_absolute() {
+        comun
+    } else {
+        proyecto.join(comun)
+    };
+    let worktrees = comun.join("worktrees");
+    if !worktrees.is_dir() {
+        return Ok(0);
+    }
+    let entradas =
+        std::fs::read_dir(&worktrees).map_err(|e| format!("{} ({e})", worktrees.display()))?;
+    let mut hechas = 0;
+    let mut primer_error: Option<String> = None;
+    for entrada in entradas {
+        let entrada = match entrada {
+            Ok(entrada) => entrada,
+            Err(e) => {
+                if primer_error.is_none() {
+                    primer_error = Some(format!("{} ({e})", worktrees.display()));
+                }
+                continue;
+            }
+        };
+        let gitdir = entrada.path();
+        if !gitdir.is_dir() {
+            continue;
+        }
+        let vieja = gitdir.join(MARCA_VIEJA);
+        if !vieja.is_file() {
+            continue;
+        }
+        let nueva = gitdir.join(MARKER);
+        let resultado = if nueva.is_file() {
+            std::fs::remove_file(&vieja)
+        } else {
+            std::fs::rename(&vieja, &nueva)
+        };
+        match resultado {
+            Ok(()) => hechas += 1,
+            Err(e) => {
+                if primer_error.is_none() {
+                    primer_error = Some(format!("{} ({e})", vieja.display()));
+                }
+            }
+        }
+    }
+    match primer_error {
+        Some(e) => Err(e),
+        None => Ok(hechas),
+    }
+}
+
 /// The worktree's gitdir, from its `.git` pointer file.
 pub fn gitdir(directory: &Path) -> Option<PathBuf> {
     let texto = std::fs::read_to_string(directory.join(".git")).ok()?;

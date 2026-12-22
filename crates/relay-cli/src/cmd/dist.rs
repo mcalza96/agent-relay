@@ -296,6 +296,14 @@ fn install_cli(args: &[String]) -> i32 {
     match instalar::instalar(&p) {
         Ok(hecho) => {
             print!("{}", instalar::informe(&hecho, p.check));
+            if !p.check {
+                if let Err(e) = relay_request::worktree_marca::migrar_marca(&repo) {
+                    eprintln!(
+                        "relay dist install: migración de marca en {} ({e})",
+                        repo.display()
+                    );
+                }
+            }
             let plugin_ok = plugin_claude(&repo, p.check);
             if hecho.errores.is_empty() && plugin_ok {
                 0

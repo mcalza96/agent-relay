@@ -197,6 +197,21 @@ fn preparar_mapa(casa: &Path) {
     }
 }
 
+/// Marker migration at install and motor start, before any pass reads a
+/// worktree marker: worktrees marked with the old name become visible to
+/// the readers again. Idempotent; a project that fails is warned about
+/// and skipped, never stops the others.
+fn migrar_marcas(casa: &Path) {
+    for entrada in instalacion::proyectos_de(casa) {
+        let Some(repo) = entrada.get("repo") else {
+            continue;
+        };
+        if let Err(e) = relay_request::worktree_marca::migrar_marca(Path::new(repo)) {
+            eprintln!("relay motor: migración de marca en {repo} ({e})");
+        }
+    }
+}
+
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     match destino(args.first().map(String::as_str)) {
@@ -209,6 +224,7 @@ pub fn run(args: &[String]) -> i32 {
                     return 1;
                 }
             };
+            migrar_marcas(&casa);
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
@@ -301,6 +317,9 @@ pub fn run(args: &[String]) -> i32 {
                 &path_gate,
                 &self_hosted,
             );
+            // Before the service loads: the motor this install starts must
+            // already see every worktree under the new marker name.
+            migrar_marcas(&casa);
             crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
         }
         Destino::Desinstalar => {
@@ -456,6 +475,9 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             return 1;
         }
     };
+    // A binary swapped in place reaches the loop here first: rename the
+    // old markers before the first pass reads any worktree.
+    migrar_marcas(casa);
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
