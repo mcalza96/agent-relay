@@ -670,13 +670,33 @@ fn completar_config_minima(
     let texto = std::fs::read_to_string(&ruta)
         .map_err(|e| format!("cannot read {}: {e}", ruta.display()))?;
     let mut raices: Vec<String> = Vec::new();
-    if let Some(gestion) = gestion_clave {
-        if !declara_raiz(&texto, "gestion") {
-            raices.push(format!("gestion = {}", toml_texto(gestion)));
-        }
+    let gestion_declarada = existente
+        .gestion
+        .as_deref()
+        .is_some_and(|g| !g.trim().is_empty());
+    if let Some(gestion) = gestion_clave.filter(|_| !gestion_declarada) {
+        raices.push(format!("gestion = {}", toml_texto(gestion)));
     }
-    if existente.gate.is_none() && !declara_raiz(&texto, "gate") {
+    if existente.gate.is_none() {
         raices.push(format!("gate = {}", toml_texto(&respuestas.gate)));
+    }
+    // A missing answer whose key is there is a blank value (`gate = ""`):
+    // a second line would not parse, and skipping it would end in "ready"
+    // with the blank one in force.
+    let vacias: Vec<&str> = raices
+        .iter()
+        .filter(|linea| {
+            let clave = linea.split(" = ").next().unwrap_or("");
+            declara_raiz(&texto, clave)
+        })
+        .map(String::as_str)
+        .collect();
+    if !vacias.is_empty() {
+        return Err(format!(
+            "{} declares a blank value; nothing was written — replace it with: {}",
+            ruta.display(),
+            vacias.join("; ")
+        ));
     }
     let salida = insertar_raiz(&texto, &raices);
 
@@ -1430,6 +1450,37 @@ mod pruebas {
                 parsear(&args).is_err(),
                 "vacio debe ser error de uso: {args:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_blank_root_value_is_named_and_nothing_is_written() {
+        for (original, nombra) in [
+            (
+                "gate = \"\"\n\n[roles.dev]\nharness = \"opencode\"\n",
+                "gate = \"cargo test\"",
+            ),
+            (
+                "gestion = \"  \"\ngate = \"make\"\n",
+                "gestion = \"../app-gestion\"",
+            ),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let proyecto = dir.path();
+            let ruta = proyecto.join(".agent-relay/proyecto.toml");
+            std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+            std::fs::write(&ruta, original).expect("write");
+            let existente = leer_existente(proyecto).expect("reads");
+            let respuestas = Respuestas {
+                gate: "cargo test".to_string(),
+                harness: "opencode".to_string(),
+                modelo: None,
+            };
+            let gestion = nombra.starts_with("gestion").then_some("../app-gestion");
+            let motivo = completar_config_minima(proyecto, &respuestas, gestion, &existente)
+                .expect_err("a blank value is not an answer");
+            assert!(motivo.contains(nombra), "{motivo}");
+            assert_eq!(std::fs::read_to_string(&ruta).expect("reads"), original);
         }
     }
 
