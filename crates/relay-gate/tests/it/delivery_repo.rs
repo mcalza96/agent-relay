@@ -201,6 +201,69 @@ fn gate_base_and_head_reach_the_command() {
     assert!(report.output.contains("base=b4se"), "{}", report.output);
 }
 
+// ENTREGA-CHEQUEO-WINDOWS: GATE_BASE/GATE_HEAD reach the guarded windows
+// phase of a delivery, so a docs-only diff skips it and a platform-marked
+// `.rs` diff runs it. Without the pair the guard would fail closed and
+// run on every delivery.
+#[cfg(unix)]
+#[test]
+fn delivery_windows_guard_uses_gate_env_to_skip_or_run() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let config = format!(
+        "gate_entrega = [\"if bash {} windows; then echo WINDOWS-RAN; fi\", \"mkdir -p r && cp fx/pass.xml r/a.xml\"]\njunit = \"r/a.xml\"\n",
+        script.display()
+    );
+
+    // Docs-only diff over the base: the guard skips the windows phase.
+    let (p, g, base) = repo(&config);
+    let dir = p.path();
+    std::fs::write(dir.join("docs.md"), "docs\n").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "docs only"]);
+    let head = git(dir, &["rev-parse", "HEAD"]);
+    let req = Request {
+        project: dir.to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head.clone(),
+        gate_base: Some(base.clone()),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, dir).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert!(
+        !report.output.contains("WINDOWS-RAN"),
+        "docs-only delivery skips the windows phase: {}",
+        report.output
+    );
+
+    // A platform-marked `.rs` diff over the base: the guard runs it.
+    let (p, g, base) = repo(&config);
+    let dir = p.path();
+    std::fs::create_dir_all(dir.join("crates/demo")).unwrap();
+    std::fs::write(
+        dir.join("crates/demo/lib.rs"),
+        "#[cfg(unix)]\npub fn x() {}\n",
+    )
+    .unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "marked rs"]);
+    let head = git(dir, &["rev-parse", "HEAD"]);
+    let req = Request {
+        project: dir.to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head.clone(),
+        gate_base: Some(base.clone()),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, dir).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert!(
+        report.output.contains("WINDOWS-RAN"),
+        "platform-marked delivery runs the windows phase: {}",
+        report.output
+    );
+}
+
 /// GATE-ENTREGA-SOBRE-MAIN: a tip behind `origin/main` is tested merged over
 /// it, so a red the newer main brings shows at delivery, not at merge.
 #[test]
