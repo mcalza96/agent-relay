@@ -284,12 +284,25 @@ pub fn local_offset_at(epoch_secs: i64) -> i64 {
     }
 }
 
-/// Unix: `localtime_r` applies the zone rules in force at that instant
-/// (and re-reads the zone configuration, as POSIX requires of it), so
-/// both sides of a DST change answer with their own `tm_gmtoff`.
+/// Unix: `localtime_r` applies the zone rules in force at that instant,
+/// so both sides of a DST change answer with their own `tm_gmtoff`.
+/// POSIX does not require it to re-read the zone configuration (glibc
+/// reads it only on first use), so `tzset()` is called first: a zone
+/// change applied while this process is already running (a `TZ` change
+/// or a system zone switch) is then picked up on the next call.
 #[cfg(unix)]
 #[allow(unsafe_code)]
 fn local_offset_at_unix(epoch_secs: i64) -> i64 {
+    // The `libc` crate does not declare `tzset` on Unix; the symbol is
+    // provided by the system C library every Unix target links.
+    extern "C" {
+        fn tzset();
+    }
+    // SAFETY: `tzset` takes no arguments and only refreshes the C
+    // library's timezone state from the environment/filesystem.
+    unsafe {
+        tzset();
+    }
     let instante = epoch_secs as libc::time_t;
     let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: `localtime_r` writes one `tm` into the pointed-to buffer and
