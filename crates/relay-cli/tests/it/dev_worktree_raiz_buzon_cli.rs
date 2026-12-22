@@ -21,6 +21,13 @@ fn relay(args: &[&str], buzon: &str, gestion: Option<&str>) -> (i32, String, Str
     cmd.env("AGENT_RELAY_BUZON", buzon);
     if let Some(g) = gestion {
         cmd.env("AGENT_RELAY_GESTION", g);
+        // The fixture plants the worktree under the registry its Repo
+        // pinned (`<base>/.agent-relay`, gestion's parent); `relay!()`
+        // alone would point the child at the thread-local test home, so
+        // `entrada` would not recognize the directory as administered.
+        if let Some(base) = std::path::Path::new(g).parent() {
+            cmd.env("AGENT_RELAY_DIR", base.join(".agent-relay"));
+        }
     }
     let o = cmd.output().unwrap();
     (
