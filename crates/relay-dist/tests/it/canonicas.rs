@@ -128,10 +128,86 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
     repo.write(&loader_viejo, "// edited by hand\n")
         .expect("write");
     repo.commit("edit").expect("commit");
-    assert_eq!(faltan(repo.app()), [loader]);
+    // Neither generation is complete now, so the check answers with what
+    // the new generation misses: the loader and the stub importing the
+    // old file by its old path.
+    assert_eq!(faltan(repo.app()), [loader, ".opencode/plugin/guard.js"]);
     assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
     assert!(
         canonicas::validar_auto_hospedada(repo.app(), "HEAD", "HEAD", d.path(), skill.path(),)
             .is_err()
     );
+
+    // Currency is decided per complete generation: the new set, the new
+    // set with the old skill folder name in the loader, and the complete
+    // old set above pass all three checks; a mixed set does not, in
+    // either direction, because its stub import would dangle.
+    let construir = |transform: &dyn Fn(&str, String) -> (String, String)| {
+        let mut builder = relay_core::testkit::repo::Builder::new();
+        for (rel, contenido) in canonicas::entradas(d.path()) {
+            let (ruta, texto) = transform(&rel, contenido);
+            builder = builder.file(ruta, texto);
+        }
+        builder = builder.file("SKILL.md", "skill\n");
+        builder.build().expect("repo")
+    };
+    let acepta = |repo: &relay_core::testkit::repo::Repo| {
+        assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+        assert_eq!(
+            canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+            Ok(())
+        );
+        assert_eq!(
+            canonicas::validar_auto_hospedada(repo.app(), "HEAD", "HEAD", d.path(), skill.path(),),
+            Ok(())
+        );
+    };
+    let rechaza = |repo: &relay_core::testkit::repo::Repo| {
+        assert!(!faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+        assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
+        assert!(canonicas::validar_auto_hospedada(
+            repo.app(),
+            "HEAD",
+            "HEAD",
+            d.path(),
+            skill.path(),
+        )
+        .is_err());
+    };
+
+    // The complete new set.
+    let repo = construir(&|rel, contenido| (rel.to_string(), contenido));
+    acepta(&repo);
+
+    // The new set with the old skill folder name in the loader.
+    let repo = construir(&|rel, contenido| {
+        let texto = if rel == loader {
+            contenido.replace("skills/agent-relay", &skill_vieja)
+        } else {
+            contenido
+        };
+        (rel.to_string(), texto)
+    });
+    acepta(&repo);
+
+    // Mixed, new loader with stubs importing the old loader file.
+    let repo = construir(&|rel, contenido| {
+        (
+            rel.to_string(),
+            contenido.replace("../lib/relay.js", &import_viejo),
+        )
+    });
+    assert_eq!(faltan(repo.app()), [".opencode/plugin/guard.js"]);
+    rechaza(&repo);
+
+    // Mixed, old loader path with stubs importing the new loader file.
+    let repo = construir(&|rel, contenido| {
+        if rel == loader {
+            (loader_viejo.clone(), contenido)
+        } else {
+            (rel.to_string(), contenido)
+        }
+    });
+    assert_eq!(faltan(repo.app()), [loader]);
+    rechaza(&repo);
 }
