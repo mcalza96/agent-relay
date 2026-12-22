@@ -276,7 +276,6 @@ fn el_paso_barre_sus_raices_una_vez_por_ventana() {
             relay_procesos: 0,
             relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
             sleep_hold: None,
-            legacy: None,
             reconciliar: None,
             motor: None,
             tmp_roots: &roots,

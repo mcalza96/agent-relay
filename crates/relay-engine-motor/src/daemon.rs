@@ -130,8 +130,6 @@ pub struct Tick<'a> {
     /// Sleep assertion while work remains (`None` leaves it alone);
     /// production passes the file hold of `casa`, tests a fake.
     pub sleep_hold: Option<&'a mut dyn relay_core::wake::SleepHold>,
-    /// Legacy pass (`relay barrido --pass`); `None` skips the step.
-    pub legacy: Option<relay_engine_servicio::legacy_pass::LegacyPass<'a>>,
     /// Receipts already in main; `None` skips the step.
     pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
     /// Motor rules: integrate, register, resume; `None` skips.
@@ -518,7 +516,6 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         relay_procesos,
         relay_umbral,
         sleep_hold,
-        legacy,
         mut reconciliar,
         mut motor,
         tmp_roots,
@@ -890,24 +887,6 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
     let _ =
         relay_core::fs::write_atomic(&ultimo_path, serde_json::json!({"ts": ahora}).to_string());
-    if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
-        let po = relay_config::po_que_mergea(&primera.repo);
-        let raiz = raiz_inbox(Path::new(&primera.gestion));
-        let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
-        let mut avisa = |evento: &str, texto: &str| {
-            avisos.avisar(&raiz, &po, &ticket, Some(evento), texto, &cuando);
-        };
-        reporte.alarmas += relay_engine_servicio::legacy_pass::run_step(
-            paso.runner,
-            &paso.argv,
-            paso.timeout_secs,
-            &casa.join("motor.log"),
-            &casa
-                .join(DIR_ESTADO)
-                .join(relay_engine_servicio::legacy_pass::LEGACY_LATCH),
-            &mut avisa,
-        );
-    }
     reporte.dur_ms = ms_totales(inicio.elapsed());
     reporte.ms = BTreeMap::from([
         ("alarmas".to_string(), ms_totales(ms_alarmas)),
@@ -1083,7 +1062,6 @@ mod pasada_compartida {
             relay_procesos: 0,
             relay_umbral: super::RELAY_PROCESOS_ALARMA,
             sleep_hold: None,
-            legacy: None,
             reconciliar: None,
             motor: Some(&mut motor),
             tmp_roots: &[],
@@ -1135,7 +1113,6 @@ mod pasada_compartida {
                 relay_procesos: 0,
                 relay_umbral: super::RELAY_PROCESOS_ALARMA,
                 sleep_hold: None,
-                legacy: None,
                 reconciliar: None,
                 motor: Some(guion),
                 tmp_roots: &[],
