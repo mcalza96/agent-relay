@@ -667,10 +667,6 @@ fn no_raw_file_lock_outside_fs() {
             "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
         ),
         (
-            "relay-dist/src/snapshot.rs",
-            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido); reclamar al entrar a main",
-        ),
-        (
             "relay-engine-servicio/src/despertar.rs",
             "usa fs4 portable; fuera del alcance de los 8 archivos del ticket",
         ),
@@ -1008,7 +1004,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-cli/tests/it/skill_tras_merge_cli.rs",
         "relay-cli/tests/it/tablero_al_dia_cli.rs",
         "relay-cli/tests/it/turn_end_progreso.rs",
-        "relay-dist/src/snapshot.rs",
         "relay-dist/tests/it/dist_build.rs",
         "relay-dist/tests/it/dist_publish.rs",
         "relay-dist/tests/it/firma.rs",

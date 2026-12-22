@@ -1,6 +1,6 @@
 //! Installed skill stays fresh: per-command gate (`verify`, no network),
 //! `synchronize` (fetch plus gate), `skill_al_dia` command. Decisions reuse
-//! [`relay_dist::skill`]; publish reuses `firma::atender`; `--forzar`
+//! [`relay_dist::skill`]; publish reuses [`relay_dist::firma::publish`]; `--forzar`
 //! checkout advance is best-effort before sync.
 
 #[path = "skill_al_dia/avisos.rs"]

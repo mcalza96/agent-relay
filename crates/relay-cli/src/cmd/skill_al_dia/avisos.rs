@@ -264,27 +264,8 @@ pub(crate) fn announce_updated(raiz: Option<&str>, skill: &str, viejo: &str, nue
         Ok(d) => d,
         Err(_) => return,
     };
-    let mds: Vec<String> =
-        relay_dist::skill::atender(&serde_json::json!({"op": "skill.mds", "diff": diff}))
-            .ok()
-            .and_then(|r| r.get("mds").cloned())
-            .and_then(|m| {
-                m.as_array().map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect()
-                })
-            })
-            .unwrap_or_default();
-    if mds.is_empty() {
-        return;
-    }
-    let texto = relay_dist::skill::atender(&serde_json::json!({
-        "op": "skill.texto", "sha": nuevo, "mds": mds,
-    }))
-    .ok()
-    .and_then(|r| r.get("texto").and_then(|t| t.as_str()).map(str::to_string))
-    .unwrap_or_default();
+    let texto =
+        relay_dist::skill::texto_actualizada(nuevo, &relay_dist::skill::md_cambiados(&diff));
     if texto.is_empty() {
         return;
     }

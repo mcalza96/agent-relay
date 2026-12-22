@@ -1,10 +1,6 @@
-//! Installed entries stay canonical (RUST-56): one batch check per delivery.
-//!
-//! The delivery gate compares every installed entry against its canonical
-//! content; doing it entry by entry would spawn one bridge process per file.
-//! [`atender`] answers a single `skill.vigentes` call for the whole batch.
+//! Installed entries stay canonical (RUST-56): their contents and the check
+//! that compares an installed entry with them.
 
-use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -178,39 +174,6 @@ pub fn entrada_vigente_loader_viejo(
     let import_viejo = format!("../lib/{LOADER_VIEJO}");
     let normalizado = texto.replace(&import_viejo, "../lib/relay.js");
     entrada_vigente(Some(&normalizado), contenido, es_proyecto, puntero)
-}
-
-/// Serves the `skill.vigentes` bridge call; `Err` is a usage error.
-pub fn atender(payload: &Value) -> Result<Value, String> {
-    let op = payload
-        .get("op")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "skill: la carga trae {\"op\": …}".to_string())?;
-    match op {
-        "skill.vigentes" => {
-            let puntero = super::skill::texto_de(payload, "puntero");
-            let items: Vec<bool> = payload
-                .get("items")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .map(|it| {
-                            entrada_vigente(
-                                it.get("texto").and_then(Value::as_str),
-                                &super::skill::texto_de(it, "contenido"),
-                                it.get("es_proyecto")
-                                    .and_then(Value::as_bool)
-                                    .unwrap_or(false),
-                                &puntero,
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(json!({"vigentes": items}))
-        }
-        _ => Err(format!("skill: op desconocida ({op})")),
-    }
 }
 
 /// How the project runs (parity with `core.config.modo_relay`). Kept after

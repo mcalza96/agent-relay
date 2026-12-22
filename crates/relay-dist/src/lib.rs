@@ -35,8 +35,6 @@ pub mod publish;
 pub mod respaldo;
 /// Freshness of the installed skill (RUST-56).
 pub mod skill;
-/// Atomic install and shared snapshots (RUST-56).
-pub mod snapshot;
 /// Stored-method zip writer for the packaged app (RUST-92-DIST, part A).
 pub mod stored_zip;
 /// Native `dist update` (RUST-92-DIST, part A): verified atomic updates.
