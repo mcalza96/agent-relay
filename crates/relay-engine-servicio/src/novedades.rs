@@ -214,8 +214,9 @@ mod tests {
             .expect("open commitment");
             registro.push_str(&format!(
                 "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
-                repo_dir.display(),
-                gestion_dir.display()
+                // Slash spelling: a raw `C:\…` is an invalid TOML escape.
+                relay_core::fs::ruta_externa(&repo_dir),
+                relay_core::fs::ruta_externa(&gestion_dir)
             ));
         }
         std::fs::write(casa.join("proyectos.toml"), registro).expect("registry");
@@ -226,7 +227,7 @@ mod tests {
             cursores.vencido(casa, 2_000_000_000),
             Some(super::Vencido {
                 gestion: casa.join("gestion-b"),
-                repo: casa.join("repo-b").to_string_lossy().into_owned(),
+                repo: relay_core::fs::ruta_externa(&casa.join("repo-b")),
                 objeto: "ticket:SEGUNDO".to_string(),
             }),
             "the earliest expiry across projects names its project and object only"

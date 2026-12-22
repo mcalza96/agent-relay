@@ -575,7 +575,7 @@ fn a_full_gate_without_selection_exports_gate_base_and_head() {
     let (r, g, base) = repo(
         &format!(
             "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
-            rango.display()
+            escaped_path(&rango)
         ),
         &[],
     );

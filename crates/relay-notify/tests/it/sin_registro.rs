@@ -97,6 +97,9 @@ fn paridad_sin_registro() {
         flags
             .join("\n")
             .replace(&base.display().to_string(), "<TMP>")
+            // Path separators are the platform spelling (`\` on Windows);
+            // normalize them so the snapshot compares content, not spelling.
+            .replace('\\', "/")
     };
     insta::assert_snapshot!("sin_registro_solo_libre", redact(flags));
 }
