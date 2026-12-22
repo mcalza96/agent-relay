@@ -175,8 +175,11 @@ thread_local! {
 /// One engine pass (MOTOR-PASADA-COMPARTIDA): while it lives, the gather of
 /// each gestion and its order map are computed once and shared by every
 /// consumer of the pass (drain board, stuck tickets, machine quota,
-/// launcher), recomputed only when their inputs change. Dropping it
-/// forgets everything; a nested `abrir` joins the open pass.
+/// launcher), recomputed only when their inputs change. The pass also opens
+/// the launches pass of `relay_log` (LANZAMIENTOS-UNA-LECTURA), so every
+/// `launches_at` reader of the pass shares one reading per inbox, renewed
+/// after a launch or any write that changes it. Dropping it forgets
+/// everything; a nested `abrir` joins the open pass.
 pub struct Pasada {
     propia: bool,
 }
@@ -190,6 +193,7 @@ impl Pasada {
             let propia = p.is_none();
             if propia {
                 *p = Some(std::collections::BTreeMap::new());
+                relay_log::begin_launches_pass();
             }
             Pasada { propia }
         })
@@ -199,6 +203,7 @@ impl Pasada {
 impl Drop for Pasada {
     fn drop(&mut self) {
         if self.propia {
+            relay_log::end_launches_pass();
             PASADA.with(|p| *p.borrow_mut() = None);
         }
     }
