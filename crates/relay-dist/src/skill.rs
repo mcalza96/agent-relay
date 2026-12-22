@@ -16,9 +16,27 @@
 
 use relay_core::resultado_gate::es_resultado_verde;
 use serde_json::{json, Value};
+use std::path::{Component, Path, PathBuf};
 
 /// Branch the installed skill is expected to sit on.
 pub const EXPECTED_BRANCH: &str = "main";
+
+/// Name of the skill, in its frontmatter and its installed folder.
+pub const SKILL_NAME: &str = "agent-relay";
+
+/// Name before the rename to [`SKILL_NAME`]. Only the migration below
+/// knows it; no reader resolves the old name.
+pub const SKILL_NAME_VIEJA: &str = "scrum-kanban-agents";
+
+/// Installed skill dir under the home dir, for agents that read
+/// `.agents/skills`.
+pub const SKILL_DIR_REL: &str = ".agents/skills/agent-relay";
+
+/// Installed skill dir under the home dir, for Claude's `.claude/skills`.
+pub const SKILL_CLAUDE_DIR_REL: &str = ".claude/skills/agent-relay";
+
+/// Home-relative bases holding one installed skill dir each.
+const SKILL_BASES: [&str; 2] = [".agents/skills", ".claude/skills"];
 
 /// Git state gathered by the bridge (one `rev-parse` batch, no decisions).
 #[derive(Debug, Clone, Default)]
@@ -225,6 +243,227 @@ pub fn mensaje_binario_viejo(detalle: &str) -> String {
         primera.trim()
     };
     format!("binario de la skill viejo: {primera}")
+}
+
+/// Lexically resolves `.` and `..` segments (no filesystem access), so a
+/// symlink target can be compared with the paths it may name.
+fn normalizar(ruta: &Path) -> PathBuf {
+    let mut salida = PathBuf::new();
+    for componente in ruta.components() {
+        match componente {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                salida.pop();
+            }
+            otro => salida.push(otro.as_os_str()),
+        }
+    }
+    salida
+}
+
+/// Whether anything (file, dir or link) sits at `ruta`.
+fn existe(ruta: &Path) -> bool {
+    std::fs::symlink_metadata(ruta).is_ok()
+}
+
+/// Creates `enlace` pointing at `destino`, creating its parent first.
+fn crear_enlace(destino: &Path, enlace: &Path) -> Result<(), String> {
+    if let Some(padre) = enlace.parent() {
+        std::fs::create_dir_all(padre).map_err(|e| format!("{}: {e}", padre.display()))?;
+    }
+    relay_core::fs::enlazar_dir(destino, enlace).map_err(|e| format!("{}: {e}", enlace.display()))
+}
+
+/// Leaves a compat link at the old name in the `.agents` base (`i == 0`)
+/// pointing at the new folder, so paths spelled with the old name keep
+/// resolving after the move. No compat link in `.claude/skills`: there
+/// the skill would be listed twice. A second run finds the link and
+/// changes nothing.
+fn dejar_enlace_viejo(i: usize, vieja: &Path, nueva: &Path) -> Result<(), String> {
+    if i != 0 || existe(vieja) {
+        return Ok(());
+    }
+    crear_enlace(nueva, vieja)
+}
+
+/// Repoints `<casa>/.local/bin/relay` at the new folder when its target
+/// passes through an old skill folder. Lexical and idempotent: a target
+/// already under the new name, a missing entry or a regular file is
+/// left alone.
+fn repuntar_entrada(casa: &Path, viejas: &[PathBuf], nuevas: &[PathBuf]) -> Result<(), String> {
+    let entry = casa.join(".local/bin/relay");
+    let destino_enlace = match std::fs::read_link(&entry) {
+        Ok(destino) => destino,
+        Err(_) => return Ok(()),
+    };
+    let absoluta = if destino_enlace.is_absolute() {
+        destino_enlace
+    } else {
+        entry.parent().unwrap_or(&entry).join(&destino_enlace)
+    };
+    let absoluta = normalizar(&absoluta);
+    for (vieja, nueva) in viejas.iter().zip(nuevas.iter()) {
+        let Ok(resto) = absoluta.strip_prefix(normalizar(vieja)) else {
+            continue;
+        };
+        let destino = nueva.join(resto);
+        let tmp = entry.with_extension("relay-tmp");
+        let _ = std::fs::remove_file(&tmp);
+        relay_core::fs::enlazar(&destino, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &entry).map_err(|e| format!("{}: {e}", entry.display()))?;
+        return Ok(());
+    }
+    Ok(())
+}
+
+/// Moves the pre-rename installed skill under `casa` to [`SKILL_NAME`]:
+/// each real folder is renamed, a link into another old skill folder is
+/// repointed at its new name, and a link elsewhere (a checkout) keeps its
+/// target under the new name. After a move the old `.agents` name stays
+/// as a link to the new folder (never in `.claude/skills`, where the
+/// skill would be listed twice) and `<casa>/.local/bin/relay` is
+/// repointed at the new folder when it passed through the old name.
+/// When the new folder already exists nothing is touched, so a second
+/// run moves nothing and answers empty.
+pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
+    let viejas: Vec<PathBuf> = SKILL_BASES
+        .iter()
+        .map(|base| casa.join(base).join(SKILL_NAME_VIEJA))
+        .collect();
+    let nuevas: Vec<PathBuf> = SKILL_BASES
+        .iter()
+        .map(|base| casa.join(base).join(SKILL_NAME))
+        .collect();
+    let mut movidas = Vec::new();
+    for (i, vieja) in viejas.iter().enumerate() {
+        let nueva = &nuevas[i];
+        let meta = match std::fs::symlink_metadata(vieja) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", vieja.display())),
+        };
+        if meta.file_type().is_symlink() {
+            let destino =
+                std::fs::read_link(vieja).map_err(|e| format!("{}: {e}", vieja.display()))?;
+            let destino_abs = if destino.is_absolute() {
+                destino.clone()
+            } else {
+                vieja.parent().unwrap_or(vieja).join(&destino)
+            };
+            let destino_abs = normalizar(&destino_abs);
+            let apuntaba = viejas
+                .iter()
+                .enumerate()
+                .find(|(_, v)| normalizar(v) == destino_abs)
+                .map(|(j, _)| j);
+            if let Some(j) = apuntaba {
+                if existe(nueva) {
+                    std::fs::remove_file(vieja).map_err(|e| format!("{}: {e}", vieja.display()))?;
+                } else {
+                    std::fs::remove_file(vieja).map_err(|e| format!("{}: {e}", vieja.display()))?;
+                    crear_enlace(&nuevas[j], nueva)?;
+                }
+                dejar_enlace_viejo(i, vieja, nueva)?;
+                movidas.push(nueva.clone());
+                continue;
+            }
+            if existe(nueva) {
+                continue;
+            }
+            if let Some(padre) = nueva.parent() {
+                std::fs::create_dir_all(padre).map_err(|e| format!("{}: {e}", padre.display()))?;
+            }
+            relay_core::fs::rename(vieja, nueva)
+                .map_err(|e| format!("{} -> {}: {e}", vieja.display(), nueva.display()))?;
+            dejar_enlace_viejo(i, vieja, nueva)?;
+            movidas.push(nueva.clone());
+            continue;
+        }
+        if existe(nueva) {
+            continue;
+        }
+        if let Some(padre) = nueva.parent() {
+            std::fs::create_dir_all(padre).map_err(|e| format!("{}: {e}", padre.display()))?;
+        }
+        relay_core::fs::rename(vieja, nueva)
+            .map_err(|e| format!("{} -> {}: {e}", vieja.display(), nueva.display()))?;
+        dejar_enlace_viejo(i, vieja, nueva)?;
+        movidas.push(nueva.clone());
+    }
+    repuntar_entrada(casa, &viejas, &nuevas)?;
+    Ok(movidas)
+}
+
+/// Rewrites the old skill path in the config files `proyecto` carries
+/// (loader stubs and Claude/OpenCode settings) to [`SKILL_NAME`]. Only
+/// files named `scrum.js`, `settings.json`, `settings.local.json` or
+/// `opencode.json` are touched, skipping `.git`, `target` and
+/// `node_modules`; anything else keeps its bytes. Idempotent: a second
+/// run rewrites nothing. Returns how many files changed.
+pub fn migrar_configs(proyecto: &Path) -> Result<usize, String> {
+    const PARES: [(&str, &str); 3] = [
+        (
+            ".agents/skills/scrum-kanban-agents",
+            ".agents/skills/agent-relay",
+        ),
+        (
+            ".claude/skills/scrum-kanban-agents",
+            ".claude/skills/agent-relay",
+        ),
+        ("skills/scrum-kanban-agents", "skills/agent-relay"),
+    ];
+    let mut total = 0;
+    let mut pendientes = vec![proyecto.to_path_buf()];
+    while let Some(dir) = pendientes.pop() {
+        let Ok(lectura) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in lectura.flatten() {
+            let Ok(tipo) = entrada.file_type() else {
+                continue;
+            };
+            if tipo.is_symlink() {
+                continue;
+            }
+            let ruta = entrada.path();
+            if tipo.is_dir() {
+                let nombre = ruta
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if !matches!(nombre.as_str(), ".git" | "target" | "node_modules") {
+                    pendientes.push(ruta);
+                }
+                continue;
+            }
+            if !tipo.is_file() {
+                continue;
+            }
+            let nombre = ruta
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !matches!(
+                nombre.as_str(),
+                "scrum.js" | "settings.json" | "settings.local.json" | "opencode.json"
+            ) {
+                continue;
+            }
+            let Ok(texto) = std::fs::read_to_string(&ruta) else {
+                continue;
+            };
+            let mut nuevo = texto.clone();
+            for (vieja, nueva) in PARES {
+                nuevo = nuevo.replace(vieja, nueva);
+            }
+            if nuevo != texto {
+                relay_core::fs::write_atomic(&ruta, nuevo)
+                    .map_err(|e| format!("{}: {e}", ruta.display()))?;
+                total += 1;
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// Reads an optional string field from a bridge payload.

@@ -43,7 +43,7 @@ export function crear(project) {
     correrSinFallar(pedidoEstado(project, sesion, estado));
   };
   return {
-    id: "scrum-kanban-agents.estado",
+    id: "agent-relay.estado",
     setup: async (api) => {
       // A hook name this SDK does not carry is skipped, never fatal: the
       // plugin must not break a turn over its own bookkeeping.

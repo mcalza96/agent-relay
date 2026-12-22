@@ -57,7 +57,7 @@ function logError(root, sessionID, cmd, err) {
 
 export function crear(project) {
 return {
-  id: "scrum-kanban-agents.guard",
+  id: "agent-relay.guard",
   setup: async (ctx) => {
     const inboxRoot = inboxRootFrom(ctx, project);
     const projectDir = (ctx.location && ctx.location.directory) || project;

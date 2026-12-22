@@ -433,6 +433,25 @@ pub fn enlazar(src: &Path, dst: &Path) -> io::Result<()> {
     }
 }
 
+/// Creates `dst` as a symbolic link to the directory `src`, so a link
+/// keeps pointing at the name `src` will carry even before it exists
+/// there. Unlike [`enlazar`] it never copies: a renamed install
+/// repoints its links through this one.
+pub fn enlazar_dir(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(src, dst)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(src, dst)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        enlazar(src, dst)
+    }
+}
+
 /// Recursive copy for Windows, where [`enlazar`] is a copy and
 /// [`clone_dir_cow`] has no clone primitive: keeps file mtimes (cargo
 /// compares them) and recreates symlinks. A directory's own mtime is not
@@ -495,7 +514,7 @@ pub fn free_gb(ruta: &Path) -> f64 {
 }
 
 /// The installed skill (`AGENT_RELAY_SKILL` or
-/// `~/.agents/skills/scrum-kanban-agents`): the single owner of this path,
+/// `~/.agents/skills/agent-relay`): the single owner of this path,
 /// so the launcher, the gate and the disk relief name the same dir.
 #[must_use]
 pub fn skill_dir() -> PathBuf {
@@ -506,7 +525,7 @@ pub fn skill_dir() -> PathBuf {
     }
     crate::entorno::casa()
         .unwrap_or_default()
-        .join(".agents/skills/scrum-kanban-agents")
+        .join(".agents/skills/agent-relay")
 }
 
 /// Name of the legacy directory, beside each repository, that held its

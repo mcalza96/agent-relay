@@ -14,5 +14,6 @@ mod extracto;
 mod firma;
 mod instalar;
 mod install_sin_atajos_py;
+mod nombre_skill;
 mod skill_atomica;
 mod skill_decisiones;

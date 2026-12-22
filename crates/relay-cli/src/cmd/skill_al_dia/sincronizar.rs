@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use super::origen::merge_locked;
 use super::puerta::{dir_git, git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
-use super::rutas::skill_dir;
+use super::rutas::{migrar_si_hace_falta, skill_dir};
 
 /// Clone lock, taken inside `.merge.lock` (innermost of the two).
 const CLONE_LOCK: &str = "skill_al_dia.lock";
@@ -194,6 +194,7 @@ pub fn synchronize(
     force: bool,
     consumer: bool,
 ) -> Verdict {
+    migrar_si_hace_falta();
     let skill = match skill.map(str::to_string).or_else(|| skill_dir().ok()) {
         Some(s) => s,
         None => {
@@ -237,6 +238,7 @@ fn background_log(root: &Path) -> Option<PathBuf> {
 /// `relay-bin-build.lock` path of `firma::publish_in` (SKILL-INSTALA-SIN-COLA):
 /// no second build mechanism is created here.
 pub fn schedule_detached_advance(root: &Path) -> String {
+    migrar_si_hace_falta();
     let Ok(skill) = skill_dir() else {
         return "skill al día".to_string();
     };
@@ -293,6 +295,7 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
 /// passes only confirm the checkout stopped moving, so the decisive line
 /// stands, like the old in-process advance.
 fn run_background(root: &str) -> i32 {
+    migrar_si_hace_falta();
     let Ok(skill) = skill_dir() else {
         println!("skill al día");
         return 0;

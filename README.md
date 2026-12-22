@@ -94,8 +94,8 @@ These are checked in code (architecture tests in the gate), not by review:
 A new install starts from a checkout: clone the repo and run `relay install`:
 
 ```sh
-git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
-~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
+git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/agent-relay
+~/.agents/skills/agent-relay/bin/relay install /path/to/project
 ```
 
 `relay install` also installs the `buzon-relay` Claude Code plugin, which wakes an
@@ -105,12 +105,12 @@ file git-ignored. The first time you open Claude Code in the project, accept the
 `agent-relay` marketplace when it asks. To check a machine:
 
 ```sh
-~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project --check
+~/.agents/skills/agent-relay/bin/relay install /path/to/project --check
 ```
 
 It prints `plugin buzon-relay: instalado`, or the first problem it finds and the command
 that fixes it. If your Claude Code refuses the marketplace, load the plugin for one session
-with `claude --plugin-dir ~/.agents/skills/scrum-kanban-agents/adapters/claude/buzon-relay`.
+with `claude --plugin-dir ~/.agents/skills/agent-relay/adapters/claude/buzon-relay`.
 
 Once installed:
 
@@ -133,7 +133,7 @@ relay dist update
 
 A bare binary on the `PATH` is not enough to run the skill (`adapters/`, `SKILL.md` and
 `references/` only exist in the checkout); shipping those alongside the binary is a later
-ticket. The skill id stays `scrum-kanban-agents` for compatibility. `bin/relay` is the only
+ticket. The skill id is `agent-relay`. `bin/relay` is the only
 entry point.
 
 ### macOS: keep system scanners out of the build loop

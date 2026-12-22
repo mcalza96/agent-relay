@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const MAIN: &str = "refs/remotes/origin/main^{commit}";
 
-/// The installed skill (`AGENT_RELAY_SKILL` or `~/.agents/skills/scrum-kanban-agents`).
+/// The installed skill (`AGENT_RELAY_SKILL` or `~/.agents/skills/agent-relay`).
 #[must_use]
 pub fn skill() -> PathBuf {
     relay_core::fs::skill_dir()

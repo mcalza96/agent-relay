@@ -334,6 +334,13 @@ fn install_cli(args: &[String]) -> i32 {
                         repo.display()
                     );
                 }
+                // A pre-rename installed skill moves to `agent-relay` and
+                // the project configs naming the old path are rewritten;
+                // both are no-ops once migrated.
+                super::skill_al_dia::rutas::migrar_si_hace_falta();
+                if let Err(e) = relay_dist::skill::migrar_configs(&repo) {
+                    eprintln!("relay dist install: migración de configs ({e})");
+                }
             }
             let plugin_ok = plugin_claude(&repo, p.check);
             if hecho.errores.is_empty() && plugin_ok {

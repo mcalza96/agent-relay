@@ -2148,7 +2148,7 @@ mod signal_probes {
     use std::path::Path;
 
     const PEDIDO: &str = "VIGIA-ESPERA-ENTREGA--PM-ejecutable--20261218154725-24074";
-    const RELAY: &str = "/Users/mcalzadilla/.agents/skills/scrum-kanban-agents/bin/relay";
+    const RELAY: &str = "/Users/mcalzadilla/.agents/skills/agent-relay/bin/relay";
     const INBOX: &str = "/Users/mcalzadilla/agent-relay-gestion/inbox";
 
     /// One row of a fixed process table.

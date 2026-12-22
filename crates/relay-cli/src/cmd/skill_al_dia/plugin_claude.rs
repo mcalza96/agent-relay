@@ -479,6 +479,11 @@ pub(crate) fn install_for_mailbox(mailbox: &str) {
     let Some(project) = project_of(Some(mailbox)) else {
         return;
     };
+    // A pre-rename install left the old skill path in the project's
+    // loaders and settings; rewrite those before fusing the plugin keys.
+    if let Err(e) = relay_dist::skill::migrar_configs(&project) {
+        eprintln!("skill_al_dia: migración de configs ({e})");
+    }
     let Ok(skill) = skill_dir() else {
         return;
     };
