@@ -455,11 +455,29 @@ pub fn inicio(pid: u32) -> Option<u64> {
     if pid <= 1 {
         return None;
     }
-    listar()?
-        .into_iter()
-        .find(|p| p.pid == pid)
-        .map(|p| p.start_time)
-        .filter(|t| *t > 0)
+    inicio_leido(pid)?.filter(|t| *t > 0)
+}
+
+/// Start time of the one process `pid`, read without listing the machine:
+/// the motor asks it for every recorded process on every pass. Outer `None`
+/// when processes cannot be read at all (not even this one), inner `None`
+/// when `pid` is not a process.
+fn inicio_leido(pid: u32) -> Option<Option<u64>> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let (pid, propio) = (Pid::from_u32(pid), Pid::from_u32(std::process::id()));
+    let mut sistema = System::new().ok()?;
+    sistema.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid, propio]),
+        false,
+        ProcessRefreshKind::nothing().without_tasks(),
+    );
+    sistema.process(propio)?;
+    Some(
+        sistema
+            .process(pid)
+            .filter(|p| es_proceso(p))
+            .map(sysinfo::Process::start_time),
+    )
 }
 
 /// What the live table says about the process recorded as started at
@@ -482,7 +500,7 @@ const DERIVA_ARRANQUE: u64 = 120;
 
 /// Boot time of this machine, epoch seconds; `None` when unknown.
 fn arranque() -> Option<u64> {
-    Some(sysinfo::System::boot_time()).filter(|t| *t > 0)
+    sysinfo::System::boot_time().ok().filter(|t| *t > 0)
 }
 
 /// [`Identidad`] of a process recorded at `desde`, whose pid now reads
@@ -518,11 +536,7 @@ fn es_el_registrado(pid: u32, desde: u64) -> Option<bool> {
     if pid <= 1 || !i32::try_from(pid).is_ok_and(viva) {
         return Some(false);
     }
-    let actual = listar()?
-        .into_iter()
-        .find(|p| p.pid == pid)
-        .map(|p| p.start_time);
-    Some(identidad(desde, actual, arranque()) == Identidad::Misma)
+    Some(identidad(desde, inicio_leido(pid)?, arranque()) == Identidad::Misma)
 }
 
 /// [`viva`] for a `u64` pid; out of `i32` range reads as dead.
@@ -681,9 +695,9 @@ fn pgid_de(_pid: i32) -> i32 {
     0
 }
 
-/// Is this row a process? On Linux `sysinfo` also lists every thread, with
-/// its own id and the command line of its process: read as processes, one
-/// motor counted as dozens. Always true elsewhere.
+/// Is this row a process? On Linux a row can also be a thread (one asked by
+/// its own id, or a kernel one), with the command line of its process: read
+/// as processes, one motor counted as dozens. Always true elsewhere.
 fn es_proceso(p: &sysinfo::Process) -> bool {
     p.thread_kind().is_none()
 }
@@ -693,8 +707,10 @@ fn es_proceso(p: &sysinfo::Process) -> bool {
 #[cfg(unix)]
 fn foto_de_tabla() -> Option<Vec<Fila>> {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
-    let sistema =
-        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+    let sistema = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().without_tasks()),
+    )
+    .ok()?;
     let filas: Vec<Fila> = sistema
         .processes()
         .values()
@@ -1113,51 +1129,39 @@ static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::ne
 /// cwd/environ on macOS) read empty on their row, never as missing rows.
 #[must_use]
 pub fn listar() -> Option<Vec<ProcesoInfo>> {
-    use sysinfo::{Pid, ProcessRefreshKind, System, UpdateKind};
-    let numeros = ProcessRefreshKind::new().with_cpu().with_memory();
-    let con_textos = |clase: ProcessRefreshKind| {
-        clase
-            .with_cwd(UpdateKind::Always)
-            .with_environ(UpdateKind::Always)
-            .with_cmd(UpdateKind::Always)
-            .with_exe(UpdateKind::Always)
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    // Without tasks: on Linux the default also opens every thread of every
+    // process, thousands of files per snapshot whose rows nobody reads.
+    let numeros = ProcessRefreshKind::nothing()
+        .without_tasks()
+        .with_cpu()
+        .with_memory();
+    let todo = numeros
+        .with_cwd(UpdateKind::Always)
+        .with_environ(UpdateKind::Always)
+        .with_cmd(UpdateKind::Always)
+        .with_exe(UpdateKind::Always);
+    let refrescar = |sistema: &mut System, clase: ProcessRefreshKind| {
+        sistema.refresh_processes_specifics(ProcessesToUpdate::All, true, clase);
     };
-    // On Linux `sysinfo` also reads every thread, and each one would keep
-    // its own copy of the environment of its process: thousands of threads
-    // cost megabytes nobody reads. There the first refresh takes numbers
-    // only and the second one adds the texts of the real processes.
-    let fresco = |sistema: &mut System| {
-        if cfg!(target_os = "linux") {
-            sistema.refresh_processes_specifics(numeros);
-            let reales: Vec<Pid> = sistema
-                .processes()
-                .values()
-                .filter(|p| es_proceso(p))
-                .map(sysinfo::Process::pid)
-                .collect();
-            let textos = con_textos(ProcessRefreshKind::new());
-            for pid in reales {
-                // A process that ended in between keeps its numbers only.
-                sistema.refresh_process_specifics(pid, textos);
-            }
-        } else {
-            sistema.refresh_processes_specifics(con_textos(numeros));
-        }
-    };
+    let texto = |t: &std::ffi::OsStr| t.to_string_lossy().into_owned();
     let mut guardia = SISTEMA.lock().ok()?;
     let recien_creado = guardia.is_none();
-    let sistema = guardia.get_or_insert_with(System::new);
+    if recien_creado {
+        *guardia = Some(System::new().ok()?);
+    }
+    let sistema = guardia.as_mut()?;
     if recien_creado {
         // cpu_usage is the delta between two snapshots, and the first one
         // only seeds each process baseline: the next refresh still reads 0.
         // Refresh twice, wait the minimum interval and refresh again, so the
         // first call in a process reports real CPU. Later calls have their
         // baseline and refresh right away.
-        sistema.refresh_processes_specifics(numeros);
-        sistema.refresh_processes_specifics(numeros);
+        refrescar(sistema, numeros);
+        refrescar(sistema, numeros);
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     }
-    fresco(sistema);
+    refrescar(sistema, todo);
     let propio = std::process::id();
     let procesos = sistema.processes();
     if procesos.is_empty() || !procesos.values().any(|p| p.pid().as_u32() == propio) {
@@ -1170,15 +1174,15 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
             .map(|p| ProcesoInfo {
                 pid: p.pid().as_u32(),
                 ppid: p.parent().map_or(0, |pp| pp.as_u32()),
-                name: p.name().to_string(),
+                name: texto(p.name()),
                 exe: p
                     .exe()
                     .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
-                cmdline: p.cmd().to_vec(),
+                cmdline: p.cmd().iter().map(|a| texto(a)).collect(),
                 cwd: p
                     .cwd()
                     .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
-                environ: p.environ().to_vec(),
+                environ: p.environ().iter().map(|a| texto(a)).collect(),
                 cpu_percent: p.cpu_usage(),
                 rss_bytes: p.memory(),
                 start_time: p.start_time(),
@@ -1787,8 +1791,8 @@ mod tests {
         );
     }
 
-    /// The kept snapshot holds the texts of the processes, never a copy of
-    /// them per thread: on Linux that was megabytes on a busy machine.
+    /// The snapshot never opens the threads of a process: on Linux those
+    /// were thousands of files per snapshot on a busy machine.
     #[test]
     fn listar_reads_the_texts_of_processes_but_not_of_their_threads() {
         let (soltar, espera) = std::sync::mpsc::channel::<()>();
@@ -1799,15 +1803,27 @@ mod tests {
         assert!(!fila.environ.is_empty(), "own environment is read");
         assert!(!fila.cmdline.is_empty(), "own argv is read");
         let guardia = super::SISTEMA.lock().expect("snapshot");
-        let con_copia = guardia
+        let con_hilos = guardia
             .iter()
             .flat_map(|s| s.processes().values())
-            .filter(|p| !super::es_proceso(p) && !p.environ().is_empty())
+            .filter(|p| p.tasks().is_some_and(|t| !t.is_empty()))
             .count();
         drop(guardia);
         soltar.send(()).expect("thread waits");
         assert!(hilo.join().expect("thread ends"));
-        assert_eq!(con_copia, 0, "threads keep a copy of the environment");
+        assert_eq!(con_hilos, 0, "the snapshot walked the threads");
+    }
+
+    /// One process asked alone reads the same start time as the whole
+    /// table: the recorded identity of a running dev must not change with
+    /// the way it is read.
+    #[test]
+    fn a_single_process_reads_the_start_time_of_the_table() {
+        let tabla = super::listar().expect("snapshot readable");
+        let propio = std::process::id();
+        let fila = tabla.iter().find(|p| p.pid == propio).expect("own row");
+        assert_eq!(super::inicio(propio), Some(fila.start_time));
+        assert_eq!(super::inicio_leido(999_999_999), Some(None));
     }
 
     #[test]
