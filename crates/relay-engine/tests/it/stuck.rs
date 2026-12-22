@@ -861,7 +861,8 @@ fn dead_dev_with_retries_left_relaunches_automatically_without_notifying() {
             entry(
                 "r1",
                 "T-9",
-                json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1"}),
+                json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1",
+                       "harness": "opencode", "modelo": "modelo-x"}),
             ),
         )],
         NOW,
@@ -879,7 +880,15 @@ fn dead_dev_with_retries_left_relaunches_automatically_without_notifying() {
     assert!(call.starts_with("inbox lanzar "), "{call}");
     assert!(call.contains("--ticket T-9"), "{call}");
     assert!(call.contains("--prompt /g/prompts/T-9.md"), "{call}");
-    assert!(call.contains("--retry --causa sin-avance"), "{call}");
+    // Under launchd (cwd `/`) an enqueue without `--repo` is rejected a
+    // priori, and a `--modelo` born launch must come back on its model,
+    // not on `[roles.dev]`: the dead attempt's fields ride along.
+    assert!(
+        call.contains(
+            "--repo /repo --harness opencode --modelo modelo-x --retry --causa sin-avance"
+        ),
+        "{call}"
+    );
 }
 
 /// The third death with the same cause is not relaunched again: one single
@@ -927,9 +936,9 @@ fn third_dead_dev_with_the_same_cause_escalates_once_to_the_po() {
     );
     assert_eq!(effects.notices[0].0, "owner", "to the PO");
     assert!(
-        effects.notices[0]
-            .2
-            .contains("--ticket T-9 --retry --causa sin-avance"),
+        effects.notices[0].2.contains(
+            "--ticket T-9 --prompt /g/prompts/T-9.md --repo /repo --retry --causa sin-avance"
+        ),
         "names the command: {}",
         effects.notices[0].2
     );
@@ -1018,9 +1027,9 @@ fn third_dead_dev_with_the_ticket_commitment_already_open_escalates_to_the_po() 
     );
     assert_eq!(effects.notices[0].0, "owner", "to the PO");
     assert!(
-        effects.notices[0]
-            .2
-            .contains("--ticket T-9 --retry --causa sin-avance"),
+        effects.notices[0].2.contains(
+            "--ticket T-9 --prompt /g/prompts/T-9.md --repo /repo --retry --causa sin-avance"
+        ),
         "names the command: {}",
         effects.notices[0].2
     );
@@ -1030,6 +1039,142 @@ fn third_dead_dev_with_the_ticket_commitment_already_open_escalates_to_the_po() 
         .unwrap()
         .expect("the ticket commitment stays open, on the PO");
     assert_eq!(abierto.para, "owner");
+}
+
+/// RELANZAR-ACOTADO ronda 2: the ladder may already have climbed the
+/// ticket commitment onto the PO before the third death (the 30 min rung).
+/// Re-ensuring it for the PO then merges with `is_new = false`, so the
+/// notice cannot be decided by `is_new`: this pedido has no `Escalated`
+/// fact yet, and that fact — not the merge — is what tells the PO.
+#[test]
+fn third_dead_dev_with_the_ticket_commitment_already_on_the_po_escalates_to_the_po() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let (_dir, inbox) = mailbox();
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let facts = relay_avisos::siguiente::Hechos::default();
+        let abierto = relay_avisos::compromiso::asegurar_compromiso(
+            &base,
+            &relay_avisos::compromiso::EnsureRequest {
+                holder: "owner",
+                message_id: "aviso-previo",
+                sender: "PM-q",
+                when: "2026-12-21 16:00 -0300",
+                object: "ticket:T-9",
+                origin: "lanzador",
+                facts: &facts,
+            },
+        )
+        .unwrap();
+        assert!(abierto.is_new, "the ticket row already stands on the PO");
+        assert_eq!(abierto.encargo.para, "owner");
+    }
+    let receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                         "status": "lanzado", "session": "ses-1", "created": NOW - age});
+    let entries = vec![(
+        "r1".into(),
+        entry(
+            "r1",
+            "T-9",
+            json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1"}),
+        ),
+    )];
+    let world = FakeWorld {
+        alive: false,
+        work: true,
+        auto_retries: stuck::TOPE_REINTENTOS_AUTO,
+        ..FakeWorld::default()
+    };
+    let (world, effects) = run_in(
+        world,
+        one("r1", receipt),
+        entries,
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
+    assert!(
+        world.calls.is_empty(),
+        "no third relaunch: {:?}",
+        world.calls
+    );
+    assert_eq!(
+        effects.notices.len(),
+        1,
+        "one escalation to the PO even with its row already open: {:?}",
+        effects.notices
+    );
+    assert_eq!(effects.notices[0].0, "owner", "to the PO");
+    assert!(
+        effects.notices[0].2.contains(
+            "--ticket T-9 --prompt /g/prompts/T-9.md --repo /repo --retry --causa sin-avance"
+        ),
+        "names the executable command: {}",
+        effects.notices[0].2
+    );
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let abierto = relay_log::compromiso::abierta_del_objeto(&base, "ticket:T-9")
+        .unwrap()
+        .expect("the ticket commitment stays open, on the PO");
+    assert_eq!(abierto.para, "owner");
+}
+
+/// RELANZAR-ACOTADO ronda 2: without a recorded `project` there is no
+/// `--repo` to relaunch with, and `encolar` rejects an enqueue without
+/// one under launchd's cwd `/` — so nothing is fired and the legacy
+/// notice stands instead of a relaunch doomed to refuse. Exercised on
+/// the rule directly: `pasar` skips project-less receipts before any
+/// rule runs, so the guard lives below that skip.
+#[test]
+fn dead_dev_without_a_project_is_not_relaunched_and_gets_the_legacy_notice() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let mut receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q",
+                             "status": "lanzado", "session": "ses-1", "created": NOW - age});
+    let entry = entry(
+        "r1",
+        "T-9",
+        json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1",
+               "project": ""}),
+    );
+    let cell = RefCell::new(FakeWorld {
+        alive: false,
+        work: true,
+        ..FakeWorld::default()
+    });
+    let mut effects = Effects::default();
+    {
+        let mut context = Contexto {
+            inbox: Path::new("/g/inbox"),
+            ahora: NOW,
+            po: "owner",
+            efectos: &mut effects,
+        };
+        let mut rule = Stuck {
+            mundo: &cell,
+            inbox: Path::new("/g/inbox").to_path_buf(),
+        };
+        rule.avanzar(&mut context, &entry, &mut receipt).unwrap();
+    }
+    let world = cell.into_inner();
+    assert_eq!(receipt["status"], stuck::CAIDO_STATUS);
+    assert!(
+        world.calls.is_empty(),
+        "no relaunch without --repo: {:?}",
+        world.calls
+    );
+    assert_eq!(
+        effects.notices.len(),
+        1,
+        "the legacy notice: {:?}",
+        effects.notices
+    );
+    assert_eq!(effects.notices[0].0, "PM-q", "to the PM");
+    assert!(
+        effects.notices[0].2.starts_with("[encargo]"),
+        "{}",
+        effects.notices[0].2
+    );
 }
 
 /// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept by the

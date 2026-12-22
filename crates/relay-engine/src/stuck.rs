@@ -130,16 +130,75 @@ pub fn muertes_previas<'a>(
         .count() as u32
 }
 
-/// The one escalation notice when the automatic retries run out: names the
-/// ticket, the cause and the exact relaunch command a person runs.
+/// The argv of one automatic `--retry` relaunch: the same CLI a person
+/// runs, with every flag `encolar` refuses to do without under launchd
+/// (cwd `/`): `--repo` from the dead attempt's `project` (without it
+/// `validar` rejects the enqueue), `--harness`/`--modelo` when the dead
+/// attempt carried them (without `--modelo` the retry silently falls back
+/// to `[roles.dev]`), and the closed `--causa`. Empty optional fields are
+/// omitted, so callers that cannot launch (no prompt, no project) pass
+/// nothing here at all and take the notice path instead.
+/// The dead attempt's own launch fields a retry inherits: its prompt, its
+/// project (the `--repo`), and its harness/model when it was launched
+/// with them. Empty fields are omitted from the argv (see
+/// [`argv_reintento`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Relanzamiento<'a> {
+    pub prompt: &'a str,
+    pub project: &'a str,
+    pub harness: &'a str,
+    pub modelo: &'a str,
+}
+
 #[must_use]
-pub fn mensaje_escalamiento(ticket: &str, id: &str, causa: &str, inbox: &Path) -> String {
+pub fn argv_reintento(
+    inbox: &Path,
+    ticket: &str,
+    causa: &str,
+    relanzamiento: Relanzamiento<'_>,
+) -> Vec<String> {
+    let mut args = vec![
+        "inbox".to_string(),
+        "lanzar".to_string(),
+        inbox.display().to_string(),
+        "--ticket".to_string(),
+        ticket.to_string(),
+    ];
+    for (flag, valor) in [
+        ("--prompt", relanzamiento.prompt),
+        ("--repo", relanzamiento.project),
+        ("--harness", relanzamiento.harness),
+        ("--modelo", relanzamiento.modelo),
+    ] {
+        if !valor.is_empty() {
+            args.push(flag.to_string());
+            args.push(valor.to_string());
+        }
+    }
+    args.push("--retry".to_string());
+    args.push("--causa".to_string());
+    args.push(causa.to_string());
+    args
+}
+
+/// The one escalation notice when the automatic retries run out: names the
+/// ticket, the cause and the exact relaunch command a person runs, built by
+/// [`argv_reintento`] — the very argv the motor fires automatically — so the
+/// command in the one message that needs human judgment is executable as
+/// written (`--prompt` and `--repo` included, as the CLI demands).
+#[must_use]
+pub fn mensaje_escalamiento(
+    ticket: &str,
+    id: &str,
+    causa: &str,
+    inbox: &Path,
+    relanzamiento: Relanzamiento<'_>,
+) -> String {
+    let comando = argv_reintento(inbox, ticket, causa, relanzamiento).join(" ");
     format!(
         "[stuck] {ticket}: {id} ended without delivery ({causa}) after \
          {TOPE_REINTENTOS_AUTO} automatic retries; escalated to the PO. \
-         Relaunch with `relay inbox lanzar {} --ticket {ticket} --retry \
-         --causa {causa}` if still wanted.",
-        inbox.display(),
+         Relaunch with `relay {comando}` if still wanted."
     )
 }
 
@@ -506,12 +565,34 @@ mod pruebas {
 
     #[test]
     fn el_mensaje_de_escalamiento_nombra_el_comando_con_la_causa() {
-        let texto = mensaje_escalamiento("T-1", "P-1", "sin-avance", Path::new("/g/inbox"));
+        let relanzamiento = Relanzamiento {
+            prompt: "/g/prompts/T-1.md",
+            project: "/repo",
+            harness: "opencode",
+            modelo: "modelo-x",
+        };
+        let texto = mensaje_escalamiento(
+            "T-1",
+            "P-1",
+            "sin-avance",
+            Path::new("/g/inbox"),
+            relanzamiento,
+        );
         assert!(
-            texto.contains("relay inbox lanzar /g/inbox --ticket T-1 --retry --causa sin-avance"),
+            texto.contains(
+                "relay inbox lanzar /g/inbox --ticket T-1 --prompt /g/prompts/T-1.md \
+                 --repo /repo --harness opencode --modelo modelo-x \
+                 --retry --causa sin-avance"
+            ),
             "{texto}"
         );
         assert!(texto.contains("escalated to the PO"), "{texto}");
+        // The named command is the automatic argv itself, flag for flag.
+        let argv = argv_reintento(Path::new("/g/inbox"), "T-1", "sin-avance", relanzamiento);
+        assert!(
+            texto.contains(&format!("relay {}", argv.join(" "))),
+            "{texto}"
+        );
     }
 
     /// CAUSA-DERIVADA: los avisos no dictan la causa del PM; el motor la

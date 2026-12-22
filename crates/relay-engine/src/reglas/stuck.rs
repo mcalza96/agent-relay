@@ -184,11 +184,21 @@ impl Regla for Stuck<'_> {
             // `--retry` from its branch tip by the same CLI a person runs,
             // and nobody is told. The counter is read before this death is
             // projected `Caido`, so it counts only prior deaths. Without a
-            // recorded prompt there is no relaunch to fire, and the legacy
-            // notice path below stands.
+            // recorded prompt or project there is no relaunch to fire —
+            // `encolar` rejects a launch with no `--repo` under launchd's
+            // cwd `/` — and the legacy notice path below stands.
             let causa = crate::stuck::causa_muerte(entry, datos);
             let previos = self.mundo.borrow().reintentos_auto(&ticket, causa);
             let prompt = campo("prompt").to_string();
+            let project = campo("project").to_string();
+            let harness = campo("harness").to_string();
+            let modelo = campo("modelo").to_string();
+            let relanzamiento = crate::stuck::Relanzamiento {
+                prompt: &prompt,
+                project: &project,
+                harness: &harness,
+                modelo: &modelo,
+            };
             let mut campos = crate::stuck::caido_fields(&motivo);
             campos.insert("causa".into(), json!(causa));
             campos.insert("avisado_ts".into(), ctx.ahora.into());
@@ -201,22 +211,17 @@ impl Regla for Stuck<'_> {
             }
             *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
             if previos < crate::stuck::TOPE_REINTENTOS_AUTO {
-                if !prompt.is_empty() {
+                if !prompt.is_empty() && !project.is_empty() {
                     // `--retry` without a SHA resumes at the previous
                     // attempt's tip on its branch (encolar's own rule).
-                    let inbox_txt = ctx.inbox.to_string_lossy().to_string();
-                    let args = [
-                        "inbox",
-                        "lanzar",
-                        inbox_txt.as_str(),
-                        "--ticket",
-                        ticket.as_str(),
-                        "--prompt",
-                        prompt.as_str(),
-                        "--retry",
-                        "--causa",
-                        causa,
-                    ];
+                    // `--repo`/`--modelo`/`--harness` ride along from the
+                    // dead attempt's own fields: under launchd (cwd `/`)
+                    // an enqueue without `--repo` is rejected a priori,
+                    // and a `--modelo` born launch would come back on
+                    // `[roles.dev]` instead of its model.
+                    let argv =
+                        crate::stuck::argv_reintento(ctx.inbox, &ticket, causa, relanzamiento);
+                    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
                     if self.mundo.borrow_mut().relay(&args).is_ok() {
                         return Ok(());
                     }
@@ -241,7 +246,19 @@ impl Regla for Stuck<'_> {
                         // launch (`encolar`), and `Caido` does not close
                         // it, so a plain ensure would merge with
                         // `is_new = false` and nobody would be told.
-                        if let Ok(a) = relay_avisos::compromiso::asegurar_para_arriba(
+                        //
+                        // The notice is decided by THIS pedido's
+                        // `Escalated` fact, not by `is_new`: the ladder
+                        // may already have climbed the ticket row onto
+                        // the PO (the 30 min rung), where re-ensuring
+                        // merges with `is_new = false` — yet this death
+                        // is still the escalation nobody has been told
+                        // about. A pedido the store already shows
+                        // escalated says nothing twice.
+                        let ya_escalado = relay_log::consultas::escaladas(&base)
+                            .iter()
+                            .any(|e| e.pedido == id);
+                        if relay_avisos::compromiso::asegurar_para_arriba(
                             &base,
                             &relay_avisos::compromiso::EnsureRequest {
                                 holder: &po,
@@ -253,29 +270,34 @@ impl Regla for Stuck<'_> {
                                 facts: &facts,
                             },
                             &po,
-                        ) {
+                        )
+                        .is_ok()
+                        {
                             asegurado = true;
-                            avisar = a.is_new;
+                            avisar = !ya_escalado;
                         }
-                        if let Ok(pedido) = relay_core::ids::PedidoId::nuevo(&id) {
-                            if let Ok(actor) = relay_core::evento::Actor::nuevo("motor") {
-                                let evento = relay_core::evento::Evento::Escalated {
-                                    pedido,
-                                    class: relay_core::estado::EscalationClass::UnclassifiedFailure,
-                                    detail: format!(
-                                        "{causa}: {} automatic retries without delivery",
-                                        crate::stuck::TOPE_REINTENTOS_AUTO
-                                    ),
-                                    actor,
-                                    en: relay_core::entorno::Sistema.ahora(),
-                                };
-                                let n = relay_log::next_event_id(&base).unwrap_or(1);
-                                let _ = relay_log::registrar(
-                                    &mut base,
-                                    &evento,
-                                    &format!("motor-reintento/{id}#{n}"),
-                                    None,
-                                );
+                        if !ya_escalado {
+                            if let Ok(pedido) = relay_core::ids::PedidoId::nuevo(&id) {
+                                if let Ok(actor) = relay_core::evento::Actor::nuevo("motor") {
+                                    let evento = relay_core::evento::Evento::Escalated {
+                                        pedido,
+                                        class:
+                                            relay_core::estado::EscalationClass::UnclassifiedFailure,
+                                        detail: format!(
+                                            "{causa}: {} automatic retries without delivery",
+                                            crate::stuck::TOPE_REINTENTOS_AUTO
+                                        ),
+                                        actor,
+                                        en: relay_core::entorno::Sistema.ahora(),
+                                    };
+                                    let n = relay_log::next_event_id(&base).unwrap_or(1);
+                                    let _ = relay_log::registrar(
+                                        &mut base,
+                                        &evento,
+                                        &format!("motor-reintento/{id}#{n}"),
+                                        None,
+                                    );
+                                }
                             }
                         }
                     }
@@ -285,7 +307,13 @@ impl Regla for Stuck<'_> {
                         &po,
                         &ticket,
                         Some("reintento-agotado"),
-                        &crate::stuck::mensaje_escalamiento(&ticket, &id, causa, ctx.inbox),
+                        &crate::stuck::mensaje_escalamiento(
+                            &ticket,
+                            &id,
+                            causa,
+                            ctx.inbox,
+                            relanzamiento,
+                        ),
                     );
                 }
                 if asegurado {
