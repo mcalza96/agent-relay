@@ -314,6 +314,17 @@ pub fn pedidos_desde(base: &Connection, desde: i64) -> Result<(i64, BTreeSet<Str
     Ok((cursor, pedidos))
 }
 
+/// Whether an `Approved` was recorded past `desde`: an approval the
+/// drainer's enqueue sweep has not read yet.
+pub fn approved_since(base: &Connection, desde: i64) -> Result<bool, Error> {
+    let n: i64 = base.query_row(
+        "SELECT EXISTS(SELECT 1 FROM eventos WHERE id > ?1 AND tipo = 'Approved')",
+        rusqlite::params![desde],
+        |fila| fila.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// Whether the order already carries a `Mergeada` event (the close of a
 /// forge-merged PR records it when missing, before `Cerrado`).
 pub fn mergeada_registrada(base: &Connection, pedido: &str) -> Result<bool, Error> {

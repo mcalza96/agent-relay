@@ -270,6 +270,26 @@ fn fallar(
     Ok(())
 }
 
+/// The file of the enqueue sweep's cursor and the last event it read.
+fn enqueue_cursor(root: &Path) -> (PathBuf, i64) {
+    let path = relay_engine_base::consumidor::ruta(root, "encolar", "cursor");
+    let desde = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| t.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    (path, desde)
+}
+
+/// Whether an approval waits for [`encolar_listas`] to read it. Whoever
+/// approves only records the fact; without a wake the approved PR would
+/// wait for an unrelated gate to move the queue.
+#[must_use]
+pub fn approval_waits(root: &Path) -> bool {
+    relay_log::connect_if_present(&relay_log::ruta_db(root)).is_some_and(|base| {
+        relay_log::consultas::approved_since(&base, enqueue_cursor(root).1).unwrap_or(false)
+    })
+}
+
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
 ///
 /// Every PR whose request got a new event since the stored cursor goes
@@ -287,11 +307,7 @@ pub fn encolar_listas(
     let Some(mut base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         return Ok(Vec::new());
     };
-    let cursor_path = relay_engine_base::consumidor::ruta(root, "encolar", "cursor");
-    let desde = std::fs::read_to_string(&cursor_path)
-        .ok()
-        .and_then(|t| t.trim().parse::<i64>().ok())
-        .unwrap_or(0);
+    let (cursor_path, desde) = enqueue_cursor(root);
     let (hasta, pedidos) =
         relay_log::consultas::pedidos_desde(&base, desde).map_err(|e| e.to_string())?;
     if pedidos.is_empty() {
