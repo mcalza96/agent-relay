@@ -1299,7 +1299,7 @@ mod tests {
         )
         .unwrap();
         let base_sha = git(&app, &["rev-parse", "HEAD"]);
-        let dir = base.join(".scrum-worktrees/app/PO-7");
+        let dir = relay_core::fs::worktrees_root(&app).join("PO-7");
         git(
             &app,
             &[

@@ -14,6 +14,7 @@
 //! surface in English); the signing flow added in RUST-FIRMA-ESTABLE speaks
 //! English.
 
+use relay_core::resultado_gate::es_resultado_verde;
 use serde_json::{json, Value};
 
 /// Branch the installed skill is expected to sit on.
@@ -157,48 +158,22 @@ pub fn md_cambiados(diff: &str) -> Vec<String> {
     vistos.into_iter().collect()
 }
 
-/// Whether the gate book carries a `mergear` verdict for `sha` (P2).
+/// Whether the gate book carries a green `mergear` verdict for `sha` (P2).
 ///
-/// The `mergear-total ... ok` row over the same (ticket, pr) lets a head
-/// with inherited reds through; a bare `mergear ... ok` row is the verdict
-/// on books without a total row. A direct merge with no row never counts.
+/// Only the `mergear` stage counts, and its `resultado` must be green
+/// (`ok` or `ok-incremental`, via the shared predicate): an `entrega` row
+/// or a direct merge with no row never counts. The former
+/// `mergear-total` branch is gone: no production code writes that stage
+/// (the gate writes `mergear`, `entrega` or `merge`); only historical
+/// rows carry it, and they no longer let a head through here.
 #[must_use]
 pub fn merge_ok(filas: &[Value], sha: &str) -> bool {
-    let propias: Vec<&Value> = filas
-        .iter()
-        .filter(|f| {
-            f.get("sha").and_then(Value::as_str) == Some(sha)
-                && f.get("etapa").and_then(Value::as_str) == Some("mergear")
-        })
-        .collect();
-    if propias.is_empty() {
-        return false;
-    }
-    if propias
-        .iter()
-        .any(|f| f.get("resultado").and_then(Value::as_str) == Some("ok"))
-    {
-        return true;
-    }
-    let totales: std::collections::HashSet<(String, String)> = filas
-        .iter()
-        .filter(|f| {
-            f.get("etapa").and_then(Value::as_str) == Some("mergear-total")
-                && f.get("resultado").and_then(Value::as_str) == Some("ok")
-                && (f.get("ticket").is_some() || matches!(f.get("pr"), Some(pr) if !pr.is_null()))
-        })
-        .map(|f| {
-            (
-                f.get("ticket").map(|v| v.to_string()).unwrap_or_default(),
-                f.get("pr").map(|v| v.to_string()).unwrap_or_default(),
-            )
-        })
-        .collect();
-    propias.iter().any(|f| {
-        totales.contains(&(
-            f.get("ticket").map(|v| v.to_string()).unwrap_or_default(),
-            f.get("pr").map(|v| v.to_string()).unwrap_or_default(),
-        ))
+    filas.iter().any(|f| {
+        f.get("sha").and_then(Value::as_str) == Some(sha)
+            && f.get("etapa").and_then(Value::as_str) == Some("mergear")
+            && f.get("resultado")
+                .and_then(Value::as_str)
+                .is_some_and(es_resultado_verde)
     })
 }
 

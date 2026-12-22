@@ -346,6 +346,137 @@ fn el_mismo_pedido_arrienda_el_head_de_su_propio_pr() {
     assert_eq!(head_remoto(&c, &rama), tercero, "{e:?}");
 }
 
+/// Seeds the `PrAbierta` event the order opened its PR with: the fact a
+/// relaunched order's rebuilt receipt no longer carries.
+fn sembrar_pr_abierta(c: &Caso, id: &str, pr: u64, head: &str) {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES (?1, 'PrAbierta', ?2, 'registrar-pr', '2026-12-21T00:00:00Z', 'test-pr-abierta')",
+        rusqlite::params![
+            id,
+            json!({"PrAbierta": {"pr": pr, "head": head}}).to_string()
+        ],
+    )
+    .unwrap();
+}
+
+/// PUSH-LEASE-DESDE-EVENTOS: a relaunched order's rebuilt receipt carries
+/// neither `pr` nor `pr_head`, but its `PrAbierta` event still names the PR
+/// head, so a rebased correction is pushed under the lease of that exact
+/// head instead of failing non-fast-forward.
+#[test]
+fn sin_pr_en_el_recibo_empuja_con_lease_desde_el_evento() {
+    let (c, rama, viejo, nuevo, _tercero) = caso_remoto();
+    sembrar_pr_abierta(&c, A, 7, &viejo);
+    assert_eq!(
+        relay_log::head_vigente_at(&c.root, A).as_deref(),
+        Some(viejo.as_str())
+    );
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    sembrar_remoto(&c, &rama, &viejo);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+}
+
+/// The lease from the event names the exact registered head: a remote moved
+/// elsewhere since rejects the push and does not change.
+#[test]
+fn el_lease_desde_el_evento_rechaza_si_la_remota_se_movio() {
+    let (c, rama, viejo, nuevo, tercero) = caso_remoto();
+    sembrar_pr_abierta(&c, A, 7, &viejo);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    sembrar_remoto(&c, &rama, &tercero);
+    let e = empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap_err();
+    assert_eq!(head_remoto(&c, &rama), tercero, "{e:?}");
+}
+
+/// The event head leases only the PR's own branch: pushing the same order to
+/// another branch fits no lease and stays plain.
+#[test]
+fn la_cabeza_del_evento_no_arrienda_otra_rama() {
+    let (c, rama, viejo, nuevo, _tercero) = caso_remoto();
+    sembrar_pr_abierta(&c, A, 7, &viejo);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    sembrar_remoto(&c, &rama, &viejo);
+    let (_, propia) = ubicacion(&c.project, B);
+    git(
+        &c.project,
+        &["update-ref", &format!("refs/heads/{propia}"), &nuevo],
+    );
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &propia,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &propia), nuevo);
+    assert_eq!(head_remoto(&c, &rama), viejo, "the PR branch is untouched");
+}
+
+/// A commit descending from the registered event head pushes normally, with
+/// no lease needed.
+#[test]
+fn descendiente_de_la_cabeza_del_evento_empuja_normal() {
+    let (c, rama, viejo, _nuevo, _tercero) = caso_remoto();
+    git(&c.project, &["checkout", "-qb", "tmp-hijo", &viejo]);
+    std::fs::write(c.project.join("hijo.txt"), "h\n").unwrap();
+    git(&c.project, &["add", "."]);
+    git(&c.project, &["commit", "-qm", "hijo"]);
+    let hijo = git(&c.project, &["rev-parse", "HEAD"]);
+    git(&c.project, &["checkout", "-q", "main"]);
+    sembrar_pr_abierta(&c, A, 7, &viejo);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &hijo, None))];
+    sembrar_remoto(&c, &rama, &viejo);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &hijo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), hijo);
+}
+
+/// An order with no PR at all (no event, no receipt fields) pushes plainly.
+#[test]
+fn sin_pr_abierta_empuja_sin_lease() {
+    let (c, rama, _viejo, nuevo, _tercero) = caso_remoto();
+    assert_eq!(relay_log::head_vigente_at(&c.root, A), None);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+}
+
 fn entorno() -> EntornoFalso {
     EntornoFalso {
         destinos: vec!["PO".to_string()],

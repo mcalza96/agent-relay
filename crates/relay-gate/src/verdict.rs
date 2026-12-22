@@ -1,6 +1,8 @@
 //! Gate verdict helpers over the run row: the single green predicate, the
 //! count-based red, the red phase marker and the rejection detail.
 
+use relay_core::resultado_gate::es_resultado_verde;
+
 /// Is this a green row? Single green predicate (runner `verde`).
 ///
 /// `cruza` is the inherited-red overlap computed by `red` in Python;
@@ -15,7 +17,7 @@ pub fn es_verde(
     tests_nulo: bool,
     cruza: bool,
 ) -> bool {
-    (resultado == "ok" || resultado == "ok-incremental")
+    es_resultado_verde(resultado)
         && sha.is_some_and(|s| !s.is_empty())
         && !(sin.iter().all(|s| s != "resultados")
             && modo.unwrap_or("completa") == "completa"

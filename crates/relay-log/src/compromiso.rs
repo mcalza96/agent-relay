@@ -868,10 +868,13 @@ fn es_suite_completa(fila: &serde_json::Value) -> bool {
 /// Whether the gate row is a green verdict: it passed what it covered.
 /// Mirrors the gate analysis rule.
 fn es_verde(fila: &serde_json::Value) -> bool {
-    matches!(
-        fila.get("resultado").and_then(serde_json::Value::as_str),
-        Some("ok" | "ok-incremental" | "verde")
-    )
+    match fila.get("resultado").and_then(serde_json::Value::as_str) {
+        // `verde` is the legacy value on historical rows; kept here only.
+        Some(resultado) => {
+            relay_core::resultado_gate::es_resultado_verde(resultado) || resultado == "verde"
+        }
+        None => false,
+    }
 }
 
 /// The gated tree: the tree the run tested, else the commit.

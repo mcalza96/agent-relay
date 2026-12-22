@@ -770,14 +770,10 @@ fn repo_actual() -> Option<PathBuf> {
     Some(PathBuf::from(out))
 }
 
-/// Raíz de worktrees del proyecto (`<padre del checkout>/.scrum-worktrees/<repo>`);
-/// sin repo legible, la raíz de la máquina (`~/.scrum-worktrees`).
+/// Worktrees root of this project (`worktrees_root` of the main checkout);
+/// without a readable repo, the machine root (`worktrees_dir` of home).
 fn raiz_worktrees() -> PathBuf {
-    let maquina = || {
-        casa()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".scrum-worktrees")
-    };
+    let maquina = || relay_core::fs::worktrees_dir(&casa().unwrap_or_else(|| PathBuf::from(".")));
     let Some(cwd) = std::env::current_dir().ok() else {
         return maquina();
     };
@@ -796,13 +792,10 @@ fn raiz_worktrees() -> PathBuf {
     let Some(main) = comun.parent() else {
         return maquina();
     };
-    let Some(nombre) = main.file_name() else {
+    if main.file_name().is_none() {
         return maquina();
-    };
-    main.parent()
-        .unwrap_or(main)
-        .join(".scrum-worktrees")
-        .join(nombre)
+    }
+    relay_core::fs::worktrees_root(main)
 }
 
 /// `CARGO_TARGET_DIR` efectivo: el del usuario manda, luego `[entorno_dev]`

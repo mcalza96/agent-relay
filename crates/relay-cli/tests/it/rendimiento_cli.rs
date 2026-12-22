@@ -374,7 +374,7 @@ fn disco_mide_las_rutas_administradas() {
     std::fs::create_dir_all(&relay_dir).expect("relay");
     std::fs::write(relay_dir.join("registro"), vec![b'x'; 200]).expect("relay");
     std::fs::write(m.machine.join("registro"), vec![b'x'; 300]).expect("machine");
-    let worktrees = m.base.join(".scrum-worktrees").join("app");
+    let worktrees = relay_core::fs::worktrees_root(&m.repo);
     std::fs::create_dir_all(worktrees.join("wt")).expect("worktrees");
     std::fs::write(worktrees.join("wt/archivo"), vec![b'x'; 400]).expect("worktree");
     let target = m.base.join("target");

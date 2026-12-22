@@ -682,7 +682,9 @@ mod migra_tests {
         let skill = Some(Path::new("/h/.claude/skills/sk"));
         let tmp = Some(Path::new("/private/var/folders/x/T"));
         let vivo = Some(Path::new("/h/gestion/inbox/.relay/eventos.db"));
-        let rama = Some(Path::new("/h/.scrum-worktrees/p/dev-1/target/debug/relay"));
+        let rama =
+            relay_core::fs::worktrees_root(Path::new("/h/p")).join("dev-1/target/debug/relay");
+        let rama = Some(rama.as_path());
         let instalado = Some(Path::new("/h/.claude/skills/sk/bin/relay"));
         assert!(
             migra(instalado, skill, vivo, tmp),

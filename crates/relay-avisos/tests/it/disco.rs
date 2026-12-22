@@ -120,6 +120,8 @@ fn candidates_cover_the_engine_extras() {
     std::fs::create_dir_all(home.join("docs")).unwrap();
     std::fs::write(home.join("notes.txt"), b"hi").unwrap();
     std::fs::create_dir_all(tmp.join("scratch")).unwrap();
+    let wt = relay_core::fs::worktrees_dir(&home).join("app/wt-1");
+    std::fs::create_dir_all(&wt).unwrap();
     let extra = base.path().join("cache");
     std::fs::create_dir_all(&extra).unwrap();
     std::os::unix::fs::symlink(&extra, tmp.join("link")).unwrap();
@@ -132,11 +134,12 @@ fn candidates_cover_the_engine_extras() {
     assert!(out.contains(&home.join("docs")), "{out:?}");
     assert!(out.contains(&home.join("notes.txt")), "{out:?}");
     assert!(out.contains(&tmp.join("scratch")), "{out:?}");
+    assert!(out.contains(&wt), "{out:?}");
     assert!(
         !out.iter().any(|p| p.ends_with("link")),
         "no symlinks: {out:?}"
     );
-    assert_eq!(out.len(), 4, "{out:?}");
+    assert_eq!(out.len(), 6, "{out:?}");
     assert!(out.windows(2).all(|w| w[0] <= w[1]), "sorted: {out:?}");
 }
 

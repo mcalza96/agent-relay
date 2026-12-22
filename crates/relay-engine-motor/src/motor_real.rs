@@ -288,16 +288,20 @@ pub fn abrir_o_reusar(
     Ok((pr, o.sha.to_string()))
 }
 
+/// The branch receipt `d` ties to its PR, if it names one.
+fn rama_del_recibo(d: &Value) -> Option<&str> {
+    texto_lleno(d, "pr_branch")
+        .or_else(|| texto_lleno(d, "pr_abierta_rama"))
+        .or_else(|| texto_lleno(d, "branch"))
+}
+
 /// Registered head of the PR `rama` named by receipt `d`, if any: only the
 /// PR's own branch can be leased, so a receipt registering another branch
 /// answers nothing.
 fn cabeza_registrada(inbox: &Path, d: &Value, rama: &str) -> Option<String> {
     let pr = d.get("pr").and_then(Value::as_u64)?;
     let cabeza = texto_lleno(d, "pr_head").map(str::to_string)?;
-    let rama_pr = texto_lleno(d, "pr_branch")
-        .or_else(|| texto_lleno(d, "pr_abierta_rama"))
-        .or_else(|| texto_lleno(d, "branch"));
-    if rama_pr != Some(rama) {
+    if rama_del_recibo(d) != Some(rama) {
         return None;
     }
     Some(
@@ -308,6 +312,27 @@ fn cabeza_registrada(inbox: &Path, d: &Value, rama: &str) -> Option<String> {
     )
 }
 
+/// Head of the order's last `PrAbierta` event, when the order's own receipt
+/// ties its PR to `rama`. A relaunched order gets a rebuilt receipt without
+/// `pr`/`pr_head`, but the event survives in the log, so the lease can still
+/// name the exact head the PR has. The branch check is the same one
+/// [`cabeza_registrada`] applies to a receipt: only the PR's own branch is
+/// leased.
+fn cabeza_desde_eventos(
+    inbox: &Path,
+    nombre: &str,
+    recibos: &[(String, Value)],
+    rama: &str,
+) -> Option<String> {
+    let (_, d) = recibos
+        .iter()
+        .find(|(pid, d)| pid == nombre || texto_lleno(d, "id") == Some(nombre))?;
+    if rama_del_recibo(d) != Some(rama) {
+        return None;
+    }
+    relay_log::head_vigente_at(inbox, nombre)
+}
+
 /// REWORK-HEREDA-PR (point 3) and HEAD-UN-DUENO (D4): the one push of a PR
 /// branch, `sha` to `rama` on origin from `proyecto`. The exact delivered
 /// commit travels as the source, never the branch tip, so the pushed head is
@@ -316,7 +341,10 @@ fn cabeza_registrada(inbox: &Path, d: &Value, rama: &str) -> Option<String> {
 /// not an ancestor of `sha` (a rebased rework, as #1699), the push leases
 /// exactly that head — never a bare `--force` — so a remote moved since then
 /// rejects it. Without a registered head the push is plain: a fresh branch
-/// never held one.
+/// never held one. The order's own head comes first from its last
+/// `PrAbierta` event ([`cabeza_desde_eventos`]): a relaunched order's rebuilt
+/// receipt may carry neither `pr` nor `pr_head`, and the receipt stays only
+/// as the fallback for orders without events.
 pub fn empujar_rama(
     proyecto: &str,
     rama: &str,
@@ -326,13 +354,17 @@ pub fn empujar_rama(
     recibos: &[(String, Value)],
 ) -> Result<String, Falla> {
     let heredado = {
-        // The pedido's own receipt first: a re-delivery or a rework on the
-        // same pedido leases the head its PR has today. Then the relaunched
+        // The pedido's own last `PrAbierta` first: a re-delivery or a rework
+        // on the same pedido leases the head its PR has today even when the
+        // rebuilt receipt lost `pr`/`pr_head`. The own receipt is the
+        // fallback for orders without events, then the relaunched
         // predecessors, newest first.
-        let propio = recibos
-            .iter()
-            .find(|(pid, d)| pid == nombre || texto_lleno(d, "id") == Some(nombre))
-            .and_then(|(_, d)| cabeza_registrada(inbox, d, rama));
+        let propio = cabeza_desde_eventos(inbox, nombre, recibos, rama).or_else(|| {
+            recibos
+                .iter()
+                .find(|(pid, d)| pid == nombre || texto_lleno(d, "id") == Some(nombre))
+                .and_then(|(_, d)| cabeza_registrada(inbox, d, rama))
+        });
         propio.or_else(|| {
             let antecesores = crate::registro_completar::antecesores(inbox, nombre);
             antecesores.iter().find_map(|a| {

@@ -185,10 +185,13 @@ fn is_full_suite(row: &Value) -> bool {
 
 /// Green verdicts: the run passed what it covered.
 fn is_green(row: &Value) -> bool {
-    matches!(
-        row.get("resultado").and_then(Value::as_str),
-        Some("ok" | "ok-incremental" | "verde")
-    )
+    match row.get("resultado").and_then(Value::as_str) {
+        // `verde` is the legacy value on historical rows; kept here only.
+        Some(resultado) => {
+            relay_core::resultado_gate::es_resultado_verde(resultado) || resultado == "verde"
+        }
+        None => false,
+    }
 }
 
 /// One test case read from a row's `pruebas` entry.

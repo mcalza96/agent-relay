@@ -278,7 +278,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     )
     .unwrap();
     let id = "T-1--PM-a--001";
-    let dir = base_path.join(".scrum-worktrees").join("app").join(id);
+    let dir = relay_core::fs::worktrees_root(&project).join(id);
     for d in ["target", "dist"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
         std::fs::write(dir.join(d).join("blob.o"), b"output").unwrap();
@@ -533,7 +533,7 @@ fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
     )
     .unwrap();
     let id = "T-9--PM-a--001".to_string();
-    let dir = base_path.join(".scrum-worktrees").join("app").join(&id);
+    let dir = relay_core::fs::worktrees_root(&project).join(&id);
     std::fs::create_dir_all(&dir).unwrap();
     relay_core::testkit::repo::init(&dir).unwrap();
     git_en(&dir, &["config", "user.email", "t@t.t"]);
