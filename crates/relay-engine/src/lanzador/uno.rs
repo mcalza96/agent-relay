@@ -15,7 +15,39 @@ use std::collections::BTreeSet;
 pub enum Resultado {
     Vacio,
     Lanzado(String),
-    Fallo,
+    /// The launch of this request failed; it carries its id so a pass can
+    /// move on to the next request without retrying it in the same pass.
+    Fallo(String),
+}
+
+/// What one whole pass over the queue did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Pass {
+    /// Session of the last request launched in the pass.
+    pub last_launched: Option<String>,
+    /// Id of the first request whose launch failed in the pass.
+    pub first_failure: Option<String>,
+}
+
+impl Pass {
+    /// The pass as one tick result: a failure outranks a launch, so the
+    /// notice and the record of a failed pass do not change.
+    #[must_use]
+    pub fn resultado(&self) -> Resultado {
+        match &self.first_failure {
+            Some(id) => Resultado::Fallo(id.clone()),
+            None => self
+                .last_launched
+                .clone()
+                .map_or(Resultado::Vacio, Resultado::Lanzado),
+        }
+    }
+
+    /// Whether the pass launched anything.
+    #[must_use]
+    pub fn launched(&self) -> bool {
+        self.last_launched.is_some()
+    }
 }
 
 /// The world of one tick, one method per effect.
@@ -84,9 +116,43 @@ fn id_de(c: &Candidato) -> String {
         .to_string()
 }
 
+/// One whole pass over the queue, the loop both the motor tick and
+/// `relay lanzar` run: `renew` runs before every tick (the manual
+/// launcher's lease renewal; the motor passes a no-op). A launch is
+/// remembered and the pass goes on; a failure is remembered (the first
+/// one wins) and the pass moves on to the next request, excluding the
+/// failed one for the rest of this pass so it is attempted at most once
+/// here — its later retry follows the usual path. The pass ends when a
+/// tick finds nothing more to launch.
+pub fn drain(t: &mut impl Tick, vista: &mut BTreeSet<String>, renew: &mut dyn FnMut()) -> Pass {
+    let mut pass = Pass::default();
+    let mut failed: BTreeSet<String> = BTreeSet::new();
+    loop {
+        renew();
+        match uno_excluding(t, vista, &failed) {
+            Resultado::Vacio => return pass,
+            Resultado::Lanzado(sid) => pass.last_launched = Some(sid),
+            Resultado::Fallo(id) => {
+                failed.insert(id.clone());
+                pass.first_failure.get_or_insert(id);
+            }
+        }
+    }
+}
+
 /// `try_launch_one`; `vista` keeps the harnesses already logged as
 /// exhausted in this loop (one line per tick and harness).
 pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
+    uno_excluding(t, vista, &BTreeSet::new())
+}
+
+/// `uno` skipping the requests in `exclude` (already attempted in this
+/// pass): a skipped one leaves no notice behind.
+fn uno_excluding(
+    t: &mut impl Tick,
+    vista: &mut BTreeSet<String>,
+    exclude: &BTreeSet<String>,
+) -> Resultado {
     t.acquire();
     t.candado_maquina();
     t.reconciliar();
@@ -142,6 +208,9 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     let mut errores_reclamar: Vec<Omitido> = Vec::new();
     let mut elegido = None;
     for mut c in cola {
+        if exclude.contains(&id_de(&c)) {
+            continue;
+        }
         let id = c.campo("id").unwrap_or("").to_string();
         if !libre(tipo_de(&c.datos)) {
             continue;
@@ -211,8 +280,9 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
         t.cola_quieta(&errores_reclamar);
     }
     t.reap();
+    let failed_id = id_de(&c);
     match t.lanzar(c) {
         Some(sid) => Resultado::Lanzado(sid),
-        None => Resultado::Fallo,
+        None => Resultado::Fallo(failed_id),
     }
 }

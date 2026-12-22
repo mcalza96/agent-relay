@@ -259,12 +259,8 @@ pub fn lanzar_tick(
     }
     // Every order the event released launches in this pass, one at a time:
     // each `uno` re-reads the machine quota, so the cap still bounds it.
-    let mut ultimo = crate::lanzador::uno::Resultado::Vacio;
-    loop {
-        match crate::lanzador::uno::uno(tick, vista) {
-            lanzado @ crate::lanzador::uno::Resultado::Lanzado(_) => ultimo = lanzado,
-            fallo @ crate::lanzador::uno::Resultado::Fallo => return fallo,
-            crate::lanzador::uno::Resultado::Vacio => return ultimo,
-        }
-    }
+    // A failed launch does not stop the pass: the shared drain moves on
+    // to the next request (without retrying the failed one here) and the
+    // result still reports the failure.
+    crate::lanzador::uno::drain(tick, vista, &mut || {}).resultado()
 }
