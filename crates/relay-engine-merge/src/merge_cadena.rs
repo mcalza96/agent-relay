@@ -190,15 +190,21 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
     };
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
-    match full(&req, &cli, g.tool).map(|r| r.outcome) {
-        Ok(Outcome::Ok) => {
-            // A green F is the fact that ends every inherited-red
-            // commitment of the project (no test stands red any more).
-            sync_inherited_reds(g, base, &[], &[]);
+    match full(&req, &cli, g.tool).map(|r| (r.outcome, r.row)) {
+        Ok((Outcome::Ok, row)) => {
+            // A green F ends an inherited-red commitment only with this
+            // run's own JUnit proof (the test run and passed, or gone from
+            // a complete suite): a green selection that never ran the
+            // test proves nothing about it.
+            let detalle = detalle_junit(&row);
+            let completa = suite_completa(&row, &detalle);
+            sync_inherited_reds(g, base, &[], &[], &detalle, completa, true);
             Puerta::Verde
         }
-        Ok(Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
-        Ok(Outcome::Red { failures, detail }) => {
+        Ok((Outcome::Timeout { detail }, _)) => Puerta::Tope(primera(&detail)),
+        Ok((Outcome::Red { failures, detail }, row)) => {
+            let detalle = detalle_junit(&row);
+            let completa = suite_completa(&row, &detalle);
             // A red is inherited only from a base main already holds. A
             // base that is the fusion of a row ahead (anticipated queue)
             // has no verdict yet: its red is not main's, and pushing this F
@@ -238,26 +244,60 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                     // ones still red keep theirs open.
                     let conocidos = crate::rojo_heredado::known_failures(g.project);
                     let (_en_lista, fuera) = crate::rojo_heredado::split_inherited(&t, &conocidos);
-                    sync_inherited_reds(g, base, &fuera, &failures);
+                    // This F passes, so its JUnit is proof for the tests it
+                    // ran (passed there, or gone from a complete suite);
+                    // the still-red inherited tests stay open by not
+                    // meeting either proof.
+                    sync_inherited_reds(g, base, &fuera, &failures, &detalle, completa, true);
                     Puerta::Verde
                 }
                 None => {
-                    // Reds known and this test absent from them: a later
-                    // gate fact that ends its inherited-red commitment.
-                    sync_inherited_reds(g, base, &[], &failures);
+                    // A rejected F never reaches main: sync with
+                    // puerta_verde=false so nothing closes here (a red
+                    // phase that ran no test leaves no JUnit proof either).
+                    sync_inherited_reds(g, base, &[], &failures, &detalle, completa, false);
                     Puerta::Rojo(primera(&detail))
                 }
             }
         }
-        Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
+        Ok((Outcome::NoResults { detail }, _)) => Puerta::Rojo(primera(&detail)),
         Err(e) => Puerta::Rojo(primera(&e.to_string())),
     }
+}
+
+/// Per-test detail of this run's JUnit, as the gate recorded it on the
+/// book row (`pruebas`, built by `relay_gate::junit::read_details` over
+/// the run's own worktree): reused as-is, never re-read here. A run
+/// without per-test data (a cache verdict, a phase that ran no test)
+/// yields no detail, and with it no proof to close anything.
+fn detalle_junit(row: &serde_json::Map<String, Value>) -> Vec<relay_gate::junit::TestDetail> {
+    row.get("pruebas")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Whether this run was the complete suite with JUnit detail to show for
+/// it (the row's `modo`): only then does a test missing from the detail
+/// prove it no longer exists.
+fn suite_completa(
+    row: &serde_json::Map<String, Value>,
+    detalle: &[relay_gate::junit::TestDetail],
+) -> bool {
+    row.get("modo").and_then(Value::as_str) == Some("completa") && !detalle.is_empty()
 }
 
 /// Reconcile the project's inherited-red commitments with this verdict, in
 /// the store of `gestion`. Best-effort by design: it never changes the
 /// door's verdict, so a store failure only leaves a log notice.
-fn sync_inherited_reds(g: &PuertaMerge, base: &str, fuera: &[String], rojos: &[String]) {
+fn sync_inherited_reds(
+    g: &PuertaMerge,
+    base: &str,
+    fuera: &[String],
+    rojos: &[String],
+    detalle: &[relay_gate::junit::TestDetail],
+    completa: bool,
+    verde: bool,
+) {
     let proyecto = g.project.file_name().map_or_else(
         || g.project.to_string_lossy().into_owned(),
         |n| n.to_string_lossy().into_owned(),
@@ -280,6 +320,9 @@ fn sync_inherited_reds(g: &PuertaMerge, base: &str, fuera: &[String], rojos: &[S
                     pr: g.numero,
                     inherited_outside: fuera,
                     reds_now: rojos,
+                    detalle,
+                    suite_completa: completa,
+                    puerta_verde: verde,
                     when: &cuando,
                 },
             ) {
@@ -394,7 +437,7 @@ mod tests {
             candados_ok: None,
             espera_s: 0.0,
         };
-        sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()]);
+        sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()], &[], false, true);
         // `ruta_db` takes the inbox root: the commitment must land in
         // <gestion>/inbox/.relay/eventos.db, the store the rest of the
         // motor reads, never in <gestion>/.relay/eventos.db.
