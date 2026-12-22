@@ -310,17 +310,9 @@ pub fn sesion_viva_con(puerto: &dyn crate::lanzador::encolar::Puerto, datos: &Va
 /// hold instead of inventing a wait away.
 #[must_use]
 pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
-    let base = relay_engine_base::receipt_base::base(raiz);
     let ahora = relay_core::entorno::epoch_now();
-    relay_log::show_queue(base.as_ref(), raiz)
-        .into_iter()
-        .any(|e| {
-            if ![".json", ".json.claim", ".json.blocked"].contains(&e.suffix.as_str()) {
-                return false;
-            }
-            if e.data.get("ticket").and_then(Value::as_str) != Some(ticket) {
-                return false;
-            }
+    cola_del_ticket(raiz, ticket).is_ok_and(|cola| {
+        cola.iter().any(|e| {
             let inicio = relay_core::reloj::epoch_of(&e.ts)
                 .map(|s| s as f64)
                 .or_else(|| relay_core::tiempo::parsear_iso(&e.ts));
@@ -329,6 +321,24 @@ pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
                 None => true,
             }
         })
+    })
+}
+
+/// The open launch-queue entries of `ticket`: waiting, claimed or blocked.
+/// A request whose receipt already ended is not open, whatever queue file
+/// it left behind (an old `.json.claim` outlives its request). An
+/// unreadable queue is an error, never an empty one.
+fn cola_del_ticket(raiz: &Path, ticket: &str) -> Result<Vec<relay_log::QueueEntry>, String> {
+    let mut cola = relay_log::queue_at_strict(raiz)?;
+    cola.retain(|e| {
+        [".json", ".json.claim", ".json.blocked"].contains(&e.suffix.as_str())
+            && e.data.get("ticket").and_then(Value::as_str) == Some(ticket)
+            && !crate::destinatario_envio::recibo_terminal(
+                raiz,
+                e.name.strip_suffix(&e.suffix).unwrap_or(&e.name),
+            )
+    });
+    Ok(cola)
 }
 
 /// COMPROMISO C1: where `ticket` stands, from the board, its receipts and
@@ -556,26 +566,13 @@ fn dev_titular_terminado(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
         return false;
     }
     // A request still in the launch queue has no launch record yet: its
-    // dev has not started, it has not finished either.
-    let cola = relay_engine_base::lanzador::tick::qdir(raiz);
-    let Ok(rd) = std::fs::read_dir(&cola) else {
-        return true;
-    };
-    !rd.flatten().any(|entrada| {
-        let ruta = entrada.path();
-        let nombre = ruta.file_name().unwrap_or_default().to_string_lossy();
-        if !(nombre.ends_with(".json") || nombre.ends_with(".json.claim")) {
-            return false;
-        }
-        std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| {
-                v.get("ticket")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-            })
-            .is_some_and(|t| t == ticket)
+    // dev has not started, it has not finished either. A blocked one waits
+    // for a relaunch, not for a dev; a review request is not the dev's; an
+    // unreadable queue proves nothing.
+    cola_del_ticket(raiz, ticket).is_ok_and(|cola| {
+        !cola
+            .iter()
+            .any(|e| e.suffix != ".json.blocked" && !crate::revisores::es_revision(&e.data))
     })
 }
 
@@ -823,5 +820,86 @@ mod tests {
             Situacion::Espera,
             "la sesión ocupada del revisor no es la vida del dev"
         );
+    }
+
+    /// A gestion inbox with a queue row of ticket `T` in the table, no file.
+    fn inbox_con_fila(sufijo: &str, datos: &Value) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        relay_log::conectar(&relay_log::ruta_db(&inbox))
+            .unwrap()
+            .execute(
+                "INSERT INTO recibos(id, datos, huella, sufijo, ts) \
+                 VALUES('T--1', ?1, 'h', ?2, '2026-12-22T00:00:00Z')",
+                rusqlite::params![datos.to_string(), sufijo],
+            )
+            .unwrap();
+        (dir, inbox)
+    }
+
+    /// TITULAR-LEE-LA-COLA: the queue lives in the table; a pending request
+    /// without a file is a dev that has not started, and its commitment
+    /// survives the pass.
+    #[test]
+    fn a_request_queued_only_in_the_table_keeps_its_dev_and_commitment() {
+        let pedido = json!({"id": "T--1", "ticket": "T", "status": "encolado"});
+        let (_dir, inbox) = inbox_con_fila(".json", &pedido);
+        assert_eq!(titular(&inbox, "dev-T"), Titular::Existe);
+        assert_eq!(titular(&inbox, "dev-OTRO"), Titular::Terminado);
+
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let abierta = "2026-12-08 15:04 +0000";
+        let plazo = relay_log::compromiso::PLAZO_SECS;
+        let objeto = Some("ticket:T");
+        relay_log::compromiso::abrir(&base, "dev-T", "T--1", "PO", abierta, objeto, plazo).unwrap();
+        let ahora = relay_core::epoch_of(abierta).unwrap() + plazo;
+        let efectos = EfectosMotor::new(&inbox);
+        let tickets = std::collections::BTreeSet::from(["T".to_string()]);
+        relay_avisos::drenar::pasar_acotado(&base, &inbox, ahora, &efectos, &|_| false, &tickets)
+            .unwrap();
+        let cierre: Option<String> = base
+            .query_row("SELECT cierre FROM compromiso WHERE id = 'T--1'", [], |f| {
+                f.get(0)
+            })
+            .unwrap();
+        assert_eq!(cierre, None, "the commitment stays open");
+    }
+
+    /// TITULAR-LEE-LA-COLA: neither a claim file left by an ended request,
+    /// nor a blocked request, nor a queued review is a dev about to start.
+    #[test]
+    fn leftover_claims_blocked_requests_and_reviews_are_not_a_queued_dev() {
+        let cerrado = json!({"id": "T--1", "ticket": "T", "status": "descartado"});
+        let (_dir, inbox) = inbox_con_fila(".delivery", &cerrado);
+        std::fs::write(
+            inbox.join(".lanzar/T--1.json.claim"),
+            json!({"id": "T--1", "ticket": "T", "status": "lanzado"}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(relay_log::queue_at(&inbox).len(), 1, "show_queue lists it");
+        assert_eq!(titular(&inbox, "dev-T"), Titular::Terminado);
+
+        for (sufijo, datos) in [
+            (".json.blocked", json!({"ticket": "T", "status": "blocked"})),
+            (".json", json!({"ticket": "T", "rol": "revisor"})),
+        ] {
+            let (_dir, inbox) = inbox_con_fila(sufijo, &datos);
+            assert_eq!(titular(&inbox, "dev-T"), Titular::Terminado, "{datos}");
+        }
+    }
+
+    /// TITULAR-LEE-LA-COLA: no launch and no queue is a finished dev; a
+    /// queue that cannot be read is not.
+    #[test]
+    fn an_empty_queue_finishes_the_dev_and_an_unreadable_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        assert_eq!(titular(&inbox, "dev-T"), Titular::Terminado);
+        let db = relay_log::ruta_db(&inbox);
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(&db, "not a database, only text long enough to be read").unwrap();
+        assert_eq!(titular(&inbox, "dev-T"), Titular::Existe);
     }
 }
