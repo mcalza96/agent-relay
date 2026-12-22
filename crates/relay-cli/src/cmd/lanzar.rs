@@ -395,6 +395,12 @@ mod fondo_guard {
         std::fs::write(root.path().join(".relay"), "").unwrap();
         let salida = root.path().join("salida.txt");
         std::fs::write(&salida, "").unwrap();
+        // The fire needs an installed `relay`: a stand-in, so the test does
+        // not depend on the skill of the machine it runs on.
+        let skill = root.path().join("skill");
+        std::fs::create_dir_all(skill.join("bin")).unwrap();
+        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        std::env::set_var("AGENT_RELAY_SKILL", &skill);
         // A watched process that is already over.
         let mut hijo = Command::new("true").spawn().unwrap();
         let pid = hijo.id();
