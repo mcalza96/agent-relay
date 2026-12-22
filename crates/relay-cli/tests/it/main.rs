@@ -96,4 +96,5 @@ mod tiempos_isolated;
 mod turn_end_compromiso;
 mod turn_end_encargo;
 mod turn_end_progreso;
+mod update_completo;
 mod wake_cli;

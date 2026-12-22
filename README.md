@@ -112,6 +112,36 @@ It prints `plugin buzon-relay: instalado`, or the first problem it finds and the
 that fixes it. If your Claude Code refuses the marketplace, load the plugin for one session
 with `claude --plugin-dir ~/.agents/skills/agent-relay/adapters/claude/buzon-relay`.
 
+## Upgrading an existing install
+
+A package install (the skill folder with `SKILL.md` + `bin/relay`, no `.git`) updates whole —
+program, skill and plugins together — with one command, no `gh` and no token:
+
+```sh
+relay update           # download the latest package, verify its .sha256, swap the folder
+relay update --check   # only compare the installed version with the latest release
+relay update --rollback  # restore the previous package (kept beside the install), offline
+```
+
+After the swap, every registered project's entries are refreshed through the same
+`relay install` path, and the motor service is reloaded. If a merge is in course, the
+update stops before changing anything. Rollback refuses when an `eventos.db` schema newer
+than the previous package's schema is present, instead of opening the store with the older
+program. A development clone is never updated this way: `skill_al_dia` / `git pull` keeps
+those current.
+
+Coming from a v0.2.1 binary-only install (a lone `relay` binary, no package folder to swap):
+run the one-line installer once to land the package install — move the old folder aside
+first if it sits at `~/.agents/skills/agent-relay` — and from then on `relay update` above
+is the path:
+
+```sh
+curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh
+```
+
+If your v0.2.1 install is a git clone at that path, keep updating it with `git pull` /
+`skill_al_dia` instead; the installer refuses to touch a clone.
+
 Once installed:
 
 ```sh

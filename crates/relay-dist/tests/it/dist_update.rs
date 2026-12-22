@@ -1,295 +1,446 @@
-//! `dist update` parity with `scripts/dist/update.py` (RUST-92-DIST, part A).
-//!
-//! Replaces `scripts/tests/integration/dist/test_update.py`: the digest
-//! gate, the atomic swap with backup, offline rollback and both download
-//! paths (fake forge, no network) now live here.
+//! `relay update` whole-package (UPDATE-COMPLETO): the installed
+//! folder (binary, skill, adapters) swaps in one move from a fake
+//! public release (scripted forge, no network), the digest gates it,
+//! a cut package leaves the previous tree working, rollback is
+//! offline and schema-gated, and dev clones / non-package folders are
+//! refused with the written route. Fixture names are invented.
 
 #![allow(clippy::expect_used)]
 
+use relay_dist::forge::FakeForge;
+use relay_dist::paquete;
 use relay_dist::update;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
-use relay_dist::forge::FakeForge;
+const API: &str = "https://api.test";
+const RELEASES: &str = "prueba/releases";
 
 fn sha_de(contenido: &[u8]) -> String {
     relay_dist::stored_zip::sha256_hex(contenido)
 }
 
-fn lado(base: &Path, nombre: &str, contenido: &[u8]) -> (PathBuf, PathBuf) {
-    let pyz = base.join(format!("{nombre}.pyz"));
-    let sha = base.join(format!("{nombre}-abc1234-macos.sha256"));
-    std::fs::write(&pyz, contenido).expect("pyz");
-    std::fs::write(&sha, format!("{}  relay.pyz\n", sha_de(contenido))).expect("sha");
-    (pyz, sha)
+fn stub_relay(version: &str) -> Vec<u8> {
+    format!("#!/bin/sh\necho \"relay {version}\"\n").into_bytes()
+}
+
+fn chmod_x(ruta: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+}
+
+/// An installed skill tree at `dir` declaring `version`.
+fn skill_instalada(dir: &Path, version: &str) {
+    std::fs::create_dir_all(dir.join("bin")).expect("bin");
+    std::fs::create_dir_all(dir.join("adapters")).expect("adapters");
+    let binario = dir.join("bin").join("relay");
+    std::fs::write(&binario, stub_relay(version)).expect("stub");
+    chmod_x(&binario);
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: agent-relay\nmetadata:\n  version: {version}\n---\nskill {version}\n"),
+    )
+    .expect("SKILL.md");
+    std::fs::write(dir.join("adapters/viejo.txt"), format!("viejo {version}\n")).expect("adapter");
+}
+
+/// Package bytes for a new tree declaring `version`.
+fn paquete_de(version: &str) -> Vec<u8> {
+    let archivos: Vec<(String, Vec<u8>, u32)> = vec![
+        (
+            "bin/relay".to_string(),
+            stub_relay(version),
+            paquete::MODO_BINARIO,
+        ),
+        (
+            "SKILL.md".to_string(),
+            format!(
+                "---\nname: agent-relay\nmetadata:\n  version: {version}\n---\nskill {version}\n"
+            )
+            .into_bytes(),
+            paquete::MODO_FICHERO,
+        ),
+        (
+            "adapters/nuevo.txt".to_string(),
+            b"nuevo\n".to_vec(),
+            paquete::MODO_FICHERO,
+        ),
+        (
+            "references/guia.md".to_string(),
+            b"guia\n".to_vec(),
+            paquete::MODO_FICHERO,
+        ),
+    ];
+    paquete::gzip(&paquete::tarifa(&archivos).expect("tar"))
+}
+
+/// Fake forge serving `tag` + package bytes at the public API shape.
+fn forge_con(tag: &str, paquete: &[u8], sha_ok: bool) -> FakeForge {
+    let nombre = update::paquete_objetivo().expect("paquete");
+    let sha_nombre = update::paquete_sha_objetivo().expect("sha");
+    let digest = if sha_ok {
+        sha_de(paquete)
+    } else {
+        "0".repeat(64)
+    };
+    let cuerpo = serde_json::json!({
+        "tag_name": tag,
+        "assets": [
+            {"name": nombre, "url": "https://api.test/assets/pkg"},
+            {"name": sha_nombre, "url": "https://api.test/assets/sha"},
+        ],
+    });
+    FakeForge::default()
+        .con_http(
+            &format!("{API}/repos/{RELEASES}/releases/latest"),
+            "application/vnd.github+json",
+            &serde_json::to_vec(&cuerpo).expect("json"),
+        )
+        .con_http(
+            "https://api.test/assets/pkg",
+            "application/octet-stream",
+            paquete,
+        )
+        .con_http(
+            "https://api.test/assets/sha",
+            "application/octet-stream",
+            format!("{digest}  {nombre}\n").as_bytes(),
+        )
+}
+
+fn arbol(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    fn visita(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for entrada in std::fs::read_dir(dir).expect("read_dir") {
+            let ruta = entrada.expect("entry").path();
+            if ruta.is_dir() {
+                visita(base, &ruta, out);
+            } else {
+                out.push((
+                    ruta.strip_prefix(base)
+                        .expect("bajo base")
+                        .to_string_lossy()
+                        .into_owned(),
+                    std::fs::read(&ruta).expect("lee"),
+                ));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visita(dir, dir, &mut out);
+    out.sort();
+    out
 }
 
 #[test]
 fn sha_esperado_lee_el_hex() {
-    let tmp = tempfile::tempdir().expect("tempdir");
     let digest = sha_de(b"nuevo");
-    let sha = tmp.path().join("relay-x-macos.sha256");
-    std::fs::write(&sha, format!("{digest}  relay.pyz\n")).expect("sha");
-    assert_eq!(update::esperado_sha(&sha).expect("hex"), digest);
-    std::fs::write(&sha, "vacio\n").expect("sha");
-    assert!(update::esperado_sha(&sha).is_err());
-    std::fs::write(&sha, "zzzz  relay.pyz\n").expect("sha");
-    assert!(update::esperado_sha(&sha).is_err());
+    let texto = format!("{digest}  relay-x.tar.gz\n");
+    assert_eq!(update::digest_esperado(&texto).expect("hex"), digest);
+    assert!(update::verifica_texto(b"nuevo", &texto).is_ok());
+    assert!(update::verifica_texto(b"otro", &texto).is_err());
+    assert!(update::digest_esperado("vacio\n").is_err());
+    assert!(update::digest_esperado("zzzz  relay-x.tar.gz\n").is_err());
 }
 
 #[test]
-fn verifica_solo_pasa_con_el_digest() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let (pyz, sha) = lado(tmp.path(), "relay", b"nuevo");
-    let binario = std::fs::read(&pyz).expect("lee");
-    assert!(update::verifica(&binario, &sha).is_ok());
-    assert!(update::verifica(b"otro", &sha).is_err());
-}
-
-#[test]
-fn anterior_lleva_el_sufijo() {
+fn versiones_comparan_por_segmentos() {
+    use std::cmp::Ordering;
     assert_eq!(
-        update::anterior_de(Path::new("/bin/relay.pyz")),
-        PathBuf::from("/bin/relay.pyz.anterior")
+        update::compara_versiones("0.10.0", "0.9.9"),
+        Ordering::Greater
+    );
+    assert_eq!(update::compara_versiones("0.3.0", "0.3.0"), Ordering::Equal);
+    assert_eq!(update::compara_versiones("0.3", "0.3.0"), Ordering::Equal);
+    assert_eq!(update::version_de_tag("v0.3.0"), "0.3.0");
+    assert_eq!(update::version_de_tag("0.3.0"), "0.3.0");
+}
+
+#[test]
+fn anterior_lleva_el_sufijo_de_carpeta() {
+    assert_eq!(
+        update::anterior_de(Path::new("/home/x/.agents/skills/agent-relay")),
+        PathBuf::from("/home/x/.agents/skills/agent-relay.anterior")
     );
 }
 
 #[test]
-fn instala_guarda_la_anterior() {
+fn update_instala_el_paquete_completo_y_guarda_el_anterior() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("bin").join("relay.pyz");
-    let (nuevo, _) = lado(tmp.path(), "nuevo", b"relay-nuevo");
-    assert!(
-        !update::instala(&nuevo, &destino).expect("primera"),
-        "sin previo"
-    );
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-nuevo");
-    assert!(
-        !update::anterior_de(&destino).exists(),
-        "sin respaldo la primera vez"
-    );
-    let (nuevo2, _) = lado(tmp.path(), "nuevo2", b"relay-mas-nuevo");
-    assert!(
-        update::instala(&nuevo2, &destino).expect("segunda"),
-        "con previo"
-    );
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-mas-nuevo");
+    let skill = tmp.path().join("skills/agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+    let resultado = update::actualiza(&forge, RELEASES, API, &skill, Some(8)).expect("actualiza");
+    let update::ResultadoActualizacion::Actualizado(informe) = resultado else {
+        panic!("debio actualizar: {resultado:?}");
+    };
+    assert_eq!(informe.tag, "v0.3.0");
+    assert_eq!(informe.version, "0.3.0");
+    // The three pieces travel together: binary, skill, plugins/adapters.
     assert_eq!(
-        std::fs::read(update::anterior_de(&destino)).expect("lee"),
-        b"relay-nuevo"
+        std::fs::read(skill.join("bin/relay")).expect("binario"),
+        stub_relay("0.3.0")
+    );
+    assert!(std::fs::read_to_string(skill.join("SKILL.md"))
+        .expect("skill")
+        .contains("0.3.0"));
+    assert_eq!(
+        std::fs::read(skill.join("adapters/nuevo.txt")).expect("adapter"),
+        b"nuevo\n"
+    );
+    assert!(skill.join("references/guia.md").is_file());
+    assert!(
+        !skill.join("adapters/viejo.txt").exists(),
+        "el árbol viejo no se mezcla"
     );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(
-            std::fs::metadata(&destino)
+            std::fs::metadata(skill.join("bin/relay"))
                 .expect("meta")
                 .permissions()
                 .mode()
                 & 0o111,
             0,
-            "el destino queda ejecutable"
+            "bin/relay queda ejecutable"
         );
+    }
+    let anterior = update::anterior_de(&skill);
+    assert_eq!(informe.anterior, Some(anterior.clone()));
+    assert_eq!(
+        std::fs::read(anterior.join("bin/relay")).expect("anterior"),
+        stub_relay("0.1.0")
+    );
+    assert_eq!(
+        std::fs::read_to_string(anterior.join(update::ESQUEMA_MARCA)).expect("marca"),
+        "8\n"
+    );
+    assert!(!tmp.path().join("skills/agent-relay.nuevo").exists());
+}
+
+#[test]
+fn suma_alterada_no_toca_nada() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let antes = arbol(&skill);
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), false);
+    let err = update::actualiza(&forge, RELEASES, API, &skill, None).expect_err("sha distinto");
+    assert!(err.contains("sha256"), "{err}");
+    assert_eq!(arbol(&skill), antes);
+    assert!(!update::anterior_de(&skill).exists());
+    assert!(!tmp.path().join("agent-relay.nuevo").exists());
+}
+
+#[test]
+fn paquete_cortado_deja_la_version_anterior() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let antes = arbol(&skill);
+    let completo = paquete_de("0.3.0");
+    let cortado = &completo[..completo.len() / 2];
+    let forge = forge_con("v0.3.0", cortado, true);
+    let err = update::actualiza(&forge, RELEASES, API, &skill, None).expect_err("cortado");
+    assert!(
+        !err.contains("sha256"),
+        "el corte se detecta fuera del sha: {err}"
+    );
+    assert_eq!(arbol(&skill), antes, "la versión anterior queda intacta");
+    assert!(!update::anterior_de(&skill).exists());
+    assert!(!tmp.path().join("agent-relay.nuevo").exists());
+}
+
+#[test]
+fn ya_al_dia_no_toca_nada_ni_descarga_el_paquete() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.3.0");
+    let antes = arbol(&skill);
+    // Sin las URLs del paquete en el doble: descargarlas fallaría.
+    let nombre = update::paquete_objetivo().expect("paquete");
+    let sha_nombre = update::paquete_sha_objetivo().expect("sha");
+    let cuerpo = serde_json::json!({
+        "tag_name": "v0.3.0",
+        "assets": [
+            {"name": nombre, "url": "https://api.test/assets/pkg"},
+            {"name": sha_nombre, "url": "https://api.test/assets/sha"},
+        ],
+    });
+    let forge = FakeForge::default().con_http(
+        &format!("{API}/repos/{RELEASES}/releases/latest"),
+        "application/vnd.github+json",
+        &serde_json::to_vec(&cuerpo).expect("json"),
+    );
+    let resultado = update::actualiza(&forge, RELEASES, API, &skill, None).expect("al día");
+    assert_eq!(
+        resultado,
+        update::ResultadoActualizacion::AlDia {
+            version: "0.3.0".to_string()
+        }
+    );
+    assert_eq!(arbol(&skill), antes);
+    assert!(!update::anterior_de(&skill).exists());
+}
+
+#[test]
+fn check_solo_compara_versiones() {
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+    let viejo = update::comprueba(&forge, RELEASES, API, Some("0.1.0")).expect("check");
+    assert!(!viejo.al_dia);
+    assert_eq!(viejo.disponible, "0.3.0");
+    assert_eq!(viejo.tag, "v0.3.0");
+    let al = update::comprueba(&forge, RELEASES, API, Some("0.3.0")).expect("check");
+    assert!(al.al_dia);
+    let sin = update::comprueba(&forge, RELEASES, API, None).expect("check");
+    assert!(!sin.al_dia);
+    assert_eq!(sin.instalada, None);
+}
+
+#[test]
+fn clon_de_desarrollo_rechazado() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    for (nombre, preparar) in [("con-git", 0), ("con-marca-dev", 1)] {
+        let skill = tmp.path().join(nombre);
+        skill_instalada(&skill, "0.1.0");
+        if preparar == 0 {
+            std::fs::create_dir_all(skill.join(".git")).expect("git");
+        } else {
+            std::fs::create_dir_all(skill.join("crates/relay-cli")).expect("marca");
+        }
+        let antes = arbol(&skill);
+        let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+        let err = update::actualiza(&forge, RELEASES, API, &skill, None).expect_err("clon");
+        assert!(err.contains("skill_al_dia"), "{nombre}: {err}");
+        assert_eq!(arbol(&skill), antes, "{nombre} intacto");
+        assert!(!update::anterior_de(&skill).exists());
     }
 }
 
 #[test]
-fn rollback_vuelve_sin_red() {
+fn carpeta_sin_paquete_dice_la_ruta_escrita() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let (nuevo, _) = lado(tmp.path(), "nuevo", b"relay-nuevo");
-    update::instala(&nuevo, &destino).expect("instala");
-    update::restaura(&destino).expect("rollback");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
-    update::restaura(&destino).expect("segundo rollback");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-nuevo");
+    let skill = tmp.path().join("agent-relay");
+    std::fs::create_dir_all(&skill).expect("dir");
+    std::fs::write(skill.join("binario"), b"solo").expect("fichero");
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+    let err = update::actualiza(&forge, RELEASES, API, &skill, None).expect_err("sin paquete");
+    assert!(err.contains("install.sh"), "{err}");
+    assert!(err.contains("v0.2.1"), "{err}");
+    assert_eq!(std::fs::read(skill.join("binario")).expect("lee"), b"solo");
+}
+
+#[test]
+fn rollback_restaura_el_paquete_anterior_sin_red() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+    update::actualiza(&forge, RELEASES, API, &skill, Some(8)).expect("actualiza");
+    update::restaura(&skill, Some(8)).expect("rollback");
+    assert_eq!(
+        std::fs::read(skill.join("bin/relay")).expect("binario"),
+        stub_relay("0.1.0")
+    );
+    assert!(skill.join("adapters/viejo.txt").is_file());
+    assert!(!skill.join("adapters/nuevo.txt").exists());
+    let anterior = update::anterior_de(&skill);
+    assert_eq!(
+        std::fs::read(anterior.join("bin/relay")).expect("anterior"),
+        stub_relay("0.3.0")
+    );
+    // La marca viaja con el árbol que quedó instalado: se puede volver.
+    assert_eq!(
+        std::fs::read_to_string(anterior.join(update::ESQUEMA_MARCA)).expect("marca"),
+        "8\n"
+    );
+    update::restaura(&skill, Some(8)).expect("segundo rollback");
+    assert_eq!(
+        std::fs::read(skill.join("bin/relay")).expect("binario"),
+        stub_relay("0.3.0")
+    );
+}
+
+#[test]
+fn rollback_rechazado_si_la_base_ya_migro() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let forge = forge_con("v0.3.0", &paquete_de("0.3.0"), true);
+    update::actualiza(&forge, RELEASES, API, &skill, Some(8)).expect("actualiza");
+    let antes = arbol(&skill);
+    let err = update::restaura(&skill, Some(9)).expect_err("base más nueva");
+    assert!(err.to_string().contains("schema"), "{err}");
+    assert!(err.to_string().contains("9"), "{err}");
+    assert_eq!(arbol(&skill), antes, "nada cambió");
+    assert_eq!(
+        std::fs::read(update::anterior_de(&skill).join("bin/relay")).expect("anterior"),
+        stub_relay("0.1.0")
+    );
 }
 
 #[test]
 fn rollback_sin_anterior_rechaza() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"solo").expect("solo");
-    let err = update::restaura(&destino).expect_err("sin anterior");
-    assert!(err.to_string().contains("anterior"), "{err}");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"solo");
-}
-
-// No Windows asset is published (activo_para returns None there).
-#[cfg(unix)]
-#[test]
-fn feliz_por_gh_instala_y_guarda_anterior() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("bin").join("relay.pyz");
-    std::fs::create_dir_all(destino.parent().expect("padre")).expect("padre");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let nuevo = b"relay-nuevo";
-    let objetivo = update::activo_objetivo().expect("asset");
-    let mut forge = FakeForge::default()
-        .con("ultimo prueba/releases", Ok("abc1234"))
-        .con("descargar prueba/releases abc1234", Ok(""))
-        .con_descarga(nuevo, &format!("{}  {objetivo}\n", sha_de(nuevo)));
-    forge.con_gh = true;
-    let tag = update::actualizar(&forge, &destino, "gh", "prueba/releases", None, update::API)
-        .expect("actualiza");
-    assert_eq!(tag, "abc1234");
-    assert_eq!(std::fs::read(&destino).expect("lee"), nuevo);
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.1.0");
+    let err = update::restaura(&skill, None).expect_err("sin anterior");
+    assert!(err.to_string().contains("previous"), "{err}");
     assert_eq!(
-        std::fs::read(update::anterior_de(&destino)).expect("lee"),
-        b"relay-viejo"
-    );
-    assert_eq!(forge.descargados.borrow().len(), 1);
-}
-
-// No Windows asset is published (activo_para returns None there).
-#[cfg(unix)]
-#[test]
-fn sha_distinto_no_instala() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let mut forge = FakeForge::default()
-        .con("ultimo prueba/releases", Ok("abc1234"))
-        .con("descargar prueba/releases abc1234", Ok(""))
-        .con_descarga(
-            b"otro-contenido",
-            &format!(
-                "{}  {}\n",
-                sha_de(b"nuevo"),
-                update::activo_objetivo().expect("asset")
-            ),
-        );
-    forge.con_gh = true;
-    let err = update::actualizar(&forge, &destino, "gh", "prueba/releases", None, update::API)
-        .expect_err("sha distinto");
-    assert!(err.contains("sha256"), "{err}");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
-    assert!(!update::anterior_de(&destino).exists());
-}
-
-// No Windows asset is published (activo_para returns None there).
-#[cfg(unix)]
-#[test]
-fn sin_gh_ni_token_error_claro() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let forge = FakeForge::default();
-    let err = update::actualizar(
-        &forge,
-        &destino,
-        "/no-existe-gh",
-        "prueba/releases",
-        None,
-        update::API,
-    )
-    .expect_err("sin gh ni token");
-    assert!(err.contains(update::TOKEN_ENV), "{err}");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
-}
-
-// No Windows asset is published (activo_para returns None there).
-#[cfg(unix)]
-#[test]
-fn respaldo_con_token_sin_gh() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let contenido = b"relay-por-token";
-    let objetivo = update::activo_objetivo().expect("asset");
-    let sha_nombre = format!("{objetivo}.sha256");
-    let cuerpo = serde_json::json!({
-        "tag_name": "def5678",
-        "assets": [
-            {"name": objetivo, "url": "https://api.github.com/x/binario"},
-            {"name": sha_nombre, "url": "https://api.github.com/x/sha"},
-        ],
-    });
-    let forge = FakeForge::default()
-        .con_http(
-            "https://api.github.com/repos/prueba/releases/releases/latest",
-            "application/vnd.github+json",
-            &serde_json::to_vec(&cuerpo).expect("json"),
-        )
-        .con_http(
-            "https://api.github.com/x/binario",
-            "application/octet-stream",
-            contenido,
-        )
-        .con_http(
-            "https://api.github.com/x/sha",
-            "application/octet-stream",
-            format!("{}  {objetivo}\n", sha_de(contenido)).as_bytes(),
-        );
-    let tag = update::actualizar(
-        &forge,
-        &destino,
-        "/no-existe-gh",
-        "prueba/releases",
-        Some("tok-secreto-de-prueba"),
-        "https://api.github.com",
-    )
-    .expect("actualiza por token");
-    assert_eq!(tag, "def5678");
-    assert_eq!(std::fs::read(&destino).expect("lee"), contenido);
-    assert_eq!(
-        std::fs::read(update::anterior_de(&destino)).expect("lee"),
-        b"relay-viejo"
+        std::fs::read(skill.join("bin/relay")).expect("lee"),
+        stub_relay("0.1.0")
     );
 }
 
-// No Windows asset is published (activo_para returns None there).
-#[cfg(unix)]
+#[test]
+fn rollback_sin_marca_con_base_presente_rechaza() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("agent-relay");
+    skill_instalada(&skill, "0.3.0");
+    let anterior = update::anterior_de(&skill);
+    skill_instalada(&anterior, "0.1.0");
+    let err = update::restaura(&skill, Some(8)).expect_err("sin marca");
+    assert!(err.to_string().contains("schema record"), "{err}");
+    assert_eq!(
+        std::fs::read(skill.join("bin/relay")).expect("lee"),
+        stub_relay("0.3.0")
+    );
+}
+
+#[test]
+fn extraccion_rechaza_rutas_que_escapan() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let destino = tmp.path().join("fuera");
+    let archivos = vec![
+        (
+            "../evil.txt".to_string(),
+            b"malo".to_vec(),
+            paquete::MODO_FICHERO,
+        ),
+        (
+            "bin/relay".to_string(),
+            stub_relay("0.3.0"),
+            paquete::MODO_BINARIO,
+        ),
+    ];
+    let paquete = paquete::gzip(&paquete::tarifa(&archivos).expect("tar"));
+    let err = relay_dist::extraccion::extrae(&paquete, &destino).expect_err("escape");
+    assert!(err.contains("unsafe path"), "{err}");
+    assert!(!tmp.path().join("evil.txt").exists());
+}
+
 #[test]
 fn ultimo_sin_assets_falla_claro() {
-    let err = relay_dist::forge::ultimo_de(b"{}", "prueba/releases").expect_err("sin assets");
+    let err = relay_dist::forge::ultimo_de(b"{}", RELEASES).expect_err("sin assets");
     assert!(
         err.to_string()
-            .contains(update::activo_objetivo().expect("asset")),
+            .contains(&update::paquete_objetivo().expect("paquete")),
         "{err}"
     );
-    let err = relay_dist::forge::ultimo_de(b"no-json", "prueba/releases").expect_err("roto");
-    assert!(err.to_string().contains("prueba/releases"), "{err}");
-}
-
-#[test]
-fn acceso_denegado_huele_a_login() {
-    for marca in [
-        "auth",
-        "login",
-        "401",
-        "404",
-        "not found",
-        "denied",
-        "could not resolve",
-    ] {
-        assert!(update::es_falta_acceso(&format!("x {marca} y")), "{marca}");
-    }
-    assert!(!update::es_falta_acceso("todo bien"));
-}
-
-// No Windows asset is published (activo_para returns None there).
-#[cfg(unix)]
-#[test]
-fn sin_acceso_error_claro_sin_cambios() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let mut forge = FakeForge::default()
-        .con("ultimo prueba/releases", Ok("abc1234"))
-        .con(
-            "descargar prueba/releases abc1234",
-            Err("HTTP 404: Not Found - repositorio o release inexistente, o sin acceso"),
-        );
-    forge.con_gh = true;
-    let err = update::actualizar(&forge, &destino, "gh", "prueba/releases", None, update::API)
-        .expect_err("sin acceso");
-    assert!(err.contains("acceso"), "{err}");
-    assert!(err.contains("gh auth login"), "{err}");
-    assert!(err.contains("sin cambios"), "{err}");
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
-    assert!(!update::anterior_de(&destino).exists());
+    let err = relay_dist::forge::ultimo_de(b"no-json", RELEASES).expect_err("roto");
+    assert!(err.to_string().contains(RELEASES), "{err}");
 }
 
 #[test]
@@ -311,8 +462,8 @@ fn tabla_macos_siempre_universal() {
         Some("relay-macos-universal")
     );
     assert_eq!(
-        update::activo_para("macos", "x86_64"),
-        Some("relay-macos-universal")
+        update::paquete_para("macos", "aarch64").as_deref(),
+        Some("relay-macos-universal.tar.gz")
     );
 }
 
@@ -322,6 +473,10 @@ fn tabla_linux_solo_x86_64() {
         update::activo_para("linux", "x86_64"),
         Some("relay-linux-x86_64")
     );
+    assert_eq!(
+        update::paquete_para("linux", "x86_64").as_deref(),
+        Some("relay-linux-x86_64.tar.gz")
+    );
     assert_eq!(update::activo_para("linux", "aarch64"), None);
 }
 
@@ -329,6 +484,7 @@ fn tabla_linux_solo_x86_64() {
 fn tabla_windows_sin_binario() {
     assert_eq!(update::activo_para("windows", "x86_64"), None);
     assert_eq!(update::activo_para("windows", "aarch64"), None);
+    assert_eq!(update::paquete_para("windows", "x86_64"), None);
 }
 
 #[test]

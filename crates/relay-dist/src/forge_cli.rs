@@ -3,34 +3,19 @@
 //! Lives apart from [`super::forge`] so each file stays under the 400-line
 //! cap; tests script [`super::forge::FakeForge`] instead of this.
 
-use super::forge::{Descarga, Forge};
+use super::forge::Forge;
 use std::path::Path;
 
-/// The real forge: the `gh` CLI plus `curl` for the token fallback.
-pub struct ForgeCli {
-    /// Value of `PATH` (injected: no `std::env` in libraries).
-    path: String,
-}
+/// The real forge: the `gh` CLI (publish) plus `curl` (the public
+/// package download of `update`, no token).
+pub struct ForgeCli;
 
 impl ForgeCli {
-    /// Production forge over an injected `PATH`.
+    /// Production forge; `_path` is accepted for call-site symmetry
+    /// with the old `gh`-on-PATH lookup and is no longer consulted.
     #[must_use]
-    pub fn con_path(path: String) -> Self {
-        Self { path }
-    }
-
-    fn es_ejecutable(ruta: &Path) -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(ruta)
-                .map(|m| m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-        }
-        #[cfg(not(unix))]
-        {
-            ruta.is_file()
-        }
+    pub fn con_path(_path: String) -> Self {
+        Self
     }
 
     fn correr(programa: &str, args: &[&str]) -> Result<String, String> {
@@ -46,32 +31,12 @@ impl ForgeCli {
 }
 
 impl Forge for ForgeCli {
-    fn hay_gh(&self, gh: &str) -> bool {
-        let candidato = Path::new(gh);
-        if candidato.components().count() > 1 {
-            return Self::es_ejecutable(candidato);
-        }
-        self.path
-            .split(':')
-            .map(|d| Path::new(d).join(gh))
-            .any(|c| Self::es_ejecutable(&c))
-    }
-
     fn tag_existe(&self, gh: &str, releases: &str, tag: &str) -> Result<bool, String> {
         let salida = std::process::Command::new(gh)
             .args(["release", "view", tag, "--repo", releases])
             .output()
             .map_err(|e| format!("no se encontró {gh} en el PATH ({e})"))?;
         Ok(salida.status.success())
-    }
-
-    fn ultimo_tag(&self, gh: &str, releases: &str) -> Result<String, String> {
-        Self::correr(
-            gh,
-            &[
-                "release", "view", "--repo", releases, "--json", "tagName", "-q", ".tagName",
-            ],
-        )
     }
 
     fn crear_release(
@@ -100,41 +65,6 @@ impl Forge for ForgeCli {
             ],
         )
         .map(|_| ())
-    }
-
-    fn descargar(
-        &self,
-        gh: &str,
-        releases: &str,
-        tag: &str,
-        destino: &Path,
-    ) -> Result<Descarga, String> {
-        let esperado = super::update::activo_objetivo().map_err(|e| e.to_string())?;
-        let sha_esperado = super::update::sha_objetivo().map_err(|e| e.to_string())?;
-        Self::correr(
-            gh,
-            &[
-                "release",
-                "download",
-                tag,
-                "--repo",
-                releases,
-                "--pattern",
-                esperado,
-                "--pattern",
-                &sha_esperado,
-                "--dir",
-                &destino.to_string_lossy(),
-            ],
-        )?;
-        let binario = destino.join(esperado);
-        let sha = destino.join(&sha_esperado);
-        match (binario.is_file(), sha.is_file()) {
-            (true, true) => Ok(Descarga { binario, sha }),
-            _ => Err(format!(
-                "la descarga no trajo {esperado} + .sha256 (tag {tag}); sin cambios"
-            )),
-        }
     }
 
     fn http_get(&self, url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> {

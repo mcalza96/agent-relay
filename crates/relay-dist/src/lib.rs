@@ -12,6 +12,9 @@ pub mod canonicas;
 pub mod comandos;
 /// Installed entries stay canonical (RUST-56).
 pub mod entradas;
+/// Release-package extraction for `relay update` (UPDATE-COMPLETO):
+/// stored-gzip + ustar reader for the packages `paquete` writes.
+pub mod extraccion;
 /// Dev extract generated from the skill (SKILL-DEV-EXTRACTO): one source,
 /// no hand copy in the prompt.
 pub mod extracto;
@@ -38,3 +41,5 @@ pub mod snapshot;
 pub mod stored_zip;
 /// Native `dist update` (RUST-92-DIST, part A): verified atomic updates.
 pub mod update;
+/// Version reading/comparison for `relay update` (UPDATE-COMPLETO).
+pub mod versiones;

@@ -660,6 +660,17 @@ pub fn abrir_lectura(ruta: &Path) -> Result<Connection, Error> {
     Ok(base)
 }
 
+/// `PRAGMA user_version` of the store at `ruta`, read through
+/// [`abrir_lectura`] so the check neither creates nor migrates the
+/// base (`relay update --rollback` asks before reopening it with an
+/// older program, UPDATE-COMPLETO). `None` when no store is present.
+#[must_use]
+pub fn version_esquema_en(ruta: &Path) -> Option<i64> {
+    let base = abrir_lectura(ruta).ok()?;
+    base.query_row("PRAGMA user_version", [], |fila| fila.get(0))
+        .ok()
+}
+
 /// Opens the DB at `ruta` only when the file already exists (FUENTE-UNICA-R3:
 /// readers never create the base, so a fresh inbox or a file-only fixture
 /// answers `None` and the caller falls back to the relay-log file readers).

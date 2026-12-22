@@ -1,29 +1,40 @@
-//! Native `dist update` (RUST-92-DIST, part A; RELEASE-V02).
+//! Native `relay update` (UPDATE-COMPLETO): the whole installed folder
+//! (binary, skill and plugins) changes in one move.
 //!
-//! Downloads the platform binary plus its `.sha256` from `mcalza96/agent-relay`
-//! (over `gh`, or over the API with a fine-grained read-only token when
-//! `gh` is missing), verifies the digest before touching anything
-//! installed, swaps atomically keeping `<destino>.anterior`, and rolls
-//! back without the network. Rollback without a saved copy is refused.
+//! Downloads the platform package (`relay-<platform>.tar.gz` plus its
+//! `.sha256`) from the latest public release over unauthenticated
+//! HTTPS — no `gh`, no token — verifies the digest, extracts beside the
+//! installed folder and swaps folders whole, keeping the previous tree
+//! at `<skill>.anterior` for an offline rollback. Already up to date is
+//! reported, not touched. A development clone is refused outright:
+//! `skill_al_dia` keeps those current. Rollback refuses when an
+//! `eventos.db` schema newer than the previous package's schema is
+//! present, instead of opening the store with the older program.
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// Release repo (RELEASE-V02: the public repo; the private
-/// `agent-relay-releases` is archived). The effective repo still comes
-/// from config (`releases` in `proyecto.toml`) or `--releases`: this is
-/// only the fallback when neither declares one.
+/// Release repo (the public repo). The effective repo still comes from
+/// config (`releases` in `proyecto.toml`) or `--releases`: this is only
+/// the fallback when neither declares one.
 pub const RELEASES: &str = "mcalza96/agent-relay";
 
-/// Env var with the read-only fallback token (parity).
-pub const TOKEN_ENV: &str = "AGENT_RELAY_RELEASES_TOKEN";
-
-/// Forge API root (parity).
+/// Forge API root.
 pub const API: &str = "https://api.github.com";
 
-/// Binary asset for an (`os`, `arch`) pair: the `lipo` universal binary
-/// on macOS (any arch), the x86_64 build on Linux, nothing elsewhere
-/// (Windows waits for epic-windows). Pure so the table is testable.
+/// Schema-version stamp written inside the previous tree at update
+/// time (the schema the replaced program owned), read back by rollback.
+pub const ESQUEMA_MARCA: &str = ".relay-esquema";
+
+/// Version reading/comparison lives in [`super::versiones`]; re-exported
+/// here so `update::version_instalada` stays the one call site.
+pub use super::versiones::{compara_versiones, version_de_tag, version_instalada};
+
+/// Loose binary asset for an (`os`, `arch`) pair (publish/platform
+/// naming): the `lipo` universal binary on macOS (any arch), the
+/// x86_64 build on Linux, nothing elsewhere. Pure so the table is
+/// testable.
 #[must_use]
 pub fn activo_para(os: &str, arch: &str) -> Option<&'static str> {
     if os == "macos" {
@@ -35,350 +46,329 @@ pub fn activo_para(os: &str, arch: &str) -> Option<&'static str> {
     }
 }
 
-/// Binary asset of this platform; fails on platforms with no published
-/// binary (Linux aarch64, Windows) before touching the disk.
+/// Platform suffix (`macos-universal`, `linux-x86_64`) for a pair.
+#[must_use]
+pub fn plataforma_para(os: &str, arch: &str) -> Option<&'static str> {
+    activo_para(os, arch).map(|activo| activo.strip_prefix("relay-").unwrap_or(activo))
+}
+
+/// Loose binary asset of this platform; fails on platforms with no
+/// published package before touching the disk.
 pub fn activo_objetivo() -> Result<&'static str, Error> {
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
     activo_para(os, arch).ok_or_else(|| Error::Release {
-        detalle: format!("sin binario publicado para {os}-{arch}; sin cambios"),
+        detalle: format!("no published package for {os}-{arch}; nothing changed"),
     })
 }
 
-/// `.sha256` sidecar of [`activo_objetivo`].
-pub fn sha_objetivo() -> Result<String, Error> {
-    Ok(format!("{}.sha256", activo_objetivo()?))
+/// Package asset (`relay-<platform>.tar.gz`) for a pair.
+#[must_use]
+pub fn paquete_para(os: &str, arch: &str) -> Option<String> {
+    plataforma_para(os, arch).map(|plataforma| format!("relay-{plataforma}.tar.gz"))
+}
+
+/// Package asset of this platform.
+pub fn paquete_objetivo() -> Result<String, Error> {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    paquete_para(os, arch).ok_or_else(|| Error::Release {
+        detalle: format!("no published package for {os}-{arch}; nothing changed"),
+    })
+}
+
+/// `.sha256` sidecar of [`paquete_objetivo`].
+pub fn paquete_sha_objetivo() -> Result<String, Error> {
+    Ok(format!("{}.sha256", paquete_objetivo()?))
 }
 
 /// What can fail while updating.
 #[derive(Debug, Error)]
 pub enum Error {
-    /// A download, verification or install precondition failed (Spanish, parity).
+    /// A download, verification or install precondition failed.
     #[error("{detalle}")]
     Release {
-        /// Human detail (same words as the Python it replaces).
+        /// Human detail.
         detalle: String,
     },
 }
 
-/// Sibling of `destino` with `sufijo` appended to the full file name.
-///
-/// `relay` plus `.nuevo` is `relay.nuevo`, not a stem swap.
-fn junto(destino: &Path, sufijo: &str) -> PathBuf {
-    let mut nombre = destino
+fn error(detalle: String) -> Error {
+    Error::Release { detalle }
+}
+
+/// Sibling of `skill` with `sufijo` appended to the full folder name.
+fn junto(skill: &Path, sufijo: &str) -> PathBuf {
+    let mut nombre = skill
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     nombre.push_str(sufijo);
-    destino.with_file_name(nombre)
+    skill.with_file_name(nombre)
 }
 
-/// Backup of an installed binary.
+/// Previous installed tree kept for rollback (`<skill>.anterior`).
 #[must_use]
-pub fn anterior_de(destino: &Path) -> PathBuf {
-    junto(destino, ".anterior")
+pub fn anterior_de(skill: &Path) -> PathBuf {
+    junto(skill, ".anterior")
 }
 
-/// Expected digest from a `.sha256` sidecar (`<hex>  <asset>`).
-pub fn esperado_sha(sha: &Path) -> Result<String, Error> {
-    let texto = std::fs::read_to_string(sha).map_err(|_| Error::Release {
-        detalle: format!(
-            "el .sha256 {} viene vacío o ilegible; sin cambios",
-            sha.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        ),
-    })?;
+/// Expected digest from `.sha256` text (`<hex>  <asset>`).
+pub fn digest_esperado(texto: &str) -> Result<String, Error> {
     let primero = texto.split_whitespace().next().unwrap_or("");
     if primero.len() != 64 || !primero.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(Error::Release {
-            detalle: format!(
-                "el .sha256 {} no trae un sha256 válido; sin cambios",
-                sha.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-        });
+        return Err(error(
+            "the .sha256 carries no valid sha256; nothing changed".to_string(),
+        ));
     }
     Ok(primero.to_lowercase())
 }
 
-/// Fails closed when the digest does not match; touches nothing installed.
-pub fn verifica(binario: &[u8], sha: &Path) -> Result<(), Error> {
+/// Fails closed when the digest does not match; touches nothing.
+pub fn verifica_texto(bytes: &[u8], sha_texto: &str) -> Result<(), Error> {
     use sha2::Digest;
-    let esperado = esperado_sha(sha)?;
+    let esperado = digest_esperado(sha_texto)?;
     let mut h = sha2::Sha256::new();
-    h.update(binario);
+    h.update(bytes);
     let real: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if real != esperado {
-        return Err(Error::Release {
-            detalle: format!(
-                "sha256 no coincide (esperado {esperado}, real {real}): no se instala nada"
-            ),
-        });
+        return Err(error(format!(
+            "sha256 mismatch (expected {esperado}, got {real}): nothing installed"
+        )));
     }
     Ok(())
 }
 
-#[cfg(unix)]
-fn marca_ejecutable(ruta: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(m) = std::fs::metadata(ruta) {
-        let mut permisos = m.permissions();
-        permisos.set_mode(permisos.mode() | 0o111);
-        let _ = std::fs::set_permissions(ruta, permisos);
-    }
-}
-
-#[cfg(not(unix))]
-fn marca_ejecutable(_ruta: &Path) {}
-
-/// Atomic swap keeping the previous copy; returns whether one existed.
-///
-/// Intentional gap: the backup copies data but not the mtime (no filetime
-/// crate in the workspace); the installed bytes are identical.
-pub fn instala(pyz_nuevo: &Path, destino: &Path) -> Result<bool, Error> {
-    if let Some(padre) = destino.parent() {
-        if !padre.as_os_str().is_empty() {
-            std::fs::create_dir_all(padre).map_err(|e| Error::Release {
-                detalle: format!(
-                    "no se puede escribir {} ({e}); sin cambios",
-                    destino.display()
-                ),
-            })?;
-        }
-    }
-    let aparte = junto(destino, ".nuevo");
-    std::fs::copy(pyz_nuevo, &aparte).map_err(|e| Error::Release {
-        detalle: format!(
-            "no se puede escribir {} ({e}); sin cambios",
-            destino.display()
-        ),
-    })?;
-    marca_ejecutable(&aparte);
-    let previo = destino.is_file();
-    if previo {
-        std::fs::copy(destino, anterior_de(destino)).map_err(|e| Error::Release {
-            detalle: format!(
-                "no se puede respaldar {} ({e}); sin cambios",
-                destino.display()
-            ),
-        })?;
-    }
-    std::fs::rename(&aparte, destino).map_err(|e| Error::Release {
-        detalle: format!(
-            "no se puede escribir {} ({e}); sin cambios",
-            destino.display()
-        ),
-    })?;
-    let _ = std::fs::remove_file(&aparte);
-    Ok(previo)
-}
-
-/// Atomic rollback: swaps `destino` and `.anterior` back, offline.
-pub fn restaura(destino: &Path) -> Result<(), Error> {
-    let anterior = anterior_de(destino);
-    if !anterior.is_file() {
-        return Err(Error::Release {
-            detalle: format!(
-                "no hay versión anterior guardada en {}: nada que revertir",
-                anterior.display()
-            ),
-        });
-    }
-    let aparte = junto(destino, ".nuevo");
-    let actual = junto(destino, ".actual");
-    let falla = |porque: &str| Error::Release {
-        detalle: format!(
-            "no se puede revertir {} ({porque}); sin cambios",
-            destino.display()
-        ),
-    };
-    std::fs::copy(&anterior, &aparte).map_err(|e| falla(&e.to_string()))?;
-    marca_ejecutable(&aparte);
-    if std::fs::rename(destino, &actual).is_err() {
-        let _ = std::fs::remove_file(&aparte);
-        return Err(falla("medio swap"));
-    }
-    if std::fs::rename(&aparte, destino).is_err() {
-        let _ = std::fs::rename(&actual, destino);
-        let _ = std::fs::remove_file(&aparte);
-        return Err(falla("medio swap"));
-    }
-    if std::fs::rename(&actual, &anterior).is_err() {
-        let _ = std::fs::remove_file(&actual);
-        return Err(falla("medio swap"));
-    }
-    Ok(())
-}
-
-/// Whether `gh` output smells like an access problem (parity markers).
+/// Whether `skill` is a development clone (a `.git` entry or the dev
+/// tree marker): package updates never touch those.
 #[must_use]
-pub fn es_falta_acceso(salida: &str) -> bool {
-    let texto = salida.to_lowercase();
-    [
-        "auth",
-        "login",
-        "401",
-        "403",
-        "404",
-        "not found",
-        "sin acceso",
-        "denied",
-        "could not resolve",
-        "no se pudo resolver",
-    ]
-    .iter()
-    .any(|m| texto.contains(m))
+pub fn es_clon_desarrollo(skill: &Path) -> bool {
+    skill.join(".git").exists() || skill.join("crates").join("relay-cli").is_dir()
 }
 
-/// Downloads, verifies and installs; returns the tag. No network on rollback.
-///
-/// Intentional gap (listed in the PR): the merge-driver registration
-/// (`receipt_contract.asegurar_driver_registros`) stays in Python for the
-/// receipts ticket; the installed bytes and backup are identical.
-pub fn actualizar(
+/// What a check found: installed vs latest, nothing downloaded beyond
+/// the release metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chequeo {
+    /// Installed version, when the tree declares one.
+    pub instalada: Option<String>,
+    /// Latest release version (tag without the leading `v`).
+    pub disponible: String,
+    /// Latest release tag as published.
+    pub tag: String,
+    /// Installed is at or ahead of latest.
+    pub al_dia: bool,
+}
+
+/// What an update did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResultadoActualizacion {
+    /// Already at (or ahead of) the latest release; nothing touched.
+    AlDia {
+        /// Installed version.
+        version: String,
+    },
+    /// The folder was swapped whole.
+    Actualizado(Informe),
+}
+
+/// Report of a completed whole-folder swap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Informe {
+    /// Release tag installed.
+    pub tag: String,
+    /// Installed version.
+    pub version: String,
+    /// Previous tree kept for rollback, when there was one.
+    pub anterior: Option<PathBuf>,
+}
+
+/// Latest release plus its package asset URLs, unauthenticated.
+fn ultimo_paquete(
     forge: &impl super::forge::Forge,
-    destino: &Path,
-    gh: &str,
     releases: &str,
-    token: Option<&str>,
     api: &str,
-) -> Result<String, String> {
-    // Fail first on platforms with no published binary: nothing on disk
-    // is created, moved or removed past this point.
-    let objetivo = activo_objetivo().map_err(|e| e.to_string())?;
-    let padre = destino
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf);
-    if let Some(ref padre) = padre {
-        std::fs::create_dir_all(padre).map_err(|e| {
-            format!(
-                "no se puede escribir {} ({e}); sin cambios",
-                destino.display()
-            )
-        })?;
-    }
-    let base = padre
-        .as_deref()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!(
-            "{}.descarga",
-            destino
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| objetivo.to_string())
-        ));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base)
-        .map_err(|e| format!("no hay temporal para descargar ({e}); sin cambios"))?;
-    let resultado = actualizar_en(forge, &base, destino, gh, releases, token, api, objetivo);
-    let _ = std::fs::remove_dir_all(&base);
-    resultado
-}
-
-#[allow(clippy::too_many_arguments)]
-fn actualizar_en(
-    forge: &impl super::forge::Forge,
-    base: &Path,
-    destino: &Path,
-    gh: &str,
-    releases: &str,
-    token: Option<&str>,
-    api: &str,
-    objetivo: &str,
-) -> Result<String, String> {
-    if forge.hay_gh(gh) {
-        let tag = ultimo_tag_gh(forge, gh, releases)?;
-        let descarga = forge.descargar(gh, releases, &tag, base).map_err(|detalle| {
-            if es_falta_acceso(&detalle) {
-                format!(
-                    "sin acceso al repo {releases} con gh ({detalle}): corre `gh auth login` \
-                     con una cuenta colaboradora de solo lectura, o pide acceso al dueño; sin cambios"
-                )
-            } else {
-                format!("gh release download falló: {detalle}; sin cambios")
-            }
-        })?;
-        let binario = std::fs::read(&descarga.binario)
-            .map_err(|e| format!("la descarga quedó ilegible ({e}); sin cambios"))?;
-        verifica(&binario, &descarga.sha).map_err(|e| e.to_string())?;
-        instala(&descarga.binario, destino).map_err(|e| e.to_string())?;
-        return Ok(tag);
-    }
-    if let Some(token) = token {
-        let (tag, binario, sha_nombre, sha_cuerpo) =
-            descarga_token(forge, releases, token, api, objetivo)?;
-        let pyz = base.join(objetivo);
-        let sha = base.join(&sha_nombre);
-        std::fs::write(&pyz, &binario)
-            .map_err(|e| format!("la descarga quedó ilegible ({e}); sin cambios"))?;
-        std::fs::write(&sha, &sha_cuerpo)
-            .map_err(|e| format!("la descarga quedó ilegible ({e}); sin cambios"))?;
-        verifica(&binario, &sha).map_err(|e| e.to_string())?;
-        instala(&pyz, destino).map_err(|e| e.to_string())?;
-        return Ok(tag);
-    }
-    Err(format!(
-        "sin gh en el PATH ni {TOKEN_ENV}: instala gh con sesión (`gh auth login`) o exporta {TOKEN_ENV} \
-         con un token fine-grained de solo lectura del repo {releases}; sin cambios"
-    ))
-}
-
-fn ultimo_tag_gh(
-    forge: &impl super::forge::Forge,
-    gh: &str,
-    releases: &str,
-) -> Result<String, String> {
-    match forge.ultimo_tag(gh, releases) {
-        Ok(tag) => {
-            if tag.trim().is_empty() {
-                return Err(format!(
-                    "gh no devolvió ningún tag en {releases} (¿hay releases?); sin cambios"
-                ));
-            }
-            Ok(tag.trim().to_string())
-        }
-        Err(detalle) => {
-            if es_falta_acceso(&detalle) {
-                return Err(format!(
-                    "sin acceso al repo {releases} con gh ({detalle}): corre `gh auth login` \
-                     con una cuenta colaboradora de solo lectura, o pide acceso al dueño; sin cambios"
-                ));
-            }
-            Err(format!("gh release view falló: {detalle}; sin cambios"))
-        }
-    }
-}
-
-fn descarga_token(
-    forge: &impl super::forge::Forge,
-    releases: &str,
-    token: &str,
-    api: &str,
-    objetivo: &str,
-) -> Result<(String, Vec<u8>, String, Vec<u8>), String> {
+) -> Result<super::forge::Ultimo, String> {
     let cuerpo = forge
         .http_get(
             &format!("{api}/repos/{releases}/releases/latest"),
-            Some(token),
+            None,
             "application/vnd.github+json",
         )
-        .map_err(|detalle| format!("descarga con token falló ({detalle}); sin cambios"))?;
-    let ultimo = super::forge::ultimo_de(&cuerpo, releases).map_err(|e| e.to_string())?;
-    let binario = forge
-        .http_get(&ultimo.binario_url, Some(token), "application/octet-stream")
-        .map_err(|detalle| format!("descarga con token falló ({detalle}); sin cambios"))?;
-    let sha_cuerpo = forge
-        .http_get(&ultimo.sha_url, Some(token), "application/octet-stream")
-        .map_err(|detalle| format!("descarga con token falló ({detalle}); sin cambios"))?;
-    let sha_nombre = ultimo
-        .sha_url
-        .rsplit('/')
-        .next()
-        .filter(|n| n.ends_with(".sha256"))
-        .unwrap_or(&format!("{objetivo}.sha256"))
-        .to_string();
-    Ok((ultimo.tag, binario, sha_nombre, sha_cuerpo))
+        .map_err(|detalle| format!("download failed ({detalle}); nothing changed"))?;
+    super::forge::ultimo_de(&cuerpo, releases).map_err(|e| e.to_string())
+}
+
+/// `--check`: latest release metadata only, no package download.
+pub fn comprueba(
+    forge: &impl super::forge::Forge,
+    releases: &str,
+    api: &str,
+    instalada: Option<&str>,
+) -> Result<Chequeo, String> {
+    let ultimo = ultimo_paquete(forge, releases, api)?;
+    let disponible = version_de_tag(&ultimo.tag);
+    let al_dia = instalada.is_some_and(|i| compara_versiones(i, &disponible) != Ordering::Less);
+    Ok(Chequeo {
+        instalada: instalada.map(str::to_string),
+        disponible,
+        tag: ultimo.tag,
+        al_dia,
+    })
+}
+
+fn falla_fs(paso: &str, ruta: &Path, e: &std::io::Error) -> String {
+    format!("cannot {paso} {} ({e}); nothing changed", ruta.display())
+}
+
+/// A staged tree is installable only with binary plus skill: an
+/// incomplete package never reaches the swap.
+fn validar_etapa(etapa: &Path) -> Result<(), String> {
+    if etapa.join("bin").join("relay").is_file() && etapa.join("SKILL.md").is_file() {
+        Ok(())
+    } else {
+        Err("package has no bin/relay + SKILL.md; nothing installed".to_string())
+    }
+}
+
+/// Downloads, verifies and swaps the whole installed folder.
+/// `esquema_anterior` is the running program's `eventos.db` schema
+/// version, stamped into the kept tree for the rollback gate.
+pub fn actualiza(
+    forge: &impl super::forge::Forge,
+    releases: &str,
+    api: &str,
+    skill: &Path,
+    esquema_anterior: Option<i64>,
+) -> Result<ResultadoActualizacion, String> {
+    if es_clon_desarrollo(skill) {
+        return Err(format!(
+            "{} is a development clone; `relay update` does not touch it: \
+             skill_al_dia / git pull keeps it current; nothing changed",
+            skill.display()
+        ));
+    }
+    if !skill.join("SKILL.md").is_file() || !skill.join("bin").join("relay").is_file() {
+        return Err(format!(
+            "{} is not a package install (missing SKILL.md + bin/relay); a v0.2.1 \
+             binary-only install reaches the package path by running the one-line \
+             installer once (move the old folder aside first if it sits at the \
+             install path): curl -fsSL https://github.com/mcalza96/agent-relay/\
+             releases/latest/download/install.sh | sh; nothing changed",
+            skill.display()
+        ));
+    }
+    let instalada = version_instalada(skill);
+    let ultimo = ultimo_paquete(forge, releases, api)?;
+    let disponible = version_de_tag(&ultimo.tag);
+    if let Some(version) = &instalada {
+        if compara_versiones(version, &disponible) != Ordering::Less {
+            return Ok(ResultadoActualizacion::AlDia {
+                version: version.clone(),
+            });
+        }
+    }
+    let paquete = forge
+        .http_get(&ultimo.paquete_url, None, "application/octet-stream")
+        .map_err(|d| format!("download failed ({d}); nothing changed"))?;
+    let sha_texto = forge
+        .http_get(&ultimo.sha_url, None, "application/octet-stream")
+        .map_err(|d| format!("download failed ({d}); nothing changed"))?;
+    verifica_texto(&paquete, &String::from_utf8_lossy(&sha_texto)).map_err(|e| e.to_string())?;
+    let padre = skill.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(padre) = padre {
+        std::fs::create_dir_all(padre).map_err(|e| falla_fs("write", padre, &e))?;
+    }
+    let etapa = junto(skill, ".nuevo");
+    let _ = std::fs::remove_dir_all(&etapa);
+    let construido =
+        super::extraccion::extrae(&paquete, &etapa).and_then(|()| validar_etapa(&etapa));
+    if let Err(detalle) = construido {
+        let _ = std::fs::remove_dir_all(&etapa);
+        return Err(detalle);
+    }
+    let anterior = anterior_de(skill);
+    if anterior.exists() {
+        std::fs::remove_dir_all(&anterior).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&etapa);
+            falla_fs("replace the previous backup at", &anterior, &e)
+        })?;
+    }
+    let mut hay_previo = false;
+    if skill.exists() {
+        std::fs::rename(skill, &anterior).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&etapa);
+            falla_fs("set aside", skill, &e)
+        })?;
+        hay_previo = true;
+    }
+    if let Err(e) = std::fs::rename(&etapa, skill) {
+        if hay_previo {
+            let _ = std::fs::rename(&anterior, skill);
+        }
+        let _ = std::fs::remove_dir_all(&etapa);
+        return Err(falla_fs("install", skill, &e));
+    }
+    if let Some(esquema) = esquema_anterior {
+        if hay_previo {
+            let _ = std::fs::write(anterior.join(ESQUEMA_MARCA), format!("{esquema}\n"));
+        }
+    }
+    Ok(ResultadoActualizacion::Actualizado(Informe {
+        tag: ultimo.tag,
+        version: disponible,
+        anterior: hay_previo.then_some(anterior),
+    }))
+}
+
+/// Offline whole-folder rollback: swaps the installed tree and the
+/// kept previous tree. `version_db` is the newest `eventos.db` schema
+/// version present (the caller's read via the store owner); when it is
+/// ahead of the previous package's stamped schema, rollback is refused
+/// instead of opening the store with the older program.
+pub fn restaura(skill: &Path, version_db: Option<i64>) -> Result<(), Error> {
+    let anterior = anterior_de(skill);
+    if !anterior.is_dir() {
+        return Err(error(format!(
+            "no previous package saved at {}: nothing to roll back",
+            anterior.display()
+        )));
+    }
+    let marca = std::fs::read_to_string(anterior.join(ESQUEMA_MARCA))
+        .ok()
+        .and_then(|t| t.trim().parse::<i64>().ok());
+    if let Some(db) = version_db {
+        match marca {
+            Some(esquema) if db <= esquema => {}
+            Some(esquema) => {
+                return Err(error(format!(
+                    "refusing to roll back: an eventos.db with schema version {db} is \
+                     present, newer than the previous package's schema {esquema}; \
+                     opening it with the older program is refused; nothing changed"
+                )));
+            }
+            None => {
+                return Err(error(
+                    "refusing to roll back: the previous package carries no schema \
+                     record, so eventos.db compatibility cannot be verified; \
+                     nothing changed"
+                        .to_string(),
+                ));
+            }
+        }
+    }
+    let actual = junto(skill, ".actual");
+    let _ = std::fs::remove_dir_all(&actual);
+    std::fs::rename(skill, &actual).map_err(|e| error(falla_fs("roll back", skill, &e)))?;
+    if let Err(e) = std::fs::rename(&anterior, skill) {
+        let _ = std::fs::rename(&actual, skill);
+        return Err(error(falla_fs("roll back", skill, &e)));
+    }
+    if let Err(e) = std::fs::rename(&actual, &anterior) {
+        return Err(error(falla_fs("roll back", &actual, &e)));
+    }
+    if let Some(esquema) = marca {
+        let _ = std::fs::write(anterior.join(ESQUEMA_MARCA), format!("{esquema}\n"));
+    }
+    Ok(())
 }
