@@ -348,17 +348,62 @@ pub(crate) fn install_cli(args: &[String]) -> i32 {
     }
 }
 
+/// What the `--check` half of the `buzon-relay` plugin probe found,
+/// without printing or writing: the verdict [`plugin_claude`] prints
+/// and [`chequeo_install`] reports as data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PluginEstado {
+    /// Installed and current.
+    Instalado,
+    /// A dev checkout has no `bin/relay` for the plugin to call: only an
+    /// installed skill gets the plugin (the omitted text).
+    Omitido(String),
+    /// No skill checkout in view at all.
+    SinSkill,
+    /// Installed skill or settings disagree (the problem text).
+    Problema(String),
+}
+
+/// The skill checkout behind the plugin: the checkout this binary runs
+/// from, else the installed skill.
+fn skill_para_plugin() -> Option<PathBuf> {
+    relay_core::raiz::raiz_repo().or_else(|| {
+        super::skill_al_dia::rutas::skill_dir()
+            .ok()
+            .map(PathBuf::from)
+    })
+}
+
+/// Read-only plugin verdict for [`chequeo_install`]: same probes as
+/// [`plugin_claude`] in check mode (`estado` plus `estado_plugin`),
+/// decided here and printed by nobody.
+pub(crate) fn plugin_estado_check(project: &Path) -> PluginEstado {
+    use super::skill_al_dia::plugin_claude::{estado, estado_plugin, installed_file};
+    let Some(skill) = skill_para_plugin() else {
+        return PluginEstado::SinSkill;
+    };
+    if !skill.join("bin").join("relay").is_file() {
+        return PluginEstado::Omitido(format!(
+            "omitido ({} no es una skill instalada: falta bin/relay)",
+            skill.display()
+        ));
+    }
+    match estado(project, &skill).or_else(|| {
+        let file = installed_file();
+        estado_plugin(&skill, file.as_deref())
+    }) {
+        None => PluginEstado::Instalado,
+        Some(problema) => PluginEstado::Problema(problema),
+    }
+}
+
 /// The `buzon-relay` Claude plugin, installed per machine into
 /// `<project>/.claude/settings.local.json` from the skill checkout this
 /// binary runs from (else the installed skill). `--check` only reports.
 /// True when the plugin is (or was left) installed.
 fn plugin_claude(project: &Path, check: bool) -> bool {
-    use super::skill_al_dia::plugin_claude::{ensure, estado, estado_plugin, installed_file};
-    let skill = match relay_core::raiz::raiz_repo().or_else(|| {
-        super::skill_al_dia::rutas::skill_dir()
-            .ok()
-            .map(PathBuf::from)
-    }) {
+    use super::skill_al_dia::plugin_claude::ensure;
+    let skill = match skill_para_plugin() {
         Some(skill) => skill,
         None => {
             println!("plugin buzon-relay: sin skill a la vista");
@@ -375,16 +420,20 @@ fn plugin_claude(project: &Path, check: bool) -> bool {
         return true;
     }
     if check {
-        let problema = estado(project, &skill).or_else(|| {
-            let file = installed_file();
-            estado_plugin(&skill, file.as_deref())
-        });
-        return match problema {
-            None => {
+        return match plugin_estado_check(project) {
+            PluginEstado::Instalado => {
                 println!("plugin buzon-relay: instalado");
                 true
             }
-            Some(problema) => {
+            PluginEstado::Omitido(motivo) => {
+                println!("plugin buzon-relay: {motivo}");
+                true
+            }
+            PluginEstado::SinSkill => {
+                println!("plugin buzon-relay: sin skill a la vista");
+                false
+            }
+            PluginEstado::Problema(problema) => {
                 println!("plugin buzon-relay: {problema}");
                 false
             }
@@ -409,6 +458,72 @@ fn plugin_claude(project: &Path, check: bool) -> bool {
             false
         }
     }
+}
+
+/// What `relay install --check` decides, as data: the entries verdict
+/// (`instalar` with `check: true`, which writes nothing) plus the
+/// plugin verdict ([`plugin_estado_check`]). No line is printed and no
+/// file is touched, so `relay setup --check` reuses this exact check
+/// for its install row instead of copying it. `Err` carries the same
+/// failure text `install_cli` would print after `relay dist install: `.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChequeoInstall {
+    /// Entries missing or out of date (empty when current).
+    pub errores: Vec<String>,
+    /// Non-blocking notices from the entries check.
+    pub avisos: Vec<String>,
+    /// The `buzon-relay` plugin verdict.
+    pub plugin: PluginEstado,
+}
+
+/// The read-only half of [`install_cli`]: same `modo` resolution, same
+/// `gestion`/`adapters` resolution (`--gestion`/`--adapters-dir` flags
+/// as `install_cli` takes them), same binary-mode requirement, decided
+/// by [`instalar::instalar`] with `check: true`.
+pub(crate) fn chequeo_install(
+    repo: &Path,
+    gestion_flag: Option<String>,
+    adapters_dir: Option<PathBuf>,
+) -> Result<ChequeoInstall, String> {
+    let mut cmd_args: Vec<String> = Vec::new();
+    if let Some(gestion) = &gestion_flag {
+        cmd_args.push("--gestion".to_string());
+        cmd_args.push(gestion.clone());
+    }
+    if let Some(dir) = &adapters_dir {
+        cmd_args.push("--adapters-dir".to_string());
+        cmd_args.push(dir.to_string_lossy().into_owned());
+    }
+    let crudo = modo_crudo(&cmd_args, repo)?;
+    let modo = relay_dist::entradas::modo_de(crudo.as_deref()).map_err(|e| e.to_string())?;
+    let pyz = match modo {
+        relay_dist::entradas::Modo::Binario => {
+            relay_dist::entradas::ruta_binario(repo, crudo.as_deref())
+        }
+        relay_dist::entradas::Modo::Codigo => None,
+    };
+    let gestion = relay_config::gestion_de_args(gestion_flag, repo);
+    let adapters = adapters_de(&cmd_args, repo);
+    let base = match (valor(&cmd_args, "--adapters-dir"), crate::raiz::raiz_repo()) {
+        (Some(_), Some(raiz)) => raiz.join("adapters"),
+        _ => adapters.clone(),
+    };
+    let p = instalar::Parametros {
+        project: repo,
+        gestion: &gestion,
+        adapters_dir: &adapters,
+        adapters_base: &base,
+        modo,
+        check: true,
+        replace: false,
+        pyz: pyz.as_deref(),
+    };
+    let hecho = instalar::instalar(&p).map_err(|e| e.to_string())?;
+    Ok(ChequeoInstall {
+        errores: hecho.errores,
+        avisos: hecho.warnings,
+        plugin: plugin_estado_check(repo),
+    })
 }
 
 /// Legacy `relay publicar|update|build` (RUST-DIST-AWAY) and the README's
