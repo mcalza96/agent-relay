@@ -1343,7 +1343,7 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
     // resolves its own casa and would ignore `--casa`, comparing
     // another casa's volume against this casa's floor.
     // `fs::worktrees_dir` does not serve here: it spells the legacy
-    // `.scrum-worktrees` folder under a parent, not the new root.
+    // folder under a parent, not the new root.
     // The folder may not exist yet (first check on a fresh machine):
     // probe its nearest existing ancestor, same volume.
     let nombre = proyecto.file_name().unwrap_or_default();
