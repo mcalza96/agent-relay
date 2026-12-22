@@ -29,13 +29,8 @@ fn detalle(nombre: &str, gestion: &str, gates: Value) -> Value {
                 "carga": {"devs": 0, "suites_cola": 0, "gates": gates},
                 "atascos": {"buzones": [], "lineas_quietas": [], "pedidos_varados": []},
             },
-            "ventanas": {
-                "1h": {"devs": {"sesiones": 0, "modelos": {}}},
-                "hoy": {"devs": {"sesiones": 0, "modelos": {}}, "flujo": {"merges": 0}},
-            },
+            "merges_hoy": 0,
         },
-        "tokens": {"roles": [], "mes": {"parcial": false}},
-        "lineas": {"hoy": []},
         "sesiones": {
             "po": {"buzon": "PO", "estado": "sin sesión", "min": null},
             "pms": [], "activos": 1, "registrados": 1,

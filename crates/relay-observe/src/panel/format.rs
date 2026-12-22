@@ -24,7 +24,6 @@ pub const SEMAFORO: &[(&str, f64, f64, bool)] = &[
     ("primera_pasada", 70.0, 50.0, true),
     ("dur_sesion_p50", 12.0, 20.0, false),
     ("atasco", 1.0, 2.0, false),
-    ("atraso", 1.0, 2.0, false),
     ("cpu_panel", 50.0, 100.0, false),
 ];
 

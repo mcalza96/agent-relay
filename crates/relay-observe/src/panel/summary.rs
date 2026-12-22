@@ -85,7 +85,7 @@ pub fn resumen(detalle: &Value, tope: &Value, prs: u64) -> Value {
         "suites": suites,
         "atascos": atascos,
         "prs_espera": prs,
-        "merges_hoy": foto["ventanas"]["hoy"]["flujo"].get("merges").unwrap_or(&Value::Null),
+        "merges_hoy": foto.get("merges_hoy").unwrap_or(&Value::Null),
         "gates": puertas,
         "tope": tope,
         "vivos": vivos,
@@ -148,9 +148,9 @@ fn registro_actual() -> relay_config::Registro {
 
 /// Whole machine photo from per-project photos, mirroring the
 /// `PanelMaquina.refresco` assembly minus the cost accounting (the Python
-/// side keeps that measurement): summaries, the merged gate row and the
-/// concatenated today lines (PANEL-LIVIANO dropped the token roles, the
-/// month flags and the per-PR blocks: `relay metricas` keeps the costs).
+/// side keeps that measurement): summaries and the merged gate row
+/// (PANEL-LIVIANO dropped the token roles, the month flags and the per-PR
+/// blocks: `relay metricas` keeps the costs).
 pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
     let registro = registro_actual();
     let pausada_de = |d: &Value| {
@@ -185,20 +185,9 @@ pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
             fila
         })
         .collect();
-    let mut lineas_hoy = Vec::new();
-    for d in detalles {
-        if let Some(filas) = d
-            .get("lineas")
-            .and_then(|l| l.get("hoy"))
-            .and_then(Value::as_array)
-        {
-            lineas_hoy.extend(filas.iter().cloned());
-        }
-    }
     json!({
         "proyectos": proyectos,
         "gates": puertas(&filas, tope),
-        "lineas": {"hoy": lineas_hoy},
     })
 }
 
@@ -243,13 +232,8 @@ mod tests {
                     },
                     "atascos": {"buzones": [{"minutos": 5}], "lineas_quietas": "nada"},
                 },
-                "ventanas": {
-                    "1h": {"devs": {"sesiones": 1, "modelos": {"sonnet": 2}}},
-                    "hoy": {"devs": {"sesiones": 3, "modelos": {"sonnet": 5, "opus": 1}},
-                            "flujo": {"merges": 7}},
-                },
+                "merges_hoy": 7,
             },
-            "lineas": {"hoy": [{"pm": "PM-uno"}]},
             "sesiones": null,
         })
     }
@@ -301,11 +285,10 @@ mod tests {
     }
 
     #[test]
-    fn foto_maquina_une_proyectos_puertas_y_lineas() {
+    fn foto_maquina_une_proyectos_y_puertas() {
         let foto = foto_maquina(&[detalle()], &json!(3));
         assert_eq!(foto["proyectos"][0]["nombre"], json!("app"));
         assert_eq!(foto["gates"]["encolados"], json!(2));
-        assert_eq!(foto["lineas"], json!({"hoy": [{"pm": "PM-uno"}]}));
         assert!(foto.get("roles").is_none() && foto.get("prs").is_none());
     }
 
