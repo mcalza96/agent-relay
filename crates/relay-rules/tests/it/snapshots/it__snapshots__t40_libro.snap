@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-40-VEREDICTO-LIBRO.md\")"
----
-id=RUST-40-VEREDICTO-LIBRO clase=mejora depende=-
-es_bug=false

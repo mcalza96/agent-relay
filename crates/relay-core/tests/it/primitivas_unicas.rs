@@ -2209,12 +2209,9 @@ fn the_workspace_lints_lock_names_a_crate_without_lints_and_passes_one_with_them
 const AGUJA_NOMBRE_VIEJO: &str = concat!("scr", "um");
 
 /// Historical material that keeps the word byte-for-byte: a CHANGELOG
-/// and copied receipts/tickets used as read-only fixtures.
-const PREFIJOS_HISTORICOS_NOMBRE_VIEJO: &[&str] = &[
-    "CHANGELOG",
-    "crates/relay-core/tests/fixtures/recibos/",
-    "crates/relay-rules/tests/fixtures/tickets/RUST-12-CONFIG.md",
-];
+/// and copied receipts used as read-only fixtures.
+const PREFIJOS_HISTORICOS_NOMBRE_VIEJO: &[&str] =
+    &["CHANGELOG", "crates/relay-core/tests/fixtures/recibos/"];
 
 /// (path, lines naming the old word) of every migration step that must
 /// recognize the old spelling: the env/plist rewrite (NOMBRE-2), the

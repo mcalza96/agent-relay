@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-41-RUNNER.md\")"
----
-id=RUST-41-RUNNER clase=mejora depende=-
-es_bug=false

@@ -123,45 +123,6 @@ fn evidencia_generada(corto: &str, archivos: &[String]) -> String {
     )
 }
 
-/// Starter report written when `entregar` finds no report
-/// (ENTREGA-REPORTE-DE-UNA): every required section, the delivered short
-/// SHA already cited, placeholders only where the dev alone knows the
-/// content. BUROCRACIA-DEV (owner 2026-12-21): `## Evidencia` is generated
-/// from the delivery (the files of the diff and where the gate records the
-/// selection it ran), and `## Qué mirar con sesión` defaults to «Nada.».
-/// The caller writes it with `create_new` so an existing report is never
-/// overwritten. Fillers come from [`relay_gate::cola::MARCADORES_PLANTILLA`]
-/// so the template and the check share the same strings
-/// (REPORTE-SIN-PLANTILLA).
-#[must_use]
-pub fn plantilla(ticket: &str, corto: &str, archivos: &[String]) -> String {
-    armar_plantilla(
-        ticket,
-        &format!("**SHA entregado:** `{corto}`"),
-        &evidencia_generada(corto, archivos),
-        &[],
-        relay_core::maquina::toca_maquina(archivos),
-    )
-}
-
-/// The same template at launch time (ENTREGAR-UNA-PASADA): neither the
-/// delivered SHA nor the diff exist yet, so the SHA line and `## Evidencia`
-/// carry pending markers instead of invented values, and `entregar`
-/// completes them in place ([`completar_reporte`]). The diff is unknown, so
-/// the launch template still carries `## Transiciones`;
-/// [`completar_reporte`] removes it untouched when the delivered diff does
-/// not touch the state machine.
-#[must_use]
-pub fn plantilla_en_lanzamiento(ticket: &str) -> String {
-    armar_plantilla(
-        ticket,
-        SHA_PENDIENTE,
-        &format!("{EVIDENCIA_PENDIENTE}\n"),
-        &[],
-        true,
-    )
-}
-
 /// The `## Criterios` body: one row per ticket point, each with marker
 /// cells the dev only has to fill in (REPORTE-SECCIONES-GENERADAS: the
 /// system already knows the points, so the dev does not rewrite them).
@@ -372,15 +333,21 @@ fn sin_seccion_sin_tocar(texto: &str, seccion: &str, marcador: &str) -> String {
     resultado
 }
 
-/// Creates the report from [`plantilla`] when it does not exist yet and
-/// returns its path; an existing report is never touched (`create_new`
-/// settles the race). `None` when the ticket has no report path or the
-/// report already existed. Shared by the launcher (ENTREGAR-UNA-PASADA:
-/// the report exists before the dev starts) and by `entregar` as fallback.
-/// At launch the delivered SHA and the diff are unknown, so the launcher
-/// passes `corto: None` and writes [`plantilla_en_lanzamiento`] — the same
-/// template with pending SHA/evidence markers; `entregar` passes
-/// `Some(corto)` with the real diff files.
+/// Creates the starter report when it does not exist yet and returns its
+/// path; an existing report is never touched (`create_new` settles the
+/// race). `None` when the ticket has no report path or the report already
+/// existed. Shared by the launcher (ENTREGAR-UNA-PASADA: the report exists
+/// before the dev starts) and by `entregar` as fallback.
+///
+/// The report carries every required section and a placeholder only where
+/// the dev alone knows the content. Fillers come from
+/// [`relay_gate::cola::MARCADORES_PLANTILLA`], so the template and the check
+/// share the same strings (REPORTE-SIN-PLANTILLA). `entregar` passes
+/// `Some(corto)` with the real diff files: the SHA is cited and
+/// `## Evidencia` is generated from the delivery (BUROCRACIA-DEV, owner
+/// 2026-12-21). At launch neither is known, so the launcher passes
+/// `corto: None` and both carry pending markers that [`completar_reporte`]
+/// replaces in place at delivery.
 pub fn crear_reporte_si_falta(
     gestion: &Path,
     ticket: &str,

@@ -13,8 +13,6 @@ use relay_config::buzon_de_rol_en;
 use relay_core::evento::{Actor, ApprovalSource, Evento, Instante, ReturnCause};
 use relay_core::ids::PedidoId;
 use relay_core::json::texto_opt;
-use relay_core::GitHub;
-use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -28,18 +26,7 @@ pub struct Revision<'a> {
     pub causa: &'a str,
     /// `AGENT_RELAY_BUZON` of the reviewer.
     pub por: &'a str,
-    pub git: &'a dyn Git,
-    pub forja: &'a dyn GitHub,
     pub relay: &'a Path,
-}
-
-/// What `revisar` did: the summary row. `marcar` stays for callers that
-/// print one; `devuelve` no longer carries a recipe (the `Devuelto` event
-/// plus the receipt revision already derive `returned` on the board).
-#[derive(Debug)]
-pub struct Hecho {
-    pub fila: Value,
-    pub marcar: Option<String>,
 }
 
 fn recibo(root: &Path, id: &str) -> Option<Value> {
@@ -133,7 +120,8 @@ fn registrar_ok(
     registrar_en_log(root, id, por, revision, evento)
 }
 
-pub fn revisar(r: &Revision) -> Result<Hecho, String> {
+/// Records the verdict and returns its summary row.
+pub fn revisar(r: &Revision) -> Result<Value, String> {
     let entry = relay_log::launches_at(r.root)
         .into_iter()
         .find(|e| texto_opt(e, "id") == Some(r.id))
@@ -234,7 +222,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         if let Err(e) = relay_engine::rework::tras_devuelto(r.root, r.id) {
             eprintln!("revisar: rework no encolado: {e}");
         }
-        return Ok(Hecho { fila, marcar: None });
+        return Ok(fila);
     }
     // REVISORES-AL-REGISTRAR: the reviewer verdicts of this head are shown,
     // never demanded here (their round decides on its own, VEREDICTO-COMBINADO).
@@ -245,7 +233,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         crate::merge_encolar::despertar_drenador(r.root.parent().unwrap_or(r.root), r.relay);
         fila["merge_auto"] = json!("drenador-despertado");
     }
-    Ok(Hecho { fila, marcar: None })
+    Ok(fila)
 }
 
 /// `revisar <id> anula --motivo M` (DEVOLUCION-ANULADA): undoes a wrong

@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-42-COLA-MERGE.md\")"
----
-id=RUST-42-COLA-MERGE clase=mejora depende=RUST-41-RUNNER
-es_bug=false

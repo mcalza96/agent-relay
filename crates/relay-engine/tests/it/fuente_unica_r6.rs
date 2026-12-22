@@ -299,9 +299,7 @@ fn prefirma_records_on_a_base_only_receipt() {
 /// Item 5: `revisar ok` judges over the commit of a base-only receipt.
 #[test]
 fn revisar_ok_reads_the_commit_from_a_base_row() {
-    use relay_core::testkit::github::FakeGitHub;
     use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
-    use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
@@ -345,13 +343,11 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
         motivo: "",
         causa: "",
         por: "PM-x",
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
-    assert_eq!(hecho.fila["commit"], json!(commit), "{}", hecho.fila);
-    assert_eq!(hecho.fila["veredicto"], json!("ok"));
+    assert_eq!(hecho["commit"], json!(commit), "{}", hecho);
+    assert_eq!(hecho["veredicto"], json!("ok"));
 }
 
 /// Item 6 (merge readers): the missing preview and the live lock

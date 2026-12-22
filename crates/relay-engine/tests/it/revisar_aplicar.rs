@@ -9,7 +9,7 @@
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::git as fixture;
 use relay_engine_entrega::merge_auto::{encolar_listas, Resultado, Veredicto};
-use relay_engine_entrega::revisar_aplicar::{anular, revisar, Hecho, Revision};
+use relay_engine_entrega::revisar_aplicar::{anular, revisar, Revision};
 use relay_git::arbol::{Git, GitCli};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -66,7 +66,7 @@ fn caso(recibo: Option<Value>) -> Caso {
     }
 }
 
-fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str, causa: &str) -> Result<Hecho, String> {
+fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str, causa: &str) -> Result<Value, String> {
     revisar(&Revision {
         root: &c.root,
         id: "T-1",
@@ -74,8 +74,6 @@ fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str, causa: &str) -> Resu
         motivo,
         causa,
         por,
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
 }
@@ -120,8 +118,8 @@ fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
     let antes = std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap();
     let hecho = como(&c, PM, "devuelve", "faltó evidencia", "revision-calidad").unwrap();
     // The row restates the revision the receipt carried before the rework
-    // replaced it: the same tuple, read from `hecho.fila`.
-    let r = &hecho.fila;
+    // replaced it: the same tuple, read from `hecho`.
+    let r = &hecho;
     assert_eq!(
         (
             &r["veredicto"],
@@ -140,10 +138,9 @@ fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
     );
     assert!(r["fecha"].as_str().unwrap().ends_with("+00:00"), "{r}");
     // The top-level motive and cause the receipt carried ride on the row.
-    assert_eq!(hecho.fila["veredicto"], json!("devuelve"));
-    assert_eq!(hecho.fila["motivo"], json!("faltó evidencia"));
-    assert_eq!(hecho.fila["causa"], json!("revision-calidad"));
-    assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
+    assert_eq!(hecho["veredicto"], json!("devuelve"));
+    assert_eq!(hecho["motivo"], json!("faltó evidencia"));
+    assert_eq!(hecho["causa"], json!("revision-calidad"));
     let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
     let datos: String = base
         .query_row(
@@ -216,8 +213,7 @@ fn devuelve_de_un_pedido_propio_conserva_el_recibo_y_devuelto() {
     // restates the recorded verdict (`alcanza`): no manual recipe.
     assert_eq!(recibo(&c)["causa"], json!("revision-calidad"));
     assert_eq!(recibo(&c)["motivo"], json!("faltó evidencia"));
-    assert_eq!(hecho.fila["veredicto"], json!("devuelve"));
-    assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
+    assert_eq!(hecho["veredicto"], json!("devuelve"));
     assert_eq!(estado(&c), "Devuelto");
 }
 
@@ -325,18 +321,17 @@ fn devuelve_registra_el_evento_y_relanza() {
     en_cola_de_merge(&c);
     assert_eq!(estado(&c), "EnColaMerge");
     let hecho = como(&c, PM, "devuelve", "m", "revision-calidad").unwrap();
-    assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
-    assert_eq!(hecho.fila["veredicto"], "devuelve");
+    assert_eq!(hecho["veredicto"], "devuelve");
     // The row restates the revision the rework replaced: motive, cause,
     // commit, reviewer and UTC date.
-    assert_eq!(hecho.fila["motivo"], "m");
-    assert_eq!(hecho.fila["causa"], "revision-calidad");
-    assert_eq!(hecho.fila["commit"], COMMIT);
-    assert_eq!(hecho.fila["por"], PM);
+    assert_eq!(hecho["motivo"], "m");
+    assert_eq!(hecho["causa"], "revision-calidad");
+    assert_eq!(hecho["commit"], COMMIT);
+    assert_eq!(hecho["por"], PM);
     assert!(
-        hecho.fila["fecha"].as_str().unwrap().ends_with("+00:00"),
+        hecho["fecha"].as_str().unwrap().ends_with("+00:00"),
         "{}",
-        hecho.fila
+        hecho
     );
     // The return is the `Devuelto` event (the receipt moves on with the
     // relaunch): the exact log, prefix and return included, then the
@@ -469,14 +464,9 @@ fn ok_retries_the_merge_over_the_registered_head_not_the_dev_commit() {
     let c = caso(Some(json!({"id": "T-1", "commit": COMMIT, "pr": 7,
                               "pr_head": PR_HEAD, "status": "delivered"})));
     let hecho = como(&c, PM, "ok", "", "").unwrap();
-    assert!(hecho.marcar.is_none());
-    assert_eq!(hecho.fila["veredicto"], "ok");
-    assert_eq!(hecho.fila["pr"], 7);
-    assert_eq!(
-        hecho.fila["merge_auto"], "drenador-despertado",
-        "{}",
-        hecho.fila
-    );
+    assert_eq!(hecho["veredicto"], "ok");
+    assert_eq!(hecho["pr"], 7);
+    assert_eq!(hecho["merge_auto"], "drenador-despertado", "{}", hecho);
     let hechos = drenar(&c);
     assert!(
         matches!(
@@ -499,7 +489,7 @@ fn ok_without_a_pr_only_writes_the_verdict() {
         json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
     ));
     let hecho = como(&c, PM, "ok", "", "").unwrap();
-    assert!(hecho.fila.get("merge_auto").is_none(), "{}", hecho.fila);
+    assert!(hecho.get("merge_auto").is_none(), "{}", hecho);
     assert_eq!(recibo(&c)["revision"]["veredicto"], "ok");
 }
 
