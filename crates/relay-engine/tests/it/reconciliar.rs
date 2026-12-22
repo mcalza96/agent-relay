@@ -606,14 +606,14 @@ struct RunnerFalso {
     argv: Vec<Vec<String>>,
 }
 
-impl relay_engine_servicio::legacy_pass::ChildRunner for RunnerFalso {
+impl relay_engine_servicio::child_runner::ChildRunner for RunnerFalso {
     fn run_pass(
         &mut self,
         argv: &[String],
         _tope: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
         self.argv.push(argv.to_vec());
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code: 0,
             output: String::new(),
             timed_out: false,
@@ -941,12 +941,12 @@ struct CierreAjeno {
     corridas: u32,
 }
 
-impl relay_engine_servicio::legacy_pass::ChildRunner for CierreAjeno {
+impl relay_engine_servicio::child_runner::ChildRunner for CierreAjeno {
     fn run_pass(
         &mut self,
         _argv: &[String],
         _tope: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
         self.corridas += 1;
         let code = if self.corridas == 1 {
             std::fs::write(&self.ruta, self.ganador.to_string()).unwrap();
@@ -954,7 +954,7 @@ impl relay_engine_servicio::legacy_pass::ChildRunner for CierreAjeno {
         } else {
             0
         };
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code,
             output: "el recibo cambió durante la transición; reintenta".into(),
             timed_out: false,

@@ -30,8 +30,8 @@ use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
 use relay_core::json::texto_lleno;
+use relay_engine_servicio::child_runner::{ChildOutcome, ChildRunner};
 use relay_engine_servicio::forja_memo::{ForjaMemo, ListadoForja};
-use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 pub const MAIN: &str = "refs/remotes/origin/main";
@@ -1168,7 +1168,7 @@ pub trait Paso {
 
 /// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
 pub struct PasoReal<'a> {
-    /// Child runner shared with the legacy pass.
+    /// Child runner shared with the motor rules.
     pub runner: &'a mut dyn ChildRunner,
     /// The `relay` executable.
     pub relay: PathBuf,

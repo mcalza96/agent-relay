@@ -18,7 +18,7 @@ use serde_json::Map;
 
 use relay_engine_motor::motor_real::PasoMotor;
 use relay_engine_motor::reconciliar::{Paso, SalidaPaso};
-use relay_engine_servicio::legacy_pass::ChildRunner;
+use relay_engine_servicio::child_runner::ChildRunner;
 use relay_gate::cola::Nuevo;
 use relay_gate::cola_io;
 
@@ -156,8 +156,8 @@ impl ChildRunner for RunnerOk {
         &mut self,
         _argv: &[String],
         _timeout_secs: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code: 0,
             output: String::new(),
             timed_out: false,

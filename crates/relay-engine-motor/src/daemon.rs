@@ -929,7 +929,7 @@ mod pasada_compartida {
     use super::{tick, tick_acotado, Avisar, Tick, TickAcotado};
     use crate::reconciliar::{Paso, SalidaPaso};
     use relay_engine_base::proyeccion::conteo;
-    use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
+    use relay_engine_servicio::child_runner::{ChildOutcome, ChildRunner};
     use std::path::{Path, PathBuf};
 
     /// Clock of the pass under test.

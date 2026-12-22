@@ -6,7 +6,7 @@
 use relay_engine_base::instalacion::{
     describe, install_plan, plist, self_hosted_para_instalar, LEGACY_LABEL, MOTOR_LABEL,
 };
-use relay_engine_servicio::legacy_pass::{ChildRunner, LiveRunner};
+use relay_engine_servicio::child_runner::{ChildRunner, LiveRunner};
 use std::path::Path;
 
 #[test]

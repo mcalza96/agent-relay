@@ -22,7 +22,7 @@ use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
 use relay_core::json::texto_lleno;
 use relay_engine::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
 use relay_engine::reglas::{CierreEntrega, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
-use relay_engine_servicio::legacy_pass::ChildRunner;
+use relay_engine_servicio::child_runner::ChildRunner;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
