@@ -126,8 +126,6 @@ impl Mundo {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        // The gestion declares itself so the cost row lands in
-        // `<gestion>/.sesiones/costo-fondo.jsonl`.
         std::fs::write(
             gestion.join(".scrum.toml"),
             format!("gestion = '{}'\n", gestion.display()),
@@ -362,20 +360,10 @@ impl Mundo {
             .unwrap();
         fila["estado"].as_str().unwrap().to_string()
     }
-
-    fn costo_rows(&self) -> Vec<Value> {
-        let ruta = self.gestion.join(".sesiones/costo-fondo.jsonl");
-        let texto = std::fs::read_to_string(ruta).unwrap_or_default();
-        texto
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|v| v["tarea"] == "skill")
-            .collect()
-    }
 }
 
 #[test]
-fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
+fn a_confirmed_merge_advances_the_installed_skill_without_writing_a_cost_row() {
     let m = Mundo::nuevo(false);
     let (code, out, err) = m.ejecutar();
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
@@ -422,12 +410,9 @@ fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
             .any(|l| l == format!("avanzó {}", &fusion[..12])),
         "one advance line on stdout: {fondo}\nstderr: {err}"
     );
-    let rows = m.costo_rows();
-    assert_eq!(rows.len(), 1, "one tarea=skill row: {rows:?}");
-    let resultado = rows[0]["resultado"].as_str().unwrap();
     assert!(
-        resultado.starts_with("avanzó "),
-        "the row reads the advance: {resultado}"
+        !m.gestion.join(".sesiones/costo-fondo.jsonl").exists(),
+        "installing the skill writes no background cost row"
     );
     let llamadas = m.cargo_llamadas();
     assert_eq!(
@@ -484,12 +469,9 @@ fn a_dirty_skill_keeps_the_merge_intact_and_is_not_retried() {
         fondo.contains("[bloqueo] skill atrasada"),
         "the held line is printed once: {fondo}\nstderr: {err}"
     );
-    let rows = m.costo_rows();
-    assert_eq!(rows.len(), 1, "one tarea=skill row, no loop: {rows:?}");
-    let resultado = rows[0]["resultado"].as_str().unwrap();
     assert!(
-        resultado.starts_with("[bloqueo] skill atrasada"),
-        "the row reads the refusal: {resultado}"
+        !m.gestion.join(".sesiones/costo-fondo.jsonl").exists(),
+        "a refused advance writes no background cost row, no loop"
     );
     assert_eq!(
         m.cargo_llamadas(),

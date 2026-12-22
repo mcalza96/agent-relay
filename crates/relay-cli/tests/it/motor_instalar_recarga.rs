@@ -370,7 +370,6 @@ fn recorrido_help_no_crea_ni_cambia_archivos_en_el_home() {
         "away",
         "build",
         "check_report",
-        "costo_fondo",
         "despertar",
         "despliegue",
         "dev_worktree",

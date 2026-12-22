@@ -29,8 +29,6 @@ mod compromiso;
 mod config;
 #[path = "cmd/control.rs"]
 mod control;
-#[path = "cmd/costo_fondo.rs"]
-mod costo_fondo;
 #[path = "cmd/db.rs"]
 mod db;
 #[path = "cmd/deploy.rs"]
@@ -504,10 +502,6 @@ fn main() {
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(lanzables::run(&args));
-        }
-        "costo_fondo" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(costo_fondo::run(&args));
         }
         "lanzar" => tiempos::salir(lanzar::run(&remaining(&matches, subcommand))),
         "dist" => tiempos::salir(dist::run(&remaining(&matches, subcommand))),

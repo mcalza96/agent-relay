@@ -79,7 +79,6 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
         &[
             "inbox", "lanzar", "G-1", "--ticket", "T-1", "--prompt", "p", "--repo", "r",
         ][..],
-        &["costo_fondo", "resumen", "G-1"][..],
         &["db", "pedido", "G-1", "--inbox", "G-1"][..],
         &["mandate", "show", "--inbox", "G-1"][..],
         &["log", "import", "--inbox", "G-1"][..],
@@ -108,7 +107,6 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
         &[
             "inbox", "send", "--help", "--from", "a", "--to", "b", "--msg", "hola",
         ][..],
-        &["costo_fondo", "resumen", "--help"][..],
         &["lanzar", "--help"][..],
         &["sesiones", "show", "--help"][..],
     ] {
