@@ -749,20 +749,35 @@ pub fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// File names a bare `name` can resolve to: the name itself plus, on
-/// Windows, each `PATHEXT` extension (`sh` is `sh.exe` there, and a
-/// `mcview.cmd` shim is a program too).
+/// File names a bare `name` can resolve to on Windows for a given
+/// `PATHEXT` value (pure, so any platform can test it): a `name`
+/// already carrying one of those extensions is searched as-is, and a
+/// `name` without one is searched only with each extension, in
+/// `PATHEXT` order — the bare name never counts there, because a
+/// sibling extensionless script (the sh shim npm drops next to the
+/// `.cmd` one) is not runnable by Windows and must not shadow it.
+#[cfg(any(windows, test))]
+fn program_candidates_with_pathext(name: &str, pathext: &str) -> Vec<String> {
+    let exts: Vec<&str> = pathext.split(';').filter(|ext| !ext.is_empty()).collect();
+    let name_lower = name.to_ascii_lowercase();
+    if exts
+        .iter()
+        .any(|ext| name_lower.ends_with(&ext.to_ascii_lowercase()))
+    {
+        return vec![name.to_string()];
+    }
+    exts.iter().map(|ext| format!("{name}{ext}")).collect()
+}
+
+/// File names a bare `name` can resolve to: the name itself, except on
+/// Windows where [`program_candidates_with_pathext`] applies (`sh` is
+/// `sh.exe` there, and a `mcview.cmd` shim is a program too).
 fn program_candidates(name: &str) -> Vec<String> {
     #[cfg(windows)]
     {
-        let mut nombres = vec![name.to_string()];
-        let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-        nombres.extend(
-            exts.split(';')
-                .filter(|ext| !ext.is_empty())
-                .map(|ext| format!("{name}{ext}")),
-        );
-        nombres
+        let pathext =
+            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        program_candidates_with_pathext(name, &pathext)
     }
     #[cfg(not(windows))]
     {
@@ -1109,18 +1124,76 @@ mod pruebas {
     fn resolve_program_picks_the_first_directory_holding_the_tool() {
         let primero = tempfile::tempdir().unwrap();
         let segundo = tempfile::tempdir().unwrap();
-        for dir in [primero.path(), segundo.path()] {
-            let ruta = dir.join("herramienta-sintetica");
-            std::fs::write(&ruta, "x").unwrap();
-            make_executable(&ruta).unwrap();
-        }
+        let ruta_primero = crate::testkit::bin::write_double(
+            primero.path(),
+            "herramienta-sintetica",
+            "#!/bin/sh\n",
+            "@echo off\r\n",
+        );
+        let _ruta_segundo = crate::testkit::bin::write_double(
+            segundo.path(),
+            "herramienta-sintetica",
+            "#!/bin/sh\n",
+            "@echo off\r\n",
+        );
         let dirs = vec![primero.path().to_path_buf(), segundo.path().to_path_buf()];
         assert_eq!(
             resolve_program_in_dirs("herramienta-sintetica", &dirs),
-            Some(primero.path().join("herramienta-sintetica")),
+            Some(ruta_primero),
             "the first PATH directory wins, whatever a later one holds"
         );
         assert_eq!(resolve_program_in_dirs("ausente-sintetica", &dirs), None);
+    }
+
+    #[test]
+    fn bare_name_candidates_carry_only_pathext_extensions_in_order() {
+        let nombres = program_candidates_with_pathext("util-sintetica", ".COM;.EXE;.BAT;.CMD");
+        assert_eq!(
+            nombres,
+            [
+                "util-sintetica.COM",
+                "util-sintetica.EXE",
+                "util-sintetica.BAT",
+                "util-sintetica.CMD"
+            ],
+            "the bare name never counts on Windows: only the PATHEXT spellings, in order"
+        );
+        assert!(!nombres.iter().any(|n| n == "util-sintetica"));
+    }
+
+    #[test]
+    fn name_already_carrying_a_pathext_extension_is_searched_as_is() {
+        for nombre in [
+            "util-sintetica.exe",
+            "util-sintetica.EXE",
+            "util-sintetica.cmd",
+        ] {
+            assert_eq!(
+                program_candidates_with_pathext(nombre, ".COM;.EXE;.BAT;.CMD"),
+                [nombre],
+                "{nombre} already carries a PATHEXT extension"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_resolves_the_cmd_sibling_over_the_bare_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("util-sintetica");
+        std::fs::write(&bare, "#!/bin/sh\n").unwrap();
+        make_executable(&bare).unwrap();
+        let cmd = crate::testkit::bin::write_double(
+            dir.path(),
+            "util-sintetica",
+            "#!/bin/sh\n",
+            "@echo off\r\n",
+        );
+        assert_eq!(
+            resolve_program_in_dirs("util-sintetica", &[dir.path().to_path_buf()]),
+            Some(cmd),
+            "the extensionless sh script does not shadow the runnable .cmd sibling"
+        );
     }
 
     #[test]

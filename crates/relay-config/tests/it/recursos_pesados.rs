@@ -36,9 +36,9 @@ fn without_heavy_nothing_changes() {
 fn heavy_programs_get_a_shim_first_on_path_and_missing_ones_warn() {
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
-    std::fs::write(bin.path().join("cargo"), "").unwrap();
     // A program on PATH is executable; the resolver asks for the bit.
-    relay_core::fs::make_executable(&bin.path().join("cargo")).unwrap();
+    let cargo =
+        relay_core::testkit::bin::write_double(bin.path(), "cargo", "#!/bin/sh\n", "@echo off\r\n");
     let path = std::env::join_paths([bin.path()]).unwrap();
     let config = con_pesados(&["cargo build", "cargo nextest run", "nopresente x"]);
     let (env, avisos) = heavy_env_con(&config, Path::new("/r/relay"), home.path(), &path);
@@ -50,7 +50,7 @@ fn heavy_programs_get_a_shim_first_on_path_and_missing_ones_warn() {
     assert_eq!(dirs.next().unwrap(), bin.path());
     let texto = std::fs::read_to_string(shims.join("cargo")).unwrap();
     assert!(texto.contains("'/r/relay' recursos slot 'build|nextest run' -- '"));
-    assert!(texto.contains(&bin.path().join("cargo").display().to_string()));
+    assert!(texto.contains(&cargo.display().to_string()));
     assert_eq!(avisos.len(), 1);
     assert!(avisos[0].contains("nopresente"));
 
