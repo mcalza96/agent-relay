@@ -25,6 +25,12 @@ const MARCA_VIEJA: &str = "scrum-dev.json";
 /// many worktrees it touched; `Err` names the project or worktree that
 /// failed, so the caller can warn and move on to the next project.
 pub fn migrar_marca(proyecto: &Path) -> Result<usize, String> {
+    // Only the root of a checkout: from a plain folder inside another
+    // repository, git answers with that repository's common dir and the
+    // rename would hit worktrees that are not this project's.
+    if !proyecto.join(".git").exists() {
+        return Ok(0);
+    }
     let git = GitCli;
     let comun = git
         .correr(proyecto, &["rev-parse", "--git-common-dir"])

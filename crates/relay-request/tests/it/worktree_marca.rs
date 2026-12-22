@@ -66,3 +66,21 @@ fn si_existen_ambas_marcas_conserva_la_nueva_y_borra_la_vieja() {
         .expect("reconocido por la marca nueva");
     assert_eq!(datos["id"], "nueva", "se conservó la marca nueva");
 }
+
+/// A project folder that is not a checkout root must not reach the
+/// repository around it: install tests run from `target/relay-tmp`, inside
+/// a real worktree, and renamed the live markers of 35 worktrees.
+#[test]
+fn a_plain_folder_inside_a_repo_leaves_its_worktrees_alone() {
+    let (_repo, app, dir) = mundo();
+    let gd = gitdir(&dir).expect("gitdir del worktree");
+    let vieja = gd.join(MARCA_VIEJA);
+    std::fs::write(&vieja, marca(&dir, "TK-1").to_string()).expect("marca vieja");
+    for base in [&app, &dir] {
+        let suelta = base.join("target").join("proyecto");
+        std::fs::create_dir_all(&suelta).expect("carpeta suelta");
+        assert_eq!(migrar_marca(&suelta).expect("sin migrar"), 0);
+    }
+    assert!(vieja.is_file(), "the surrounding repository was touched");
+    assert!(!gd.join(MARKER).exists());
+}
