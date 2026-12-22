@@ -398,7 +398,10 @@ fn install_sh_signal_cleans_up_and_exits_nonzero() {
             Some(expected),
             "{sig} must exit nonzero: {err}"
         );
-        assert!(err.contains("cleaning up"), "{sig} cleanup in output: {err}");
+        assert!(
+            err.contains("cleaning up"),
+            "{sig} cleanup in output: {err}"
+        );
         assert!(
             std::fs::read_dir(tmp.path().join("tmpdir"))
                 .expect("tmpdir listing")
