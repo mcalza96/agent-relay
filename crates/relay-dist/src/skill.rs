@@ -367,6 +367,13 @@ pub fn migrar_instalacion(casa: &Path) -> Result<Vec<PathBuf>, String> {
                 movidas.push(nueva.clone());
                 continue;
             }
+            if destino_abs == normalizar(nueva) {
+                // The old link already points at the new folder (someone
+                // deleted the folder by hand, leaving it dangling):
+                // leave it — it resolves again when the folder reappears.
+                // Renaming it would turn it into a link to itself.
+                continue;
+            }
             if existe(nueva) {
                 continue;
             }

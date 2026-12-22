@@ -158,6 +158,23 @@ fn exigir_requeridos(rutas: &[String]) -> Result<(), Error> {
     }
 }
 
+/// The validations the real build applies before staging anything:
+/// required entries present, platform name legal, binary present.
+/// `--seco --binario` runs the same check, so a dry run that reports
+/// success is a build that would succeed (and vice versa).
+///
+/// Returns the package asset name.
+pub fn validar_armado(rutas: &[String], binario: &Path, plataforma: &str) -> Result<String, Error> {
+    exigir_requeridos(rutas)?;
+    let nombre = nombre_paquete(plataforma)?;
+    if !binario.is_file() {
+        return Err(Error::Git {
+            detalle: format!("binary does not exist: {}", binario.display()),
+        });
+    }
+    Ok(nombre)
+}
+
 /// Builds `relay-<plataforma>.tar.gz` plus its `.sha256` in `salida`.
 ///
 /// `binario` is staged as `bin/relay` (mode [`MODO_BINARIO`]); the rest
@@ -172,8 +189,7 @@ pub fn construye(
 ) -> Result<SalidaPaquete, Error> {
     let version = build::prepara(git, repo)?;
     let rutas = listar(git, repo)?;
-    exigir_requeridos(&rutas)?;
-    let nombre = nombre_paquete(plataforma)?;
+    let nombre = validar_armado(&rutas, binario, plataforma)?;
     let bytes_binario = std::fs::read(binario).map_err(|e| fs("package", e))?;
     let mut archivos: Vec<(String, Vec<u8>, u32)> =
         vec![("bin/relay".to_string(), bytes_binario, MODO_BINARIO)];

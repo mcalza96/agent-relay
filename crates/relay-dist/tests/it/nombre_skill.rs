@@ -278,6 +278,46 @@ fn migration_leaves_both_folders_when_the_new_one_exists() {
     );
 }
 
+#[test]
+fn migration_leaves_a_dangling_link_to_the_new_folder_alone() {
+    // INSTALAR-UN-COMANDO point 7: someone deleted the new folder by
+    // hand, leaving the old name as a dangling link to it. Migration
+    // must not rename that link onto itself; it resolves again when
+    // the folder is installed anew.
+    #[cfg(unix)]
+    {
+        let casa = tempfile::tempdir().expect("tempdir");
+        let base = casa.path().join(".agents/skills");
+        let vieja = base.join("scrum-kanban-agents");
+        let nueva = base.join("agent-relay");
+        std::fs::create_dir_all(&base).expect("agents base");
+        std::os::unix::fs::symlink(&nueva, &vieja).expect("dangling link");
+
+        let movidas = migrar_instalacion(casa.path()).expect("migration runs");
+        assert!(movidas.is_empty(), "nothing moved: {movidas:?}");
+        assert_eq!(
+            std::fs::read_link(&vieja).expect("link kept"),
+            nueva,
+            "the old link still points at the new folder"
+        );
+        assert!(
+            std::fs::symlink_metadata(&nueva).is_err(),
+            "no self-link was created at the new name"
+        );
+
+        std::fs::create_dir_all(&nueva).expect("folder reinstalled");
+        std::fs::write(nueva.join("marca.txt"), "installed").expect("marker");
+        assert_eq!(
+            std::fs::read_to_string(vieja.join("marca.txt")).expect("old path resolves"),
+            "installed"
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = Path::new("");
+    }
+}
+
 fn escribir(ruta: &Path, texto: &str) {
     std::fs::create_dir_all(ruta.parent().expect("parent")).expect("parent dir");
     std::fs::write(ruta, texto).expect("writes");
