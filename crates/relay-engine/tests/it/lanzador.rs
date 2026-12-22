@@ -111,7 +111,7 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
     );
     assert_eq!(
         r(Some("bueno2"), "bueno2").unwrap(),
-        format!("harness desconocido 'bueno2': sin puerto para 'bueno2' ({}); reencola el pedido sin harness o con uno que tenga puerto", a.join("bueno2/adapter.toml").display())
+        format!("harness desconocido 'bueno2': sin puerto para 'bueno2' ({}); reencola el pedido sin harness o con uno que tenga puerto", a.join("bueno2").join("adapter.toml").display())
     );
     assert!(r(None, "Malo")
         .unwrap()
