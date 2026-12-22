@@ -6,7 +6,7 @@ use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
 use relay_engine::lanzador::encolar::PuertoHarness;
-use relay_engine::lanzador::uno::{uno, Resultado};
+use relay_engine::lanzador::uno::drain;
 use relay_engine_lanzador::lanzador::consumo::tick;
 use relay_engine_lanzador::lanzador::vigia::{Fondo, Ojos, Vigia, Vigilado};
 use relay_engine_motor::lanzador::tick_real::TickReal;
@@ -71,14 +71,12 @@ pub fn run(args: &[String]) -> i32 {
             Some(&relay),
             &puerto,
         );
-        loop {
-            arriendo.renovar();
-            match uno(&mut t, &mut BTreeSet::new()) {
-                Resultado::Fallo => continue,
-                Resultado::Vacio => return lanzado.is_some(),
-                Resultado::Lanzado(sid) => lanzado = Some(sid),
-            }
-        }
+        let mut vista = BTreeSet::new();
+        let pass = drain(&mut t, &mut vista, &mut || {
+            let _ = arriendo.renovar();
+        });
+        lanzado = pass.last_launched.clone();
+        pass.launched()
     };
     tick(&root, trabajar, || {
         crate::inbox_lanzar::evento_lanzar(&root)

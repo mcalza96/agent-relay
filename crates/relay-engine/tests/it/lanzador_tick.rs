@@ -18,6 +18,11 @@ struct Mundo {
     pausa: Option<Option<String>>,
     espera: Option<String>,
     falla_reclamar: std::collections::BTreeSet<String>,
+    /// Ids whose launch fails in `lanzar` (and returns to the queue front,
+    /// like the real `devolver` after a launch with no session).
+    falla_lanzar: std::collections::BTreeSet<String>,
+    /// Every launch attempt, in order.
+    intentos: Vec<String>,
     cola: Vec<Value>,
     log: Vec<String>,
     esperando: std::collections::BTreeSet<String>,
@@ -34,6 +39,8 @@ impl Default for Mundo {
             pausa: None,
             espera: None,
             falla_reclamar: std::collections::BTreeSet::new(),
+            falla_lanzar: std::collections::BTreeSet::new(),
+            intentos: Vec::new(),
             cola: Vec::new(),
             log: Vec::new(),
             esperando: std::collections::BTreeSet::new(),
@@ -130,7 +137,15 @@ impl Tick for Mundo {
     }
     fn reap(&mut self) {}
     fn lanzar(&mut self, c: Candidato) -> Option<String> {
-        Some(format!("ses_{}", c.campo("id").unwrap()))
+        let id = c.campo("id").unwrap().to_string();
+        self.intentos.push(id.clone());
+        if self.falla_lanzar.contains(&id) {
+            // A launch with no session returns the request to the queue
+            // (front, as its original arrival kept it there).
+            self.cola.insert(0, c.datos.clone());
+            return None;
+        }
+        Some(format!("ses_{id}"))
     }
 }
 
@@ -438,4 +453,68 @@ fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
         "an empty queue writes nothing: {:?}",
         m.log
     );
+}
+
+/// LANZAR-FALLO-NO-CORTA points 1 and 3: the first launch fails and the
+/// request returns to the queue front, yet the other two launch in the
+/// same pass, the failed one is not retried in it, and the pass result
+/// still reports the failure (once). The exclusion is pass-scoped: the
+/// next pass retries it as usual.
+#[test]
+fn a_failed_launch_does_not_stop_the_pass_nor_retry_in_it() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0"}),
+            json!({"id": "P1", "ticket": "T1"}),
+            json!({"id": "P2", "ticket": "T2"}),
+        ],
+        falla_lanzar: BTreeSet::from(["P0".to_string()]),
+        ..Mundo::default()
+    };
+    let filas = vec![fila("T-0", None)];
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, false),
+        Resultado::Fallo("P0".into())
+    );
+    assert_eq!(
+        m.intentos,
+        vec!["P0", "P1", "P2"],
+        "each request attempted once, in queue order"
+    );
+    assert_eq!(
+        m.cola,
+        vec![json!({"id": "P0", "ticket": "T0"})],
+        "the failed request stays queued for its later retry"
+    );
+    m.falla_lanzar.clear();
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, false),
+        Resultado::Lanzado("ses_P0".into())
+    );
+    assert_eq!(m.intentos, vec!["P0", "P1", "P2", "P0"]);
+}
+
+/// LANZAR-FALLO-NO-CORTA point 2: when every launch fails (each returns
+/// to the queue front) the pass still ends, with exactly one attempt per
+/// request and the first failure as its result.
+#[test]
+fn when_every_launch_fails_the_pass_ends_with_one_attempt_each() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0"}),
+            json!({"id": "P1", "ticket": "T1"}),
+            json!({"id": "P2", "ticket": "T2"}),
+        ],
+        falla_lanzar: BTreeSet::from(["P0".to_string(), "P1".to_string(), "P2".to_string()]),
+        ..Mundo::default()
+    };
+    let filas = vec![fila("T-0", None)];
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, false),
+        Resultado::Fallo("P0".into())
+    );
+    assert_eq!(m.intentos, vec!["P0", "P1", "P2"]);
+    assert_eq!(m.cola.len(), 3, "every failed request stays queued");
 }
