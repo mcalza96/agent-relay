@@ -117,24 +117,19 @@ pub fn entrega(
         disco,
         ..delivery::Request::default()
     };
-    let report = match delivery::deliver(&req, &GitCli, tool) {
-        Ok(report) => report,
-        Err(e) => return RowOutcome::Error(first_line(&e.to_string())),
-    };
-    match report.outcome {
-        delivery::Outcome::Ok => {
+    let outcome = delivery::deliver(&req, &GitCli, tool).map(|report| report.outcome);
+    match delivery::Verdict::of(outcome) {
+        delivery::Verdict::Green => {
             if let Err(e) = register(fila, &sha) {
                 return RowOutcome::Error(first_line(&e));
             }
             RowOutcome::Ok(String::new())
         }
-        delivery::Outcome::Red { detail, .. } => RowOutcome::Red(first_line(&detail)),
-        delivery::Outcome::Timeout { detail } => RowOutcome::Interrupted(first_line(&detail)),
-        delivery::Outcome::NoResults { detail } => RowOutcome::Interrupted(format!(
-            "{}: {}",
-            cola_reintento::SIN_RESULTADOS,
-            first_line(&detail)
-        )),
+        delivery::Verdict::Red { detail, .. } => RowOutcome::Red(first_line(&detail)),
+        delivery::Verdict::Interrupted(detail) => RowOutcome::Interrupted(first_line(&detail)),
+        delivery::Verdict::Refused(detail) | delivery::Verdict::Error(detail) => {
+            RowOutcome::Error(first_line(&detail))
+        }
     }
 }
 
@@ -452,12 +447,13 @@ pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
             return RowOutcome::Replaced(first_line(&detalle));
         }
         // Fetch failures from inside the chain classify like the base
-        // fetch above; anything else keeps `error`.
+        // fetch above; anything else is infrastructure too: nothing was
+        // pushed and the PR is not returned, so its row is retried.
         Err(relay_engine_merge::merge_cadena::ChainError::Fetch(detalle)) => {
             return fetch_outcome(&detalle);
         }
         Err(relay_engine_merge::merge_cadena::ChainError::Other(detalle)) => {
-            return RowOutcome::Error(first_line(&detalle));
+            return RowOutcome::Interrupted(first_line(&detalle));
         }
     };
     // The cohort takes the verdict as an event; a legacy tree reports

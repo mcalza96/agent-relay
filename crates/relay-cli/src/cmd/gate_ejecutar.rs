@@ -813,7 +813,13 @@ pub(crate) fn avisar_fila(
         relay.clone(),
         tool.to_path_buf(),
     );
-    if estado == "interrumpido" && cola_reintento::sin_resultados(Some(fila), &causa) {
+    // A merge without a verdict is never the PR's: whatever the cause, it
+    // reaches the supervisor here and not the red alarm below. A row that is
+    // not retried at all (credentials, PR gone) keeps its own notice.
+    if estado == "interrumpido"
+        && (cola_reintento::sin_resultados(Some(fila), &causa)
+            || (fila.tipo == "merge" && !cola_reintento::es_fallo_sin_reintento(fila)))
+    {
         let entorno = relay_engine::avisos_real::EntornoReal {
             root: root.clone(),
             relay: relay.clone(),
@@ -2304,6 +2310,120 @@ mod tests {
             "a withdrawn row is never re-queued"
         );
         assert!(!buzon_con_aviso(&root), "a withdrawal sends no red notice");
+    }
+
+    /// An order approved and queued for merge, with its merge row:
+    /// `(seed, row id)`.
+    fn sembrar_merge() -> (SemillaEntrega, String) {
+        use relay_core::evento::{Actor, Evento, Instante};
+        use relay_core::ids::{ArbolId, NumeroPr, PedidoId, Sha};
+        let s = sembrar_entrega(false);
+        let head = Sha::nuevo(COMMIT_EJ).unwrap();
+        let registrar = |hecho: &dyn Fn(PedidoId, Actor, Instante) -> Evento| {
+            relay_engine_entrega::cohorte_eventos::registrar_pedidos(
+                &s.root,
+                &[PEDIDO_EJ.to_string()],
+                "PO",
+                "2026-12-21T00:00:00Z",
+                hecho,
+            )
+            .unwrap();
+        };
+        registrar(&|pedido, actor, en| Evento::ARevision {
+            pedido,
+            arbol: ArbolId::nuevo(COMMIT_EJ).unwrap(),
+            actor,
+            en,
+        });
+        registrar(&|pedido, actor, en| Evento::PrAbierta {
+            pedido,
+            pr: NumeroPr::nuevo(7).unwrap(),
+            head: head.clone(),
+            actor,
+            en,
+        });
+        registrar(&|pedido, actor, en| Evento::Approved {
+            pedido,
+            head: head.clone(),
+            source: relay_core::evento::ApprovalSource::Owner,
+            actor,
+            en,
+            harness: None,
+            sesion: None,
+            nota: None,
+            sin_revisores: None,
+        });
+        registrar(&|pedido, actor, en| Evento::EncoladaMerge { pedido, actor, en });
+        assert_eq!(estado_semilla(&s.root), "EnColaMerge");
+        let mut nuevo = nuevo_merge("/fake/proj", COMMIT_EJ, &s.root);
+        nuevo.quien = None;
+        nuevo
+            .extra
+            .insert("origen".into(), json!({"request_id": PEDIDO_EJ, "pr": 7}));
+        let id = cola_io::enqueue(&s.gestion, nuevo, &iso_fija())
+            .expect("enqueue")
+            .fila
+            .id;
+        (s, id)
+    }
+
+    fn falsas_merge(estado: &str, detalle: &str) -> Falsas {
+        Falsas {
+            forja: FakeGitHub::default().with(
+                "api repos/o/a/pulls/7",
+                Ok(&format!(
+                    r#"{{"state":"open","head":{{"sha":"{COMMIT_EJ}"}}}}"#
+                )),
+            ),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: (estado.to_string(), detalle.to_string()),
+        }
+    }
+
+    /// A merge cut by infrastructure keeps the order approved and queued and
+    /// goes back once; the second cut stops there and tells the supervisor.
+    #[test]
+    fn a_merge_without_verdict_is_requeued_once_and_then_told_to_the_supervisor() {
+        sin_despertar();
+        let (s, id) = sembrar_merge();
+        let falsas = falsas_merge("interrumpido", "database is locked");
+        let correr = |id: &str| {
+            ejecutar_una(&s.gestion, id, &falsas, None, Path::new("/fake/tool"))
+                .expect("worker runs")
+                .0
+        };
+        let merges = || -> Vec<Entrada> {
+            let mut filas = cola_io::leer(&s.gestion).unwrap();
+            filas.retain(|f| f.tipo == "merge");
+            filas
+        };
+        assert_eq!(correr(&id), "interrumpido");
+        let filas = merges();
+        assert_eq!(filas.len(), 2, "one retry");
+        assert_eq!(filas[1].estado, "encolado");
+        assert!(!buzon_con_aviso(&s.root), "a retry is not news");
+        // The backoff of the retry is over.
+        let segunda = filas[1].id.clone();
+        cola_io::con_bloqueo(&s.gestion, || {
+            let mut filas = cola_io::leer(&s.gestion)?;
+            for f in &mut filas {
+                f.resto.remove(cola_reintento::NO_ANTES_DE);
+            }
+            cola_io::escribir(&s.gestion, &filas)
+        })
+        .unwrap();
+        assert_eq!(correr(&segunda), "interrumpido");
+        assert_eq!(merges().len(), 2, "the cap is spent");
+        let po = std::fs::read_to_string(s.root.join("PO.md")).unwrap_or_default();
+        assert!(po.contains("{clase:bloqueo}"), "{po}");
+        assert!(
+            po.contains("interrumpido por infraestructura, reintentado: database is locked"),
+            "{po}"
+        );
+        assert_eq!(conteo_eventos(&s.root, "Devuelto"), 0);
+        assert_eq!(estado_semilla(&s.root), "EnColaMerge");
+        assert!(prompts_rework(&s.root).is_empty(), "no dev is relaunched");
     }
 
     /// MERGE-CIERRA-ANTES-DE-SKILL: a red merge schedules no advance; the
