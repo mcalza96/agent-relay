@@ -18,8 +18,15 @@ fn stub(version: &str) -> Vec<u8> {
 }
 
 fn chmod_x(ruta: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ruta;
+    }
 }
 
 /// Old installed skill tree at `dir` declaring `version`.
