@@ -197,7 +197,7 @@ fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i
     let mut memoria = MemoriaFallos::default();
     let mut pico_pasada: i64 = 0;
     let mut reposos: Vec<i64> = Vec::new();
-    for pasada in 0..pasadas {
+    for _ in 0..pasadas {
         let antes = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
         PICO.store(ACTUAL.load(Ordering::Relaxed), Ordering::Relaxed);
         sqlite_pico();
@@ -244,14 +244,7 @@ fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i
         let pico = pico_rust + pico_sql;
         let reposo = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
         reposos.push(reposo);
-        // The first pass is the warm-up: it loads the caches and schemas
-        // that then stay in the resting level, so measuring it against
-        // the near-zero counters before it punishes the cold start, not
-        // a pass peaking over resting. The budget applies from the
-        // second pass on, over the resting level the first one leaves.
-        if pasada > 0 || pasadas == 1 {
-            pico_pasada = pico_pasada.max(pico - antes);
-        }
+        pico_pasada = pico_pasada.max(pico - antes);
         eprintln!(
             "kernel-budget: resting={} KiB, pass peak over resting={} KiB",
             reposo / 1024,

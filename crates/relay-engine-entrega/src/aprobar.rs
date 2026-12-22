@@ -95,7 +95,7 @@ fn comando_con_candados(a: &Aprobacion) -> String {
     }
     let mut comando = format!(
         "relay dev_worktree aprobar {} --pr {} --sha {}",
-        a.root.display(),
+        entrecomillado(&a.root.display().to_string()),
         a.pr,
         a.sha
     );

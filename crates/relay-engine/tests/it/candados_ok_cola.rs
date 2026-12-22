@@ -607,7 +607,7 @@ fn aprobar_sin_motivo_no_firma_el_pr_que_borra_asserts() {
     assert!(e.contains("tests/test_x.py: assert tres"), "{e}");
     assert!(
         e.contains(&format!(
-            "relay dev_worktree aprobar {} --pr 7 --sha {} --candados-ok \"<motivo>\"",
+            "relay dev_worktree aprobar \"{}\" --pr 7 --sha {} --candados-ok \"<motivo>\"",
             c.root.display(),
             c.head
         )),
