@@ -204,6 +204,11 @@ pub fn raiz_gestion(ent: &dyn Entorno, repo: &Path) -> Result<PathBuf, Error> {
     if crudo.is_none() {
         crudo = gestion_declarada(&base)?;
     }
+    if crudo.is_none() {
+        if let Some(gestion) = relay_config::gestion_del_checkout_principal(&base) {
+            return Ok(gestion);
+        }
+    }
     match crudo {
         None => Ok(base),
         Some(g) if g == "." || g == "./" || g.is_empty() => Ok(base),

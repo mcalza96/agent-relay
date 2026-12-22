@@ -31,9 +31,9 @@ pub use roles::{
 };
 pub use rutas::{
     buzon_de_rol_de, buzon_de_rol_en, buzon_de_rol_en_gestion, gestion_de, gestion_de_args,
-    gestion_declarada, gestion_hasta, gestion_raiz, inbox_de, po_con_accion, po_de, po_de_en,
-    po_que_mergea, raiz_inbox, repo_de, repo_de_registro, resolver_base, roles_efectivos,
-    roles_efectivos_en, ruta_ticket, rutas_de_gestion,
+    gestion_declarada, gestion_del_checkout_principal, gestion_hasta, gestion_raiz, inbox_de,
+    po_con_accion, po_de, po_de_en, po_que_mergea, raiz_inbox, repo_de, repo_de_registro,
+    resolver_base, roles_efectivos, roles_efectivos_en, ruta_ticket, rutas_de_gestion,
 };
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 

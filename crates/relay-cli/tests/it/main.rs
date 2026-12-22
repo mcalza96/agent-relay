@@ -68,6 +68,7 @@ mod nextest_tope;
 mod orca_vistas_cli;
 mod pr_watch_scan_cli;
 mod pulso_cli;
+mod quien_worktree_cli;
 mod raiz_symlink;
 mod recordatorio_po;
 mod recursos_ranuras;
