@@ -716,8 +716,8 @@ fn estado_proyeccion(root: &Path, id: &str) -> Option<String> {
 }
 
 /// Records the delivery gate's red as the order's return (`Devuelto` with
-/// the gate-red cause): the move from the delivered/review window
-/// (`Entregado`, `EnRevision`, `PrAbierta`, `Approved`) to `Devuelto`
+/// the gate-red cause): the move from the working/delivered/review window
+/// (`Trabajando`, `Entregado`, `EnRevision`, `PrAbierta`, `Approved`) to `Devuelto`
 /// that the one reaction consumes, with the gate detail as its motive.
 fn registrar_devuelto_entrega(root: &Path, id: &str, motivo: &str) -> Result<usize, String> {
     use relay_core::evento::{Evento, ReturnCause};
@@ -737,9 +737,10 @@ fn registrar_devuelto_entrega(root: &Path, id: &str, motivo: &str) -> Result<usi
 }
 
 /// A red delivery whose dev has ended: record the return once and run
-/// the one red reaction. A relaunched attempt already owning the order
-/// (`Encolado`/`Trabajando`) is the dedup: the same row processed twice
-/// leaves one rework. Taken or escalated, the reaction's own prompt /
+/// the one red reaction. A relaunched attempt already queued (`Encolado`)
+/// is the dedup: the same row processed twice leaves one rework.
+/// `Trabajando` is not: a first delivery stays there until its gate is
+/// green, and the caller already ruled out a live dev. Taken or escalated, the reaction's own prompt /
 /// commitment is the notice; only an ignored or failed reaction falls
 /// back to the status line, always with the PO mailbox among its
 /// destinations (never silence).
@@ -751,12 +752,12 @@ fn entrega_roja_al_dev(
     id: &str,
 ) -> Option<String> {
     let proyectado = estado_proyeccion(root, id);
-    if matches!(proyectado.as_deref(), Some("Encolado" | "Trabajando")) {
+    if proyectado.as_deref() == Some("Encolado") {
         return None;
     }
     if matches!(
         proyectado.as_deref(),
-        Some("Entregado" | "EnRevision" | "PrAbierta" | "Approved")
+        Some("Trabajando" | "Entregado" | "EnRevision" | "PrAbierta" | "Approved")
     ) {
         if let Err(e) = registrar_devuelto_entrega(root, id, causa) {
             eprintln!("aviso: entrega {id}: {e}");
@@ -1519,6 +1520,12 @@ mod tests {
     /// agent report is `working` under this test process) or ended
     /// (`ended` report) — the two liveness answers the one owner reads.
     fn sembrar_entrega(dev_vivo: bool) -> SemillaEntrega {
+        sembrar_entrega_en(dev_vivo, "delivered")
+    }
+
+    /// [`sembrar_entrega`] with the receipt left at `ultimo` (`lanzado`, the
+    /// first delivery whose gate has not been green yet, or `delivered`).
+    fn sembrar_entrega_en(dev_vivo: bool, ultimo: &str) -> SemillaEntrega {
         let dir = tempfile::tempdir().unwrap();
         let gestion = dir.path().join("gestion");
         let root = gestion.join("inbox");
@@ -1556,7 +1563,9 @@ mod tests {
         };
         {
             let mut base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
-            for (n, status) in [(0, "pending"), (1, "lanzado"), (2, "delivered")] {
+            let estados = ["pending", "lanzado", "delivered"];
+            let hasta = estados.iter().position(|e| *e == ultimo).unwrap();
+            for (n, status) in estados.into_iter().enumerate().take(hasta + 1) {
                 relay_log::registrar_recibo(
                     &mut base,
                     &root,
@@ -1588,7 +1597,7 @@ mod tests {
         }
         std::fs::write(
             root.join(".lanzar").join(format!("{PEDIDO_EJ}.delivery")),
-            doc("delivered").to_string(),
+            doc(ultimo).to_string(),
         )
         .unwrap();
         let dir_log = gestion.join(".sesiones/logs");
@@ -1706,6 +1715,21 @@ mod tests {
         ] {
             assert!(texto.contains(esperado), "{esperado} missing in {texto}");
         }
+    }
+
+    /// The first delivery is still `Trabajando` when its gate ends red: a
+    /// dev that queued it and closed must not leave the red in silence.
+    #[test]
+    fn la_primera_entrega_roja_sin_dev_vivo_encola_rework() {
+        sin_despertar();
+        let s = sembrar_entrega_en(false, "lanzado");
+        assert_eq!(estado_semilla(&s.root), "Trabajando");
+        let (estado, _) = correr_entrega(&s, &falsas_entrega("rojo", "tests fallidos: foo::bar"));
+        assert_eq!(estado, "rojo");
+        assert_eq!(conteo_eventos(&s.root, "Devuelto"), 1);
+        assert_eq!(conteo_eventos(&s.root, "Reintentado"), 1);
+        assert_eq!(estado_semilla(&s.root), "Encolado");
+        assert_eq!(prompts_rework(&s.root).len(), 1);
     }
 
     /// A dev still alive (`working` report under a running process)
