@@ -178,6 +178,9 @@ pub enum Decide {
     /// The verdict approves or returns heads outside every `[firma]` zone;
     /// a head in a zone stays a shadow decision.
     FueraDeZona,
+    /// Only an approval outside every `[firma]` zone and with no deleted
+    /// assertions decides; returns and escalations stay shadow decisions.
+    AprobarFueraDeZona,
 }
 
 impl Decide {

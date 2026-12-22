@@ -12,8 +12,10 @@
 //! has its fact, [`relay_core::veredicto::combined_verdict`] decides the
 //! round once. With `[revisores] decide = "fuera_de_zona"` and a head
 //! outside every `[firma]` zone the decision moves the order (`Approved`
-//! from the reviewers, or `Devuelto` with cause `review`); otherwise it is a
-//! shadow decision `relay metricas` measures. A head change discards old
+//! from the reviewers, or `Devuelto` with cause `review`); with
+//! `decide = "aprobar_fuera_de_zona"` only an approval outside every zone
+//! and with no deleted assertions does; otherwise it is a shadow decision
+//! `relay metricas` measures. A head change discards old
 //! verdicts, and without `[revisores]` no review is enqueued at all.
 
 use relay_avisos::envio::{Entorno, Envio};
@@ -1450,10 +1452,32 @@ fn decidida(root: &Path, pedido: &str, head: &str) -> bool {
     })
 }
 
+/// Whether the head of `entry` removes assertions, by the gate's own scan
+/// (the one [`candados_de`] classifies): the fact `aprobar_fuera_de_zona`
+/// refuses to approve over.
+fn tiene_asserts_borrados(entry: &Value, git: &dyn Git) -> bool {
+    let pedido = texto(entry, "revisado");
+    let head = texto(entry, "head");
+    let project = Path::new(texto(entry, "project"));
+    if pedido.is_empty() || head.is_empty() || !project.is_dir() {
+        return false;
+    }
+    !crate::prefirma::borrados_de_pr(
+        git,
+        project,
+        texto(entry, "base"),
+        head,
+        &crate::prefirma::globs_de(project),
+    )
+    .is_empty()
+}
+
 /// Why the verdict of `head` stays a shadow decision, if it does: `decide
 /// = off`, a head in a `[firma]` zone (an unknown diff counts as one), or
-/// an order no longer open for review at that head.
-fn sombra(root: &Path, entry: &Value, git: &dyn Git) -> Option<String> {
+/// an order no longer open for review at that head. Under
+/// `aprobar_fuera_de_zona` only an approval with no deleted assertions
+/// escapes the shadow: returns and escalations always stay in it.
+fn sombra(root: &Path, entry: &Value, git: &dyn Git, veredicto: &Combined) -> Option<String> {
     use relay_config::proyecto::Decide;
     use relay_core::estado::Estado;
     let pedido = texto(entry, "revisado");
@@ -1480,13 +1504,29 @@ fn sombra(root: &Path, entry: &Value, git: &dyn Git) -> Option<String> {
     let estado = relay_log::connect_if_present(&relay_log::ruta_db(root))
         .and_then(|b| relay_log::proyeccion::leer(&b, &pid).ok().flatten())
         .map(|p| p.estado().clone());
-    match estado {
+    if let Some(por) = match estado {
         Some(Estado::PrAbierta { head: Some(h), .. }) if h.as_str() == head => None,
         otro => Some(format!(
             "decisión sombra (el pedido ya no espera revisión de este head: {})",
             otro.map_or_else(|| "sin proyección".to_string(), |e| e.nombre().to_string())
         )),
+    } {
+        return Some(por);
     }
+    if decide == Decide::AprobarFueraDeZona {
+        if !matches!(veredicto, Combined::Approve) {
+            return Some(
+                "shadow decision (decide = aprobar_fuera_de_zona: only approvals decide)"
+                    .to_string(),
+            );
+        }
+        if tiene_asserts_borrados(entry, git) {
+            return Some(
+                "shadow decision (decide = aprobar_fuera_de_zona: deleted assertions)".to_string(),
+            );
+        }
+    }
+    None
 }
 
 /// Records the event of a binding decision: `Approved` from the reviewers,
@@ -1738,7 +1778,7 @@ fn decidir(
     use relay_core::evento::{Actor, Evento, Instante};
     let actor = Actor::nuevo(ROL).map_err(|e| e.to_string())?;
     let en = Instante::nuevo(Sistema.ahora().as_str()).map_err(|e| e.to_string())?;
-    let sombra = sombra(root, entry, git);
+    let sombra = sombra(root, entry, git, veredicto);
     let mut rotulo = veredicto.label();
     let (decides, efecto) = match &sombra {
         Some(por) => (false, por.clone()),
@@ -3359,6 +3399,10 @@ mod pruebas {
                                  decide = \"fuera_de_zona\"\nconfianza_min = \"medium\"\n\
                                  [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
+    const DECIDE_APROBAR: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+                                  decide = \"aprobar_fuera_de_zona\"\n\
+                                  [firma]\nzonas = [\"crates/relay-core/**\"]\n";
+
     /// A git double whose diff of `head` against main touches `archivo`.
     fn git_con(head: &str, archivo: &str) -> relay_git::arbol::FalsoGit {
         relay_git::arbol::FalsoGit::default().con(
@@ -3596,6 +3640,152 @@ mod pruebas {
         );
         assert!(eventos(&c, "Approved").is_empty());
         assert_eq!(estado_p1(&c), "PrAbierta");
+    }
+
+    // DECIDE-FUERA-DE-ZONA: an approval outside every zone and with no
+    // deleted assertions decides, as `Approved` from the reviewers.
+    #[test]
+    fn approve_only_outside_the_zones_approves_without_deleted_assertions() {
+        let c = caso(Some(DECIDE_APROBAR));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h).con(&format!("diff --unified=3 {BASE} {h} --"), Ok(""));
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
+            ],
+            &git,
+        );
+        let aprobadas = eventos(&c, "Approved");
+        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
+        assert_eq!(aprobadas[0]["source"], "reviewers");
+        assert_eq!(aprobadas[0]["head"], h);
+        assert_eq!(estado_p1(&c), "Approved");
+    }
+
+    // DECIDE-FUERA-DE-ZONA: a head in a `[firma]` zone stays shadow even
+    // when every lens approves.
+    #[test]
+    fn approve_only_outside_the_zones_stays_shadow_in_a_firma_zone() {
+        let c = caso(Some(DECIDE_APROBAR));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "crates/relay-core/src/a.rs");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
+            ],
+            &git,
+        );
+        assert!(eventos(&c, "Approved").is_empty());
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decides"], false);
+        assert!(
+            decididas[0]["efecto"]
+                .as_str()
+                .unwrap()
+                .contains("zona [firma]"),
+            "{decididas:?}"
+        );
+    }
+
+    // DECIDE-FUERA-DE-ZONA: deleted assertions keep the approval in shadow,
+    // even classified as replaced (no seal, no approval).
+    #[test]
+    fn approve_only_outside_the_zones_stays_shadow_with_deleted_assertions() {
+        let c = caso(Some(DECIDE_APROBAR));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h);
+        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
+        votar_inverso(
+            &c,
+            &h,
+            "high",
+            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
+                    "clase": "replaced", "donde": "tests/test_y.py:3",
+                    "evidencia": "the same check moved to test_y"}]),
+            &git,
+        );
+        assert!(
+            eventos(&c, "Approved").is_empty(),
+            "deleted assertions: no approval"
+        );
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        assert!(sello(&c).is_none(), "deleted assertions: no seal either");
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decides"], false);
+        assert!(
+            decididas[0]["efecto"]
+                .as_str()
+                .unwrap()
+                .contains("deleted assertions"),
+            "{decididas:?}"
+        );
+    }
+
+    // DECIDE-FUERA-DE-ZONA: returns stay in shadow; nothing is returned and
+    // no rework is relaunched.
+    #[test]
+    fn approve_only_outside_the_zones_keeps_returns_in_shadow() {
+        let c = caso(Some(DECIDE_APROBAR));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "docs/x.md");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "devuelve", "high", bloqueante()),
+                (LENTE_COMPORTAMIENTO, "devuelve", "high", bloqueante()),
+            ],
+            &git,
+        );
+        assert!(eventos(&c, "Devuelto").is_empty());
+        assert!(eventos(&c, "Approved").is_empty());
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decision"], "return");
+        assert_eq!(decididas[0]["decides"], false);
+    }
+
+    // DECIDE-FUERA-DE-ZONA: escalations stay in shadow and are not listed
+    // as binding escalations.
+    #[test]
+    fn approve_only_outside_the_zones_keeps_escalations_in_shadow() {
+        let c = caso(Some(DECIDE_APROBAR));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "docs/x.md");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", ok()),
+                (LENTE_COMPORTAMIENTO, "devuelve", "high", bloqueante()),
+            ],
+            &git,
+        );
+        assert!(eventos(&c, "Approved").is_empty());
+        assert!(eventos(&c, "Devuelto").is_empty());
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        assert!(
+            escalados(&c.root).is_empty(),
+            "a shadow escalation decides nothing"
+        );
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decides"], false);
     }
 
     // LENTE-NUCLEO (c): el Revisado de nucleo se registra (REVISORES-MEDIDOS
