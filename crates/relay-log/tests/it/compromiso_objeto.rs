@@ -1525,13 +1525,14 @@ fn vencido_objeto_names_the_earliest_due_commitment() {
         60,
     )
     .expect("open early");
-    let ahora = relay_log::compromiso::min_vence(&db)
-        .expect("min")
+    let ahora = relay_log::compromiso::vencido_objeto(&db, i64::MAX)
+        .expect("query")
         .expect("due instant")
+        .0
         + 120;
     assert_eq!(
         relay_log::compromiso::vencido_objeto(&db, ahora).expect("query"),
-        Some("ticket:TEMPRANO".to_string()),
+        Some((ahora - 120, "ticket:TEMPRANO".to_string())),
         "the earliest due term names the object"
     );
 }

@@ -1160,7 +1160,9 @@ fn the_push_leaves_exactly_at_the_due_time() {
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let vence = t0 + PLAZO_SECS;
     assert_eq!(
-        relay_log::compromiso::min_vence(&base).expect("min"),
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+            .expect("due")
+            .map(|(v, _)| v),
         Some(vence)
     );
     assert!(relay_log::compromiso::vencidos(&base, vence - 1)
@@ -1192,12 +1194,17 @@ fn migration_fills_the_due_time_of_open_commitments() {
     .expect("open");
     base.execute("UPDATE compromiso SET vence_ts = NULL", [])
         .expect("simulate an old row");
-    assert_eq!(relay_log::compromiso::min_vence(&base).expect("min"), None);
+    assert_eq!(
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX).expect("due"),
+        None
+    );
     drop(base);
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("reopen");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     assert_eq!(
-        relay_log::compromiso::min_vence(&base).expect("min"),
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+            .expect("due")
+            .map(|(v, _)| v),
         Some(t0 + PLAZO_SECS)
     );
 }
@@ -1247,13 +1254,17 @@ fn the_due_time_follows_the_configured_term() {
     relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None, 600).expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     assert_eq!(
-        relay_log::compromiso::min_vence(&base).expect("min"),
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+            .expect("due")
+            .map(|(v, _)| v),
         Some(t0 + 600)
     );
     pasar(&base, inbox, t0 + 600, &ej, &|_: &str| false).expect("pass");
     assert_eq!(textos(inbox, "PM-x").len(), 1, "no push at the term");
     assert_eq!(
-        relay_log::compromiso::min_vence(&base).expect("min"),
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+            .expect("due")
+            .map(|(v, _)| v),
         Some(t0 + 1200),
         "the next push is one configured term later"
     );
@@ -1288,12 +1299,15 @@ fn a_quiet_row_does_not_hide_a_later_one() {
     assert!(textos(inbox, "PM-a").is_empty(), "pushed before the term");
     assert_eq!(abiertas_vencidas(&base, ahora), 0, "a row kept a past due");
     assert_eq!(
-        relay_log::compromiso::min_vence(&base).expect("min"),
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+            .expect("due")
+            .map(|(v, _)| v),
         Some(t0 + 3600),
         "the minimum must advance past the quiet row"
     );
-    assert!(relay_log::compromiso::min_vence(&base)
-        .expect("min")
+    assert!(relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+        .expect("due")
+        .map(|(v, _)| v)
         .is_some_and(|m| m < b_vence));
     pasar(&base, inbox, t0 + 3600, &ej, &|_: &str| false).expect("pass");
     assert_eq!(textos(inbox, "PM-a").len(), 1, "the first row never woke");

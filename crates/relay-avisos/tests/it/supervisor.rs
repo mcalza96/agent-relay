@@ -175,7 +175,9 @@ fn a_terminated_supervisor_hands_the_owner_the_escalation_at_once() {
     assert_eq!(po.len(), 1, "the decision is written: {po:?}");
     assert!(po[0].contains("[decisión]"), "{}", po[0]);
     assert_eq!(
-        relay_log::compromiso::min_vence(&base).expect("min"),
+        relay_log::compromiso::vencido_objeto(&base, i64::MAX)
+            .expect("due")
+            .map(|(v, _)| v),
         Some(T0),
         "the commitment expires now, not at the owner term"
     );
