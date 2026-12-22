@@ -670,6 +670,45 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
     Ok(())
 }
 
+/// AVISOS-SOLO-ACCION: with the owning mailbox being the PO box (PMs
+/// retired), a delivery lands as the `delivered` fact only — the PO
+/// mailbox gets no `[listo]` row.
+#[test]
+fn entregar_never_writes_the_po_box() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    // Point the order's owning mailbox at the PO box (`PO` by default).
+    let como_po = |mut v: Value| {
+        v.as_object_mut()
+            .map(|o| o.insert("pm".into(), json!("PO")));
+        v
+    };
+    let dev = m
+        .app
+        .join(".git")
+        .join("worktrees")
+        .join(ID)
+        .join("scrum-dev.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&dev).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&dev, como_po(v).to_string()).map_err(|e| e.to_string())?;
+    let log = m.root.join(".lanzar").join("log");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&log).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&log, format!("{}\n", como_po(v))).map_err(|e| e.to_string())?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--completo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let recibo: Value = serde_json::from_str(out.trim()).map_err(|e| e.to_string())?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    let buzon_po = std::fs::read_to_string(m.root.join("PO.md")).unwrap_or_default();
+    assert!(
+        !buzon_po.contains("[listo]"),
+        "the PO box takes no [listo] delivery row: {buzon_po}"
+    );
+    Ok(())
+}
+
 /// [regla:sesion-ajena] (SESION-AJENA-VIVA): a foreign row in the store is
 /// not a live session. With a running turn the delivery refuses and names
 /// it; once its turn closes the same row lets the delivery pass. The dirty

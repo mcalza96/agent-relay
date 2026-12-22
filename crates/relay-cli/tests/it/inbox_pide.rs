@@ -36,6 +36,22 @@ fn mailbox_text(inbox: &Path, mailbox: &str) -> String {
     std::fs::read_to_string(inbox.join(format!("{mailbox}.md"))).unwrap_or_default()
 }
 
+/// Like [`gestion`] but the `po` role shares the `claude` mailbox with
+/// `tecnica`: the authorizer is the PO box itself.
+fn gestion_po_compartido(acciones_tecnica: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    let (dir, inbox) = gestion(acciones_tecnica);
+    let acciones: Vec<String> = acciones_tecnica
+        .iter()
+        .map(|a| format!("\"{a}\""))
+        .collect();
+    let toml = format!(
+        "asistente_dueno = \"asistente\"\n[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\nacciones = [{}]\n",
+        acciones.join(", ")
+    );
+    std::fs::write(dir.path().join(".agent-relay/proyecto.toml"), toml).expect("config");
+    (dir, inbox)
+}
+
 /// A gestion whose `tecnica` role (mailbox `claude`) holds the given
 /// `autoriza:*` actions, and whose owner assistant is `asistente`.
 fn gestion(acciones_tecnica: &[&str]) -> (tempfile::TempDir, PathBuf) {
@@ -108,6 +124,34 @@ fn candados_ok_with_replacements_goes_to_the_authorizer_with_the_recipe() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(rows(&inbox, "claude").len(), 2);
     assert_eq!(rows(&inbox, "asistente").len(), 0);
+}
+
+/// AVISOS-SOLO-ACCION (round 1): when the authorizer mailbox is the PO
+/// box itself (roles `po` and `tecnica` share it), the `--pide` request
+/// lands there as an admitted `autorizacion` row instead of being
+/// filtered out with no row and no mid.
+#[test]
+fn pide_to_the_shared_po_mailbox_lands_in_the_po_box() {
+    let (_dir, inbox) = gestion_po_compartido(&["autoriza:candados-ok", "autoriza:sin-rojo"]);
+    let (code, out, err) = pide(
+        &inbox,
+        &[
+            "candados-ok",
+            "--ticket",
+            "AX-7",
+            "--head",
+            "abc123",
+            "--reemplazo",
+            "tests/test_a.py::assert 1 == 1",
+            "reemplazo declarado en el reporte de AX-7",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.trim().starts_with("M-"), "{out}");
+    let filas = rows(&inbox, "claude");
+    assert_eq!(filas.len(), 1, "{}", mailbox_text(&inbox, "claude"));
+    assert!(filas[0].contains("{clase:autorizacion}"), "{}", filas[0]);
+    assert_eq!(rows(&inbox, "asistente").len(), 0, "nothing to the owner");
 }
 
 #[test]

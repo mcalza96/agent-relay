@@ -102,7 +102,10 @@ pub fn devolucion(
     let pm = texto_lleno(data, "pm").or_else(|| texto_lleno(entry, "pm"));
     let buzon_pm = pm.filter(|p| !p.is_empty());
     let envio = Envio {
-        clase: "tecnico",
+        // The text is a `[bloqueo]` escalation: the class the PO mailbox
+        // admits, so a PO-bound notice still lands (and opens its
+        // commitment below).
+        clase: "bloqueo",
         remitente: "registrar-pr",
         texto: &texto,
         ticket: texto_lleno(entry, "id"),

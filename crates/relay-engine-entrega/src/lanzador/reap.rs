@@ -27,7 +27,11 @@ pub struct Muerto {
 }
 
 impl Muerto {
-    /// The notice to the PM (`resultado` class).
+    /// Class of [`Muerto::aviso`]: someone must relaunch or discard, so it
+    /// is one the PO box admits.
+    pub const CLASE: &'static str = "bloqueo";
+
+    /// The notice to the mailbox that owns the request.
     #[must_use]
     pub fn aviso(&self) -> String {
         format!(

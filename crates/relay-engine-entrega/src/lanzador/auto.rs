@@ -183,7 +183,8 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
         root,
         relay,
         &Envio {
-            clase: "resultado",
+            // An `[encargo]` asks for an act: the PO box admits a decision.
+            clase: "decision",
             remitente: "lanzador",
             texto: &texto,
             pm: Some(pm),
@@ -317,19 +318,8 @@ pub fn lanzar_auto(
             }
             let _ = escribir(root, &ruta, &pedido, "lanzar_auto");
         }
-        let aviso = format!("[aviso] lanzado solo: {qid}");
-        mandar(
-            root,
-            relay,
-            &Envio {
-                clase: "resultado",
-                remitente: "lanzador",
-                texto: &aviso,
-                pm: None,
-                ticket: Some(ticket),
-                ..Envio::default()
-            },
-        );
+        // AVISOS-SOLO-ACCION: an auto-launch is a fact (the queued order
+        // itself), never a mailbox row for the PO.
         encolados.push(qid);
     }
     encolados

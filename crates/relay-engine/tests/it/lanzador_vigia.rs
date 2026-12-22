@@ -110,9 +110,11 @@ fn output_never_notices() {
 }
 
 #[test]
-fn silence_notices_once_per_stretch_and_never_cuts() {
-    // Output until t=700 s, then nothing: the stretch starts there and the
-    // notice comes 10 min later, once. At t=1400 s one more byte re-arms it.
+fn silence_is_logged_once_per_stretch_and_never_notified() {
+    // Output until t=700 s, then nothing: the stretch starts there and,
+    // 10 min later, the silence lands only in the watcher log — a fact,
+    // never a mailbox row (AVISOS-SOLO-ACCION). At t=1400 s one more
+    // byte re-arms it.
     let mut o = Falso {
         escribe_hasta: 700_000,
         reanuda_en: 1_400_000,
@@ -126,11 +128,10 @@ fn silence_notices_once_per_stretch_and_never_cuts() {
         Duration::from_secs(1),
     );
     assert_eq!(o.registro, vec!["silencio 600", "silencio 600"]);
-    assert_eq!(o.avisos.len(), 2, "{:?}", o.avisos);
     assert!(
-        o.textos.iter().all(|t| t.contains("no interrumpe")),
-        "{:?}",
-        o.textos
+        o.avisos.is_empty(),
+        "silence writes no mailbox row: {:?}",
+        o.avisos
     );
     assert!(
         !o.registro

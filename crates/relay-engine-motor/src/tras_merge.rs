@@ -129,8 +129,16 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
         "{cuerpo}{}Aviso: {aviso}. El tablero deriva el estado de los recibos.",
         candados.unwrap_or_default()
     );
+    // The `[encargo]` checkout notice bound for the PO box (no PM on the
+    // line) must carry the escalation class the PO mailbox admits, or
+    // the PO filter drops it silently; bound for a PM it stays a result.
+    let clase = if pm == po.as_str() {
+        "bloqueo"
+    } else {
+        "resultado"
+    };
     let envio = Envio {
-        clase: "resultado",
+        clase,
         texto: &texto_aviso,
         pm: Some(pm),
         ..Envio::default()

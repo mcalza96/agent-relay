@@ -410,7 +410,9 @@ pub fn alarma_merge_rojo(
                 for (buzon, mid) in enviar_uno(
                     root,
                     e,
-                    "tecnico",
+                    // The `[bloqueo]` text is an escalation: the class
+                    // the PO mailbox admits.
+                    "bloqueo",
                     &texto_pm,
                     ticket,
                     p.pr,
@@ -501,7 +503,9 @@ pub fn alarma_merge_rojo(
     for (buzon, mid) in enviar_uno(
         root,
         e,
-        "tecnico",
+        // The `[bloqueo]` text is an escalation: the class the PO
+        // mailbox admits.
+        "bloqueo",
         &texto_tec,
         ticket,
         p.pr,

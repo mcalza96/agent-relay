@@ -14,6 +14,22 @@ fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
     let base = Path::new(raiz);
     let cfg = relay_engine_servicio::wakeup_config::leer_para(Some(base)).ok()?;
     let managed = relay_config::roles::es_pm(to, &cfg);
+    send_con_clase(
+        raiz,
+        to,
+        texto,
+        if managed { "resultado" } else { "decision" },
+    )
+}
+
+/// [`send`] with an explicit class. The PO-bound stuck-skill warning
+/// (`[bloqueo] …`) must travel as `bloqueo`: the PO mailbox is a managed
+/// mailbox, so the default above would label it `resultado` and the PO
+/// filter would drop it without a row.
+fn send_con_clase(raiz: &str, to: &str, texto: &str, clase: &str) -> Option<String> {
+    let base = Path::new(raiz);
+    let cfg = relay_engine_servicio::wakeup_config::leer_para(Some(base)).ok()?;
+    let managed = relay_config::roles::es_pm(to, &cfg);
     let resolved = relay_core::inbox::resolve_inbox(base);
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: resolved.clone(),
@@ -22,7 +38,7 @@ fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
     relay_avisos::envio::enviar(
         &resolved,
         &relay_avisos::envio::Envio {
-            clase: if managed { "resultado" } else { "decision" },
+            clase,
             remitente: SENDER,
             texto,
             ticket: None,
@@ -40,6 +56,10 @@ fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
 
 /// Warn the PO once per sha (no noisy retry on every pass).
 pub(crate) fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>) {
+    // A refusal without a message has nothing to say to anyone.
+    if mensaje.trim().is_empty() {
+        return;
+    }
     let Some(root) = raiz
         .map(str::to_string)
         .or_else(|| {
@@ -57,9 +77,21 @@ pub(crate) fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>)
     }
     let base = Path::new(&root);
     let po = relay_config::po_de_en(base);
-    let _ = send(&root, &po, mensaje);
-    if let Some(sha) = sha {
-        mark_warned(&root, sha);
+    // `[bloqueo]` travels as the escalation class the PO mailbox admits,
+    // and the sha is marked only once the warning actually landed: a
+    // dropped notice must retry on the next pass, not stay silent. Some
+    // warning texts arrive unlabeled («binario de la skill viejo: …»);
+    // the mailbox only takes labeled rows, so the label goes here.
+    let texto = if mensaje.starts_with('[') {
+        mensaje.to_string()
+    } else {
+        format!("[bloqueo] {mensaje}")
+    };
+    let entregado = send_con_clase(&root, &po, &texto, "bloqueo").is_some();
+    if entregado {
+        if let Some(sha) = sha {
+            mark_warned(&root, sha);
+        }
     }
 }
 
@@ -211,7 +243,14 @@ pub(crate) fn announce_updated(raiz: Option<&str>, skill: &str, viejo: &str, nue
     if texto.is_empty() {
         return;
     }
+    // AVISOS-SOLO-ACCION: «skill actualizada» is a fact for the PO
+    // mailbox (the new sha stands in the dist record); only working
+    // mailboxes are told to re-read SKILL.md.
+    let po = relay_config::po_de_en(Path::new(&root));
     for to in notice_boxes(&root) {
+        if to == po {
+            continue;
+        }
         if let Some(mid) = send(&root, &to, &texto) {
             replace_previous(&root, &to, Some(&mid));
         }
@@ -230,5 +269,36 @@ mod pruebas {
         assert!(epoch_of("2026-01-01T00:00:00") >= 1767225600.0);
         assert_eq!(epoch_of(""), 0.0);
         assert_eq!(epoch_of("unread"), 0.0);
+    }
+
+    /// AVISOS-SOLO-ACCION (round 1): the `[bloqueo]` stuck-skill warning
+    /// goes to the PO mailbox as the escalation class, lands as a row
+    /// there, and only then is the sha marked as warned.
+    #[test]
+    fn warn_blocked_lands_in_the_po_box_as_bloqueo() {
+        std::env::set_var("AGENT_RELAY_TEST_REPO", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".relay")).unwrap();
+        let root = inbox.to_string_lossy().into_owned();
+        warn_blocked(
+            Some(&root),
+            "[bloqueo] skill atrasada en 3 commits y no se puede avanzar: prueba",
+            Some("abc123"),
+        );
+        let po = std::fs::read_to_string(inbox.join("PO.md")).unwrap_or_default();
+        assert!(po.contains("[bloqueo] skill atrasada"), "{po}");
+        assert!(po.contains("{clase:bloqueo}"), "{po}");
+        assert!(already_warned(&root, "abc123"), "marked once delivered");
+        // An unlabeled warning text gains the `[bloqueo]` label here (the
+        // mailbox refuses unlabeled rows) and lands the same way.
+        warn_blocked(
+            Some(&root),
+            "binario de la skill viejo: cargo falló",
+            Some("def456"),
+        );
+        let po = std::fs::read_to_string(inbox.join("PO.md")).unwrap_or_default();
+        assert!(po.contains("[bloqueo] binario de la skill viejo"), "{po}");
+        assert!(already_warned(&root, "def456"), "marked once delivered");
     }
 }

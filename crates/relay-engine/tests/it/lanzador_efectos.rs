@@ -306,12 +306,12 @@ fn registrar_records_the_dev_process_with_its_start_time() {
 }
 
 #[test]
-fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_result() {
+fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_block() {
     use relay_engine::lanzador::aviso::texto;
     let root = std::path::Path::new("/g/inbox");
     let b = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "status": "blocked", "error": "línea ajena", "prompt": "/g/T.md"});
     let (clase, t) = texto(root, &b, "preparación rechazada.");
-    assert_eq!(clase, "tecnico");
+    assert_eq!(clase, "decision");
     assert!(t.starts_with("[encargo] T: preparación rechazada."));
     assert!(t.contains("inbox lanzar /g/inbox --ticket T --prompt /g/T.md --retry --causa"));
     assert!(t.contains("descartar /g/inbox --pedido P1 --causa"));
@@ -327,7 +327,11 @@ fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_r
     let u = serde_json::json!({"id": "P1", "ticket": "T", "status": "uncertain"});
     assert_eq!(
         texto(root, &u, "inicio incierto"),
-        ("resultado", "[bloqueo] T: inicio incierto".to_string())
+        ("bloqueo", "[bloqueo] T: inicio incierto".to_string())
+    );
+    assert!(
+        relay_avisos::ruteo::po_allows("bloqueo"),
+        "an uncertain start lands in the PO box"
     );
 }
 

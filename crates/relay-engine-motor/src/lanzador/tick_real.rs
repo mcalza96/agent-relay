@@ -65,7 +65,7 @@ impl<G: Git> TickReal<'_, G> {
              ({libre:.1} GB libres < {minimo:.0} GB), el lanzador no arranca devs hasta recuperar."
         );
         let envio = relay_avisos::envio::Envio {
-            clase: "tecnico",
+            clase: "bloqueo",
             remitente: "lanzador",
             texto: &texto,
             ticket: None,
@@ -572,7 +572,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
                 "lanzador",
             );
             self.enviar(
-                "resultado",
+                relay_engine_entrega::lanzador::reap::Muerto::CLASE,
                 &json!({"ticket": m.ticket, "pm": m.pm}),
                 &m.aviso(),
             );
