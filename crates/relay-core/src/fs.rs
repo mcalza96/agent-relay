@@ -106,23 +106,29 @@ pub fn sin_verbatim(path: &Path) -> PathBuf {
 
 /// The resolved absolute path, without the Windows verbatim prefix.
 ///
-/// Unix resolves symlinks like [`std::fs::canonicalize`] (the macOS
-/// firmlink aliases included). Windows keeps the caller's spelling and
-/// only absolutizes: resolving through the handle rewrites short names
-/// (`RUNNER~1` → `runneradmin`) and case, so a path a user typed comes
-/// back different; `\\?\` breaks external tools (git: "Invalid argument")
-/// and reads badly in messages.
+/// The identity of a path on every system: symlinks and junctions are
+/// followed and Windows short names expanded (`RUNNER~1` →
+/// `runneradmin`), which is how git answers, so two routes to one
+/// directory compare equal. The `\\?\` prefix breaks external tools (git:
+/// "Invalid argument"), so it never leaves here. Fails when the path does
+/// not exist. To hand a user's path back as typed, use [`absolute_as_typed`].
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(|resolved| sin_verbatim(&resolved))
+}
+
+/// The absolute path of an existing `path` for output, never for comparing.
+///
+/// Windows keeps the caller's spelling (short names and case included), so
+/// the path a user typed does not come back different. Unix resolves it
+/// like [`canonical`].
+pub fn absolute_as_typed(path: &Path) -> io::Result<PathBuf> {
     #[cfg(windows)]
     {
-        // `absolute` keeps a verbatim prefix the caller (or a marker a
-        // previous binary wrote through `std::fs::canonicalize`) carries;
-        // the documented form has none, so drop it here, once.
-        std::path::absolute(path).map(|absoluta| sin_verbatim(&absoluta))
+        std::path::absolute(path).map(|absolute| sin_verbatim(&absolute))
     }
     #[cfg(not(windows))]
     {
-        std::fs::canonicalize(path)
+        canonical(path)
     }
 }
 
@@ -1291,14 +1297,34 @@ mod lock_tests {
     #[cfg(windows)]
     #[test]
     fn canonical_drops_a_verbatim_prefix_the_caller_carries() {
-        assert_eq!(
-            canonical(Path::new(r"\\?\C:\Users\dev\app")).unwrap(),
-            PathBuf::from(r"C:\Users\dev\app")
-        );
+        let dir = tempfile::tempdir().unwrap();
+        let verbatim = std::fs::canonicalize(dir.path()).unwrap();
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+        let resolved = canonical(&verbatim).unwrap();
+        assert_eq!(resolved, sin_verbatim(&verbatim));
+        assert_eq!(canonical(dir.path()).unwrap(), resolved);
+        assert!(misma_ruta(&verbatim, dir.path()));
         assert!(misma_ruta(
-            Path::new(r"\\?\C:\Users\dev\app"),
-            Path::new(r"C:\Users\dev\app"),
+            Path::new(r"\\?\C:\no\existe\app"),
+            Path::new(r"C:\no\existe\app"),
         ));
+    }
+
+    /// git answers with the long name of a directory whose route the
+    /// caller spelled in 8.3 form (`RUNNER~1`): both are one path.
+    #[cfg(windows)]
+    #[test]
+    fn a_short_name_and_its_long_name_are_the_same_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a long directory name");
+        std::fs::create_dir(&long).unwrap();
+        let short = dir.path().join("ALONGD~1");
+        if !short.is_dir() {
+            return; // this volume does not create short names
+        }
+        assert!(misma_ruta(&short, &long));
+        assert_eq!(canonical(&short).unwrap(), canonical(&long).unwrap());
+        assert_eq!(absolute_as_typed(&short).unwrap(), short);
     }
 
     #[test]
