@@ -29,14 +29,6 @@ pub fn release(file: &File) -> io::Result<()> {
     file.unlock()
 }
 
-/// Blocking shared lock on an open file: every reader coexists, a writer
-/// waits for all of them (the snapshot guard: many gate children read,
-/// the prune needs to be alone). The file must be opened through
-/// [`open_lock`]: Windows refuses a lock on an append-only handle.
-pub fn acquire_shared(file: &File) -> io::Result<()> {
-    file.lock_shared()
-}
-
 /// Opens (creating it) the lock file at `path` with the access rights a
 /// file lock needs on every platform: `LockFileEx` on Windows refuses a
 /// handle without `GENERIC_READ` or `GENERIC_WRITE`, and an append-only
@@ -361,7 +353,7 @@ pub fn set_modified(path: &Path, time: std::time::SystemTime) -> io::Result<()> 
     }
 }
 
-/// How long a Windows rename or removal waits for a handle another
+/// How long a Windows rename waits for a handle another
 /// process still holds on the tree.
 #[cfg(windows)]
 const ESPERA_COMPARTIDA: std::time::Duration = std::time::Duration::from_secs(5);
@@ -405,13 +397,6 @@ fn reintentando<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 /// wins the race, never the visibility.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     reintentando(|| std::fs::rename(from, to))
-}
-
-/// [`std::fs::remove_dir_all`] that waits out open handles the same way:
-/// a file opened with delete sharing goes away, the directory holding it
-/// only once the last handle closes.
-pub fn remove_dir_all(path: &Path) -> io::Result<()> {
-    reintentando(|| std::fs::remove_dir_all(path))
 }
 
 /// Creates `dst` pointing at `src` (the ticket's `enlazar`): a symlink on
@@ -1414,27 +1399,6 @@ mod lock_tests {
         let dir = tempfile::tempdir().unwrap();
         let candado = lock_dir(dir.path());
         assert!(candado.is_ok(), "directory lock: {candado:?}");
-    }
-
-    /// Shared locks coexist; the exclusive one waits for both. The open is
-    /// read+write: an append-only handle cannot be locked on Windows.
-    #[test]
-    fn shared_locks_coexist_and_exclude_the_writer() {
-        let dir = tempfile::tempdir().unwrap();
-        let ruta = dir.path().join("uso.lock");
-        let uno = open_lock(&ruta).unwrap();
-        let dos = open_lock(&ruta).unwrap();
-        acquire_shared(&uno).unwrap();
-        acquire_shared(&dos).unwrap();
-        let escritor = try_lock_path(&ruta);
-        assert_eq!(
-            escritor.unwrap_err().kind(),
-            io::ErrorKind::WouldBlock,
-            "a shared reader excludes the exclusive lock"
-        );
-        drop(uno);
-        drop(dos);
-        assert!(try_lock_path(&ruta).is_ok(), "both readers gone, writer in");
     }
 
     /// A directory's mtime is reachable on every platform (Windows needs

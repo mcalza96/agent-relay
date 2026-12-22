@@ -42,20 +42,18 @@ fn ts_de(linea: &str) -> Option<f64> {
 }
 
 /// Dev slots held right now: open receipts `en_gate` with a live gate row,
-/// or `lanzado` with a session running a turn. A store that cannot answer
-/// counts the slot (fail closed), as the text panel did.
+/// or `lanzado` with a working dev ([`relay_engine::reacciones::trabajando`]).
 fn devs(gestion: &Path) -> u64 {
-    let store = relay_harness::fabrica::tienda_sin_procesos();
-    let abiertas = relay_engine::proyeccion::entregas_abiertas(&gestion.join("inbox"));
+    let inbox = gestion.join("inbox");
+    let puerto = relay_engine::recursos::puerto_real(&inbox);
+    let abiertas = relay_engine::proyeccion::entregas_abiertas(&inbox);
     abiertas
         .iter()
         .filter(|e| {
             let id = e.datos.get("id").and_then(Value::as_str);
             match e.datos.get("status").and_then(Value::as_str) {
                 Some("en_gate") => relay_engine_base::vida_lecturas::en_gate(gestion, id, None),
-                Some("lanzado") => store
-                    .as_ref()
-                    .is_none_or(|o| o.pedido_ocupado(id.unwrap_or("")).unwrap_or(true)),
+                Some("lanzado") => relay_engine::reacciones::trabajando(&e.datos, Some(&puerto)),
                 _ => false,
             }
         })

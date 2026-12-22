@@ -46,7 +46,7 @@ impl State {
                 .unwrap_or(None);
             match paths {
                 Some(p) if p.iter().all(|r| relative(r)) => Ok(p),
-                _ => Err(Error::Payload(format!(
+                _ => Err(Error::Refused(format!(
                     "estado.{name} debe ser una lista de rutas relativas: {value}"
                 ))),
             }
@@ -59,7 +59,7 @@ impl State {
                 None => None,
                 Some(Value::String(c)) if !c.trim().is_empty() => Some(c.clone()),
                 Some(v) => {
-                    return Err(Error::Payload(format!(
+                    return Err(Error::Refused(format!(
                         "estado.instalar debe ser un comando no vacío: {v}"
                     )))
                 }
@@ -73,7 +73,7 @@ impl State {
         match table.get("piloto") {
             None | Some(Value::Bool(true)) => Ok(state),
             Some(Value::Bool(false)) => Ok(Self::default()),
-            Some(v) => Err(Error::Payload(format!(
+            Some(v) => Err(Error::Refused(format!(
                 "estado.piloto debe ser un booleano: {v}"
             ))),
         }

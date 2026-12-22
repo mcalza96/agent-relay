@@ -49,4 +49,8 @@ pub enum Error {
     /// A bridge payload value has an unexpected type.
     #[error("payload: {0}")]
     Payload(String),
+    /// The judged tree itself is refused before any test runs (its config, or
+    /// a gate key changed without the seal): the same tree is refused again.
+    #[error("{0}")]
+    Refused(String),
 }

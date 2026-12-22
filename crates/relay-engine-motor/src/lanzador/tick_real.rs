@@ -364,8 +364,8 @@ impl<G: Git> Tick for TickReal<'_, G> {
     fn cola(&mut self) -> Vec<Candidato> {
         cola_pendiente(self.root)
     }
-    fn pausa(&mut self) -> Option<Option<String>> {
-        relay_engine_base::despertar_cuota::pausa(self.root)
+    fn pausa(&mut self) -> Option<String> {
+        relay_engine_base::despertar_cuota::pausa(self.root).map(|p| p.to_string())
     }
     fn harness(&self, c: &Candidato) -> String {
         c.campo("harness")

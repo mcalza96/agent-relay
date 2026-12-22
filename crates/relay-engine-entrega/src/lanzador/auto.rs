@@ -21,11 +21,7 @@ pub fn apagado(root: &Path) -> Option<String> {
     if root.join(AUTO_OFF).exists() {
         return Some(format!("{AUTO_OFF} presente"));
     }
-    pausa(root).map(|d| {
-        d.map_or("pausa vigente sin dueño".into(), |o| {
-            format!("pausa vigente de {o}")
-        })
-    })
+    pausa(root).map(|p| p.to_string())
 }
 
 fn primero(gestion: &Path, sub: &str, nombre: &str) -> Option<PathBuf> {

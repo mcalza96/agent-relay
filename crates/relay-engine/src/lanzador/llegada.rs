@@ -30,10 +30,9 @@ struct Esperando {
 /// crossed the tope — and only those that would have counted there.
 fn esperando(gestion: &Path) -> Vec<Esperando> {
     let inbox = gestion.join("inbox");
-    if pausado(gestion) {
+    if pausado(gestion) || relay_engine_base::despertar_cuota::pausa(&inbox).is_some() {
         return Vec::new();
     }
-    let pausa = relay_engine_base::despertar_cuota::pausa(&inbox);
     let marcas = relay_engine_base::despertar_cuota::marcas(&inbox);
     let agotado = |c: &Candidato| {
         !marcas.is_empty()
@@ -46,7 +45,6 @@ fn esperando(gestion: &Path) -> Vec<Esperando> {
         .iter()
         .filter(|c| !crate::revisores::es_revision(&c.datos))
         .filter(|c| c.campo("status") != Some("blocked"))
-        .filter(|c| pausa.as_ref().is_none_or(|d| c.campo("pm") == d.as_deref()))
         .filter(|c| !agotado(c))
         .filter(|c| {
             let retry = c.datos.get("retry").and_then(serde_json::Value::as_bool);

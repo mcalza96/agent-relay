@@ -30,10 +30,20 @@ use std::path::{Path, PathBuf};
 /// Text of a missing datum.
 pub const SIN: &str = "sin dato";
 
+/// What `gh release list` answered for one repository.
+#[derive(Debug, Clone, Default)]
+pub struct Releases {
+    /// Repository asked (`owner/name`).
+    pub repo: String,
+    /// Raw JSON, or `None` when the source is unavailable.
+    pub list: Option<String>,
+}
+
 /// `gh release list` of the external releases repository (read-only).
 pub trait Gh {
-    /// Raw JSON, or `None` when the source is unavailable.
-    fn releases(&self) -> Option<String>;
+    /// Releases of the measured `project`; the caller resolves which
+    /// repository publishes them.
+    fn releases(&self, project: Option<&Path>) -> Releases;
 }
 
 /// One cut shared by every measure.

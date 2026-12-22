@@ -22,7 +22,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use relay_core::carga::{self, round1};
-use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
+use relay_engine::lanzador::encolar::PuertoHarness;
+use relay_harness::sesion::{Activas, Estado, ObservarSesion, Opencode};
 use relay_observe::metricas::despliegue::session_registry;
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
@@ -186,40 +187,33 @@ struct State {
     requests: Value,
     gates_blind: bool,
     running: u64,
-    live_devs: u64,
     waiting_prs: u64,
 }
 
-/// Whether an open receipt holds a dev slot: a `lanzado` one while its
-/// session runs a turn (`ocupado`), an `en_gate` one only while a live
+/// Whether an open receipt holds a dev slot: a `lanzado` one while its dev
+/// works (`trabajando`), an `en_gate` one only while a live
 /// gate-queue row runs or waits for it. A green gate leaves the receipt
 /// `en_gate` until it is signed, and that wait holds nothing; the launch
 /// quota reads the same queue (`vida_lecturas::en_gate`).
-fn holds_slot(gestion: &Path, d: &Value, ocupado: &dyn Fn(&str) -> bool) -> bool {
+fn holds_slot(gestion: &Path, d: &Value, trabajando: &dyn Fn(&Value) -> bool) -> bool {
     let id = d.get("id").and_then(Value::as_str);
     match d.get("status").and_then(Value::as_str) {
         Some("en_gate") => relay_engine_base::vida_lecturas::en_gate(gestion, id, None),
-        Some("lanzado") => ocupado(id.unwrap_or("")),
+        Some("lanzado") => trabajando(d),
         _ => false,
     }
 }
 
 /// Open receipts holding a dev slot right now, outside the signature
 /// cache: the harness store moves on every dev turn without touching any
-/// gestion file, so this runs on every refresh. One read-only store query
-/// per open request; a store that cannot answer counts the slot, fail
-/// closed. No live-run scan here: the slot rule never judges orphaned
-/// turns, so this skips the `ps` spawn (the photo computes the lines once
-/// per refresh for the turn states).
-fn live_devs(gestion: &Path, open: &Value, store: &Option<Opencode>) -> u64 {
+/// gestion file, so this runs on every refresh.
+fn live_devs(gestion: &Path, open: &Value, puerto: &PuertoHarness) -> u64 {
     open.as_array().map_or(0, |rows| {
         rows.iter()
             .filter(|entry| {
                 let datos = entry.get(2).unwrap_or(&Value::Null);
-                holds_slot(gestion, datos, &|id| {
-                    store
-                        .as_ref()
-                        .is_none_or(|o| o.pedido_ocupado(id).unwrap_or(true))
+                holds_slot(gestion, datos, &|d| {
+                    relay_engine::reacciones::trabajando(d, Some(puerto))
                 })
             })
             .count() as u64
@@ -229,18 +223,14 @@ fn live_devs(gestion: &Path, open: &Value, store: &Option<Opencode>) -> u64 {
 /// The slow-changing state, re-read only when its signature changes.
 /// `open` and `waiting_prs` derive from the event store (covered by the
 /// signature); `requests`, `gates_blind` and `running` derive from the gate
-/// queue (covered too). `live_devs` derives from the harness store as well,
-/// so the photo recomputes it on every refresh (see [`live_devs`]).
-fn read_state(gestion: &Path, store: &Option<Opencode>) -> State {
+/// queue (covered too).
+fn read_state(gestion: &Path) -> State {
     let inbox = gestion.join("inbox");
     let open = relay_engine::proyeccion::entregas_abiertas(&inbox);
     let open = json!(open
         .iter()
         .map(|e| json!([e.pid, e.ruta.to_string_lossy(), e.datos, e.pm, e.ticket]))
         .collect::<Vec<_>>());
-    // A dev holds a slot while its gate runs or its session runs a turn
-    // (the store finds it by the `[request id]` in its title).
-    let live_devs = live_devs(gestion, &open, store);
     let (requests, gates_blind) = match relay_gate::cola_io::leer(gestion) {
         Ok(rows) => (
             serde_json::to_value(rows).unwrap_or_else(|_| json!([])),
@@ -268,7 +258,6 @@ fn read_state(gestion: &Path, store: &Option<Opencode>) -> State {
         requests,
         gates_blind,
         running,
-        live_devs,
         waiting_prs,
     }
 }
@@ -364,6 +353,8 @@ struct Pulse {
     /// When the slow state was last re-read (see [`STATE_EVERY_S`]).
     state_at: Option<Instant>,
     state: State,
+    /// Dev slots held at the last refresh (see [`live_devs`]).
+    live_devs: u64,
     mailboxes: MailboxCache,
     git: Option<(Instant, Vec<String>)>,
     stuck_min: f64,
@@ -384,6 +375,7 @@ impl Pulse {
             sig: Vec::new(),
             state_at: None,
             state: State::default(),
+            live_devs: 0,
             mailboxes: HashMap::new(),
             git: None,
             stuck_min: config.topes.dp_atasco_min,
@@ -446,7 +438,6 @@ impl Pulse {
     /// `ctx` carries the refresh-shared process lists (see
     /// [`ContextoRefresco`]).
     fn photo(&mut self, clock: &Clock, ctx: &ContextoRefresco) -> Value {
-        let store = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema).map(Opencode::en);
         let sig = signature(&self.gestion);
         // `eventos.db` is in the signature and takes a write per event, so
         // the signature moves on nearly every refresh: the re-read (git
@@ -456,13 +447,10 @@ impl Pulse {
             .state_at
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(STATE_EVERY_S));
         if sig != self.sig && maduro {
-            self.state = read_state(&self.gestion, &store);
+            self.state = read_state(&self.gestion);
             self.sig = sig;
             self.state_at = Some(Instant::now());
         }
-        // The harness store moves without touching any gestion file: the
-        // slot count never comes from the cache.
-        self.state.live_devs = live_devs(&self.gestion, &self.state.open, &store);
         let (ages, idle) = mailbox_ages(&self.gestion, clock, self.stuck_min, &mut self.mailboxes);
         // PO/PM session state, sampled in Rust: the registry, the harness
         // ports and the mailboxes read above.
@@ -479,6 +467,16 @@ impl Pulse {
                 .con_procesos(ctx.foto.as_ref().map(|f| f.corridas.clone()))
                 .con_servicio(ctx.foto.as_ref().and_then(|f| f.servicio_desde_ms))
         });
+        // The harness store moves without touching any gestion file: the
+        // slot count never comes from the cache. Only an open request whose
+        // turn looks orphaned makes the service list its running sessions.
+        let puerto = PuertoHarness::new(
+            &self.gestion.join("inbox"),
+            tienda.clone().map(|t| {
+                t.con_activas(Activas::Consultar(relay_harness::lanzar_opencode::binario()))
+            }),
+        );
+        self.live_devs = live_devs(&self.gestion, &self.state.open, &puerto);
         let estados: HashMap<String, Estado> = match &tienda {
             Some(t) => {
                 // The registry below names the sessions; observe exactly
@@ -537,7 +535,7 @@ impl Pulse {
             "buzones_edad": ages,
             "lineas_edad": idle,
             "muestra": muestra,
-            "devs_vivos": self.state.live_devs,
+            "devs_vivos": self.live_devs,
             "gates_ciego": self.state.gates_blind,
         });
         // The gate rows only count merges when git cannot answer.
@@ -703,7 +701,7 @@ fn fotos_en(
                     nombre: p.name.clone(),
                     gestion: p.gestion.to_string_lossy().to_string(),
                     foto,
-                    devs: p.state.live_devs,
+                    devs: p.live_devs,
                     corriendo: p.state.running,
                     prs: p.state.waiting_prs,
                 });
@@ -1145,7 +1143,7 @@ mod tests {
                     .any(|e| e.get(2).and_then(|d| d.get("id")).and_then(Value::as_str) == Some(id))
             })
         };
-        assert!(abierta(&read_state(&gestion, &None), "T-1--PM-x--1"));
+        assert!(abierta(&read_state(&gestion), "T-1--PM-x--1"));
         // A new receipt lands only in the event store: no `.lanzar/` write.
         lanzar("T-1--PM-x--2");
         assert_ne!(
@@ -1153,7 +1151,7 @@ mod tests {
             before,
             "the new table row moves the signature"
         );
-        let state = read_state(&gestion, &None);
+        let state = read_state(&gestion);
         assert!(abierta(&state, "T-1--PM-x--1"));
         assert!(abierta(&state, "T-1--PM-x--2"));
         assert!(
@@ -1178,7 +1176,7 @@ mod tests {
             let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
             base.execute(
                 "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('T-9--PM-x--1', \
-                 '{\"id\": \"T-9--PM-x--1\", \"status\": \"lanzado\", \"ticket\": \"T-9\"}', \
+                 '{\"id\": \"T-9--PM-x--1\", \"status\": \"lanzado\", \"ticket\": \"T-9\", \"session\": \"ses_t9\"}', \
                  'h', '.delivery', '2026-12-14T00:00:00Z')",
                 [],
             )
@@ -1186,19 +1184,23 @@ mod tests {
         }
         let oc = dir.path().join("opencode.db");
         let harness = crate::panel_live_fixture::seed_busy_session(&oc, "dev T-9 [T-9--PM-x--1]");
-        let store = Some(Opencode::en(&oc));
-        let state = read_state(&gestion, &store);
-        assert_eq!(state.live_devs, 1);
+        let puerto = PuertoHarness::new(&inbox, Some(Opencode::en(&oc)));
+        let state = read_state(&gestion);
+        assert_eq!(live_devs(&gestion, &state.open, &puerto), 1);
+        // The same open turn once its run is gone: orphaned, no slot.
+        let orphan = Opencode::en(&oc).con_procesos(Some(Vec::new()));
+        let orphan = PuertoHarness::new(&inbox, Some(orphan));
+        assert_eq!(live_devs(&gestion, &state.open, &orphan), 0);
         let sig = signature(&gestion);
         // The turn ends: no gestion file moves.
         harness
             .execute(
-                "UPDATE session_v2 SET time_busy = 10, time_idle = 20 WHERE id = 's1'",
+                "UPDATE session_v2 SET time_busy = 10, time_idle = 20 WHERE id = 'ses_t9'",
                 [],
             )
             .expect("idle");
         assert_eq!(signature(&gestion), sig, "no gestion file changed");
         // The next refresh recomputes outside the cache.
-        assert_eq!(live_devs(&gestion, &state.open, &store), 0);
+        assert_eq!(live_devs(&gestion, &state.open, &puerto), 0);
     }
 }

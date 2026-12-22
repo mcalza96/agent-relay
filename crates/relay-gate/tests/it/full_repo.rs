@@ -487,7 +487,17 @@ fn merge_over(
     after: &str,
     dev_files: &[(&str, &str)],
 ) -> (Repo, tempfile::TempDir, String) {
-    let config = "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"sh lint.sh\", \"sh after.sh\"]\njunit = \"r/a.xml\"\n";
+    merge_over_phase("sh lint.sh", lint, after, dev_files)
+}
+
+/// [`merge_over`] with its own command for the lint phase.
+fn merge_over_phase(
+    phase: &str,
+    lint: &str,
+    after: &str,
+    dev_files: &[(&str, &str)],
+) -> (Repo, tempfile::TempDir, String) {
+    let config = &format!("gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"{phase}\", \"sh after.sh\"]\njunit = \"r/a.xml\"\n");
     let (r, g, _) = repo(config, &[("lint.sh", lint), ("after.sh", after)]);
     let p = r.path().join("app");
     r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
@@ -540,6 +550,25 @@ fn after_an_inherited_phase_the_next_phases_still_judge() {
         Outcome::Red { detail, .. } => assert!(detail.contains("sh after.sh"), "{detail}"),
         other => panic!("expected red, got {other:?}"),
     }
+}
+
+/// A base run a signal ended says nothing about main: the PR's own red is
+/// not excused by it.
+#[cfg(unix)]
+#[test]
+fn a_killed_base_run_does_not_inherit_the_red() {
+    let (r, g, f) = merge_over_phase(
+        ". ./lint.sh",
+        "kill -9 $$\n",
+        "exit 0\n",
+        &[("lint.sh", "exit 1\n")],
+    );
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "{:?}",
+        report.outcome
+    );
 }
 
 // COLA-UNA-PUERTA: main moved outside the queue under an F that passed the

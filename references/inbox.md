@@ -252,24 +252,22 @@ until the human writes to it, so a message that unblocks it would wait for the h
 - Every decision (woke, capped, skipped and why) is a line in `inbox/.wakes.log`, which is also
   what the cap counts. Read it at the daily next to `check`.
 
-## A pause has an owner, and the sweep keeps watching it
+## A pause has an owner, and holds every launch
 
 To stop everyone (a history rewrite, a move of the repo), write `<owner buzón> <ticket> [why]` on
-the first line of `inbox/.pausa`. While it exists:
+the first line of `inbox/.pausa`, as plain text; any mailbox can own it. While it exists:
 
-- `lanzar` launches only the owner's devs; the rest stay queued and go when the pause is lifted.
-- The sweep nudges only the owner, after 5 min idle instead of 20. If the owner is still idle 15 min
-  in, already nudged, the PO gets a `[bloqueo]`, once per idle stretch.
-- A session whose wake fails is still reported to the PO, paused or not.
-- The sweep reaps no worktrees: a reap creates `conserva/` branches in the middle of a rewrite.
-- An empty `.pausa` is a pause without owner: the PO is told once, and everyone stays held.
+- No request launches, the owner's included: all stay queued and go when the file is removed.
+- Only the owner and the PO are woken by their mail.
+- An empty or unreadable `.pausa` is a pause without owner: it holds every launch too, the quiet
+  queue's reason says which of the two it is, and only the PO is woken.
 
 Never pause by stopping the sweep (`launchctl bootout`): `guard.js` blocks it. Why
 (2026-11-05): the ORDEN-5 plan did exactly that; its owner went idle with the pause on, four
 sessions failed to wake and were never reported, and the owner had to notice it by hand an hour
 later.
 
-The same reap deletes what already served its purpose (`opencode session delete`): the one-shot
+The sweep deletes what already served its purpose (`opencode session delete`): the one-shot
 dev that `reap_finished` already processed (in `.aviso-dev`, idle, with a parent or launched by
 `relay inbox lanzar`) and the session replaced by a newer one of the same mailbox (idle, with no
 unprocessed children, and current in no other mailbox). Each deletion is a line in `.wakes.log`;

@@ -12,7 +12,7 @@ use relay_harness::fuente_tokens::{claude_root, claude_usage, opencode_messages,
 use relay_harness::sesion::Opencode;
 use relay_observe::metricas::uso::{m15_uso, UsageSource};
 use relay_observe::metricas::{
-    despliegue, escribir, fecha::Ts, medir, revisores, supervisor, tabla, Gh,
+    despliegue, escribir, fecha::Ts, medir, revisores, supervisor, tabla, Gh, Releases,
 };
 use relay_observe::observar::tokens::{self, FilaMensaje, Puerto};
 use serde_json::Value;
@@ -21,39 +21,43 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-const RELEASES_REPO: &str = "mcalza96/agent-relay-releases";
-
 /// `gh release list` with a short timeout.
 struct GhCli;
 
 impl Gh for GhCli {
-    fn releases(&self) -> Option<String> {
-        let mut hijo = Command::new("gh")
-            .args([
-                "release",
-                "list",
-                "-R",
-                RELEASES_REPO,
-                "--json",
-                "tagName,publishedAt",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut salida = hijo.stdout.take()?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut texto = String::new();
-            let _ = std::io::Read::read_to_string(&mut salida, &mut texto);
-            let _ = tx.send(texto);
-        });
-        let Ok(texto) = rx.recv_timeout(Duration::from_secs(5)) else {
-            let _ = hijo.kill();
-            return None;
-        };
-        hijo.wait().ok()?.success().then_some(texto)
+    fn releases(&self, project: Option<&Path>) -> Releases {
+        let repo = crate::dist::project_releases(project);
+        let list = release_list(&repo);
+        Releases { repo, list }
     }
+}
+
+fn release_list(repo: &str) -> Option<String> {
+    let mut hijo = Command::new("gh")
+        .args([
+            "release",
+            "list",
+            "-R",
+            repo,
+            "--json",
+            "tagName,publishedAt",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut salida = hijo.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut texto = String::new();
+        let _ = std::io::Read::read_to_string(&mut salida, &mut texto);
+        let _ = tx.send(texto);
+    });
+    let Ok(texto) = rx.recv_timeout(Duration::from_secs(5)) else {
+        let _ = hijo.kill();
+        return None;
+    };
+    hijo.wait().ok()?.success().then_some(texto)
 }
 
 /// The token port behind the harness adapter (METRICAS-POR-PR): per-session

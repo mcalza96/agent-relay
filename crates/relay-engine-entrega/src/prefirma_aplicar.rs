@@ -20,9 +20,26 @@ fn formatear(avisos: usize) -> String {
     }
 }
 
+/// What the presign answered for a PR it does not return.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presign {
+    Checked(Salida),
+    /// Git could not answer: the motive. Neither an approval nor a return.
+    Unverified(String),
+}
+
 /// The ONLY mark that fits the mailbox (M-92207); details go to the receipt.
 /// Without a real check (nothing found, nothing detailed) there is no mark.
-pub fn marca(s: &Salida) -> Option<String> {
+pub fn marca(p: &Presign) -> Option<String> {
+    let s = match p {
+        Presign::Checked(s) => s,
+        // One short line: the notice has a fixed budget.
+        Presign::Unverified(motivo) => {
+            let linea = motivo.lines().next().unwrap_or_default();
+            let corto: String = linea.chars().take(80).collect();
+            return Some(format!("prefirma: not verified ({corto})"));
+        }
+    };
     if s.detalles.is_empty() && s.avisos.is_empty() && s.devoluciones.is_empty() {
         return None;
     }
@@ -51,11 +68,13 @@ pub fn devuelta_para_head(data: &Value, head: &str) -> bool {
 /// The mark stored on a receipt by [`aplicar`], rebuilt: `None` when it kept
 /// none. The delayed signature request reuses it instead of running the
 /// presign a second time. A returned head (`prefirma.devuelta`) is not a
-/// checked head: it carries no mark either.
+/// checked head: it carries no mark either, nor does a record of another
+/// head (a push moves `pr_head` without a presign).
 #[must_use]
 pub fn marca_de_recibo(data: &Value) -> Option<String> {
     let p = data.get("prefirma")?;
-    if p.get("devuelta").is_some() {
+    let head = head_de_data(data);
+    if p.get("devuelta").is_some() || texto_lleno(p, "head") != Some(head) {
         return None;
     }
     let avisos = p
@@ -151,14 +170,15 @@ pub fn devolucion(
 /// cannot mistake the returned PR for a checked one. The return leaves a
 /// per-head record (`prefirma: {devuelta: <head>}`) instead, so a later
 /// tick over the same head skips the presign and the return entirely
-/// instead of repeating both.
+/// instead of repeating both. When git could not answer it leaves no record
+/// and drops the one of an earlier head, so a delayed request checks again.
 pub fn aplicar(
     root: &Path,
     entry: &Value,
     data: &Value,
     git: &dyn Git,
     e: &dyn Entorno,
-) -> Result<Option<Salida>, String> {
+) -> Result<Option<Presign>, String> {
     let head = head_de_data(data);
     // Already returned for this head (the caller's data or the live
     // receipt): do not run the presign again, do not resend the return,
@@ -175,7 +195,25 @@ pub fn aplicar(
             }
         }
     }
-    let s = relay_engine::prefirma::prefirma_de_pr(git, entry, data);
+    let s = match relay_engine::prefirma::prefirma_de_pr(git, entry, data) {
+        Ok(s) => s,
+        Err(motivo) => {
+            eprintln!("prefirma: not verified: {motivo}");
+            if let Some(id) = texto_lleno(entry, "id") {
+                PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
+                if relay_engine_base::receipt_base::show(root, id)
+                    .is_some_and(|r| r.get("prefirma").is_some())
+                {
+                    let cambio = Cambio {
+                        quitar: vec!["prefirma".to_string()],
+                        ..Cambio::default()
+                    };
+                    recibo_escritor::actualizar(root, id, &cambio, "registrar-pr")?;
+                }
+            }
+            return Ok(Some(Presign::Unverified(motivo)));
+        }
+    };
     if !s.devoluciones.is_empty() {
         devolucion(root, entry, data, &s, e)?;
         // Replace any mark stamped by an earlier head (`vigente.extend`
@@ -222,7 +260,7 @@ pub fn aplicar(
                 let mut datos = Map::new();
                 datos.insert(
                     "prefirma".into(),
-                    json!({"detalles": s.detalles, "avisos": s.avisos}),
+                    json!({"head": head, "detalles": s.detalles, "avisos": s.avisos}),
                 );
                 let cambio = Cambio {
                     datos,
@@ -232,5 +270,5 @@ pub fn aplicar(
             }
         }
     }
-    Ok(Some(s))
+    Ok(Some(Presign::Checked(s)))
 }

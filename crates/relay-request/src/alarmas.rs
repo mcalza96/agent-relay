@@ -248,7 +248,8 @@ fn enviar_uno(
     Ok(hechas)
 }
 
-/// No JUnit (infrastructure): one notice to the PO, no signature, no return.
+/// Infrastructure left no verdict and the retry is spent: one notice per row
+/// to the supervisor, no signature, no return.
 pub fn alarma_infra_interrumpida(
     root: &Path,
     p: &Entrada,
@@ -261,7 +262,7 @@ pub fn alarma_infra_interrumpida(
     let k = (
         "merge".to_string(),
         objeto,
-        format!("{cabeza} · interrumpido"),
+        format!("{cabeza} · interrumpido · {}", p.id),
     );
     if envio::hecho_enviado(root, &k.0, &k.1, &k.2) {
         return Ok(None);

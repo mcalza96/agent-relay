@@ -1,4 +1,4 @@
-//! Quota marks for the wake nucleus.
+//! Quota marks for the wake nucleus, and the one reader of `inbox/.pausa`.
 //!
 //! Decisions are pure over caller-supplied evidence; the caller keeps the
 //! locks, the file writes and the signals.
@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -13,17 +15,52 @@ use serde_json::{json, Value};
 /// Quota mark file prefix (`<buzon>/.cuota-<harness>`).
 pub const CUOTA_PREFIJO: &str = ".cuota-";
 
-/// The pause in force: `inbox/.pausa` = `<owner PM> <ticket> [why]`; the owner is `None` unless it starts with `PM`.
-pub fn pausa(root: &Path) -> Option<Option<String>> {
-    let texto = std::fs::read_to_string(root.join(".pausa")).ok()?;
-    let primera = texto.lines().next().unwrap_or("");
-    Some(
-        primera
-            .split_whitespace()
-            .next()
-            .filter(|w| w.starts_with("PM"))
-            .map(str::to_string),
-    )
+/// A pause in force. Whatever its owner, no request launches under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pausa {
+    /// Written by this mailbox, which keeps receiving its wakes.
+    De(String),
+    /// The first line is blank.
+    SinDueno,
+    /// The file exists but could not be read, for this reason.
+    Ilegible(String),
+}
+
+impl Pausa {
+    /// The mailbox that owns the pause, when the file names one.
+    #[must_use]
+    pub fn dueno(&self) -> Option<&str> {
+        match self {
+            Self::De(buzon) => Some(buzon),
+            Self::SinDueno | Self::Ilegible(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for Pausa {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::De(buzon) => write!(f, "paused by {buzon}"),
+            Self::SinDueno => f.write_str("paused: inbox/.pausa names no owner"),
+            Self::Ilegible(error) => write!(f, "paused: inbox/.pausa is unreadable ({error})"),
+        }
+    }
+}
+
+/// The pause in force: `inbox/.pausa`, whose first line is
+/// `<owner mailbox> <ticket> [why]`. Only a missing file means no pause.
+#[must_use]
+pub fn pausa(root: &Path) -> Option<Pausa> {
+    let texto = match std::fs::read_to_string(root.join(".pausa")) {
+        Ok(texto) => texto,
+        Err(e) if e.kind() == ErrorKind::NotFound => return None,
+        Err(e) => return Some(Pausa::Ilegible(e.to_string())),
+    };
+    let dueno = texto
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().next());
+    Some(dueno.map_or(Pausa::SinDueno, |d| Pausa::De(d.to_string())))
 }
 
 /// Harness names with a quota mark in `root`.

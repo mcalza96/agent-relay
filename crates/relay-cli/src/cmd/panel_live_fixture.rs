@@ -23,7 +23,7 @@ pub(crate) fn seed_busy_session(db_path: &Path, title: &str) -> rusqlite::Connec
     )
     .expect("seed");
     db.execute(
-        "INSERT INTO session_v2 (id, title, time_busy, time_idle) VALUES ('s1', ?1, 30, 20)",
+        "INSERT INTO session_v2 (id, title, time_busy, time_idle) VALUES ('ses_t9', ?1, 30, 20)",
         [title],
     )
     .expect("seed");

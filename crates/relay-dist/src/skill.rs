@@ -1,21 +1,15 @@
 //! Freshness of the installed skill (RUST-56): compare, decide, announce.
 //!
-//! A process reading the skill while it installs sees the old tree complete
-//! or the new one complete, never a mix: the staged tree publishes through
-//! `<skill>.nuevo` with one rename ([`snapshot::publicar`]). The gate
-//! children keep running on their snapshot either way.
-//!
-//! Decisions live here; the Python bridge gathers the git state and performs
-//! the effects (fetch, merge, mailbox sends). Building, signing and
-//! publishing the binary run here too (`skill.publish_binary`); freshness
-//! is what the installed binary declares (`--build-head`), never a file.
-//! User-facing strings stay in Spanish, like the Python
-//! they replace (PLAN 6.0: daily operation runs in Spanish, the public
-//! surface in English); the signing flow added in RUST-FIRMA-ESTABLE speaks
-//! English.
+//! Decisions live here; `relay skill_al_dia` gathers the git state and
+//! performs the effects (fetch, merge, mailbox sends). Building, signing and
+//! publishing the binary live in [`crate::firma`]; freshness is what the
+//! installed binary declares (`--build-head`), never a file.
+//! User-facing strings stay in Spanish (PLAN 6.0: daily operation runs in
+//! Spanish, the public surface in English); the signing flow added in
+//! RUST-FIRMA-ESTABLE speaks English.
 
 use relay_core::resultado_gate::es_resultado_verde;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
 /// Branch the installed skill is expected to sit on.
@@ -38,7 +32,7 @@ pub const SKILL_CLAUDE_DIR_REL: &str = ".claude/skills/agent-relay";
 /// Home-relative bases holding one installed skill dir each.
 pub(crate) const SKILL_BASES: [&str; 2] = [".agents/skills", ".claude/skills"];
 
-/// Git state gathered by the bridge (one `rev-parse` batch, no decisions).
+/// Git state of the installed skill, as gathered (no decisions).
 #[derive(Debug, Clone, Default)]
 pub struct Foto {
     /// Current `HEAD` of the installed skill.
@@ -82,7 +76,7 @@ impl Causa {
         }
     }
 
-    /// Full rejection line the bridge prints and mails to the PO.
+    /// Full rejection line, printed and mailed to the PO.
     #[must_use]
     pub fn mensaje(&self, atras: u64) -> String {
         format!(
@@ -92,7 +86,7 @@ impl Causa {
     }
 }
 
-/// What the bridge must do with the installed skill.
+/// What to do with the installed skill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     /// Nothing to do; `recompilar` flags a stale binary on a fresh head.
@@ -101,12 +95,10 @@ pub enum Decision {
         /// declares none): recompile in place.
         recompilar: bool,
     },
-    /// Advance to the destination the bridge resolves.
+    /// Advance to the sha [`destino`] resolves.
     Avanzar,
-    /// Reject with a message; the bridge warns the PO once per sha.
+    /// Reject with a message; the PO is warned once per sha.
     Rechazo(Causa),
-    /// Binary mode or an uncomparable checkout: proceed silently.
-    Silencio,
 }
 
 /// Classifies the gathered state (mirrors `skill_sync.verificar`).
@@ -471,132 +463,4 @@ pub fn migrar_configs(proyecto: &Path) -> Result<usize, String> {
         }
     }
     Ok(total)
-}
-
-/// Reads an optional string field from a bridge payload.
-pub(crate) fn texto_de(carga: &Value, clave: &str) -> String {
-    carga
-        .get(clave)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
-/// Reads the gathered [`Foto`] from a bridge payload.
-fn foto_de(carga: &Value) -> Foto {
-    let numero = |clave: &str| carga.get(clave).and_then(Value::as_u64).unwrap_or(0);
-    Foto {
-        head: texto_de(carga, "head"),
-        remoto: texto_de(carga, "remoto"),
-        rama: texto_de(carga, "rama"),
-        limpio: carga.get("limpio").and_then(Value::as_bool).unwrap_or(true),
-        atras: numero("atras"),
-        adelante: numero("adelante"),
-        esperado: carga
-            .get("esperado")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    }
-}
-
-/// Serves one `skill.*` bridge call; `Err` is a usage error for the log.
-pub fn atender(payload: &Value) -> Result<Value, String> {
-    let op = payload
-        .get("op")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "skill: la carga trae {\"op\": …}".to_string())?;
-    match op {
-        "skill.decidir" => {
-            let foto = foto_de(payload.get("foto").unwrap_or(&Value::Null));
-            let marca = payload
-                .get("marca")
-                .and_then(Value::as_str)
-                .filter(|m| !m.is_empty());
-            let decision = decidir(&foto, marca);
-            Ok(match decision {
-                Decision::AlDia { recompilar } => {
-                    json!({"decision": "al_dia", "recompilar": recompilar})
-                }
-                Decision::Avanzar => json!({"decision": "avanzar"}),
-                Decision::Rechazo(causa) => json!({
-                    "decision": "rechazo",
-                    "causa": causa.corta(),
-                    "mensaje": causa.mensaje(foto.atras),
-                }),
-                Decision::Silencio => json!({"decision": "silencio"}),
-            })
-        }
-        "skill.destino" => {
-            let cadena: Vec<String> = payload
-                .get("cadena")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let filas: Vec<Value> = payload
-                .get("filas")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let (destino, retenida) = destino(
-                &texto_de(payload, "head"),
-                &texto_de(payload, "remoto"),
-                payload
-                    .get("forzar")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                &cadena,
-                &filas,
-            );
-            Ok(json!({
-                "destino": destino,
-                "retenida": retenida,
-                "mensaje": retenida.as_deref().map(|r| mensaje_retenida(r, &texto_de(payload, "remoto"))).unwrap_or_default(),
-            }))
-        }
-        "skill.texto" => {
-            let mds: Vec<String> = payload
-                .get("mds")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(json!({"texto": texto_actualizada(&texto_de(payload, "sha"), &mds)}))
-        }
-        "skill.mds" => Ok(json!({"mds": md_cambiados(&texto_de(payload, "diff"))})),
-        "skill.binario_viejo" => {
-            Ok(json!({"mensaje": mensaje_binario_viejo(&texto_de(payload, "detalle"))}))
-        }
-        "skill.cambio_ajeno" => {
-            let cargados: std::collections::HashSet<String> = payload
-                .get("cargados")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let tocados: std::collections::HashSet<String> = payload
-                .get("diff")
-                .and_then(Value::as_str)
-                .map(|d| d.lines().map(str::to_string).collect())
-                .unwrap_or_default();
-            let ok = payload.get("ok").and_then(Value::as_bool).unwrap_or(false);
-            Ok(json!({"ajeno": ok && cargados.intersection(&tocados).next().is_none()}))
-        }
-        "skill.snapshot" | "skill.publicar" => super::snapshot::atender(payload),
-        "skill.publish_binary" => super::firma::atender(payload),
-        "skill.vigentes" => super::entradas::atender(payload),
-        _ => Err(format!("skill: op desconocida ({op})")),
-    }
 }

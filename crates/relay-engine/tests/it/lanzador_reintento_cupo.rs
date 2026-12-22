@@ -252,7 +252,7 @@ fn el_tick_toma_el_cupo_bajo_el_candado_de_maquina() {
         fn cola(&mut self) -> Vec<Candidato> {
             vec![Candidato::nuevo("x".into(), json!({"id": "P1"}))]
         }
-        fn pausa(&mut self) -> Option<Option<String>> {
+        fn pausa(&mut self) -> Option<String> {
             None
         }
         fn harness(&self, _: &Candidato) -> String {

@@ -5,6 +5,7 @@ use std::time::SystemTime;
 use super::origen::merge_locked;
 use super::puerta::{dir_git, git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
 use super::rutas::{migrar_si_hace_falta, skill_dir};
+use relay_dist::firma::Signature;
 
 /// Clone lock, taken inside `.merge.lock` (innermost of the two).
 const CLONE_LOCK: &str = "skill_al_dia.lock";
@@ -67,18 +68,15 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
         let head = git(skill, &["rev-parse", "HEAD"])?;
         return Ok(head);
     }
-    match relay_dist::firma::atender(&serde_json::json!({
-        "op": "skill.publish_binary", "skill": skill,
-    })) {
-        Ok(answer) => {
-            let notice = relay_core::json::texto(&answer, "notice").trim();
-            if !notice.is_empty() {
-                eprintln!("skill publish: {notice}");
-            }
-        }
+    let identity = relay_config::codesign_identity();
+    match relay_dist::firma::publish(Path::new(skill), identity.as_deref()) {
+        Ok(published) => match published.signature {
+            Signature::Signed { identity } => eprintln!("skill publish: signed as {identity}"),
+            Signature::Skipped { reason } => eprintln!("skill publish: {reason}"),
+        },
         Err(e) => {
             let _ = git(skill, &["reset", "--hard", viejo]);
-            return Err(e);
+            return Err(e.to_string());
         }
     }
     let head = git(skill, &["rev-parse", "HEAD"])?;
@@ -149,14 +147,10 @@ fn keep_entry(skill: &str) {
     }
 }
 
-/// Advance to the already-fetched ref (or green sha); roll back on failure.
-pub(crate) fn advance_skill(
-    skill: &str,
-    remoto: &str,
-    destino: Option<&str>,
-) -> Result<String, String> {
+/// Advance to the already-fetched `destino`; roll back on failure.
+pub(crate) fn advance_skill(skill: &str, destino: &str) -> Result<String, String> {
     let viejo = git(skill, &["rev-parse", "HEAD"])?;
-    git(skill, &["merge", "--ff-only", destino.unwrap_or(remoto)])?;
+    git(skill, &["merge", "--ff-only", destino])?;
     if let Some(head) = sin_cambio_de_binario(skill, &viejo) {
         keep_entry(skill);
         return Ok(head);

@@ -223,13 +223,12 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/destinatario.rs",
         ],
     ),
-    // NR-HOMONIMOS-A2: payload-field rule in dist::skill; fuentes
-    // (`str(value)`) and pulso (display scalar) are other readers.
+    // NR-HOMONIMOS-A2: fuentes (`str(value)`) and pulso (display scalar)
+    // are two different readers.
     (
         "texto_de",
         &[
             "relay-cli/src/cmd/pulso.rs",
-            "relay-dist/src/skill.rs",
             "relay-observe/src/metricas/fuentes.rs",
         ],
     ),

@@ -5,8 +5,9 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::git::run as git;
-use relay_engine_entrega::prefirma_aplicar::{aplicar, marca, marca_de_recibo};
-use relay_git::arbol::GitCli;
+use relay_engine_entrega::prefirma_aplicar::{aplicar, marca, marca_de_recibo, Presign};
+use relay_git::arbol::{Git, GitCli};
+use relay_git::Error;
 use relay_rules::presign::Salida;
 use serde_json::json;
 use std::path::Path;
@@ -38,12 +39,10 @@ fn repo() -> tempfile::TempDir {
 
 #[test]
 fn la_marca_es_compacta_y_sin_chequeo_no_hay_marca() {
-    assert_eq!(marca(&salida(0, 0, 0)), None);
-    assert_eq!(marca(&salida(7, 0, 0)).as_deref(), Some("prefirma: ok"));
-    assert_eq!(
-        marca(&salida(7, 2, 0)).as_deref(),
-        Some("prefirma: ok, 2 avisos")
-    );
+    let marca = |d, a| marca(&Presign::Checked(salida(d, a, 0)));
+    assert_eq!(marca(0, 0), None);
+    assert_eq!(marca(7, 0).as_deref(), Some("prefirma: ok"));
+    assert_eq!(marca(7, 2).as_deref(), Some("prefirma: ok, 2 avisos"));
 }
 
 #[test]
@@ -129,7 +128,8 @@ fn una_marca_de_un_head_anterior_no_sobrevive_a_la_devolucion() {
         let datos = json!({"id": "T-1--PM-x--1", "status": "delivered",
                            "_sufijo": ".delivery",
                            "_ruta": recibo.to_string_lossy().to_string(),
-                           "prefirma": {"detalles": ["d0"], "avisos": []}});
+                           "pr_head": "earlier",
+                           "prefirma": {"head": "earlier", "detalles": ["d0"], "avisos": []}});
         relay_log::importar_recibo(
             &mut base,
             root,
@@ -324,7 +324,92 @@ fn sin_hallazgos_devuelve_la_salida_para_el_aviso() {
     )
     .unwrap()
     .unwrap();
+    let Presign::Checked(r) = r else {
+        panic!("{r:?}");
+    };
     assert!(r.ok && r.devoluciones.is_empty());
+}
+
+/// Real git whose net diff fails.
+struct SinDiff;
+
+impl Git for SinDiff {
+    fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, Error> {
+        if args.starts_with(&["diff", "--unified=3"]) {
+            return Err(Error::Git {
+                args: args.join(" "),
+                detalle: "transient".to_string(),
+            });
+        }
+        GitCli.correr(repo, args)
+    }
+}
+
+// PREFIRMA-DIFF-NETO: a git failure neither approves nor returns the PR. It
+// drops the mark of the earlier head, tells the signer it is not verified,
+// and the next pass over the same head checks again.
+#[test]
+fn a_git_failure_is_told_as_not_verified_and_checked_again() {
+    let d = repo();
+    let p = d.path();
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let id = "T-1--PM-x--1";
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let mut con = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let datos = json!({"id": id, "status": "delivered", "_sufijo": ".delivery",
+                       "_ruta": root.join(format!(".lanzar/{id}.delivery")).to_string_lossy(),
+                       "pr_head": head,
+                       "prefirma": {"head": "earlier", "detalles": ["d0"], "avisos": []}});
+    relay_log::importar_recibo(
+        &mut con,
+        root,
+        &pid,
+        &datos,
+        "2026-12-10T00:00:00Z",
+        "dev-test",
+        "prefirma-fixture/T-1--PM-x--1",
+    )
+    .unwrap();
+    let recibo = || relay_engine_base::receipt_base::show(root, id).unwrap();
+    assert_eq!(marca_de_recibo(&recibo()), None, "a mark of another head");
+
+    let entry = json!({"id": id, "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 7, "pr_repo": "o/r", "pr_head": head});
+    let r = aplicar(root, &entry, &data, &SinDiff, &entorno()).unwrap();
+    assert!(matches!(r, Some(Presign::Unverified(_))), "{r:?}");
+    let m = marca(&r.unwrap()).unwrap();
+    assert!(m.starts_with("prefirma: not verified (git diff"), "{m}");
+    assert!(recibo().get("prefirma").is_none(), "{}", recibo());
+    assert!(!root.join("PM-x.md").exists(), "nothing returned to the PM");
+
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
+    assert!(matches!(r, Some(Presign::Checked(_))), "{r:?}");
+    assert_eq!(marca_de_recibo(&recibo()).as_deref(), Some("prefirma: ok"));
+
+    // The signature request carries the failure, never an "ok".
+    let otro = tempfile::tempdir().unwrap();
+    relay_engine_entrega::aviso_pr::avisar(&relay_engine_entrega::aviso_pr::Aviso {
+        root: otro.path(),
+        entry: &entry,
+        data: &data,
+        git: &SinDiff,
+        entorno: &entorno(),
+        prefirma: None,
+    })
+    .unwrap()
+    .expect("the signer is told");
+    let buzones: String = std::fs::read_dir(otro.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    assert!(buzones.contains("prefirma: not verified"), "{buzones}");
+    assert!(!buzones.contains("prefirma: ok"), "{buzones}");
 }
 
 fn entorno() -> EntornoFalso {

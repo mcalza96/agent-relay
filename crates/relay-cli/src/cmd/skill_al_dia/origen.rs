@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use relay_dist::skill::Foto;
 use relay_engine_base::cierre_main::sincronizar;
 
-use super::puerta::{git, Snapshot};
+use super::puerta::git;
 
 /// Queue dir holding `.merge.lock`.
 const DIR_COLA: &str = ".lanzar";
@@ -177,7 +178,7 @@ fn gate_rows(project: &str) -> Vec<serde_json::Value> {
 /// `(sha to advance to, held sha or None, hold notice)`. P1 without a readable book.
 pub(crate) fn destination(
     skill: &str,
-    foto: &Snapshot,
+    foto: &Foto,
     force: bool,
 ) -> (String, Option<String>, String) {
     let mut chain: Vec<String> = Vec::new();
@@ -189,7 +190,7 @@ pub(crate) fn destination(
                 &[
                     "rev-list",
                     "--first-parent",
-                    &format!("{}..{}", foto.head, foto.remote),
+                    &format!("{}..{}", foto.head, foto.remoto),
                 ],
             )
             .map(|s| s.lines().map(str::to_string).collect())
@@ -199,23 +200,12 @@ pub(crate) fn destination(
             }
         }
     }
-    let answer = relay_dist::skill::atender(&serde_json::json!({
-        "op": "skill.destino",
-        "head": foto.head,
-        "remoto": foto.remote,
-        "forzar": force,
-        "cadena": chain,
-        "filas": rows,
-    }))
-    .unwrap_or(serde_json::Value::Null);
-    (
-        relay_core::json::texto(&answer, "destino").to_string(),
-        answer
-            .get("retenida")
-            .and_then(|r| r.as_str())
-            .map(str::to_string),
-        relay_core::json::texto(&answer, "mensaje").to_string(),
-    )
+    let (sha, held) = relay_dist::skill::destino(&foto.head, &foto.remoto, force, &chain, &rows);
+    let notice = held
+        .as_deref()
+        .map(|h| relay_dist::skill::mensaje_retenida(h, &foto.remoto))
+        .unwrap_or_default();
+    (sha, held, notice)
 }
 
 #[cfg(test)]

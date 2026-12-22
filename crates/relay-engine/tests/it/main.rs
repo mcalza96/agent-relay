@@ -65,6 +65,7 @@ mod merge_cli;
 mod merge_encolar;
 mod merge_lote;
 mod merge_previo;
+mod merge_puerta;
 mod merge_veto;
 mod motor;
 mod motor_eficiente;

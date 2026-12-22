@@ -100,6 +100,22 @@ fn a_dev_turn_resumed_through_a_service_older_than_the_turn_is_running() {
     );
 }
 
+/// A row the store cannot hand over is no answer. Skipping it read the
+/// session as missing, so a running dev looked dead.
+#[test]
+fn a_row_that_fails_to_read_is_not_observed() {
+    let (dir, _) = store(&[]);
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "insert into session_v2 (id, title, time_busy, time_idle) \
+         values ('rota', 'dev A [A--PM-x--1]', 'not a number', 1)",
+        [],
+    )
+    .unwrap();
+    assert!(Opencode::en(&path).estado("rota").is_err());
+}
+
 /// 2026-12-21 (ORIGEN-EN-LA-ESCRITURA, #2288): a dev turn that began after
 /// the service started lost it (an aborted tool, a restart) yet read busy
 /// for hours. The service's own list decides: not listed and quiet reads
