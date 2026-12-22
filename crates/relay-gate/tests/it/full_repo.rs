@@ -1291,6 +1291,373 @@ fn a_linked_dependency_is_replaced_by_a_clone_never_kept() {
     assert!(tree.join("deps/pkg/x.js").is_file(), "cloned, not linked");
 }
 
+/// DEPENDENCIAS-REUSO-DEV fixtures: a project whose checkout holds a small
+/// `deps/` folder and a `lock` clave, plus fresh trees seeded from it.
+/// `AGENT_RELAY_DIR` is process-wide and the deposit root resolves through
+/// it, so these tests serialize and re-pin it after building the repo.
+static DEPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn deps_project() -> Repo {
+    let (r, _g, _head) = repo("", &[("lock", "v1\n"), (".gitignore", "deps/\n")]);
+    std::env::set_var("AGENT_RELAY_DIR", r.path().join(".agent-relay"));
+    std::fs::create_dir_all(r.app().join("deps/pkg")).unwrap();
+    std::fs::write(r.app().join("deps/pkg/x.js"), "x").unwrap();
+    r
+}
+
+fn deps_guard() -> std::sync::MutexGuard<'static, ()> {
+    DEPS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn deps_state() -> State {
+    State::from_config(Some(&serde_json::json!({
+        "dependencias": ["deps"], "clave": ["lock"]
+    })))
+    .unwrap()
+}
+
+fn deps_tree(parent: &Path, name: &str, lock: &str) -> std::path::PathBuf {
+    let tree = parent.join(name);
+    std::fs::create_dir_all(&tree).unwrap();
+    init(&tree).unwrap();
+    std::fs::write(tree.join(".gitignore"), "deps/\n").unwrap();
+    std::fs::write(tree.join("lock"), lock).unwrap();
+    tree
+}
+
+fn held_entries(project: &Path) -> Vec<std::path::PathBuf> {
+    let dir = relay_gate::tree::deposit_root(project).join("entries");
+    let mut held: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    held.sort();
+    held
+}
+
+#[cfg(unix)]
+fn inode(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).unwrap().ino()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_launch_takes_the_deposited_folder_by_rename_without_copying() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    assert_eq!(
+        std::fs::read_to_string(first.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+    let grown_inode = inode(&first.join("deps"));
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+    assert!(
+        !first.join("deps").exists(),
+        "the folder moved to the deposit"
+    );
+
+    let second = deps_tree(r.path(), "t2", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &second, &state, 4);
+    assert_eq!(
+        inode(&second.join("deps")),
+        grown_inode,
+        "the second launch received the same folder by rename, not a copy"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+    // The checkout never changed.
+    assert_eq!(
+        std::fs::read_to_string(project.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+    assert_eq!(
+        std::fs::read_dir(project.join("deps/pkg")).unwrap().count(),
+        1,
+        "nothing leaked into the checkout"
+    );
+}
+
+#[test]
+fn a_returned_folder_keeps_its_key_seal_and_fingerprint_in_the_deposit() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+
+    let held = held_entries(&project);
+    assert_eq!(held.len(), 1, "one folder held in the deposit");
+    assert!(held[0].starts_with(relay_gate::tree::deposit_root(&project)));
+    let meta: Value =
+        serde_json::from_str(&std::fs::read_to_string(held[0].join("meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["relative"], "deps");
+    assert_eq!(
+        meta["seal"].as_i64(),
+        Some(relay_gate::tree::seal(&project.join("deps")) as i64),
+        "the seal of the origin folder is recorded"
+    );
+    let key = meta["key"].as_str().unwrap();
+    assert_eq!(key.len(), 64, "the key is the sha256 of the clave contents");
+    assert!(key.chars().all(|c| c.is_ascii_hexdigit()));
+    let fp = meta["fingerprint"].as_array().unwrap();
+    let x = fp.iter().find(|e| e["path"] == "pkg/x.js").unwrap();
+    assert_eq!(x["kind"], "file");
+    assert_eq!(x["size"], 1);
+    assert!(x["mtime_nanos"].as_i64().is_some_and(|n| n > 0));
+    assert!(fp.iter().any(|e| e["path"] == "" && e["kind"] == "dir"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_return_with_only_additions_goes_back_without_them() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    let grown_inode = inode(&first.join("deps"));
+    std::fs::write(first.join("deps/pkg/added.js"), "new").unwrap();
+    std::fs::create_dir_all(first.join("deps/newdir")).unwrap();
+    std::fs::write(first.join("deps/newdir/inner.txt"), "new").unwrap();
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+    assert_eq!(held_entries(&project).len(), 1, "the folder went back");
+
+    let second = deps_tree(r.path(), "t2", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &second, &state, 4);
+    assert_eq!(inode(&second.join("deps")), grown_inode);
+    assert!(
+        !second.join("deps/pkg/added.js").exists(),
+        "additions stay behind"
+    );
+    assert!(
+        !second.join("deps/newdir").exists(),
+        "added folders stay behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_modified_dependency_file_keeps_the_folder_out_of_the_deposit() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    let grown_inode = inode(&first.join("deps"));
+    std::fs::write(first.join("deps/pkg/x.js"), "xx-longer").unwrap();
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+    assert!(
+        held_entries(&project).is_empty(),
+        "a touched folder never returns"
+    );
+    assert!(
+        first.join("deps/pkg/x.js").exists(),
+        "it is left for the retire"
+    );
+
+    let second = deps_tree(r.path(), "t2", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &second, &state, 4);
+    assert_ne!(
+        inode(&second.join("deps")),
+        grown_inode,
+        "a fresh copy instead"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_deleted_dependency_file_keeps_the_folder_out_of_the_deposit() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    let grown_inode = inode(&first.join("deps"));
+    std::fs::remove_file(first.join("deps/pkg/x.js")).unwrap();
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+    assert!(
+        held_entries(&project).is_empty(),
+        "a folder with a hole never returns"
+    );
+
+    let second = deps_tree(r.path(), "t2", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &second, &state, 4);
+    assert_ne!(
+        inode(&second.join("deps")),
+        grown_inode,
+        "a fresh copy instead"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_whose_key_changed_in_the_worktree_is_not_deposited() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    let grown_inode = inode(&first.join("deps"));
+    std::fs::write(first.join("lock"), "v2\n").unwrap();
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+    assert!(
+        held_entries(&project).is_empty(),
+        "the seeded key no longer holds"
+    );
+
+    let second = deps_tree(r.path(), "t2", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &second, &state, 4);
+    assert_ne!(inode(&second.join("deps")), grown_inode);
+    assert_eq!(
+        std::fs::read_to_string(second.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+}
+
+#[test]
+fn the_deposit_keeps_at_most_the_machine_dev_cap_and_drops_other_keys_or_seals() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 1);
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 1);
+    assert_eq!(held_entries(&project).len(), 1);
+
+    // Another clave: the held folder is dropped at the next take and the
+    // deposit never grows past the cap of one.
+    let second = deps_tree(r.path(), "t2", "v2\n");
+    relay_gate::tree::seed_worktree(&project, &second, &state, 1);
+    assert!(
+        held_entries(&project).is_empty(),
+        "the other-key folder was dropped"
+    );
+    relay_gate::tree::return_worktree_dependencies(&project, &second, 1);
+    assert_eq!(held_entries(&project).len(), 1, "at most the cap is held");
+
+    // The checkout folder changes (new seal): the old folder is dropped
+    // instead of being handed over.
+    std::fs::write(project.join("deps/pkg/y.js"), "y").unwrap();
+    let third = deps_tree(r.path(), "t3", "v2\n");
+    relay_gate::tree::seed_worktree(&project, &third, &state, 1);
+    assert!(
+        held_entries(&project).is_empty(),
+        "the other-seal folder was dropped"
+    );
+    assert_eq!(
+        std::fs::read_to_string(third.join("deps/pkg/y.js")).unwrap(),
+        "y"
+    );
+    relay_gate::tree::return_worktree_dependencies(&project, &third, 1);
+    assert_eq!(held_entries(&project).len(), 1, "still at most the cap");
+}
+
+#[cfg(unix)]
+#[test]
+fn two_simultaneous_takes_never_receive_the_same_folder() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    let grown_inode = inode(&first.join("deps"));
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+
+    let a = deps_tree(r.path(), "t2", "v1\n");
+    let b = deps_tree(r.path(), "t3", "v1\n");
+    let (pa, pb) = (project.clone(), project.clone());
+    let (sa, sb) = (state.clone(), state.clone());
+    let ta = std::thread::spawn(move || relay_gate::tree::seed_worktree(&pa, &a, &sa, 4));
+    let tb = std::thread::spawn(move || relay_gate::tree::seed_worktree(&pb, &b, &sb, 4));
+    ta.join().unwrap();
+    tb.join().unwrap();
+
+    let t2 = r.path().join("t2");
+    let t3 = r.path().join("t3");
+    assert_ne!(
+        inode(&t2.join("deps")),
+        inode(&t3.join("deps")),
+        "distinct folders"
+    );
+    assert!(
+        inode(&t2.join("deps")) == grown_inode || inode(&t3.join("deps")) == grown_inode,
+        "exactly one of them renamed the held folder"
+    );
+    assert_eq!(
+        std::fs::read_to_string(t2.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+    assert_eq!(
+        std::fs::read_to_string(t3.join("deps/pkg/x.js")).unwrap(),
+        "x"
+    );
+}
+
+#[test]
+fn a_broken_deposit_falls_back_to_the_plain_copy_and_never_blocks() {
+    let _guard = deps_guard();
+    let r = deps_project();
+    let project = r.app().to_path_buf();
+    let state = deps_state();
+    // The deposit root is a plain file: every deposit operation fails.
+    let root = relay_gate::tree::deposit_root(&project);
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::fs::write(&root, "not a directory").unwrap();
+
+    let first = deps_tree(r.path(), "t1", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &first, &state, 4);
+    assert_eq!(
+        std::fs::read_to_string(first.join("deps/pkg/x.js")).unwrap(),
+        "x",
+        "the launch copied as today"
+    );
+    relay_gate::tree::return_worktree_dependencies(&project, &first, 4);
+    assert!(
+        first.join("deps/pkg/x.js").exists(),
+        "the return lost nothing: the folder stays for the retire"
+    );
+
+    // With the pilot off nothing is seeded at all, deposit or not.
+    let off = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["deps"], "clave": ["lock"], "piloto": false
+    })))
+    .unwrap();
+    let second = deps_tree(r.path(), "t2", "v1\n");
+    relay_gate::tree::seed_worktree(&project, &second, &off, 4);
+    assert!(!second.join("deps").exists(), "piloto=false seeds nothing");
+}
+
 #[cfg(unix)] // real symlinks: on Windows `enlazar` copies, so "a link is not a dependency" cannot arise
 #[test]
 fn a_missing_or_linked_dependency_needs_the_install() {

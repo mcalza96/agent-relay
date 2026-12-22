@@ -303,6 +303,14 @@ pub fn retire_with(
     ps: &dyn ProcessTable,
 ) -> Result<(), String> {
     terminate_inside(dir, ps, Duration::from_millis(250));
+    // Hand seeded dependency folders back to the deposit before the tree
+    // goes (best-effort: a folder that does not verify stays and is
+    // deleted with the worktree below).
+    let devs_maquina = relay_engine_base::cupo::cupo_maquina(
+        relay_core::entorno::agent_relay_dir().as_deref(),
+        relay_engine_base::cupo::Tipo::Dev,
+    );
+    relay_gate::tree::return_worktree_dependencies(project, dir, devs_maquina);
     let _ = std::fs::remove_dir_all(dir.join("target"));
     if !dir.exists() {
         return Ok(());

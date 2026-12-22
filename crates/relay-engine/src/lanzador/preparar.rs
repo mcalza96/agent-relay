@@ -275,7 +275,11 @@ pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<
     let conf = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
     let estado =
         relay_gate::tree::State::from_config(conf.estado.as_ref()).map_err(|e| e.to_string())?;
-    relay_gate::tree::clone_state(project, dir, &estado);
+    // Dependencies go through the deposit (rename when a folder with the
+    // same key and seal is held, clone otherwise); caches keep cloning
+    // from the store exactly as before.
+    let devs_maquina = crate::lanzador::cupo_maquina::tope(relay_engine_base::cupo::Tipo::Dev);
+    relay_gate::tree::seed_worktree(project, dir, &estado, devs_maquina);
     if let Some(reason) = crate::seed::seed_build_dirs(project, dir) {
         eprintln!("relay: build-dir seed skipped: {reason}");
     }
