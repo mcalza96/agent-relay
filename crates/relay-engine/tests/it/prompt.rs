@@ -23,6 +23,8 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str) -> Contexto<'a> {
         area: None,
         puntos: None,
         solo_lectura: None,
+        report_path: None,
+        report_is_filled: false,
         devoluciones: &[],
     }
 }

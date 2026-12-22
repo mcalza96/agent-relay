@@ -26,6 +26,16 @@ pub struct Contexto<'a> {
     pub puntos: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
+    /// Absolute path of the ticket report when it already exists at
+    /// prompt time. The caller resolves it with the single path owner
+    /// (`report_of`) and passes it only when the file is there; `None`
+    /// (the report could not be created) keeps the write-from-scratch
+    /// wording.
+    pub report_path: Option<&'a str>,
+    /// True on a rework launch: the existing report is already
+    /// filled, so the prompt orders updating what changed instead of
+    /// completing pending cells.
+    pub report_is_filled: bool,
     /// Devoluciones vigentes del ticket que este lanzamiento corrige, de la
     /// más reciente a la más antigua; vacío no agrega nada. Todo lanzamiento
     /// las trae, sea `--retry` o no.
@@ -148,18 +158,49 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     }
     let (id, dir, base) = (c.id, c.directorio, c.base);
     let entrega = linea_entregar(c.helper, c.root, id, dir);
+    // The report already exists when the caller passed its path: the
+    // prompt replaces the write-from-scratch wording with the order to
+    // complete (or, on a rework, update) that file, in the same lines.
+    let reporte_existente = c.report_path.map(|ruta| {
+        if c.report_is_filled {
+            format!(
+                "el reporte ya está creado y lleno en {ruta}: actualiza lo que cambió, \
+                 no empieces de nuevo ni cambies los ids de los puntos ni los títulos"
+            )
+        } else {
+            format!(
+                "el reporte ya está creado en {ruta}: léelo y edita solo las celdas y \
+                 marcas pendientes, sin reescribir el archivo ni cambiar los ids de los \
+                 puntos ni los títulos"
+            )
+        }
+    });
+    let accion_reporte = match &reporte_existente {
+        Some(f) => format!(
+            "{f}, citando ese SHA, y regístralo antes de declarar reported (entregar \
+             rechaza un reporte que falte o no cite el SHA)"
+        ),
+        None => "escribe el reporte en gestión citando ese SHA y regístralo antes de \
+                 declarar reported (entregar rechaza un reporte que falte o no cite el SHA)"
+            .to_string(),
+    };
+    let accion_solo_lectura = match &reporte_existente {
+        Some(f) => {
+            let capital = format!("{}{}", f[..1].to_uppercase(), &f[1..]);
+            format!("{capital} y avísale a tu PM con su ruta")
+        }
+        None => "Escribe el reporte en gestión y avísale a tu PM con su ruta".to_string(),
+    };
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
             "\n\nTicket de solo lectura ({id}): lee en {dir}, base {base}. \
-             No hagas commit, push, PR, merge ni preview, y no edites el código. Escribe el reporte en gestión \
-             y avísale a tu PM con su ruta; el PM lo verifica y cierra con:\n{cerrar}\n\
+             No hagas commit, push, PR, merge ni preview, y no edites el código. {accion_solo_lectura}; \
+             el PM lo verifica y cierra con:\n{cerrar}\n\
              Los stashes se comparten entre worktrees: no los uses.\n"
         )),
         None => texto.push_str(&format!(
             "\n\nEntrega aislada obligatoria ({id}): trabaja en {dir} sobre {rama}, base {base}. \
-             El checkout principal es compartido. Haz commit de los archivos de tu ticket, escribe el reporte \
-             en gestión citando ese SHA y regístralo antes de declarar reported (entregar rechaza un reporte que \
-             falte o no cite el SHA):\n{entrega}\n\
+             El checkout principal es compartido. Haz commit de los archivos de tu ticket, {accion}:\n{entrega}\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
              del reporte y el PO lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
              Los stashes se comparten entre worktrees: no los uses.\n\
@@ -173,6 +214,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              termina el turno: la sesión se reanuda con el resultado. La ranura pesada ya serializa. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
+            accion = accion_reporte,
         )),
     }
     texto
@@ -200,6 +242,8 @@ mod pruebas {
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -230,6 +274,8 @@ mod pruebas {
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -268,6 +314,8 @@ mod pruebas {
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let linea = linea_entregar(c.helper, c.root, c.id, c.directorio);
@@ -305,6 +353,8 @@ mod pruebas {
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -334,6 +384,8 @@ mod pruebas {
             area: None,
             puntos: Some("- 1: tabla de criterios\n- C1: el prompt lleva la lista"),
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -361,6 +413,8 @@ mod pruebas {
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -386,6 +440,8 @@ mod pruebas {
             area: None,
             puntos: None,
             solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -395,5 +451,134 @@ mod pruebas {
         );
         assert!(texto.contains("No subas el timeout"), "{texto}");
         assert!(texto.contains("va solo al segundo plano"), "{texto}");
+    }
+
+    /// The launcher creates the report before `armar`: the prompt names
+    /// its absolute path and orders completing it in place, instead of
+    /// writing a new report over it. Same wording for a read-only dev.
+    #[test]
+    fn an_existing_report_is_named_and_completed_in_place() {
+        let mut c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            report_path: Some("/g/epic-x/reports/T.md"),
+            report_is_filled: false,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(texto.contains("/g/epic-x/reports/T.md"), "{texto}");
+        assert!(
+            texto.contains("ya está creado en /g/epic-x/reports/T.md"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("léelo y edita solo las celdas y marcas pendientes"),
+            "{texto}"
+        );
+        assert!(texto.contains("sin reescribir el archivo"), "{texto}");
+        assert!(
+            texto.contains("ni cambiar los ids de los puntos ni los títulos"),
+            "{texto}"
+        );
+        assert!(!texto.contains("escribe el reporte"), "{texto}");
+        assert!(!texto.contains("Escribe el reporte"), "{texto}");
+        // Replacing the sentence adds no line to the prompt.
+        c.report_path = None;
+        let sin_reporte = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert_eq!(
+            texto.lines().count(),
+            sin_reporte.lines().count(),
+            "{texto}"
+        );
+        c.report_path = Some("/g/epic-x/reports/T.md");
+        c.solo_lectura = Some("cerrar T");
+        let solo = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            solo.contains("ya está creado en /g/epic-x/reports/T.md"),
+            "{solo}"
+        );
+        assert!(!solo.contains("Escribe el reporte"), "{solo}");
+    }
+
+    /// On a rework the report exists already filled: the prompt orders
+    /// updating what changed, not starting over.
+    #[test]
+    fn a_rework_prompt_orders_updating_the_filled_report() {
+        let devolucion = Devolucion {
+            pedido: "T--PM-a--0",
+            por: "PM-a",
+            causa: "revision-calidad",
+            fecha: "2026-12-22T10:00:00+00:00",
+            motivo: "falta evidencia",
+            sha: "abc1234",
+        };
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            report_path: Some("/g/epic-x/reports/T.md"),
+            report_is_filled: true,
+            devoluciones: &[devolucion],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("ya está creado y lleno en /g/epic-x/reports/T.md"),
+            "{texto}"
+        );
+        assert!(texto.contains("actualiza lo que cambió"), "{texto}");
+        assert!(texto.contains("no empieces de nuevo"), "{texto}");
+        assert!(!texto.contains("celdas y marcas pendientes"), "{texto}");
+        assert!(!texto.contains("escribe el reporte"), "{texto}");
+    }
+
+    /// Without a created report (creation failed) the prompt keeps
+    /// today's write-the-report wording.
+    #[test]
+    fn without_an_existing_report_the_prompt_keeps_the_write_wording() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("escribe el reporte en gestión citando ese SHA"),
+            "{texto}"
+        );
+        assert!(!texto.contains("ya está creado"), "{texto}");
     }
 }
