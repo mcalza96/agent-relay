@@ -439,6 +439,65 @@ pub fn uninstall_service(spec: &ServiceSpec) -> Result<(), String> {
     }
 }
 
+/// What the service machinery says about one installed service: the
+/// service file is written (`instalado`) and the platform holds the
+/// service (`encendido`: a loaded launchd label, an active systemd
+/// unit, an existing Task Scheduler task). The one status reading
+/// `relay motor` already makes at install time, exposed read-only so
+/// `relay setup --check` never grows a second one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EstadoServicio {
+    pub instalado: bool,
+    pub encendido: bool,
+}
+
+/// Reads [`EstadoServicio`] of `spec` through the same platform probes
+/// the install path uses to prove a load (`etiqueta_cargada`,
+/// `systemctl is-active`, `service_exists_windows`) plus the service
+/// file each platform writes. Read-only: nothing is loaded, started
+/// or written.
+#[must_use]
+pub fn estado_servicio(spec: &ServiceSpec) -> EstadoServicio {
+    #[cfg(target_os = "macos")]
+    {
+        let instalado = servicio_home()
+            .map(|home| plist_path(&home, spec).is_file())
+            .unwrap_or(false);
+        EstadoServicio {
+            instalado,
+            encendido: etiqueta_cargada(&spec.label),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let instalado = servicio_home()
+            .map(|home| systemd_unit_path(&home, spec).is_file())
+            .unwrap_or(false);
+        let encendido = systemctl(&["is-active", "--quiet", &systemd_unit_name(spec)])
+            .is_ok_and(|estado| estado.success());
+        EstadoServicio {
+            instalado,
+            encendido,
+        }
+    }
+    #[cfg(windows)]
+    {
+        let existe = service_exists_windows(&spec.label);
+        EstadoServicio {
+            instalado: existe,
+            encendido: existe,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        let _ = spec;
+        EstadoServicio {
+            instalado: false,
+            encendido: false,
+        }
+    }
+}
+
 /// The plist path of `spec` under `home`'s LaunchAgents.
 #[cfg(target_os = "macos")]
 fn plist_path(home: &Path, spec: &ServiceSpec) -> PathBuf {
