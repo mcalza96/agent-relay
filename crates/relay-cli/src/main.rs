@@ -5,8 +5,6 @@
 #![forbid(unsafe_code)]
 use clap::{Arg, ArgAction, Command};
 
-#[path = "cmd/alarma.rs"]
-mod alarma;
 #[path = "cmd/ancla.rs"]
 mod ancla;
 #[path = "cmd/archivar.rs"]
@@ -64,8 +62,6 @@ mod dev_worktree_entregar_probar;
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_mergear.rs"]
 mod dev_worktree_mergear;
-#[path = "cmd/dev_worktree_migrar_descartes.rs"]
-mod dev_worktree_migrar_descartes;
 #[path = "cmd/dev_worktree_preview.rs"]
 mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
@@ -88,8 +84,6 @@ mod focus;
 mod focus_escrituras;
 #[path = "cmd/focus_revision.rs"]
 mod focus_revision;
-#[path = "cmd/fusionar_registro.rs"]
-mod fusionar_registro;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -149,8 +143,6 @@ mod panel_muestra;
 mod pendientes;
 #[path = "cmd/pendientes_secciones.rs"]
 mod pendientes_secciones;
-#[path = "cmd/pr_watch.rs"]
-mod pr_watch;
 #[path = "cmd/presupuesto.rs"]
 mod presupuesto;
 #[path = "cmd/pulso.rs"]
@@ -225,7 +217,6 @@ const EXENTOS_PUERTA: &[&str] = &[
     // ESCANEO-ACOTADO: the guard calls `scan decidir` before every dev
     // shell command; same fail-open local plumbing.
     "scan",
-    "fusionar-registro",
     "verificar",
     "quien",
     "init",
@@ -510,10 +501,6 @@ fn main() {
             let args = remaining(&matches, subcommand);
             tiempos::salir(avisos::run(&args));
         }
-        "alarma" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(alarma::run(&args));
-        }
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(lanzables::run(&args));
@@ -548,7 +535,6 @@ fn main() {
             tiempos::salir(mapa_compactacion::run(&remaining(&matches, subcommand)))
         }
         "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
-        "pr_watch" => tiempos::salir(pr_watch::run(&remaining(&matches, subcommand))),
         "control" => tiempos::salir(control::run(&remaining(&matches, subcommand))),
         "dev_worktree" => {
             let args = remaining(&matches, subcommand);
@@ -593,9 +579,6 @@ fn main() {
         }
         "generar" => {
             tiempos::salir(generar::run(&remaining(&matches, subcommand)));
-        }
-        "fusionar-registro" => {
-            tiempos::salir(fusionar_registro::run(&remaining(&matches, subcommand)));
         }
         "init" => {
             tiempos::salir(init::run(&remaining(&matches, subcommand)));

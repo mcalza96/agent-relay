@@ -62,7 +62,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let entorno = EntornoReal {
         root: resolved.clone(),
-        relay: crate::alarma::relay_para_despertar(),
+        relay: crate::inbox::relay_para_despertar(),
     };
     let envio = Envio {
         clase,

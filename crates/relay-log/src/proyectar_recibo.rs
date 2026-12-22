@@ -316,31 +316,6 @@ pub fn queue_entry_at(root: &Path, id: &str) -> Option<QueueEntry> {
         .find(|e| e.name.strip_suffix(&e.suffix).unwrap_or(&e.name) == id)
 }
 
-/// The discarded queue records of the inbox root `root`, as
-/// `(request id, queue note)` sorted by file name, so no caller walks
-/// `.lanzar` itself.
-#[must_use]
-pub fn discarded_queue_at(root: &Path) -> Vec<(String, String)> {
-    let qdir = root.join(".lanzar");
-    let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(&qdir) {
-        let mut nombres: Vec<String> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".json.discarded"))
-            .collect();
-        nombres.sort();
-        for nombre in nombres {
-            let id = nombre.trim_end_matches(".json.discarded").to_string();
-            let motivo = leer_json(&qdir.join(&nombre))
-                .and_then(|d| d.get("motivo").and_then(Value::as_str).map(str::to_string))
-                .unwrap_or_default();
-            out.push((id, motivo));
-        }
-    }
-    out
-}
-
 /// Every receipt document by id: the single enumeration behind the readers.
 /// With a base, the id set is the table plus the walked files (so a receipt
 /// written after the last import still answers) and each document is the

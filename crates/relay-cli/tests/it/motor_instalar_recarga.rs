@@ -376,7 +376,6 @@ fn recorrido_help_no_crea_ni_cambia_archivos_en_el_home() {
         "dev_worktree",
         "estado",
         "focus",
-        "fusionar-registro",
         "gate_cola",
         "generar",
         "inbox",

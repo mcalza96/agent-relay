@@ -18,7 +18,7 @@ pub use ancestro::{
 pub use arbol::{arbol_fusion, Git, GitCli};
 pub use fusion::{
     empujar, es_fallo_credenciales, fusion, fusion_mecanica, fusion_temporal, mensaje_fusion,
-    misma_fusion, traer_main, union_de_elementos, Mecanica, Regla, VistaPr, FETCH_SIN_CREDENCIALES,
+    misma_fusion, traer_main, Mecanica, Regla, VistaPr, FETCH_SIN_CREDENCIALES,
 };
 pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
 pub use github::{es_repositorio, es_sha40, estado_pr, nombre_origen, retirar_pr, GhCli, PrState};

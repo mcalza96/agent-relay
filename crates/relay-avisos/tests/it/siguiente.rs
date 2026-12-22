@@ -13,7 +13,6 @@ use relay_avisos::siguiente::{
     hechos_de, huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr, Stuck,
 };
 use relay_avisos::terminados::{pasar_terminados, Buzones};
-use relay_avisos::trabados::{abrir, bloqueados};
 use relay_core::epoch_of;
 use relay_harness::sesion::Estado;
 use relay_notify::mailbox::Mailbox;
@@ -757,20 +756,25 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    // Producer 1 (trabados): the last launch of B was blocked.
-    base.execute(
-        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES (?1, ?2, 'h', 's', ?3)",
-        rusqlite::params![
-            "B--PM-x--1",
-            "{\"status\":\"blocked\",\"pm\":\"PM-x\",\"error\":\"instala\"}",
-            "2026-12-07T21:54:00Z",
-        ],
+    // Producer 1: the last launch of B was blocked; the live producer
+    // entry point ensures the ticket commitment with that stuck fact.
+    let hechos_bloqueado = Hechos {
+        stuck: Some(Stuck::BlockedLaunch("B--PM-x--1 (instala)".to_string())),
+        ..Hechos::default()
+    };
+    relay_avisos::compromiso::asegurar_compromiso(
+        &base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder: "PM-x",
+            message_id: "B--PM-x--1",
+            sender: "claude",
+            when: CUANDO,
+            object: "ticket:B",
+            origin: "blocked-launch",
+            facts: &hechos_bloqueado,
+        },
     )
-    .expect("blocked receipt");
-    let vigentes = bloqueados(&base, "claude", &|b| b == "PM-x").expect("blocked");
-    let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("trabados");
-    assert_eq!(lineas.len(), 1, "{lineas:?}");
-    assert_eq!(textos(inbox, "PM-x").len(), 1, "the stuck notice went out");
+    .expect("blocked commitment");
 
     // Producer 2 (terminados): the dev of B ended without delivering.
     std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
@@ -789,7 +793,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     let avisos = pasar_terminados(&base, inbox, ahora_ms, &sesiones, &|_| false, &mut buzones);
     assert_eq!(avisos.len(), 1, "{avisos:?}");
 
-    // One commitment, one immediate notice; both facts merged on the row.
+    // One commitment; both facts merged on the row.
     let rows = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(
         rows.len(),
@@ -803,19 +807,19 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert!(hechos.contains("finished_dev"), "{hechos}");
     assert_eq!(
         textos(inbox, "PM-x").len(),
-        1,
-        "the second producer sent no second encargo"
+        0,
+        "the second producer sent no encargo: the commitment already stood"
     );
 
     // The pass pushes the single action `siguiente` derives (stuck wins).
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     let pm = textos(inbox, "PM-x");
-    assert_eq!(pm.len(), 2, "{pm:?}");
-    assert!(pm[1].contains("quedó bloqueado"), "{}", pm[1]);
+    assert_eq!(pm.len(), 1, "{pm:?}");
+    assert!(pm[0].contains("quedó bloqueado"), "{}", pm[0]);
     assert!(
-        !pm[1].contains("terminó sin entregar"),
+        !pm[0].contains("terminó sin entregar"),
         "one action per push, not one per producer: {}",
-        pm[1]
+        pm[0]
     );
     assert_eq!(
         relay_log::compromiso::abiertos(&base).expect("rows").len(),

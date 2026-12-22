@@ -282,7 +282,8 @@ fn archived_suffix_names_an_exact_mailbox() {
     assert_eq!(send_message(&b, "dev-A", "[aviso] first b", "T2"), "M-51");
 }
 
-/// Port of `pr_watch._already_delivered` / `_aviso_pr_ya_emitido`: the PO
+/// Port of the former Python PR-watch `_already_delivered` /
+/// `_aviso_pr_ya_emitido`: the PO
 /// mailbox (live or archived) answers alone; `any_mailbox` also reads the others.
 #[test]
 fn token_delivered_po_archived_and_any_mailbox() {

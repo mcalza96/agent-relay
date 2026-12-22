@@ -55,7 +55,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("repo_de", &["relay-config/src/rutas.rs"]),
     ("tomar", &["relay-cli/src/cmd/args.rs"]),
     ("flag", &["relay-cli/src/cmd/args.rs"]),
-    ("relay_para_despertar", &["relay-cli/src/cmd/alarma.rs"]),
+    ("relay_para_despertar", &["relay-cli/src/cmd/inbox.rs"]),
     // NR-NOMBRES-Y-ESTADO: one rule per name/state concept in
     // `relay-core/src/names.rs`. No `fn nombre_valido` may exist anywhere
     // (adapter names use `adapter_name_valid`, path segments use
@@ -1234,7 +1234,6 @@ fn no_test_launches_relay_outside_testkit_bin() {
     const OWNER: &str = "relay-core/src/testkit/bin.rs";
 
     const LINEA_BASE: &[&str] = &[
-        "relay-cli/tests/it/alarma.rs",
         "relay-cli/tests/it/ancla.rs",
         "relay-cli/tests/it/away.rs",
         "relay-cli/tests/it/baseline.rs",
@@ -1282,10 +1281,8 @@ fn no_test_launches_relay_outside_testkit_bin() {
         "relay-cli/tests/it/mapa_preparar.rs",
         "relay-cli/tests/it/mapa_racha.rs",
         "relay-cli/tests/it/mapa_uso.rs",
-        "relay-cli/tests/it/migrar_descartes_cli.rs",
         "relay-cli/tests/it/motor_unico.rs",
         "relay-cli/tests/it/orca_vistas_cli.rs",
-        "relay-cli/tests/it/pr_watch_scan_cli.rs",
         "relay-cli/tests/it/pulso_cli.rs",
         "relay-cli/tests/it/raiz_symlink.rs",
         "relay-cli/tests/it/recordatorio_po.rs",
@@ -1334,9 +1331,7 @@ fn no_test_launches_relay_outside_testkit_bin() {
         "relay-cli/tests/it/mapa_compactacion_cli.rs",
         "relay-cli/tests/it/mapa_preparar.rs",
         "relay-cli/tests/it/mapa_uso.rs",
-        "relay-cli/tests/it/migrar_descartes_cli.rs",
         "relay-cli/tests/it/orca_vistas_cli.rs",
-        "relay-cli/tests/it/pr_watch_scan_cli.rs",
         "relay-cli/tests/it/pulso_cli.rs",
         "relay-cli/tests/it/raiz_symlink.rs",
         "relay-cli/tests/it/recursos_ranuras.rs",

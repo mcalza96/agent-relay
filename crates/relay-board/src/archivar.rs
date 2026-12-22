@@ -295,16 +295,3 @@ pub fn viejas_por_mes(
     let _ = (nombre, ahora);
     (quedan, por_mes.into_iter().collect())
 }
-
-/// Stamp for the launch-log backup name (`%Y%m%d-%H%M%S`, UTC).
-pub fn sello_respaldo(epoch: f64) -> String {
-    let e = epoch as i64;
-    let (y, m, d) = relay_core::tiempo::civil_desde_dias(e.div_euclid(86400));
-    let resto = e.rem_euclid(86400);
-    format!(
-        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
-        resto / 3600,
-        (resto / 60) % 60,
-        resto % 60
-    )
-}

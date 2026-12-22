@@ -63,7 +63,6 @@ fn comandos() -> Vec<&'static str> {
         "estado",
         "focus",
         "frontera",
-        "fusionar-registro",
         "gate_cola",
         "generar",
         "harness",
@@ -117,7 +116,6 @@ fn codigos_de_help_no_cambian() {
     estado 0
     focus 0
     frontera 2
-    fusionar-registro 0
     gate_cola 0
     generar 0
     harness 2
@@ -146,6 +144,9 @@ fn codigos_de_help_no_cambian() {
 fn desconocidos_nunca_delegan_a_python() {
     let tmp = tempfile::tempdir().expect("tempdir");
     for comando in [
+        "pr_watch",
+        "alarma",
+        "fusionar-registro",
         "barrido",
         "barrido_maquina",
         "frontera",
@@ -178,14 +179,7 @@ fn superficie_en_ingles_y_sin_alias() {
     let salida = cmd.output().expect("el binario relay corre");
     assert_eq!(salida.status.code(), Some(0));
     let texto = String::from_utf8_lossy(&salida.stdout).into_owned();
-    for nombre in [
-        "generar",
-        "fusionar-registro",
-        "quien",
-        "verificar",
-        "request",
-        "log",
-    ] {
+    for nombre in ["generar", "quien", "verificar", "request", "log"] {
         assert!(texto.contains(nombre), "falta {nombre}");
     }
     // RUST-44: no Spanish aliases come back with the cut.

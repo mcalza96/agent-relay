@@ -4,7 +4,7 @@
 //! [`GitHub`] is the injected seam: production shells out ([`GhCli`]),
 //! tests use [`relay_core::entorno::testkit::FakeGitHub`]. The checks in
 //! [`validar_identidad`] and [`filtrar_abiertas`] are the byte-identical
-//! port of `pr_watch.pull_identity` / `_pulls`: every rejection keeps the
+//! port of the former Python PR-watch `pull_identity` / `_pulls`: every rejection keeps the
 //! exact Spanish wording, like `relay-rules` does for its rules.
 
 use relay_core::ids::NumeroPr;
@@ -280,7 +280,7 @@ pub fn nombre_origen(url: &str) -> Option<String> {
     es_repositorio(nombre).then(|| nombre.to_string())
 }
 
-/// Forty lowercase hex digits, like `pr_watch.SHA`.
+/// Forty lowercase hex digits (a commit SHA).
 #[must_use]
 pub fn es_sha40(texto: &str) -> bool {
     texto.len() == 40

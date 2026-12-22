@@ -67,7 +67,6 @@ fn los_comandos_con_texto_propio_responden_lo_mismo_en_ayuda_y_en_mal_uso() {
         "detener",
         "entregar",
         "mergear",
-        "migrar-descartes",
         "registrar-pr",
         "registrar-preview",
         "retener",

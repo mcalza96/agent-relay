@@ -235,7 +235,7 @@ fn help_con_argumentos_completos_no_ejecuta_ninguna_accion() {
 /// CAUSAS-Y-DESCARTE (13:02): a notice only names `dev_worktree` commands
 /// the binary actually has. Scan the aviso-producing crates' sources for
 /// `dev_worktree <token>` and require the token on the live action list
-/// (plus the internal `migrar-descartes` and the `unknown dev_worktree
+/// (plus the `unknown dev_worktree
 /// action` phrase).
 #[test]
 fn notices_only_name_live_dev_worktree_actions() {
@@ -255,7 +255,6 @@ fn notices_only_name_live_dev_worktree_actions() {
         "reubicar",
         "revisar",
         "soltar",
-        "migrar-descartes",
         "action",
     ];
     fn escanea(dir: &std::path::Path, offenders: &mut Vec<String>) {
