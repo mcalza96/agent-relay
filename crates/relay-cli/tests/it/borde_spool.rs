@@ -43,18 +43,35 @@ fn a_report_with_the_store_down_waits_in_the_spool_and_replays_in_order() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    // The store comes back; the next successful report replays what was
-    // kept, in order. The trigger is a report of another session: its own
-    // report lands after the drain, so it cannot mask a wrong replay
-    // order for ses-1. (A full `avisos pasar` replays too, but on a
-    // low-disk gate its pass sizes the machine's disk with `du` for up to
-    // ~30 s; the spool drain this test owns needs none of that.)
+    // The store comes back; the motor pass replays what was kept, in
+    // order. This test owns the spool drain in `pasar`
+    // (crates/relay-avisos/src/drenar.rs), so the trigger stays a full
+    // `avisos pasar`, not a `borde` report: another drain site would
+    // replay the spool too, and then deleting the drain in `pasar`
+    // would fail no test here.
+    // To keep the pass from sizing the machine's disk with `du` (up to
+    // ~30 s on a low-disk gate), reserve today's `disco-bajo:<dia>` key
+    // first: `disco::ya_avisado` (disco.rs) reads that same reserved key
+    // with the day `pasar` computes from `fmt_cuando`, so both readings
+    // agree and the pass skips the measuring after the drain. Reserve
+    // tomorrow too, in case the test crosses midnight between here and
+    // the pass.
     std::fs::remove_dir_all(inbox.join(".relay").join("eventos.db")).expect("unblock");
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
-    let pasar = borde(&inbox, "ses-2", "working");
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_secs() as i64;
+    for desface in [0_i64, 86_400] {
+        let dia = &relay_core::fmt_cuando(ahora + desface)[..10];
+        relay_log::buzon::reservar(&base, "tecnica", &format!("disco-bajo:{dia}"))
+            .expect("reserve today's low-disk notice key");
+    }
+    let root = inbox.to_string_lossy().into_owned();
+    let pasar = relay(&inbox, &["avisos", "pasar", "--inbox", root.as_str()]);
     assert!(
         pasar.status.success(),
-        "replaying call: {:?}",
+        "avisos pasar: {:?}",
         String::from_utf8_lossy(&pasar.stderr)
     );
     let estado = relay_log::estado_agente::todos(&base)
@@ -65,9 +82,8 @@ fn a_report_with_the_store_down_waits_in_the_spool_and_replays_in_order() {
         Some("working"),
         "the spool was not replayed, or not in order (idle after working)"
     );
-    // Once: a second successful report finds nothing to replay and
-    // changes nothing.
-    let otra = borde(&inbox, "ses-2", "working");
+    // Once: a second pass finds nothing to replay and changes nothing.
+    let otra = relay(&inbox, &["avisos", "pasar", "--inbox", root.as_str()]);
     assert!(otra.status.success(), "second call");
     let estado = relay_log::estado_agente::todos(&base)
         .get("ses-1")
