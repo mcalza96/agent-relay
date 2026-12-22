@@ -313,11 +313,15 @@ pub const TOPE_LANZAMIENTO_S: f64 = 900.0;
 /// (`lanzador::reserva::escribir`: row and `.json.discarded` file land in
 /// the same step) instead of a hand `fs::write`. The clock stays the claim
 /// file mtime; a fileless row falls back to its projection `ts`.
-pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> {
+pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> (Vec<String>, u64) {
     let mut vencidos = Vec::new();
+    // Lock wait in milliseconds (PASADA-CUENTA-REAL): the flock blocks
+    // until the holder releases, and that wait is part of the pass time.
+    let marca_candado = std::time::Instant::now();
     let Ok(_candado) = relay_request::candado::candado_lanzar(root) else {
-        return vencidos;
+        return (vencidos, ms_de(marca_candado.elapsed()));
     };
+    let ms_candado = ms_de(marca_candado.elapsed());
     let base = relay_engine_base::receipt_base::base(root);
     let dir = root.join(".lanzar");
     for entry in relay_log::show_queue(base.as_ref(), root) {
@@ -396,7 +400,12 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
         );
         vencidos.push(id);
     }
-    vencidos
+    (vencidos, ms_candado)
+}
+
+/// Whole milliseconds of a duration, saturating (the pass account's unit).
+fn ms_de(duracion: std::time::Duration) -> u64 {
+    duracion.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
 /// A `delivered` receipt without `project` belongs to no project tick, so
@@ -459,17 +468,48 @@ fn aviso_sin_project(ctx: &mut Contexto, id: &str, datos: &mut Value) -> bool {
     true
 }
 
-/// One pass over `recibos`: true when some receipt changed.
+/// What one [`pasar`] did, counted truthfully per rule (PASADA-CUENTA-REAL):
+/// applied effects, failed rules and normal waits are different outcomes
+/// and are never merged into one another.
+#[derive(Debug, Default)]
+pub struct InformePasada {
+    /// True when some receipt changed (the pass's historical answer).
+    pub avance: bool,
+    /// Effects applied without error (a rule applied, a stale mark
+    /// retired, the no-project notice opened).
+    pub aplicadas: u32,
+    /// Rules that returned [`Falla::Error`], one per receipt.
+    pub fallidas: u32,
+    /// Rules that returned [`Falla::Espera`]: a normal wait (the SHA is
+    /// not on main yet, the session is still busy), never a failure.
+    pub esperas: u32,
+    /// Tickets acted on (applied, failed or waiting), in pass order.
+    pub objetos: Vec<String>,
+    /// One line per failed rule, naming rule and receipt: the motor log
+    /// carries them so the failure is visible in the pass line.
+    pub fallos: Vec<String>,
+    /// Wall time per rule name, milliseconds.
+    pub ms_regla: BTreeMap<String, u64>,
+    /// Launch-lock wait of the expired-claims sweep, milliseconds.
+    pub ms_candado: u64,
+}
+
+/// One pass over `recibos`; the returned [`InformePasada`] says what it
+/// did. `avance` keeps the historical meaning: some receipt changed.
 pub fn pasar(
     ctx: &mut Contexto,
     recibos: &[(String, Value)],
     entradas: &BTreeMap<String, Value>,
     proyecto: &dyn Fn(&str) -> Proyecto,
     reglas: &mut [&mut dyn Regla],
-) -> bool {
+) -> InformePasada {
     // C3 runs with every motor pass: expired `launching` claims never reach a
     // receipt, so they are reaped here instead of in a receipt rule.
-    let _ = vencer_lanzamientos(ctx.inbox, ctx.ahora, TOPE_LANZAMIENTO_S);
+    let (_, ms_candado) = vencer_lanzamientos(ctx.inbox, ctx.ahora, TOPE_LANZAMIENTO_S);
+    let mut informe = InformePasada {
+        ms_candado,
+        ..InformePasada::default()
+    };
     let mut avance = false;
     let mut vistos: BTreeMap<String, Proyecto> = BTreeMap::new();
     for (id, original) in recibos {
@@ -480,6 +520,10 @@ pub fn pasar(
                 && aviso_sin_project(ctx, id, &mut datos)
             {
                 avance = true;
+                informe.aplicadas += 1;
+                informe
+                    .objetos
+                    .push(texto_lleno(&datos, "ticket").unwrap_or(id).to_string());
             }
             continue;
         };
@@ -503,6 +547,10 @@ pub fn pasar(
                 let quitar: Vec<&str> = std::iter::once("excepcion").chain(MARCAS_AVISO).collect();
                 datos = ctx.proyectar(&datos, json!({}), &quitar);
                 avance = true;
+                informe.aplicadas += 1;
+                informe
+                    .objetos
+                    .push(ticket_de(entry, &datos, id).to_string());
             }
         }
         if let Some(espera) = datos
@@ -524,6 +572,10 @@ pub fn pasar(
             }
             datos = ctx.proyectar(&datos, json!({}), &["espera"]);
             avance = true;
+            informe.aplicadas += 1;
+            informe
+                .objetos
+                .push(ticket_de(entry, &datos, id).to_string());
         }
         let vigente = datos.get("excepcion").cloned().unwrap_or(Value::Null);
         let mut pendiente_pm = texto_lleno(&vigente, "regla").is_some()
@@ -548,6 +600,7 @@ pub fn pasar(
                 continue;
             }
             let antes = datos.get("espera").cloned();
+            let marca_regla = std::time::Instant::now();
             let resultado = regla.aplica(ctx, entry, &mut datos).and_then(|aplica| {
                 if aplica {
                     regla.avanzar(ctx, entry, &mut datos).map(|()| true)
@@ -555,15 +608,25 @@ pub fn pasar(
                     Ok(false)
                 }
             });
+            *informe.ms_regla.entry(nombre.to_string()).or_default() +=
+                ms_de(marca_regla.elapsed());
             match resultado {
                 Ok(false) => {
                     if datos.get("espera").cloned() != antes {
                         avance = true;
+                        informe.aplicadas += 1;
+                        informe
+                            .objetos
+                            .push(ticket_de(entry, &datos, id).to_string());
                     }
                     continue;
                 }
                 Ok(true) => {
                     avance = true;
+                    informe.aplicadas += 1;
+                    informe
+                        .objetos
+                        .push(ticket_de(entry, &datos, id).to_string());
                     // It happened: drop the wait seen before the rule, never the
                     // one the rule itself just wrote (`resume`).
                     if antes.as_ref().is_some_and(|e| !e.is_null())
@@ -585,8 +648,18 @@ pub fn pasar(
                     }
                     aplazar(ctx, entry, &mut datos, id, nombre, (&tipo, &de, &motivo));
                     avance = true;
+                    // A normal wait, counted apart: never a failure.
+                    informe.esperas += 1;
+                    informe
+                        .objetos
+                        .push(ticket_de(entry, &datos, id).to_string());
                 }
                 Err(Falla::Error(motivo)) => {
+                    informe.fallidas += 1;
+                    informe.fallos.push(format!("{nombre} {id}: {motivo}"));
+                    informe
+                        .objetos
+                        .push(ticket_de(entry, &datos, id).to_string());
                     excepcion(ctx, entry, &mut datos, id, nombre, &motivo);
                     if reintento {
                         seguimiento(ctx, entry, &mut datos, id, ajustes.tope_s);
@@ -597,7 +670,8 @@ pub fn pasar(
             break;
         }
     }
-    avance
+    informe.avance = avance;
+    informe
 }
 
 #[cfg(test)]
@@ -670,7 +744,8 @@ mod tests {
                     tope_s: 900.0,
                 },
                 &mut reglas,
-            );
+            )
+            .avance;
             assert!(cambio || !efe.avisos.is_empty());
         }
         assert_eq!(
@@ -737,5 +812,133 @@ mod tests {
             &mut reglas,
         );
         assert!(efe.avisos.is_empty(), "only delivered orphans are noticed");
+    }
+
+    /// A scripted rule for the pass account (PASADA-CUENTA-REAL).
+    #[derive(Clone, Copy)]
+    enum ModoRegla {
+        NoAplica,
+        Aplica,
+        Espera,
+        Falla,
+    }
+
+    struct ReglaGuion {
+        nombre: &'static str,
+        modo: ModoRegla,
+    }
+
+    impl Regla for ReglaGuion {
+        fn nombre(&self) -> &'static str {
+            self.nombre
+        }
+
+        fn aplica(
+            &mut self,
+            _ctx: &mut Contexto,
+            _entry: &Value,
+            _datos: &mut Value,
+        ) -> Result<bool, Falla> {
+            Ok(!matches!(self.modo, ModoRegla::NoAplica))
+        }
+
+        fn avanzar(
+            &mut self,
+            _ctx: &mut Contexto,
+            _entry: &Value,
+            _datos: &mut Value,
+        ) -> Result<(), Falla> {
+            match self.modo {
+                ModoRegla::Aplica | ModoRegla::NoAplica => Ok(()),
+                ModoRegla::Espera => Err(Falla::Espera {
+                    tipo: "merge".into(),
+                    de: Value::Null,
+                    motivo: "sha not on main yet".into(),
+                }),
+                ModoRegla::Falla => Err(Falla::Error("rojo de prueba".into())),
+            }
+        }
+    }
+
+    /// One delivered receipt over one scripted rule: the pass account.
+    fn informe_de(modo: ModoRegla) -> InformePasada {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        let id = "T-1--PM-x--001";
+        let mut efe = Efe::default();
+        let datos = json!({"id": id, "ticket": "T-1", "status": "delivered",
+                           "project": "/repo", "commit": "abc123"});
+        let recibos = vec![(id.to_string(), datos)];
+        let entradas: BTreeMap<String, Value> = BTreeMap::from([(
+            id.to_string(),
+            json!({"id": id, "ticket": "T-1", "pm": "PM-x"}),
+        )]);
+        let mut regla = ReglaGuion {
+            nombre: "guion-x",
+            modo,
+        };
+        let mut reglas: [&mut dyn Regla; 1] = [&mut regla];
+        let mut ctx = Contexto {
+            inbox: &inbox,
+            ahora: 1_700_000_100.0,
+            po: "po",
+            efectos: &mut efe,
+        };
+        pasar(
+            &mut ctx,
+            &recibos,
+            &entradas,
+            &|_| Proyecto {
+                encendido: true,
+                tope_s: 900.0,
+            },
+            &mut reglas,
+        )
+    }
+
+    #[test]
+    fn a_failed_rule_sums_a_failure_and_names_rule_and_receipt() {
+        let informe = informe_de(ModoRegla::Falla);
+        assert_eq!(informe.fallidas, 1, "{informe:?}");
+        assert_eq!(informe.aplicadas, 0, "{informe:?}");
+        assert_eq!(informe.esperas, 0, "{informe:?}");
+        assert_eq!(informe.fallos.len(), 1, "{informe:?}");
+        assert!(
+            informe.fallos[0].contains("guion-x") && informe.fallos[0].contains("T-1--PM-x--001"),
+            "the failure line names rule and receipt: {}",
+            informe.fallos[0]
+        );
+        assert_eq!(informe.objetos, vec!["T-1".to_string()], "{informe:?}");
+        assert!(informe.ms_regla.contains_key("guion-x"), "{informe:?}");
+    }
+
+    #[test]
+    fn a_normal_wait_is_counted_apart_not_as_failure() {
+        let informe = informe_de(ModoRegla::Espera);
+        assert_eq!(informe.esperas, 1, "{informe:?}");
+        assert_eq!(informe.fallidas, 0, "{informe:?}");
+        assert_eq!(informe.aplicadas, 0, "{informe:?}");
+        assert!(informe.fallos.is_empty(), "{informe:?}");
+        assert_eq!(informe.objetos, vec!["T-1".to_string()], "{informe:?}");
+    }
+
+    #[test]
+    fn an_applied_rule_counts_applied() {
+        let informe = informe_de(ModoRegla::Aplica);
+        assert_eq!(informe.aplicadas, 1, "{informe:?}");
+        assert_eq!(informe.fallidas, 0, "{informe:?}");
+        assert_eq!(informe.esperas, 0, "{informe:?}");
+        assert!(informe.avance, "{informe:?}");
+    }
+
+    #[test]
+    fn a_pass_without_effects_counts_zero() {
+        let informe = informe_de(ModoRegla::NoAplica);
+        assert_eq!(informe.aplicadas, 0, "{informe:?}");
+        assert_eq!(informe.fallidas, 0, "{informe:?}");
+        assert_eq!(informe.esperas, 0, "{informe:?}");
+        assert!(!informe.avance, "{informe:?}");
+        assert!(informe.objetos.is_empty(), "{informe:?}");
     }
 }
