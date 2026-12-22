@@ -593,6 +593,13 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             // project with new order events runs a pass, scoped to the
             // tickets they name.
             let fin = std::time::Instant::now() + std::time::Duration::from_secs(cada);
+            // Each due object is looked at at most once in this wait: a
+            // scoped pass that did not take it out of due (skipped, or its
+            // ladder errored) would otherwise be handed the same earliest
+            // object forever and spin here, never reaching the events or
+            // the periodic full pass that owns it as fallback.
+            let mut vistos: std::collections::BTreeSet<(PathBuf, String)> =
+                std::collections::BTreeSet::new();
             while std::time::Instant::now() < fin {
                 tokio::time::sleep(SONDEO).await;
                 // MOTOR-TIEMPO-DATOS: the next wake-up is `min(vence_ts)`.
@@ -606,10 +613,13 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 // only full pass. An expiry whose object names no ticket
                 // keeps the old full-pass wake as its only fallback.
                 while let Some(v) = cursores.vencido(casa, ahora_s) {
-                    let ticket = v
-                        .objeto
-                        .strip_prefix("ticket:")
-                        .filter(|t| !t.is_empty());
+                    if !vistos.insert((v.gestion.clone(), v.objeto.clone())) {
+                        // Already looked at in this wait and still the
+                        // earliest due: leave it to the periodic full
+                        // pass and move on to the events below.
+                        break;
+                    }
+                    let ticket = v.objeto.strip_prefix("ticket:").filter(|t| !t.is_empty());
                     let Some(ticket) = ticket else {
                         vencimiento_sig = Some(v.objeto);
                         break;

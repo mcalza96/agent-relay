@@ -1052,9 +1052,18 @@ fn pasar_compromisos(
             continue;
         };
         // Scoped pass: a due row outside the scope is not even re-armed;
-        // its own project's expiry or the periodic pass will take it.
+        // its own project's expiry or the periodic pass will take it. The
+        // scope is compared against the row's own object (`ticket:<T>` —
+        // what the expiry named), not `ticket_de`: that is `por_resultado`
+        // and answers None for a dev-asked row (`de` a dev, `para` not),
+        // which this pass must still look at and re-arm.
         if let Some(tickets) = solo {
-            if !ticket_de(&e).is_some_and(|t| tickets.contains(t)) {
+            let en_alcance = e
+                .objeto
+                .as_deref()
+                .and_then(|o| o.strip_prefix("ticket:"))
+                .is_some_and(|t| tickets.contains(t));
+            if !en_alcance {
                 continue;
             }
         }

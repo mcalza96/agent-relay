@@ -465,7 +465,7 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
                 let efectos = relay_engine::efectos_motor::EfectosMotor::new(&raiz);
                 let terminado =
                     |de: &str| relay_engine::destinatario_envio::dev_terminado(&raiz, de);
-                if let Ok(rep) = relay_avisos::drenar::pasar_acotado(
+                match relay_avisos::drenar::pasar_acotado(
                     &base,
                     &raiz,
                     ahora as i64,
@@ -473,8 +473,19 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
                     &terminado,
                     &novedad.alcance.0,
                 ) {
-                    anotar_log(casa, &rep.lineas);
-                    reporte.alarmas += u32::try_from(rep.escalados).unwrap_or(u32::MAX);
+                    Ok(rep) => {
+                        anotar_log(casa, &rep.lineas);
+                        reporte.alarmas += u32::try_from(rep.escalados).unwrap_or(u32::MAX);
+                    }
+                    // Never dropped silently: the failure is named in
+                    // motor.log and the account, and this pass ends — the
+                    // motor does not retry it at once (its next look is at
+                    // the periodic full pass).
+                    Err(e) => {
+                        let linea = format!("pasar_acotado {nombre}: {e}");
+                        anotar_log(casa, std::slice::from_ref(&linea));
+                        reporte.fallos.push(linea);
+                    }
                 }
             }
         }
@@ -1180,6 +1191,64 @@ mod pasada_compartida {
         assert_eq!(reporte.motivo, "evento", "{reporte:?}");
         assert_eq!(reporte.efectos_fallidos, 1, "{reporte:?}");
         assert_eq!(reporte.efectos_ok, 0, "{reporte:?}");
+    }
+
+    /// VENCIMIENTO-ACOTADO (review round 1): an error of the scoped
+    /// commitments ladder is not dropped — it is named in `motor.log` and
+    /// in the pass account, and the pass still ends (no immediate retry).
+    #[test]
+    fn scoped_pass_logs_a_commitments_error_instead_of_dropping_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo, gestion) = proyecto(tmp.path(), "a");
+        {
+            let base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap();
+            relay_log::compromiso::abrir(
+                &base,
+                "PM-x",
+                "M-1",
+                "lanzador",
+                "2026-01-01T00:00:00Z",
+                Some("ticket:S-1"),
+                1,
+            )
+            .unwrap();
+            // `obtener` reads `cierre`; without the column the ladder
+            // errors after `vencidos` has named the due row.
+            base.execute_batch("ALTER TABLE compromiso RENAME COLUMN cierre TO cierre_x")
+                .unwrap();
+        }
+        let novedad = relay_engine_servicio::novedades::Novedad {
+            gestion: gestion.clone(),
+            repo: repo.to_string_lossy().into_owned(),
+            alcance: relay_engine_servicio::novedades::Alcance(["S-1".to_string()].into()),
+        };
+        let mut guion = PasoGuion {
+            ok: 0,
+            fallidos: 0,
+            esperas: 0,
+        };
+        let reporte = tick_acotado(TickAcotado {
+            casa: &casa,
+            ahora: AHORA as f64,
+            novedades: &[novedad],
+            motivo: "vencimiento",
+            vence_objeto: Some("ticket:S-1"),
+            avisos: &mut SinAvisos,
+            reconciliar: None,
+            motor: Some(&mut guion),
+        });
+        assert!(
+            reporte.fallos.iter().any(|f| f.contains("pasar_acotado")),
+            "the account names the scoped ladder failure: {:?}",
+            reporte.fallos
+        );
+        let log = std::fs::read_to_string(casa.join("motor.log")).unwrap_or_default();
+        assert!(
+            log.contains("pasar_acotado"),
+            "motor.log names the scoped ladder failure: {log}"
+        );
     }
 
     /// A write between two readers of one pass (a STATUS edit, a ticket

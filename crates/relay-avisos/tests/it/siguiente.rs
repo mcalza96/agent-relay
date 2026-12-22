@@ -498,11 +498,7 @@ fn vence_ts(inbox: &Path, para: &str, id: &str) -> Option<i64> {
     .expect("row")
 }
 
-fn pasa_acotada_t(
-    inbox: &Path,
-    t: i64,
-    tickets: &[&str],
-) -> relay_avisos::drenar::Reporte {
+fn pasa_acotada_t(inbox: &Path, t: i64, tickets: &[&str]) -> relay_avisos::drenar::Reporte {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let tickets: std::collections::BTreeSet<String> =
         tickets.iter().map(|t| t.to_string()).collect();
@@ -618,6 +614,79 @@ fn scoped_pass_does_not_walk_other_tickets() {
     assert!(
         vence_ts(inbox, "PM-x", "M-10").expect("due") <= t0 + PLAZO_SECS,
         "still due for its own pass"
+    );
+}
+
+/// VENCIMIENTO-ACOTADO (review round 1): a due row asked by a dev
+/// (`de` = dev-T, `para` = PM-x, object `ticket:T`) is in the scope its
+/// object names even though `ticket_de`/`por_resultado` answers None for
+/// it: one scoped look terminates, re-arms the row a term out, and the
+/// following event (the delivery) is still attended on the next look.
+#[test]
+fn scoped_pass_looks_at_and_rearms_a_dev_asked_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+        relay_log::compromiso::abrir(
+            &base,
+            "PM-x",
+            "M-7",
+            "dev-T",
+            CUANDO,
+            Some("ticket:T"),
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .expect("open dev-asked commitment");
+    }
+    let t0 = epoch_of(CUANDO).expect("epoch");
+    let debido = t0 + PLAZO_SECS;
+
+    pasa_acotada_t(inbox, debido, &["T"]);
+    assert_eq!(
+        vence_ts(inbox, "PM-x", "M-7"),
+        Some(debido + PLAZO_SECS),
+        "the dev-asked due row was looked at and re-armed, not skipped"
+    );
+    assert_eq!(
+        relay_log::compromiso::vencido_objeto(
+            &relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db"),
+            debido
+        )
+        .expect("query"),
+        None,
+        "no due commitment remains for the motor to spin on"
+    );
+
+    // The following event is attended: the delivery closes the row.
+    {
+        const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+        let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+        let id = relay_core::ids::PedidoId::nuevo("T--PM-x--1").expect("pedido id");
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &serde_json::json!({
+                "ticket": "T", "branch": "dev/T--PM-x--1",
+                "base": BASE, "intento": "I-1", "session": "ses_1",
+                "status": "en_gate", "commit": HEAD, "por": "test",
+                "_ruta": inbox.join(".lanzar/T--PM-x--1.delivery").to_string_lossy(),
+            }),
+            "2026-12-12T00:00:00Z",
+            "test",
+            "e-9-0",
+        )
+        .expect("receipt write");
+    }
+    pasa_acotada_t(inbox, debido + PLAZO_SECS, &["T"]);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    assert!(
+        relay_log::compromiso::abiertos(&base)
+            .expect("rows")
+            .is_empty(),
+        "the delivered ticket's dev-asked commitment closed on the scoped pass"
     );
 }
 
