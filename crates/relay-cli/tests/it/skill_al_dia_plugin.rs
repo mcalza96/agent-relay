@@ -58,7 +58,7 @@ fn skill_clone(base: &Path) -> PathBuf {
             "remote",
             "add",
             "origin",
-            &relay_core::fs::url_git_local(&origin),
+            &relay_core::testkit::repo::url_git_local(&origin),
         ],
     );
     git(&seed, &["push", "-q", "origin", "main"]);

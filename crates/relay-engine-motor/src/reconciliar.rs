@@ -30,8 +30,8 @@ use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
 use relay_core::json::texto_lleno;
+use relay_engine_servicio::child_runner::{ChildOutcome, ChildRunner};
 use relay_engine_servicio::forja_memo::{ForjaMemo, ListadoForja};
-use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 pub const MAIN: &str = "refs/remotes/origin/main";
@@ -521,27 +521,8 @@ fn duenos_del_registro(inbox: &Path) -> BTreeMap<String, String> {
 
 /// One pass over a gestion's mailbox: reads, decides, applies. Returns one
 /// line per effect for the motor log, and the notices for failed effects.
-/// its own thread-local [`MemoriaFallos`]: within this motor process an
-/// effect that already failed over the current receipt contents is skipped
-/// silently instead of retried every pass.
-pub fn pasar(
-    inbox: &Path,
-    vista: &dyn Vista,
-    ejecutor: &mut dyn Ejecutor,
-    ahora: f64,
-) -> (Vec<String>, Vec<Aviso>) {
-    thread_local! {
-        static MEMORIA: RefCell<MemoriaFallos> = RefCell::new(MemoriaFallos::nuevo());
-    }
-    MEMORIA.with(|memoria| {
-        let mut memoria = memoria.borrow_mut();
-        let salida = pasar_con_memoria(inbox, vista, ejecutor, ahora, &mut memoria);
-        (salida.lineas, salida.avisos)
-    })
-}
-
-/// [`pasar`] over an explicit [`MemoriaFallos`]: skipped failures count as
-/// `omitidos` instead of running again.
+/// An effect that already failed over the current receipt contents counts
+/// as `omitidos` in [`MemoriaFallos`] instead of running again.
 pub fn pasar_con_memoria(
     inbox: &Path,
     vista: &dyn Vista,
@@ -1187,7 +1168,7 @@ pub trait Paso {
 
 /// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
 pub struct PasoReal<'a> {
-    /// Child runner shared with the legacy pass.
+    /// Child runner shared with the motor rules.
     pub runner: &'a mut dyn ChildRunner,
     /// The `relay` executable.
     pub relay: PathBuf,

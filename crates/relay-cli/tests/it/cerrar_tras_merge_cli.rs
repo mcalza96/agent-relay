@@ -157,18 +157,18 @@ fn without_a_pm_the_merge_sends_the_po_nothing() {
 /// Runs the motor's `relay dev_worktree …` children over the test world.
 struct Children<'a>(&'a Mundo, u32);
 
-impl relay_engine_servicio::legacy_pass::ChildRunner for Children<'_> {
+impl relay_engine_servicio::child_runner::ChildRunner for Children<'_> {
     fn run_pass(
         &mut self,
         argv: &[String],
         _timeout_secs: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
         self.1 += 1;
         // argv: relay dev_worktree <action> <root> <rest…>
         let mut args = vec![argv[2].as_str()];
         args.extend(argv[4..].iter().map(String::as_str));
         let (code, _, output) = self.0.cli(&args);
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code,
             output,
             timed_out: false,

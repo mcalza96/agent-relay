@@ -5,8 +5,8 @@
 //! from `aplicar`, never a second table: it runs the event against a minimal
 //! probe order built in the queried state and reports whether `aplicar`
 //! accepts it. A new state or event keeps compiling here by construction;
-//! `state_name`/`event_name` stay exhaustive so they still break the build
-//! until the new case is covered, the same pattern `transicion.rs` uses.
+//! `Estado::nombre`/`Evento::nombre` stay exhaustive so they still break
+//! the build until the new case is covered, as `transicion.rs` does.
 //!
 //! Single writer: `relay-log` is the only crate that opens `eventos.db`
 //! read-write (SQLite WAL). The motor writes through it (`registrar`,
@@ -28,58 +28,6 @@ pub const SINGLE_WRITER_CRATE: &str = "relay-log";
 /// Mirrors `relay-log`'s store name; `relay-core` cannot depend on `relay-log`
 /// (that would be a cycle), so the value lives here as contract.
 pub const EVENT_STORE_FILE: &str = "eventos.db";
-
-/// Short stable name of a state. Exhaustive: a new state breaks the build.
-#[must_use]
-pub fn state_name(state: &Estado) -> &'static str {
-    match state {
-        Estado::Alta => "Alta",
-        Estado::Encolado => "Encolado",
-        Estado::Trabajando => "Trabajando",
-        Estado::Entregado => "Entregado",
-        Estado::EnRevision => "EnRevision",
-        Estado::PrAbierta { .. } => "PrAbierta",
-        Estado::Approved { .. } => "Approved",
-        Estado::EnColaMerge => "EnColaMerge",
-        Estado::Mergeado => "Mergeado",
-        Estado::Cerrado => "Cerrado",
-        Estado::Detenido => "Detenido",
-        Estado::Caido => "Caido",
-        Estado::Devuelto => "Devuelto",
-        Estado::Escalated { .. } => "Escalated",
-        Estado::Descartado => "Descartado",
-    }
-}
-
-/// Short stable name of an event. Exhaustive: a new event breaks the build.
-#[must_use]
-pub fn event_name(event: &Evento) -> &'static str {
-    match event {
-        Evento::Lanzado { .. } => "Lanzado",
-        Evento::Arrancado { .. } => "Arrancado",
-        Evento::Entregado { .. } => "Entregado",
-        Evento::ARevision { .. } => "ARevision",
-        Evento::PrAbierta { .. } => "PrAbierta",
-        Evento::Firmada { .. } => "Firmada",
-        Evento::Approved { .. } => "Approved",
-        Evento::EncoladaMerge { .. } => "EncoladaMerge",
-        Evento::Mergeada { .. } => "Mergeada",
-        Evento::Cerrado { .. } => "Cerrado",
-        Evento::Detenido { .. } => "Detenido",
-        Evento::Caido { .. } => "Caido",
-        Evento::Devuelto { .. } => "Devuelto",
-        Evento::Descartado { .. } => "Descartado",
-        Evento::Escalated { .. } => "Escalated",
-        Evento::Reintentado { .. } => "Reintentado",
-        Evento::DevolucionAnulada { .. } => "DevolucionAnulada",
-        Evento::CierreHistorico { .. } => "CierreHistorico",
-        Evento::GateTerminado { .. } => "GateTerminado",
-        Evento::Revisado { .. } => "Revisado",
-        Evento::RevisionCaida { .. } => "RevisionCaida",
-        Evento::RoundDecided { .. } => "RoundDecided",
-        Evento::RevisionPm { .. } => "RevisionPm",
-    }
-}
 
 /// Whether `(state, event)` may happen, derived from `aplicar`: it holds
 /// exactly when `aplicar` accepts the event on a probe order built in
@@ -330,7 +278,7 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
 /// Derived from the catalog, so a new state shows up here on its own.
 pub fn prompt_section() -> Option<String> {
     let states = catalog_states()?;
-    let names: Vec<&str> = states.iter().map(state_name).collect();
+    let names: Vec<&str> = states.iter().map(Estado::nombre).collect();
     Some(format!(
         "Machine contract: {} states ({}). Single writer: only `{}` opens `{}` \
          read-write; the motor writes through it, everything else reads. Table: \
@@ -376,11 +324,11 @@ pub fn render_doc() -> Option<String> {
     ));
     doc.push_str(&format!("\n## States ({})\n\n", states.len()));
     for state in &states {
-        doc.push_str(&format!("- {}\n", state_name(state)));
+        doc.push_str(&format!("- {}\n", state.nombre()));
     }
     doc.push_str(&format!("\n## Events ({})\n\n", green.len()));
     for event in &green {
-        doc.push_str(&format!("- {}\n", event_name(event)));
+        doc.push_str(&format!("- {}\n", event.nombre()));
     }
     doc.push_str(
         "\n## Allowed transitions (green gate)\n\
@@ -390,7 +338,7 @@ pub fn render_doc() -> Option<String> {
     );
     doc.push_str("| state |");
     for event in &green {
-        doc.push_str(&format!(" {} |", event_name(event)));
+        doc.push_str(&format!(" {} |", event.nombre()));
     }
     doc.push('\n');
     doc.push_str("| --- |");
@@ -399,7 +347,7 @@ pub fn render_doc() -> Option<String> {
     }
     doc.push('\n');
     for state in &states {
-        doc.push_str(&format!("| {} |", state_name(state)));
+        doc.push_str(&format!("| {} |", state.nombre()));
         for allowed in allowed_row(state, &green) {
             doc.push_str(if allowed { " x |" } else { " - |" });
         }
@@ -414,8 +362,8 @@ pub fn render_doc() -> Option<String> {
             if ok_green[i] != ok_red[i] {
                 diffs.push(format!(
                     "- `{}` in `{}` is {} (green: {}).",
-                    event_name(event),
-                    state_name(state),
+                    event.nombre(),
+                    state.nombre(),
                     if ok_red[i] { "allowed" } else { "rejected" },
                     if ok_green[i] { "allowed" } else { "rejected" },
                 ));
@@ -585,13 +533,13 @@ impl Catalog {
 #[must_use]
 pub fn compiled_catalog() -> Catalog {
     let states: Vec<String> = catalog_states()
-        .map(|v| v.iter().map(|s| state_name(s).to_string()).collect())
+        .map(|v| v.iter().map(|s| s.nombre().to_string()).collect())
         .unwrap_or_default();
     let mut events: Vec<String> = Vec::new();
     for verde in [true, false] {
         if let Some(list) = catalog_events(verde) {
             for event in &list {
-                let name = event_name(event).to_string();
+                let name = event.nombre().to_string();
                 if !events.contains(&name) {
                     events.push(name);
                 }
@@ -605,10 +553,8 @@ pub fn compiled_catalog() -> Catalog {
                 for state in &states_v {
                     for event in &events_v {
                         if is_allowed(state, event) {
-                            allowed.insert((
-                                state_name(state).to_string(),
-                                event_name(event).to_string(),
-                            ));
+                            allowed
+                                .insert((state.nombre().to_string(), event.nombre().to_string()));
                         }
                     }
                 }

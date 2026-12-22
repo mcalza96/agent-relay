@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use serde_json::Map;
 
 use relay_engine_motor::motor_real::PasoMotor;
-use relay_engine_motor::reconciliar::Paso;
-use relay_engine_servicio::legacy_pass::ChildRunner;
+use relay_engine_motor::reconciliar::{Paso, SalidaPaso};
+use relay_engine_servicio::child_runner::ChildRunner;
 use relay_gate::cola::Nuevo;
 use relay_gate::cola_io;
 
@@ -156,8 +156,8 @@ impl ChildRunner for RunnerOk {
         &mut self,
         _argv: &[String],
         _timeout_secs: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code: 0,
             output: String::new(),
             timed_out: false,
@@ -212,7 +212,7 @@ impl Mundo {
         }
     }
 
-    fn pasar(&self) {
+    fn pasar(&self) -> SalidaPaso {
         let mut runner = RunnerOk;
         let mut paso = PasoMotor {
             runner: &mut runner,
@@ -224,7 +224,7 @@ impl Mundo {
             &self.repo.to_string_lossy(),
             AHORA,
             "2026-12-10T00:00:00Z",
-        );
+        )
     }
 
     fn espero_marcador(&self) -> String {
@@ -273,4 +273,37 @@ fn motor_pass_spawns_no_process_for_an_empty_queue() {
             .is_file(),
         "no wake attempt is even logged on an empty queue"
     );
+}
+
+/// An old receipt that still carries `espera_autorizacion` reads without
+/// error: the real pass runs every rule over it and leaves the key alone.
+#[test]
+fn motor_pass_reads_an_old_receipt_with_espera_autorizacion() {
+    let mundo = Mundo::nuevo();
+    let sha = "a".repeat(40);
+    crate::recibo_tipado::escribir(
+        &mundo.inbox,
+        &serde_json::json!({"id": "T-1", "ticket": "T", "pm": "PM-x", "branch": "dev/T-1",
+            "base": sha, "intento": "I-1", "session": "ses-1", "status": "blocked",
+            "commit": sha, "espera_autorizacion": "candados-ok",
+            "project": mundo.repo.to_string_lossy()}),
+    );
+    let salida = mundo.pasar();
+    assert_eq!(salida.fallos, Vec::<String>::new());
+    let reglas: Vec<&str> = salida.ms_regla.keys().map(String::as_str).collect();
+    assert_eq!(
+        reglas,
+        [
+            "cierre-entrega",
+            "gate_respaldo",
+            "lanzar",
+            "pr_quieta",
+            "registrar",
+            "resume",
+            "stuck"
+        ]
+    );
+    let recibo = relay_log::receipt_at(&mundo.inbox, "T-1").unwrap();
+    assert_eq!(recibo["status"], "blocked");
+    assert_eq!(recibo["espera_autorizacion"], "candados-ok");
 }

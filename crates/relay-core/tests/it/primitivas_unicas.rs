@@ -1631,7 +1631,6 @@ const DOBLES: &[ReglaDoble] = &[
         dueno: "relay-engine-entrega/src/testkit.rs",
         linea_base: &[
             "relay-engine-motor/src/motor_real.rs",
-            "relay-engine/tests/it/entrega_motor.rs",
             "relay-engine/tests/it/motor_reglas.rs",
             "relay-engine/tests/it/pr_quieta.rs",
             "relay-engine/tests/it/stuck.rs",
@@ -2240,7 +2239,7 @@ const PERMITIDOS_NOMBRE_VIEJO: &[(&str, usize)] = &[
     ("crates/relay-engine-base/src/instalacion.rs", 2),
     ("crates/relay-engine-base/src/lanzamiento.rs", 1),
     ("crates/relay-engine-motor/src/cierre_pasos.rs", 1),
-    ("crates/relay-engine/tests/it/legacy_pass.rs", 4),
+    ("crates/relay-engine/tests/it/child_runner.rs", 4),
     ("crates/relay-engine/tests/it/poda_pareja.rs", 2),
     ("crates/relay-request/src/worktree_marca.rs", 1),
     ("crates/relay-request/tests/it/worktree_marca.rs", 1),

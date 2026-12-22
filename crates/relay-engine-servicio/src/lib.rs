@@ -4,13 +4,13 @@
 
 pub mod autoexec;
 pub mod checks_registro;
+pub mod child_runner;
 pub mod decision_dueno;
 pub mod decisiones_entrega;
 pub mod delivery_veredicto;
 pub mod despertar;
 pub mod despertar_ancla;
 pub mod forja_memo;
-pub mod legacy_pass;
 pub mod novedades;
 pub mod ops_worktree;
 pub mod reencolar;

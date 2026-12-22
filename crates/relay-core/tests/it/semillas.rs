@@ -2,7 +2,7 @@
 //! 19 semillas de la familia A (vida del pedido) de
 //! `MAQUINA-ESTADOS.md` §1: cada una lleva el ticket que reproduce.
 
-use relay_core::{Efecto, Estado, Rechazo};
+use relay_core::{Estado, Rechazo};
 
 use crate::pasos;
 
@@ -126,7 +126,7 @@ fn sesion_nace_muerta() {
     assert_eq!(p.intentos()[0].sesion(), Some(&ses()));
 }
 
-// DEV-DETENIDO-DESPIERTA: detenido reintenta con intento nuevo y efecto.
+// DEV-DETENIDO-DESPIERTA: detenido reintenta con intento nuevo.
 #[test]
 fn dev_detenido_despierta() {
     let t = corre_t(
@@ -134,21 +134,16 @@ fn dev_detenido_despierta() {
         &[hasta_trabajando(), vec![S::Detener, S::Reintentar("I-2")]].concat(),
     );
     assert!(matches!(t[3].nuevo_pedido().estado(), Estado::Encolado));
-    assert!(t[3].efectos().contains(&Efecto::Lanzar {
-        intento: iid("I-2")
-    }));
+    let ultimo = t[3].nuevo_pedido().intentos().last().expect("intento");
+    assert_eq!(ultimo.id(), &iid("I-2"));
 }
 
-// MOTOR-REGISTRA-PR-QUIETA: re-enqueueing for merge notifies nobody
-// (AVISOS-RESULTADO-A-EVENTO: no `pm-urgencias` notice).
+// MOTOR-REGISTRA-PR-QUIETA: re-enqueueing for merge stays in the queue.
 #[test]
 fn motor_registra_pr_quieta() {
     let p = corre(&ped(), &[flujo_base(), vec![S::Encolar]].concat());
     let t = corre_t(&p, &[S::Encolar]);
-    assert!(!t[0]
-        .efectos()
-        .iter()
-        .any(|e| matches!(e, Efecto::Avisar { .. })));
+    assert_eq!(t[0].nuevo_pedido().estado(), &Estado::EnColaMerge);
 }
 
 // CERRAR-UNLOCK-IDEMPOTENTE: cerrar lo cerrado no cambia nada.

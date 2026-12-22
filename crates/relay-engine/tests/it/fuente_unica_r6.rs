@@ -91,7 +91,7 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         "remote",
         "set-url",
         "origin",
-        &relay_core::fs::url_git_local(&project),
+        &relay_core::testkit::repo::url_git_local(&project),
     ])
     .unwrap();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
@@ -638,7 +638,9 @@ fn plan_readers_read_base_rows() {
 /// (the `leftover_lines` half died with the bridge module in PUENTE).
 #[test]
 fn reconciliar_reads_base_rows() {
-    use relay_engine_motor::reconciliar::{pasar, Efecto, Ejecutor, Vista};
+    use relay_engine_motor::reconciliar::{
+        pasar_con_memoria, Efecto, Ejecutor, MemoriaFallos, Vista,
+    };
     #[derive(Default)]
     struct Doble {
         en_main: BTreeSet<String>,
@@ -696,7 +698,13 @@ fn reconciliar_reads_base_rows() {
         en_main: [sha.clone()].into_iter().collect(),
     };
     let mut ejecutor = Registro::default();
-    let (_salidas, _avisos) = pasar(&root, &doble, &mut ejecutor, 1_765_000_000.0);
+    let _ = pasar_con_memoria(
+        &root,
+        &doble,
+        &mut ejecutor,
+        1_765_000_000.0,
+        &mut MemoriaFallos::nuevo(),
+    );
     assert_eq!(
         ejecutor.aplicados,
         [Efecto::Cerrar {

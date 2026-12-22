@@ -7,7 +7,7 @@
 //! new writes, readers go through [`leer`] (which answers from the table
 //! and falls back to the frozen legacy file only while the table has no
 //! row), and no production writer touches those files any more. Like the
-//! `lineas` and `sesiones` facts, the row never passes through the
+//! `sesiones` facts, the row never passes through the
 //! request state machine. This module is the only writer.
 
 use std::collections::BTreeMap;

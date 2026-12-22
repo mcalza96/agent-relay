@@ -231,7 +231,7 @@ pub fn run(args: &[String]) -> i32 {
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
             let exe = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
-            let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut runner_rec = relay_engine_servicio::child_runner::LiveRunner;
             let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
             let mut paso = relay_engine_motor::reconciliar::PasoReal {
                 runner: &mut runner_rec,
@@ -240,7 +240,7 @@ pub fn run(args: &[String]) -> i32 {
                 omitidos: 0,
                 listadas: None,
             };
-            let mut runner_motor = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut runner_motor = relay_engine_servicio::child_runner::LiveRunner;
             let mut reglas = relay_engine_motor::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe,
@@ -258,7 +258,6 @@ pub fn run(args: &[String]) -> i32 {
                 relay_procesos,
                 relay_umbral,
                 sleep_hold: Some(&mut hold),
-                legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
                 tmp_roots: &relay_core::fs::temp_roots(),
@@ -521,7 +520,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let fuente = fuente_paso(casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(casa);
-            let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut runner_rec = relay_engine_servicio::child_runner::LiveRunner;
             let mut paso = relay_engine_motor::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
@@ -529,7 +528,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 omitidos: 0,
                 listadas: None,
             };
-            let mut runner_motor = relay_engine_servicio::legacy_pass::LiveRunner;
+            let mut runner_motor = relay_engine_servicio::child_runner::LiveRunner;
             let mut reglas = relay_engine_motor::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe.clone(),
@@ -551,7 +550,6 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 relay_procesos,
                 relay_umbral,
                 sleep_hold: Some(&mut hold),
-                legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
                 tmp_roots: &relay_core::fs::temp_roots(),
@@ -685,7 +683,7 @@ fn pasada_acotada(
 ) {
     let ahora = relay_core::entorno::epoch_now();
     let mut buzon = Buzon;
-    let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
+    let mut runner_rec = relay_engine_servicio::child_runner::LiveRunner;
     let mut paso = relay_engine_motor::reconciliar::PasoReal {
         runner: &mut runner_rec,
         relay: exe.to_path_buf(),
@@ -693,7 +691,7 @@ fn pasada_acotada(
         omitidos: 0,
         listadas: None,
     };
-    let mut runner_motor = relay_engine_servicio::legacy_pass::LiveRunner;
+    let mut runner_motor = relay_engine_servicio::child_runner::LiveRunner;
     let mut reglas = relay_engine_motor::motor_real::PasoMotor {
         runner: &mut runner_motor,
         relay: exe.to_path_buf(),

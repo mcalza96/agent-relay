@@ -13,7 +13,7 @@ use relay_engine_motor::reconciliar::{
     decidir, pasar_con_memoria, Efecto, Ejecutor, EjecutorReal, MemoriaFallos, Paso, PasoReal,
     SalidaPaso, Vista,
 };
-use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
+use relay_engine_servicio::child_runner::{ChildOutcome, ChildRunner};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -440,7 +440,6 @@ fn reporte_tick_carries_effect_counters_and_timing() {
         relay_procesos: 0,
         relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
         sleep_hold: None,
-        legacy: None,
         reconciliar: Some(&mut reconciliar),
         motor: Some(&mut reglas),
         tmp_roots: &[],

@@ -273,8 +273,8 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
                     maquina::is_allowed(state, event),
                     expected,
                     "divergence at {} + {} (gate verde={verde})",
-                    maquina::state_name(state),
-                    maquina::event_name(event),
+                    state.nombre(),
+                    event.nombre(),
                 );
                 allowed += usize::from(expected);
             }
@@ -308,7 +308,7 @@ fn every_state_is_reachable_from_alta() {
         assert!(
             seen.contains(&state),
             "unreachable from Alta: {}",
-            maquina::state_name(&state)
+            state.nombre()
         );
     }
 }
@@ -446,7 +446,7 @@ fn every_open_state_reaches_a_terminal() {
         assert!(
             reaches_terminal,
             "no path to Cerrado/Descartado from {}",
-            maquina::state_name(&start)
+            start.nombre()
         );
     }
 }

@@ -420,16 +420,6 @@ pub fn dias_desde_civil(anyo: i64, mes: i64, dia: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// [`dias_desde_civil`] with the month/day range check the launch path
-/// applies before trusting a parsed date (`None` outside `1..=12`/`1..=31`).
-#[must_use]
-pub fn dias_desde_civil_checked(anyo: i64, mes: i64, dia: i64) -> Option<i64> {
-    if !(1..=12).contains(&mes) || !(1..=31).contains(&dia) {
-        return None;
-    }
-    Some(dias_desde_civil(anyo, mes, dia))
-}
-
 impl Reloj for Sistema {
     fn ahora(&self) -> Instante {
         let secs = std::time::SystemTime::now()

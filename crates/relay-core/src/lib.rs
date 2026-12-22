@@ -4,7 +4,6 @@
 //! else any `unsafe` is still a build error.
 #![deny(unsafe_code)]
 
-pub mod avisos_tabla;
 pub mod carga;
 pub mod dev_limits;
 pub mod efecto;
@@ -36,7 +35,6 @@ pub mod unbounded_scan;
 pub mod veredicto;
 pub mod wake;
 
-pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
 pub use efecto::Efecto;
 pub use merge_decision::{
     merge_decision, Approval, Candados, Decision, MergeFacts, Precheck, MISSING_APPROVAL,
@@ -45,8 +43,7 @@ pub use merge_decision::{
 pub mod testkit;
 pub mod tiempo;
 pub use entorno::{
-    agent_relay_dir, casa, dias_desde_civil, dias_desde_civil_checked, epoch_now, now_stamp,
-    Entorno, GitHub, Reloj, Sistema,
+    agent_relay_dir, casa, dias_desde_civil, epoch_now, now_stamp, Entorno, GitHub, Reloj, Sistema,
 };
 pub use estado::{EscalationClass, Estado, Fase, Fin, Intento, Pedido};
 pub use evento::{Actor, ApprovalSource, Evento, Instante};

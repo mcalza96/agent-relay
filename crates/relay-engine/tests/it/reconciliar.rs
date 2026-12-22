@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use relay_engine_motor::reconciliar::{
-    decidir, pasar, Efecto, Ejecutor, MemoriaFallos, Vista, MAX_FALLOS_RECORDADOS, REGLA,
+    decidir, pasar_con_memoria, Efecto, Ejecutor, MemoriaFallos, SalidaPaso, Vista,
+    MAX_FALLOS_RECORDADOS, REGLA,
 };
 use serde_json::{json, Value};
 
@@ -218,7 +219,17 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
         falla: Some("worktree con cambios".into()),
         ..Registro::default()
     };
-    let (salidas, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA);
+    let SalidaPaso {
+        lineas: salidas,
+        avisos,
+        ..
+    } = pasar_con_memoria(
+        inbox,
+        &doble(),
+        &mut ejecutor,
+        AHORA,
+        &mut MemoriaFallos::nuevo(),
+    );
     assert_eq!(salidas.len(), 1);
     assert_eq!(avisos.len(), 1);
     assert_eq!(avisos[0].0, "PM-x");
@@ -232,7 +243,13 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
         json!({"regla": REGLA, "motivo": "worktree con cambios", "commit": "c".repeat(40)});
     con_excepcion["avisado_ts"] = json!(AHORA);
     escribir(inbox, &id, &con_excepcion);
-    let (_, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA);
+    let SalidaPaso { avisos, .. } = pasar_con_memoria(
+        inbox,
+        &doble(),
+        &mut ejecutor,
+        AHORA,
+        &mut MemoriaFallos::nuevo(),
+    );
     assert!(avisos.is_empty());
 }
 
@@ -242,7 +259,17 @@ fn exito_no_anota_ni_avisa() {
     let (id, datos) = recibo("P1", json!({"pr_head": SHA}));
     escribir(tmp.path(), &id, &datos);
     let mut ejecutor = Registro::default();
-    let (salidas, avisos) = pasar(tmp.path(), &doble(), &mut ejecutor, AHORA);
+    let SalidaPaso {
+        lineas: salidas,
+        avisos,
+        ..
+    } = pasar_con_memoria(
+        tmp.path(),
+        &doble(),
+        &mut ejecutor,
+        AHORA,
+        &mut MemoriaFallos::nuevo(),
+    );
     assert_eq!(
         ejecutor.aplicados,
         [Efecto::Cerrar {
@@ -579,14 +606,14 @@ struct RunnerFalso {
     argv: Vec<Vec<String>>,
 }
 
-impl relay_engine_servicio::legacy_pass::ChildRunner for RunnerFalso {
+impl relay_engine_servicio::child_runner::ChildRunner for RunnerFalso {
     fn run_pass(
         &mut self,
         argv: &[String],
         _tope: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
         self.argv.push(argv.to_vec());
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code: 0,
             output: String::new(),
             timed_out: false,
@@ -682,7 +709,17 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
         verdes: ["R2".to_string()].into_iter().collect(),
         ..Doble::default()
     };
-    let (salidas, avisos) = pasar(inbox, &vista, &mut ejecutor, AHORA);
+    let SalidaPaso {
+        lineas: salidas,
+        avisos,
+        ..
+    } = pasar_con_memoria(
+        inbox,
+        &vista,
+        &mut ejecutor,
+        AHORA,
+        &mut MemoriaFallos::nuevo(),
+    );
     assert_eq!(salidas.len(), 1);
     assert_eq!(
         ejecutor.aplicados,
@@ -904,12 +941,12 @@ struct CierreAjeno {
     corridas: u32,
 }
 
-impl relay_engine_servicio::legacy_pass::ChildRunner for CierreAjeno {
+impl relay_engine_servicio::child_runner::ChildRunner for CierreAjeno {
     fn run_pass(
         &mut self,
         _argv: &[String],
         _tope: u64,
-    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::child_runner::ChildOutcome, String> {
         self.corridas += 1;
         let code = if self.corridas == 1 {
             std::fs::write(&self.ruta, self.ganador.to_string()).unwrap();
@@ -917,7 +954,7 @@ impl relay_engine_servicio::legacy_pass::ChildRunner for CierreAjeno {
         } else {
             0
         };
-        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::child_runner::ChildOutcome {
             code,
             output: "el recibo cambió durante la transición; reintenta".into(),
             timed_out: false,
@@ -931,7 +968,7 @@ impl relay_engine_servicio::legacy_pass::ChildRunner for CierreAjeno {
 /// goes out, and the next pass closes.
 #[test]
 fn a_photo_collision_writes_nothing_notifies_nobody_and_the_next_pass_closes() {
-    use relay_engine_motor::reconciliar::{pasar_con_memoria, EjecutorReal};
+    use relay_engine_motor::reconciliar::EjecutorReal;
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path().join("inbox");
     let (_, datos) = recibo(

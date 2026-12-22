@@ -37,10 +37,9 @@ use crate::Error;
 /// FUENTE-UNICA-S7 raises it to 4 for `buzon_claves`, `aviso_dev` and
 /// `estado_avisos` (the single notice outbox leaves `<pm>.avisos.db`,
 /// `.lanzar/.aviso-dev` and `.sesiones/estado-avisos.jsonl` for the store).
-/// FUENTE-UNICA-S8 raises it to 5 for the `lineas` table (opened PM lines
-/// leave `.lineas/*.json`) and the generated `modo` column on `eventos`
-/// (the gate mode is a column of the gate event row, not a loose JSON
-/// field readers dig out of `datos`).
+/// FUENTE-UNICA-S8 raises it to 5 for the generated `modo` column on
+/// `eventos` (the gate mode is a column of the gate event row, not a loose
+/// JSON field readers dig out of `datos`).
 /// FUENTE-UNICA-S9 raises it to 6 for the `estado_residual` table (the
 /// residual per-gestion state files — the away window, the macOS sleep
 /// cache, the token-sample baseline — leave `.sesiones/` for the event
@@ -212,15 +211,6 @@ pub const ESQUEMA: &[Objeto] = &[
         ],
     ),
     Objeto(
-        "lineas",
-        "open PM lines (FUENTE-UNICA-S8: replaces .lineas/*.json)",
-        &[
-            Columna("nombre", "line name (PK)"),
-            Columna("datos", "line record in JSON"),
-            Columna("ts", "last update"),
-        ],
-    ),
-    Objeto(
         "estado_residual",
         "residual .sesiones state (FUENTE-UNICA-S9)",
         &[
@@ -375,11 +365,6 @@ CREATE TABLE IF NOT EXISTS sesiones(
   ts TEXT NOT NULL,
   token TEXT,
   PRIMARY KEY(sesion, rol)
-);
-CREATE TABLE IF NOT EXISTS lineas(
-  nombre TEXT PRIMARY KEY,
-  datos TEXT NOT NULL,
-  ts TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS estado_residual(
   clave TEXT PRIMARY KEY,

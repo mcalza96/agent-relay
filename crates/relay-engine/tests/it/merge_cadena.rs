@@ -37,7 +37,7 @@ fn nuevo() -> (tempfile::TempDir, PathBuf, String, String) {
         &repo,
         &format!(
             "remote add origin {}",
-            relay_core::fs::url_git_local(&base.join("o.git"))
+            relay_core::testkit::repo::url_git_local(&base.join("o.git"))
         ),
     );
     git(&repo, "push -q origin main");

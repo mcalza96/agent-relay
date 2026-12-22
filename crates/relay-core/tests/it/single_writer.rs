@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use relay_core::maquina::{self, EVENT_STORE_FILE, SINGLE_WRITER_CRATE};
+use relay_core::maquina::{EVENT_STORE_FILE, SINGLE_WRITER_CRATE};
 use relay_core::{Actor, ArbolId, Estado, Evento, Instante, IntentoId, NumeroPr, PedidoId, Sha};
 
 /// Crates allowed to open the event store.
@@ -260,13 +260,13 @@ fn all_events(verde: bool) -> Vec<Evento> {
 #[test]
 fn contract_table_covers_all_states_and_events() {
     let states = all_states();
-    let names: HashSet<&str> = states.iter().map(maquina::state_name).collect();
+    let names: HashSet<&str> = states.iter().map(Estado::nombre).collect();
     assert_eq!(states.len(), 14, "one fixture per state");
     assert_eq!(names.len(), 14, "states share no name: {names:?}");
 
     for verde in [false, true] {
         let events = all_events(verde);
-        let names: HashSet<&str> = events.iter().map(maquina::event_name).collect();
+        let names: HashSet<&str> = events.iter().map(Evento::nombre).collect();
         assert_eq!(events.len(), 15, "one fixture per event");
         assert_eq!(names.len(), 15, "events share no name: {names:?}");
     }

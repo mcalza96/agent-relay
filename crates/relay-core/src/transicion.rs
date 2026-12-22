@@ -5,11 +5,10 @@
 //! los invalidos; si aparece un estado o evento nuevo no compila hasta
 //! cubrirlo aqui. Sin reloj, sin entorno, sin IO.
 
-use crate::avisos_tabla::avisos_de;
 use crate::efecto::Efecto;
 use crate::estado::{EscalationClass, Estado, Fin, Intento, Pedido};
 use crate::evento::{ApprovalSource, Evento, ReturnCause};
-use crate::ids::{ArbolId, IntentoId, NumeroPr, SesionId, Sha};
+use crate::ids::{IntentoId, NumeroPr, SesionId, Sha};
 
 mod pr;
 
@@ -180,8 +179,8 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Descartado => Err(invalida(p, e)),
             Estado::Escalated { .. } => Err(invalida(p, e)),
         },
-        Evento::ARevision { arbol, .. } => match p.estado() {
-            Estado::Entregado => revisar(p, arbol),
+        Evento::ARevision { .. } => match p.estado() {
+            Estado::Entregado => Ok(mover(p, Estado::EnRevision, vec![])),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
             Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
@@ -425,13 +424,9 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
 }
 
 fn mover(p: &Pedido, hasta: Estado, efectos: Vec<Efecto>) -> Transicion {
-    let desde = p.estado().fase();
     let mut nuevo = p.clone();
     nuevo.fijar_estado(hasta);
-    let hasta_fase = nuevo.estado().fase();
-    let mut todos = avisos_de(desde, hasta_fase, nuevo.id().as_str());
-    todos.extend(efectos);
-    Transicion::nueva(nuevo, todos)
+    Transicion::nueva(nuevo, efectos)
 }
 
 fn lanzar(p: &Pedido, intento: &IntentoId, base: &Sha, rama: &str) -> Result<Transicion, Rechazo> {
@@ -479,16 +474,6 @@ fn entregar(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
     let mut nuevo = p.clone();
     liquidar(&mut nuevo, intento, Fin::Exito);
     Ok(mover(&nuevo, Estado::Entregado, vec![]))
-}
-
-fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
-    Ok(mover(
-        p,
-        Estado::EnRevision,
-        vec![Efecto::PedirGate {
-            arbol: arbol.clone(),
-        }],
-    ))
 }
 
 fn efecto_detener(i: &Intento) -> Vec<Efecto> {
@@ -612,10 +597,5 @@ fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion,
     let mut nuevo = p.clone();
     nuevo.agregar_intento(Intento::nuevo(intento.clone(), base.clone(), None));
     nuevo.fijar_estado(Estado::Encolado);
-    Ok(Transicion::nueva(
-        nuevo,
-        vec![Efecto::Lanzar {
-            intento: intento.clone(),
-        }],
-    ))
+    Ok(Transicion::nueva(nuevo, vec![]))
 }

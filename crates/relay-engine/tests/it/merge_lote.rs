@@ -55,7 +55,7 @@ fn nuevo(archivos: &[&str]) -> (tempfile::TempDir, PathBuf, String, Vec<(u64, St
         &repo,
         &format!(
             "remote add origin {}",
-            relay_core::fs::url_git_local(&base.join("o.git"))
+            relay_core::testkit::repo::url_git_local(&base.join("o.git"))
         ),
     );
     git(&repo, "push -q origin main");

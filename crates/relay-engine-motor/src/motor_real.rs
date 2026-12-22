@@ -21,10 +21,8 @@ use crate::lanzador::tick_real::TickReal;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
 use relay_core::json::texto_lleno;
 use relay_engine::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
-use relay_engine::reglas::{
-    CierreEntrega, EntregaAutorizada, Mundo, PrQuieta, Reanudar, Registrar, Stuck,
-};
-use relay_engine_servicio::legacy_pass::ChildRunner;
+use relay_engine::reglas::{CierreEntrega, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
+use relay_engine_servicio::child_runner::ChildRunner;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
@@ -875,25 +873,6 @@ impl Mundo for MundoReal<'_> {
             head,
         ))
     }
-
-    fn autorizacion_concedida(
-        &mut self,
-        inbox: &Path,
-        tipo: &str,
-        head: &str,
-        pr: Option<u64>,
-    ) -> Option<String> {
-        // Only `candados-ok` auto-delivers today: the stamp in force over the
-        // head, explicit or registered on a receipt of the PR. Anything else
-        // (or no PR to check the stamp against) is fail closed.
-        if tipo != "candados-ok" {
-            return None;
-        }
-        let pr = pr?;
-        relay_engine_base::firma_ops::candados_ok_vigente(inbox, pr, None, Some(head))
-            .ok()
-            .flatten()
-    }
 }
 
 /// Writes `campos` over the current receipt, drops `quitar`, returns it as stored.
@@ -1155,7 +1134,6 @@ impl PasoMotor<'_> {
             });
             let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
             let mut reanudar = Reanudar::new(&mundo);
-            let mut autorizada = EntregaAutorizada { mundo: &mundo };
             let mut atascado = Stuck {
                 mundo: &mundo,
                 inbox: inbox.to_path_buf(),
@@ -1175,7 +1153,6 @@ impl PasoMotor<'_> {
                     &mut registrar,
                     &mut quieta,
                     &mut reanudar,
-                    &mut autorizada,
                     &mut cierre,
                 ],
             );

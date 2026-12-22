@@ -196,7 +196,7 @@ pub fn legacy_spec() -> ServiceSpec {
 
 /// The launchd rendering of a spec. For [`motor_spec`] this is byte for
 /// byte the plist the installer has always written (golden test in
-/// `legacy_pass`): label, program arguments, environment, KeepAlive,
+/// `child_runner`): label, program arguments, environment, KeepAlive,
 /// RunAtLoad.
 #[must_use]
 pub fn plist_from_spec(spec: &ServiceSpec) -> String {

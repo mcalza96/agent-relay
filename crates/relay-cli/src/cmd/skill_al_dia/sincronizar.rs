@@ -564,7 +564,7 @@ mod pruebas {
             &[
                 "clone",
                 "-q",
-                &relay_core::fs::url_git_local(&origin),
+                &relay_core::testkit::repo::url_git_local(&origin),
                 &relay_core::fs::ruta_externa(Path::new(&skill)),
             ],
         )
