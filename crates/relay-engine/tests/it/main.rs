@@ -30,7 +30,6 @@ mod delivery_retoque;
 mod despertar;
 mod destinatario_paridad;
 mod encargo_resuelto;
-mod entrega_motor;
 mod espera_dependencia;
 mod espera_po_real;
 mod files_purga;

@@ -229,7 +229,6 @@ fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i
                 relay_procesos: 0,
                 relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
                 sleep_hold: None,
-                legacy: None,
                 reconciliar: Some(&mut reconciliar),
                 motor: Some(&mut motor),
                 tmp_roots: &[],

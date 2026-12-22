@@ -345,28 +345,6 @@ pub fn resume(e: &Entrada) -> Option<Resume> {
     })
 }
 
-/// Name of the rule that delivers a blocked request once its authorization
-/// is granted (DELIVER-NATIVE-UNBLOCK C4).
-pub const ENTREGA_AUTORIZADA: &str = "entrega_autorizada";
-
-/// A `blocked` delivery waiting on an authorization: the dev is gone and the
-/// engine delivers the head itself once the authorization for it is granted
-/// (DELIVER-NATIVE-UNBLOCK C4). Only the delivery's own receipt qualifies:
-/// without a commit there is nothing to deliver, and without the awaited
-/// authorization type there is nothing to match the grant against.
-#[must_use]
-pub fn entrega_bloqueada(datos: &Value) -> bool {
-    datos.get("status").and_then(Value::as_str) == Some("blocked")
-        && datos
-            .get("commit")
-            .and_then(Value::as_str)
-            .is_some_and(|c| !c.is_empty())
-        && datos
-            .get("espera_autorizacion")
-            .and_then(Value::as_str)
-            .is_some_and(|t| !t.is_empty())
-}
-
 /// A `launching` claim that never got a session (C3).
 #[derive(Debug, Clone, Copy)]
 pub struct Lanzamiento<'a> {
