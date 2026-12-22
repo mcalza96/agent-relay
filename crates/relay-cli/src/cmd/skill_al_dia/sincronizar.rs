@@ -112,7 +112,8 @@ fn entry_link() -> Option<PathBuf> {
 /// Canonical form of `path`, or of its deepest ancestor that exists (a
 /// dangling link target still says which tree it pointed into).
 fn real_or_ancestor(path: &Path) -> Option<PathBuf> {
-    path.ancestors().find_map(|a| std::fs::canonicalize(a).ok())
+    path.ancestors()
+        .find_map(|a| relay_core::fs::canonical(a).ok())
 }
 
 /// Repoints `entry` to `<skill>/bin/relay` when it is a link into the skill
@@ -122,8 +123,9 @@ fn real_or_ancestor(path: &Path) -> Option<PathBuf> {
 pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
     let target = std::fs::read_link(entry).ok()?;
     let binary = skill.join("bin/relay");
-    let skill_real = std::fs::canonicalize(skill).ok()?;
-    if !binary.is_file() || std::fs::canonicalize(entry).ok() == std::fs::canonicalize(&binary).ok()
+    let skill_real = relay_core::fs::canonical(skill).ok()?;
+    if !binary.is_file()
+        || relay_core::fs::canonical(entry).ok() == relay_core::fs::canonical(&binary).ok()
     {
         return None;
     }

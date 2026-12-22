@@ -18,7 +18,8 @@ fn idle_postgres(pg_root: Option<&str>, older: f64, now: f64) -> Vec<(String, St
         return Vec::new();
     };
     let procs = processes();
-    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root_real =
+        relay_core::fs::canonical(Path::new(root)).unwrap_or_else(|_| PathBuf::from(root));
     let prefix = format!("{}{}", root_real.display(), std::path::MAIN_SEPARATOR);
     let mut found = Vec::new();
     for (pid, _, cmd) in &procs {
@@ -35,8 +36,8 @@ fn idle_postgres(pg_root: Option<&str>, older: f64, now: f64) -> Vec<(String, St
         let Some(datadir) = rest.get(at + 1) else {
             continue;
         };
-        let datadir_real =
-            std::fs::canonicalize(datadir).unwrap_or_else(|_| PathBuf::from(datadir));
+        let datadir_real = relay_core::fs::canonical(Path::new(datadir))
+            .unwrap_or_else(|_| PathBuf::from(datadir));
         if !datadir_real.display().to_string().starts_with(&prefix) {
             continue;
         }

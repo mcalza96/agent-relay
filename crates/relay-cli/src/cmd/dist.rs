@@ -115,8 +115,7 @@ fn publish_cli(args: &[String]) -> i32 {
     let salida = valor(args, "--salida")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("dist"));
-    let salida = match salida
-        .canonicalize()
+    let salida = match relay_core::fs::canonical(&salida)
         .or_else(|_| std::fs::create_dir_all(&salida).map(|_| salida.clone()))
     {
         Ok(salida) => salida,

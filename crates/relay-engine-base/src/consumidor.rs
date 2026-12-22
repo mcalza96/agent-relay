@@ -78,7 +78,7 @@ pub fn numero(path: &Path, subir: i64) -> i64 {
 /// Root of the dev worktree holding `ruta`, or `None` (a plain checkout is none).
 #[must_use]
 pub fn worktree_de_dev(ruta: &Path) -> Option<PathBuf> {
-    let mut actual = std::fs::canonicalize(ruta).ok()?;
+    let mut actual = relay_core::fs::canonical(ruta).ok()?;
     loop {
         let git = actual.join(".git");
         if git.is_file() {
@@ -92,7 +92,7 @@ pub fn worktree_de_dev(ruta: &Path) -> Option<PathBuf> {
             } else {
                 actual.join(gd)
             };
-            let gd = std::fs::canonicalize(&gd).unwrap_or(gd);
+            let gd = relay_core::fs::canonical(&gd).unwrap_or(gd);
             return gd.join(MARCA_DEV).is_file().then_some(actual);
         }
         if !actual.pop() {

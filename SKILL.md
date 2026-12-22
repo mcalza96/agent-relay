@@ -22,7 +22,133 @@ This skill is tool-agnostic. It works with any coding agent (Claude Code, openco
 
 ## Comandos de `relay`
 
-- `relay panel <gestion> [--cada S] [--json] [--una-vez] [--refrescos N]` — pulso del enjambre en vivo en la terminal.
+<!-- >>> generado por `relay generar` desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS); no editar entre marcas. -->
+- `relay resolve` — supervisor exit from an escalated order (native): <inbox> <pedido> approve | return "<motivo>" | discard "<motivo>"
+- `relay inbox` — buzones (native): send|leer|ack|check
+- `relay control` — auditor's check of the last N minutes, read-only (native): <repo> [minutes]
+- `relay panel` — panel: live global view (native)
+- `relay medir` — mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]
+- `relay rendimiento` — read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]
+- `relay presupuesto` — tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]
+- `relay metricas` — honest metrics of a management (native): <gestion> [--dias N] [--json]
+- `relay check_report` — report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]
+- `relay dist` — distribution (native): build|publish|update
+- `relay db` — read-only event database (native): pedido|ticket|pr|pendientes|esquema
+- `relay wake` — manual wake (native): <inbox> <buzon> | --pm
+- `relay stale_worktrees` — stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]
+- `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
+- `relay away` — away mode (native)
+- `relay build` — dist alias (native)
+- `relay config` — project config (native): show|env-cache|cache-arbol
+- `relay dev_worktree` — native actions plus the native help
+- `relay estado` — board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]
+- `relay focus` — focus (native)
+- `relay publicar` — dist alias (native)
+- `relay install` — dist alias (native): [PROJECT]
+- `relay status` — board (native)
+- `relay trinquete` — ratchet (native)
+- `relay update` — dist alias (native)
+- `relay generar` — generated tree (native): [proyecto]
+- `relay quien` — session mailbox (native): [cwd] [--sesion SID]
+- `relay init` — create a management directory (native, idempotent): <gestion>
+- `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
+<!-- <<< generado desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS) -->
+
+When each daily command runs, and what to do with its output, is «When to run what» below.
+Every command, daily and internal, with its group, is in `references/commands.md`.
+
+## When to run what
+
+Every command in these tables is daily use; the internal ones live only in
+`references/commands.md`, where nobody runs them by hand. Commands are copy-ready:
+placeholders are `<inbox>` (the management inbox), `<pedido>`, `<ID>`, `<SHA>`, `<gestion>`.
+
+### Dev
+
+| moment or question | run | what you get, and what to do with it |
+|---|---|---|
+| How do I deliver? | `relay dev_worktree entregar <inbox> --pedido <ID> --commit <SHA>` | the delivery is registered and the board row derives `reported`, or the refusal names what blocks it (fix that, commit a new SHA, deliver again) |
+| My branch is behind or conflicts with main, before delivering | `git -C <worktree> merge --no-edit origin/main` | resolve the conflicts in your own worktree, commit only your files and deliver the new SHA; never cherry-pick. A clean merge needs nothing: integration merges main by itself |
+| How do I read my test result? | `<suite command> > /tmp/suite.txt 2>&1; echo "exit=$?"; grep -n "FAIL\|ERROR" /tmp/suite.txt` | run the suite once into a file, then filter that file; never re-run it to see another part of its output |
+| The trunk is red: are these failures already known? | `relay trinquete suite <log> <list>` | exit 0 only when every failure in the log is already in the known-failures list; the list can only shrink |
+| Is my report's evidence literal before I deliver? | `relay check_report <report>` | flags edited or non-literal evidence blocks; `--run` also re-executes the pasted commands and diffs them |
+| First turn of a session with no mailbox yet | `relay registrar --rol <rol>` | registers this session under its role; `--harness H` and `--sesion ID` when they differ from the defaults |
+| Which mailbox is this session? | `relay quien` | prints this session's `{inbox, buzon}` as JSON; the box is null when no mailbox resolves |
+
+### Reviewer (lente)
+
+The lens never edits the head it reviews and never merges it.
+
+| moment or question | run | what you get, and what to do with it |
+|---|---|---|
+| The head passes my lens | `relay dev_worktree revisar <id> ok` | records the lens verdict on that head; where the single PO signature decides, this verdict never replaces it |
+| The head fails my lens | `relay dev_worktree revisar <id> devuelve --motivo "<motivo>" --causa <causa>` | a live `devuelve` brakes the merge; `--motivo` is required and `--causa` comes from the closed list in `relay dev_worktree revisar --help` |
+
+### Supervisor (PO)
+
+| moment or question | run | what you get, and what to do with it |
+|---|---|---|
+| What needs me now? | `relay inbox check <inbox>` | the messages left unread in every mailbox; act on each one, then close it with the ack row below |
+| I acted on a message | `relay inbox ack <inbox> <mailbox> M-N...` | marks it read after acting; an ack alone never closes an `[encargo]` commitment |
+| Which authorizations are still waiting? | `relay estado --rol tecnica` | the pending authorizations list; an open request closes when its mailbox answers citing its `M-NNN` |
+| Why is this pedido not advancing? | `relay db pedido <ID> --inbox <inbox>` | the read-only event timeline of the pedido; the last transition names the blocker (the board row itself is `relay estado`) |
+| How do I launch a ticket? | `relay inbox lanzar <inbox> --ticket <ID> --prompt <path> --repo <app>` | queues the dev; the launcher starts it, never by hand |
+| How do I approve a PR head? | `relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>` | the PO signature over the exact registered head; with the motor on, the signature enqueues the merge |
+| How do I return a PR? | `relay dev_worktree revisar <id> devuelve --motivo "<motivo>" --causa <causa>` | a live return brakes the merge until a new verdict replaces it |
+| An order escalated to me: approve, return or discard it | `relay resolve <inbox> <pedido> approve \| return "<motivo>" \| discard "<motivo>"` | emits `Approved`, `Devuelto` or `Descartado`; only from `Escalated`, never on the normal path |
+| How do I get deleted asserts authorized (candados)? | `relay inbox send <inbox> --pide candados-ok --ticket <ID> [--reemplazo <test::nombre>] "<motivo>"` | the typed request; the type resolves the authorizing mailbox, and without `--reemplazo` it goes to the owner: wait for the answer citing its `M-NNN`, then stamp the merge as in Common chains |
+| A delivery never integrates and has to go | `relay dev_worktree descartar <inbox> --pedido <ID> --causa <causa>` | discards the delivery with a cause from the closed list, instead of closing it |
+| Merge an approved PR | `relay dev_worktree mergear <inbox> (--pedido <ID> \| --pr <N>)` | queues the merge on the merge row: it merges main into the PR, runs the full gate once over that merge and pushes it; a red returns the PR |
+| How does a PR of my own enter? | `relay dev_worktree registrar-pr <inbox> --pedido-propio [--ticket <ID>] --pr <N> --sha <SHA>` | creates my own pedido without a dev (po mailbox only, branch outside `dev/*` and `pm/*`); from there it is the normal path: my signature (or the owner's `/merge`) plus the merge row above |
+| My PR merged by hand: close it out | `relay dev_worktree cerrar <inbox> --pedido <ID> --integrado <SHA> --sincronizar` | verifies idle session, integrated delivery and a green gate on the current SHA before removing worktree and branch |
+| A delivered pedido conflicts with main | `relay dev_worktree reubicar <inbox> --pedido <ID>` | merges `origin/main` in the pedido's own worktree; resolve there, `git add`, then repeat with `--continuar` (or `--abortar`). A clean merge needs none of this: the merge row integrates it |
+| Did the new skill get installed? | `relay skill_al_dia <buzon>` | the installed-skill freshness verdict for that mailbox; after an away merge, `relay skill_al_dia <buzon> --forzar` installs it without waiting for the next merge |
+| A session is idle and must hear about something | `relay wake <inbox> <buzon>` | manual wake: delivers the mailbox's pending notice and confirms the session turns busy (`--pm` targets the PM) |
+| What happened in the last N minutes? | `relay control <repo> [minutes]` | the auditor's read-only check of the last minutes |
+| Post-merge reds since a date | `relay medir rojos-post-merge <gestion> --desde <FECHA>` | the post-merge red metrics of the management since that date (`--hasta`, `--json` available) |
+| Mailbox load since a date | `relay medir buzon <gestion> --rol <rol> --desde <FECHA>` | unread and pending counts for that rol's mailbox (`--buzon <B>` instead of `--rol`) |
+| Gate state in one line | `relay panel` | the live global view, including each gate's finished row over its exact commit |
+| Re-run a report's pasted evidence myself | `relay check_report <report> --run` | exit 1 with the diff when a pasted output differs from re-running it, or a timeout |
+| Worktrees a closed ticket left behind | `relay stale_worktrees <repo>` | lists the stale ones first; add `--reap [--older-than <H>]` to remove them, saving their work as `conserva/wt-<name>` |
+| Start of session, after a compaction, before a verdict | `relay focus anchor <PATH> --epic <EPIC.md>` | prints the project and epic anchors; `relay focus check <FILE>` flags what lets an objective drift |
+| I just edited `proyecto.toml` | `relay generar <app>` | regenerates the derived tree (including the command block above); commit it together with `proyecto.toml` |
+| Is the build cache declared and applied? | `relay config cache-arbol <app>` | names what is missing per tree; `relay config cache-arbol --aplicar <app> [tree]` adds it |
+| Is the owner's absence window open? Can an urgent PR merge? | `relay away status <inbox>` | the window state; merging is `relay away merge <inbox> --pr <N>`, only for a `<po>/*` branch with the window open and every check green |
+| Create a management directory | `relay init <gestion>` | creates it, idempotent |
+
+### Owner (dueño)
+
+| moment or question | run | what you get, and what to do with it |
+|---|---|---|
+| How is everything going? | `relay panel` | the live global view of every pedido, gate and session |
+| How does the board look, in machine-readable form? | `relay estado` | the board readout (`--rol R` for one role's view, `--json` for machines); the plain board is `relay status` |
+| How do I open my absence window? | `relay away on <inbox> --until <HH:MM>` | the PO may then merge urgent `<po>/*` PRs; `relay away off <inbox>` closes the window early |
+| How long does the flow take? | `relay rendimiento <gestion>` | the read-only snapshot of time and resource use (`--dias N`, `--desde FECHA`, `--json`) |
+| How much does it spend? | `relay presupuesto <gestion>` | tokens per dev intento and per PM per day |
+| What are the honest totals? | `relay metricas <gestion>` | the management's metrics with their sources, never a target |
+| Answer an authorization request | `relay inbox read <inbox> <buzon>` | the unread requests; reply citing the request's `M-NNN` (and `relay inbox ack <inbox> <buzon> M-N...` once acted on) |
+| Install the skill in a new project | `relay install <proyecto>` | writes the project entries and the plugin; `relay install <proyecto> --check` verifies and names the first problem if any |
+| Ship a new relay | `relay dist build\|publish\|update` | build, publish or update the distribution; `relay build`, `relay publicar` and `relay update` are its aliases |
+
+### Common chains
+
+1. **Correct a returned delivery.** Commit the fix in the dev worktree →
+   `relay dev_worktree entregar <inbox> --pedido <ID> --commit <SHA>` →
+   the motor registers the PR → the lens records `relay dev_worktree revisar <id> ok`
+   (or `devuelve …`) → `relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>` →
+   `relay dev_worktree mergear <inbox> --pedido <ID>`.
+   If the return came from a conflict with main, run
+   `relay dev_worktree reubicar <inbox> --pedido <ID>` (and `--continuar`) before re-delivering.
+2. **Enter a PR of my own (PO).** `relay dev_worktree registrar-pr <inbox> --pedido-propio --pr <N> --sha <SHA>` →
+   my signature with `relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>` →
+   `relay dev_worktree mergear <inbox> --pr <N>` → after the merge,
+   `relay dev_worktree cerrar <inbox> --pedido <ID> --integrado <SHA> --sincronizar`.
+3. **Authorize deleted asserts.** `relay inbox send <inbox> --pide candados-ok --ticket <ID> "<motivo>"` →
+   the authorizing mailbox answers citing its `M-NNN` → stamp the merge with
+   `relay dev_worktree mergear <inbox> --pr <N> --candados-ok "<motivo>"`.
+4. **Resolve an escalated pedido.** `relay inbox check <inbox>` and `relay estado --rol tecnica` to see
+   what waits → `relay db pedido <ID> --inbox <inbox>` to read why it stopped →
+   `relay resolve <inbox> <pedido> approve`, `return "<motivo>"` or `discard "<motivo>"`.
 
 ## Equipo nuevo
 
@@ -128,8 +254,8 @@ The core runs these; a PO or supervisor that runs them races it and breaks its l
 - a test suite in the shared checkout (devs test in their worktree; the full suite belongs to the gate);
 - `gh pr merge` or `git push` to main (only `mergear`, or the owner).
 
-To launch: `relay inbox lanzar`. To see why something does not move: `relay estado` and
-`relay inbox --help`.
+Which daily command answers which moment is «When to run what» above; the internal
+commands and their warning stay in `references/commands.md`.
 
 ## Ticket lifecycle (estado derivado)
 
@@ -174,9 +300,10 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
    - a before/after measurement on a **hidden** evaluation set the dev never sees.
 
    Cases used to iterate and cases used to validate are kept separate. A test assertion is a gate:
-   `relay candados` lists every assertion a ticket's commits removed; la lente inverso clasifica
-   cada uno (mantiene lo que el test bloquea o propone reemplazo) y el motor sella o escala
-   (`CANDADOS-POR-LENTE`). Read `references/gates.md`.
+   la prefirma de `entregar` lista cada assert que los commits del ticket quitaron; la lente inverso
+   clasifica cada uno (mantiene lo que el test bloquea o propone reemplazo) y el sello
+   `mergear --candados-ok` lo cierra o escala (`CANDADOS-POR-LENTE`); sin ese sello el merge no pasa.
+   Read `references/gates.md`.
 5. **Prompts have an addressee and stand alone.** Every prompt starts with `TO: <agent>` and
    assumes a brand-new session, with no memory of this one.
 6. **Fast, single-run tests.** The dev runs only the affected modules (`-p`/`-k` or the
@@ -247,8 +374,12 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
     y avisa al PO por PR/HEAD aunque nadie más haya avisado. Read `references/inbox.md`.
 
     **A commitment closes with the act, never with an ack.** An `[encargo]` with `--objeto`
-    (a PR or a ticket) opens a commitment for its addressee. If nothing new happens on that object
-    for 30 minutes, the commitment escalates to the supervisor and then to the owner. The engine closes
+    (a PR or a ticket) opens a commitment for its addressee. A person's `[encargo]` to the PO
+    mailbox opens one too, with or without `--objeto` (closes on the object's outcome when it
+    declares one), while a system sender's `[encargo]` to the PO opens none. If nothing new
+    happens on that object for 30 minutes, the commitment escalates to the supervisor and then
+    to the owner (a commitment held by the PO itself skips the supervisor rung and goes
+    straight to the owner). The engine closes
     it when the event happens: the PR merges, the gate turns green, the ticket closes. An ack
     leaves it open. `relay compromiso mios <inbox> --buzon <B>` lists each open commitment, how
     long it has been quiet, and its next action. The stop hook and the idle plugin show the same
@@ -338,8 +469,10 @@ A ticket is not closed without all of these. The supervisor checks them one by o
    failures fail (`relay trinquete`, references/gates.md «A red trunk»). «The failures are
    someone else's» is never a close. The exact command is in the report, and the supervisor re-ran it.
 3. Every pasted output matches the supervisor's re-run (rule 2).
-4. The gates pass, and none of them changed without rule 4: `relay candados <repo> <shas>`
-   over the ticket's commits lists no removed assertion, or each one is justified in the report.
+4. The gates pass, and none of them changed without rule 4: la prefirma de `entregar` y la lente
+   inverso sobre los commits del ticket no dejan ningún assert borrado sin clasificar; si
+   `mergear` lo frena, solo el sello `mergear --candados-ok` (o la autorización del dueño) lo
+   levanta, y cada assert queda justificado en el reporte.
 5. No test of the form «the real output of case X passes».
 6. The report is a pointer plus a short summary. The payload stays in the repo.
 7. A verifier other than the dev approved the work. If the criterion is fully mechanical, a
@@ -408,6 +541,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `references/board-mode.md` | Running with a kanban tool that spawns agents |
 | `references/evidence.md` | Report format and the supervisor's verification procedure |
 | `references/gates.md` | Changing gates without overfitting, hidden sets, evaluators |
+| `references/commands.md` | Lista generada de todos los comandos de `relay`, con su grupo (uso diario e internos) |
 | `references/prompts.md` | Prompts for dev sessions and for returns |
 | `references/test-speed.md` | Fast suites and single-run output |
 | `references/test-health.md` | What a test is worth; suite review recipe |
@@ -420,7 +554,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `references/lessons.md` | Field lessons, grouped by topic |
 | `templates/` | `STATUS.md`, `TICKET.md`, `REVIEW.md`, `CLOSING-PLAN.md`, `PROMPT.md`, `FOCUS.md` |
 | `relay check_report` | Extracts the `$ command` blocks of a report, flags edits, re-runs them |
-| `relay candados` | Lists the assertions a set of commits removed from test files (rule 4) |
 | `relay trinquete` | Ratchet for a red trunk: only the known failures may fail, and their list only shrinks (DoD 2) |
 | `scripts/hooks/pre-push` | Refuses a push whose commit does not build in a clean worktree |
 | `relay control` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
@@ -429,7 +562,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `relay inbox` | Sends, reads, acks and checks the role mailboxes; `pending --titulo/--sesion` for a per-turn hook (own mailbox only) |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
 | `relay dev_worktree` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
-| `relay auditoria` | Read-only audit epics: `fase0` runs the epic's `git grep` on freshly fetched origin/main and prints the floor by folder (lines and files) plus the skeleton table; `validar` checks every `archivo:línea`, its fragment and the `**Criticidad:**` line against the base SHA (exit 1 on mismatch); `muestrear N` shows N random rows next to the real line. The epic's command must search `origin/main` (e.g. `` `git grep -nE '…' origin/main -- . ':(exclude)node_modules'` ``) and may only use `-n -E -P -i -w -c -l -I -e --` plus pathspecs; anything else (`-O`, `--open-files-in-pager`, …) is rejected |
 | `relay stale_worktrees` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |
 | `adapters/opencode/inbox.js` | Plugin: own unread mail in every session turn; wakes idle sessions on new mail; it launches no processes |
 | `adapters/opencode/estado.js` | Plugin: reports the agent's own state (`working`/`idle`) through `relay borde` on the session events, only inside a relay launch |

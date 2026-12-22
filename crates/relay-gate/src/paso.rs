@@ -5,7 +5,7 @@
 //! detached, then returns. It runs when a row is queued, when a child
 //! finishes (the child itself calls it) and on each motor pass as the
 //! backstop: `relay_engine_entrega::gate_respaldo` re-wakes the drainer (`relay
-//! gate_cola paso <gestion>`, detached) whenever queued rows sit idle, so a
+//! gate_cola paso <gestion>`, detached) whenever a row sits idle, so a
 //! dead, hung or slow child never stalls the queue with no bound. Nothing
 //! loops, sleeps or polls: with no gate running the queue costs nothing.
 //! The launcher is injected so tests never spawn.
@@ -87,7 +87,8 @@ pub fn topes(casa: &Path) -> (usize, usize) {
     (concurrencia, carril)
 }
 
-/// Launches the child of a claimed row; returns its pid.
+/// Launches the child of a claimed row; returns its pid. Runs under the
+/// queue lock, so an implementation never takes it.
 pub trait Lanzador {
     /// Starts `gate_cola ejecutar <gestion> <id>` detached.
     fn lanzar(&mut self, gestion: &Path, fila: &Entrada) -> Result<u32, String>;
@@ -176,9 +177,8 @@ pub fn paso(
             hecho.fallidos.push((fila.id, motivo));
             continue;
         }
-        match lanzador.lanzar(gestion, &fila) {
+        match cola_io::lanzar_con_dueno(gestion, &fila.id, || lanzador.lanzar(gestion, &fila))? {
             Ok(pid) => {
-                cola_io::anotar_dueno(gestion, &fila.id, pid)?;
                 hecho.lanzados.push((fila.id, pid));
             }
             Err(motivo) => {

@@ -1995,6 +1995,8 @@ version = "0.2.1"
 dependencies = [
  "insta",
  "proptest",
+ "relay-avisos",
+ "relay-config",
  "relay-core",
  "relay-engine-base",
  "relay-gate",
@@ -2155,6 +2157,7 @@ dependencies = [
  "relay-avisos",
  "relay-config",
  "relay-core",
+ "relay-dist",
  "relay-gate",
  "relay-git",
  "relay-log",

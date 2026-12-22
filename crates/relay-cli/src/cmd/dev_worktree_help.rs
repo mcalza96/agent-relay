@@ -55,6 +55,55 @@ pub fn help() -> &'static str {
     HELP
 }
 
+/// The usage line the named action itself prints on a malformed
+/// invocation (same text, stderr/exit 2), for the central dispatch to
+/// answer `--help` with, before any router runs. `None` when `args`
+/// names no known action: the caller falls back to [`help`].
+pub fn usage(args: &[String]) -> Option<String> {
+    let accion = args.first().map(String::as_str)?;
+    let texto = match accion {
+        "aprobar" => "uso: relay dev_worktree aprobar <root> --pr N --sha SHA".to_string(),
+        "cerrar" => {
+            "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]"
+                .to_string()
+        }
+        "cerrar_tras_merge" => {
+            "uso: relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]"
+                .to_string()
+        }
+        "descartar" => relay_log::discard_usage(),
+        "detener" => "uso: relay dev_worktree detener <root> --pedido ID".to_string(),
+        "entregar" => {
+            "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
+             [--regate MOTIVO] [--revisar] [--probar] [--completo]"
+                .to_string()
+        }
+        "mergear" => "uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)".to_string(),
+        "registrar-pr" => {
+            "uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio [--ticket ID]) --pr N --sha SHA"
+                .to_string()
+        }
+        "registrar-preview" => {
+            "uso: relay dev_worktree registrar-preview <root> --pedido ID".to_string()
+        }
+        "reubicar" => {
+            "uso: relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]"
+                .to_string()
+        }
+        "retener" | "soltar" => format!("uso: relay dev_worktree {accion} <root> ..."),
+        "retirar_ticket" | "retirar_restos" => format!(
+            "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",
+            relay_log::revision_choice_syntax()
+        ),
+        "revisar" => format!(
+            "uso: relay dev_worktree revisar <id> ok|devuelve|anula [--motivo M] [--causa {}] [--root R]",
+            relay_log::revision_choice_syntax()
+        ),
+        _ => return None,
+    };
+    Some(texto)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HELP, KNOWN};
@@ -71,6 +120,22 @@ mod tests {
                 .find(|l| l.split_whitespace().next() == Some(*action));
             assert!(line.is_some(), "{action}");
         }
+    }
+
+    #[test]
+    fn every_known_action_has_its_usage() {
+        for action in KNOWN {
+            let args = vec![(*action).to_string()];
+            let uso = super::usage(&args);
+            assert!(uso.is_some(), "{action}");
+            assert!(
+                uso.expect("usage").contains(action),
+                "{action}: {}",
+                super::usage(&args).unwrap_or_default()
+            );
+        }
+        assert!(super::usage(&v(&["noexiste"])).is_none());
+        assert!(super::usage(&v(&[])).is_none());
     }
 
     #[test]

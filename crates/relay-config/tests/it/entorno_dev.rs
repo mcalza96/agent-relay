@@ -43,8 +43,7 @@ fn la_tabla_se_lee_tal_cual_y_el_nucleo_no_la_interpreta() {
 
 #[test]
 fn virgulilla_en_valor_expande_a_home() {
-    let casa = tempfile::tempdir().expect("tempdir");
-    std::env::set_var("HOME", casa.path());
+    let _isolated_home = relay_core::testkit::IsolatedHome::new();
     let (_tmp, config) =
         proyecto_con("[entorno_dev]\nCARGO_TARGET_DIR = \"~/.cache/agent-relay/p/target\"\n");
     let env = relay_config::proyecto::dev_env(&config);

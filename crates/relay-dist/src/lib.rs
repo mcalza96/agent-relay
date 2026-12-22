@@ -6,6 +6,10 @@ pub mod build;
 /// Canonical entries and their check (RUST-91A-LANZADOR): the launcher
 /// refuses a worktree while any entry is stale.
 pub mod canonicas;
+/// The CLI command catalog (SKILL-COMANDOS-GENERADOS): name, one-line use
+/// and group in one table, the source of `references/commands.md` and of
+/// the daily block in `SKILL.md`.
+pub mod comandos;
 /// Installed entries stay canonical (RUST-56).
 pub mod entradas;
 /// Dev extract generated from the skill (SKILL-DEV-EXTRACTO): one source,

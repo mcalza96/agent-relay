@@ -915,13 +915,15 @@ fn poda_con_tope_alcanza_al_ultimo_tras_conservados() -> Result<(), String> {
     // The fixture's own request stays dirty (kept) ...
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
     m.descartar_por_escritor()?;
-    // ... plus four more kept ahead of the removable one ...
-    for i in 2..=5 {
-        let id = format!("TK-{i}--PM-a--00{i}");
-        let (dir, _) = m.agregar(&id, "", true)?;
-        std::fs::write(dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
-        m.descartar_para(&id)?;
-    }
+    // ... plus one more kept ahead of the removable one: two kept in
+    // all, which already fills the cap of 2 below, so a pass that
+    // counted kept worktrees against the cap would never reach the
+    // removable one. More kept fixtures would only add git work, not
+    // proof ...
+    const ID2: &str = "TK-2--PM-a--002";
+    let (dir2, _) = m.agregar(ID2, "", true)?;
+    std::fs::write(dir2.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+    m.descartar_para(ID2)?;
     // ... and the removable one sorts last.
     const FIN: &str = "TK-9--PM-a--009";
     let (dir_fin, rama_fin) = m.agregar(FIN, "", true)?;
@@ -943,7 +945,7 @@ fn poda_con_tope_alcanza_al_ultimo_tras_conservados() -> Result<(), String> {
     assert!(m.dir.is_dir(), "the kept stay: {primera:?}");
     assert_eq!(
         primera.lines.iter().filter(|l| l.contains("kept")).count(),
-        5,
+        2,
         "each kept is still reported once, as a log line: {primera:?}"
     );
     Ok(())

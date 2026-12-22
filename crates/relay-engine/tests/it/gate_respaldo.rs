@@ -63,19 +63,89 @@ fn backstop_ignores_an_empty_queue() {
     assert_eq!(llamadas.get(), 0, "no wake without queued rows");
 }
 
-/// Running rows alone do not wake: their finish already wakes the drainer.
+/// Running rows with a live owner do not wake: their finish already wakes the drainer.
 #[test]
 fn backstop_ignores_a_queue_without_queued_rows() {
     let dir = tempfile::tempdir().unwrap();
     cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
     let mut filas = cola_io::leer(dir.path()).unwrap();
     filas[0].estado = "corriendo".to_string();
+    filas[0]
+        .resto
+        .insert("dueno".into(), std::process::id().into());
     cola_io::escribir(dir.path(), &filas).unwrap();
     let llamadas = Cell::new(0);
     relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
         llamadas.set(llamadas.get() + 1);
     });
     assert_eq!(llamadas.get(), 0, "no wake without queued rows");
+}
+
+/// A running row whose owner died is stuck until a step rescues it, and
+/// nothing else wakes one: mcview G-428 sat alone in its queue 20 minutes.
+#[test]
+fn backstop_wakes_for_a_running_row_with_a_dead_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
+    let mut filas = cola_io::leer(dir.path()).unwrap();
+    filas[0].estado = "corriendo".to_string();
+    filas[0].resto.insert("dueno".into(), i32::MAX.into());
+    cola_io::escribir(dir.path(), &filas).unwrap();
+    let llamadas = Cell::new(0);
+    relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
+        llamadas.set(llamadas.get() + 1);
+    });
+    assert_eq!(llamadas.get(), 1, "the orphan row wakes the drainer");
+}
+
+/// An approval nobody woke the drainer for (the reviewers' round records
+/// only the fact) wakes it once per pass until the enqueue sweep reads it:
+/// PR #2330 sat approved and unqueued on 2026-12-22.
+#[test]
+fn backstop_wakes_for_an_approval_the_sweep_has_not_read() {
+    use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("inbox");
+    std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+    let sha = "a".repeat(40);
+    crate::recibo_tipado::escribir(
+        &inbox,
+        &serde_json::json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": sha,
+            "intento": "I-1", "session": "ses-1", "status": "delivered",
+            "commit": sha, "por": "dev-x", "pr": 7, "pr_head": sha, "project": "/p/app"}),
+    );
+    let wakes = || {
+        let n = Cell::new(0);
+        relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| n.set(n.get() + 1));
+        n.get()
+    };
+    assert_eq!(wakes(), 0, "an open PR without approval wakes nothing");
+
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    relay_log::registrar(
+        &mut base,
+        &Evento::Approved {
+            pedido: relay_core::ids::PedidoId::nuevo("T-1").unwrap(),
+            head: relay_core::ids::Sha::nuevo(sha.as_str()).unwrap(),
+            source: ApprovalSource::Reviewers,
+            actor: Actor::nuevo("revisor").unwrap(),
+            en: Instante::nuevo("2026-12-22T05:42:17Z").unwrap(),
+            harness: None,
+            sesion: None,
+            nota: None,
+            sin_revisores: None,
+        },
+        relay_log::Origen::numerado("test"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(wakes(), 1, "the unread approval wakes the drainer");
+
+    let leido = relay_log::consultas::ultimo_id_evento(&base).unwrap();
+    let cursor = relay_engine_base::consumidor::ruta(&inbox, "encolar", "cursor");
+    std::fs::create_dir_all(cursor.parent().unwrap()).unwrap();
+    std::fs::write(&cursor, leido.to_string()).unwrap();
+    assert_eq!(wakes(), 0, "a read approval does not wake again");
 }
 
 /// Child runner that never runs: the pass under test launches nothing.

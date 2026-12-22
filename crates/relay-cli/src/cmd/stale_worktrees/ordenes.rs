@@ -4,7 +4,7 @@ use std::path::Path;
 /// Launch records ([`relay_log::lanzamientos_todos`]): the table row
 /// overlaid on the frozen log line per id; a broken line is skipped.
 pub(crate) fn launch_records(root: &Path) -> Vec<serde_json::Value> {
-    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root_real = relay_core::fs::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let inbox = relay_config::gestion_de(&root_real).join("inbox");
     relay_log::launches_at(&inbox)
 }

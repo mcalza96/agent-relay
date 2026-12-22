@@ -43,9 +43,30 @@ fn a_report_with_the_store_down_waits_in_the_spool_and_replays_in_order() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    // The store comes back; the motor pass replays what was kept, in order.
+    // The store comes back; the motor pass replays what was kept, in
+    // order. This test owns the spool drain in `pasar`
+    // (crates/relay-avisos/src/drenar.rs), so the trigger stays a full
+    // `avisos pasar`, not a `borde` report: another drain site would
+    // replay the spool too, and then deleting the drain in `pasar`
+    // would fail no test here.
+    // To keep the pass from sizing the machine's disk with `du` (up to
+    // ~30 s on a low-disk gate), reserve today's `disco-bajo:<dia>` key
+    // first: `disco::ya_avisado` (disco.rs) reads that same reserved key
+    // with the day `pasar` computes from `fmt_cuando`, so both readings
+    // agree and the pass skips the measuring after the drain. Reserve
+    // tomorrow too, in case the test crosses midnight between here and
+    // the pass.
     std::fs::remove_dir_all(inbox.join(".relay").join("eventos.db")).expect("unblock");
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_secs() as i64;
+    for desface in [0_i64, 86_400] {
+        let dia = &relay_core::fmt_cuando(ahora + desface)[..10];
+        relay_log::buzon::reservar(&base, "tecnica", &format!("disco-bajo:{dia}"))
+            .expect("reserve today's low-disk notice key");
+    }
     let root = inbox.to_string_lossy().into_owned();
     let pasar = relay(&inbox, &["avisos", "pasar", "--inbox", root.as_str()]);
     assert!(
@@ -63,7 +84,7 @@ fn a_report_with_the_store_down_waits_in_the_spool_and_replays_in_order() {
     );
     // Once: a second pass finds nothing to replay and changes nothing.
     let otra = relay(&inbox, &["avisos", "pasar", "--inbox", root.as_str()]);
-    assert!(otra.status.success(), "second pass");
+    assert!(otra.status.success(), "second call");
     let estado = relay_log::estado_agente::todos(&base)
         .get("ses-1")
         .map(|r| r.estado.clone());

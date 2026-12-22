@@ -763,6 +763,13 @@ pub struct ProyectoConfig {
     pub gate: Option<StrOLista>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_entrega: Option<ListaFases>,
+    /// Phases appended at the end of a merge selection that replaces the
+    /// full suite over the merge (both the green-base and the over-F
+    /// paths): same shape as `gate` (one command or a list). Absent: a
+    /// replacing selection runs only its declared phases, as before.
+    /// They never run at delivery nor alongside the full suite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_fusion: Option<StrOLista>,
     /// Tests that read the whole tree (`crates/`) and judge any crate, as
     /// nextest selectors appended to `cargo nextest run --profile ci`
     /// (`-p <crate> --test <bin>`, optional `-E` filter). The delivery
@@ -933,6 +940,7 @@ impl Default for ProyectoConfig {
             ruta: None,
             gate: None,
             gate_entrega: None,
+            gate_fusion: None,
             tests_arbol: Vec::new(),
             seleccion: None,
             gate_reglas: None,

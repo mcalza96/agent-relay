@@ -1,10 +1,9 @@
 //! What a merge can know without a suite, checked before it queues
 //! (RUST-66 B): ports `merge_precheck.prechequear` and `_falta_preview`.
 //! A doomed merge never takes a gate turn. It reuses the precheck facts
-//! (delay, fusion, tree tests, locks) kept under the inbox while head and
-//! main do not change (PRECHEQUEO-UNICO), and runs the declared tree tests
-//! only on the clean fusion (FLUJO-ARBOL-ANTES-DE-COLA), in a temporary
-//! tree of the gate's own mechanism and cache. The frontier stays with the
+//! (delay, fusion, locks) kept under the inbox while head and main do not
+//! change (PRECHEQUEO-UNICO). The declared tree tests do not run here: the
+//! merge gate runs them over the judged fusion. The frontier stays with the
 //! worker (`close._merge_pr` and `register`), which checks it again before
 //! anything reaches main.
 
@@ -43,12 +42,15 @@ struct Hechos {
     candados: Option<Candados>,
 }
 
-/// The delay-with-main section: ancestry, fusion commit and tree tests.
+/// The delay-with-main section: ancestry, fusion commit and text conflict.
+/// Files written by an older version may still carry an `arbol` field (the
+/// removed pre-queue tree run); serde ignores unknown fields, so they keep
+/// loading and that field decides nothing.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Atraso {
     head: String,
     main: String,
-    /// `head` already contains `main`: nothing to fuse nor test.
+    /// `head` already contains `main`: nothing to fuse.
     #[serde(default)]
     al_dia: bool,
     /// The fusion commit the gate would judge, once built.
@@ -60,9 +62,6 @@ struct Atraso {
     /// The files both sides touched, kept with the conflict.
     #[serde(default)]
     archivos: Vec<String>,
-    /// Tree tests: absent = not run, `ok` = green, else the red motive.
-    #[serde(default)]
-    arbol: Option<String>,
 }
 
 /// The deleted-assertions section, over one head and one authorization.
@@ -129,7 +128,6 @@ pub fn sembrar_atraso(
         commit: commit.map(str::to_string),
         conflicto: None,
         archivos: Vec::new(),
-        arbol: None,
     });
     guardar_hechos(root, pr, &h);
 }
@@ -239,107 +237,11 @@ impl Freno {
     }
 }
 
-/// Refusal detail of a red tree run: the failing tests the JUnit names (at
-/// most three, like the gate's rejection), else the phase that stopped it.
-fn motivo_arbol(pr: u64, ran: &relay_gate::tree::Ran) -> String {
-    let detalle = match relay_gate::resumen::failure_names(ran.summary.as_ref()) {
-        Some(nombres) if !nombres.is_empty() => {
-            let cuantos = nombres.len();
-            let lista: Vec<&str> = nombres.iter().take(3).map(String::as_str).collect();
-            let resto = cuantos.saturating_sub(lista.len());
-            format!(
-                "{}{}",
-                lista.join(", "),
-                if resto > 0 {
-                    format!(" y {resto} más")
-                } else {
-                    String::new()
-                }
-            )
-        }
-        _ => relay_gate::verdict::fase_roja(&ran.run.output)
-            .map_or_else(|| "sin detalle".to_string(), |f| format!("fase roja: {f}")),
-    };
-    format!("los tests de árbol del PR #{pr} fallan sobre origin/main: {detalle}")
-}
-
-/// Outcome of the declared tree tests over a fusion commit.
-enum Arbol {
-    /// No `tests_arbol` declared (or unreadable config): nothing to run.
-    Nada,
-    Verde,
-    Rojo(Freno),
-    /// The machine had no free capacity: the merge queues and the gate
-    /// decides, exactly as before; nothing is cached.
-    SinCupo,
-}
-
-/// The declared tree tests (`tests_arbol`) over the fusion commit (FLUJO-ARBOL-
-/// ANTES-DE-COLA): the gate's own tree mechanism (`relay_gate::tree`) on a
-/// temporary worktree of the fusion commit, with the gate's compile cache
-/// (`[resources.cache]`).
-///
-/// The config is the fusion's own, not the checkout's: the gate judges F
-/// with F's `proyecto.toml`, and main's checkout may name a test the branch
-/// cut (#1939).
-fn tests_de_arbol_en(p: &Previo, commit: &str) -> Arbol {
-    let Ok((cfg, _)) = relay_gate::delivery::config_del_arbol(p.git, p.project, commit) else {
-        return Arbol::Nada;
-    };
-    if cfg.tests_arbol.is_empty() {
-        return Arbol::Nada;
-    }
-    let Some(res) = con_ranura(|con_ranura| {
-        let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg);
-        let mut extra = cache;
-        if con_ranura {
-            // The slot is already ours: the heavy commands of the phases must
-            // not wait for a second one (the same marker a gate run exports).
-            extra.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
-        }
-        let setup = relay_gate::tree::Setup {
-            project: p.project.to_path_buf(),
-            gestion: p.gestion.to_path_buf(),
-            tool: p.project.to_path_buf(),
-            tip: commit.to_string(),
-            phases: relay_gate::delivery::tests_arbol_phases(&cfg),
-            junit: cfg.junit.clone(),
-            known_failures: cfg.fallos_conocidos.clone(),
-            extra,
-            overlay: None,
-            state: relay_gate::tree::State::from_config(cfg.estado.as_ref()).ok()?,
-            timeout_s: cfg.topes.gate_tope_s,
-            test_max_s: cfg.topes.pt_test_max_s,
-            failures_max: cfg.topes.pt_fallos_max,
-            clean_junit: false,
-            disco: relay_gate::tree::Disco::Maquina,
-        };
-        let inicio = std::time::Instant::now();
-        let ran = relay_gate::tree::run(&setup, p.git, false).ok()?;
-        let rojo = ran.run.code != 0
-            || ran.run.timed_out
-            || relay_gate::resumen::count(ran.summary.as_ref())
-                .is_some_and(|c| relay_gate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
-        eprintln!(
-            "[prechequeo] tests de árbol del PR #{} sobre origin/main: {} en {:.1} s",
-            p.pr,
-            if rojo { "rojo" } else { "verde" },
-            inicio.elapsed().as_secs_f64()
-        );
-        rojo.then(|| Freno::Otro(motivo_arbol(p.pr, &ran)))
-    }) else {
-        return Arbol::SinCupo;
-    };
-    match res {
-        Some(freno) => Arbol::Rojo(freno),
-        None => Arbol::Verde,
-    }
-}
-
 /// The delay section reusing the stored facts of `head` and `main`: ancestry,
-/// the judged fusion commit and the tree tests. A refusal (conflict or red
-/// tree) is cached; an infrastructure error is not.
-fn atraso_y_arbol(
+/// the judged fusion commit and a text conflict. A refusal (the conflict) is
+/// cached; an infrastructure error is not. The declared tree tests do not run
+/// here: the merge gate runs them over the judged fusion.
+fn atraso(
     p: &Previo,
     cfg: &relay_config::proyecto::ProyectoConfig,
     hechos: &mut Hechos,
@@ -353,9 +255,6 @@ fn atraso_y_arbol(
     if let Some(h) = guardado {
         if h.al_dia {
             return None;
-        }
-        if let Some(arbol) = &h.arbol {
-            return (arbol != "ok").then(|| Freno::Otro(arbol.clone()));
         }
         if let Some(motivo) = &h.conflicto {
             return Some(Freno::Conflicto {
@@ -414,26 +313,16 @@ vuelve a registrar",
         }
         return None;
     };
-    // The judged commit is a fact before the (slow) tests run.
+    // The judged commit is the fact to keep: with no text conflict the merge
+    // queues, and the merge gate runs the declared tree tests over it.
     hechos.atraso = Some(Atraso {
         head: head.to_string(),
         main: main.to_string(),
-        commit: Some(commit.clone()),
+        commit: Some(commit),
         ..Atraso::default()
     });
-    let (freno, arbol) = match tests_de_arbol_en(p, &commit) {
-        Arbol::Nada | Arbol::Verde => (None, Some("ok".to_string())),
-        Arbol::Rojo(f) => {
-            let motivo = f.motivo().to_string();
-            (Some(f), Some(motivo))
-        }
-        Arbol::SinCupo => (None, None),
-    };
-    if let Some(h) = hechos.atraso.as_mut() {
-        h.arbol = arbol;
-    }
     guardar_hechos(p.root, p.pr, hechos);
-    freno
+    None
 }
 
 /// The deleted-assertions section, reusing the stored verdict of the same
@@ -703,7 +592,7 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
         )
         .ok()?;
     let mut hechos = hechos_de(p.root, p.pr);
-    if let Some(freno) = atraso_y_arbol(p, &cfg, &mut hechos, &head, main) {
+    if let Some(freno) = atraso(p, &cfg, &mut hechos, &head, main) {
         return Some(freno);
     }
     let globs = cfg

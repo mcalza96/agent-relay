@@ -188,9 +188,9 @@ pub fn raiz_gestion(ent: &dyn Entorno, repo: &Path) -> Result<PathBuf, Error> {
         let prueba = ent.var("AGENT_RELAY_TEST_REPO").unwrap_or_default();
         let gestion = ent.var("AGENT_RELAY_TEST_GESTION_DIR").unwrap_or_default();
         if !prueba.trim().is_empty() && !gestion.trim().is_empty() {
-            let real = std::fs::canonicalize(&base).unwrap_or_else(|_| base.clone());
-            let real_prueba =
-                std::fs::canonicalize(&prueba).unwrap_or_else(|_| PathBuf::from(&prueba));
+            let real = relay_core::fs::canonical(&base).unwrap_or_else(|_| base.clone());
+            let real_prueba = relay_core::fs::canonical(Path::new(&prueba))
+                .unwrap_or_else(|_| PathBuf::from(&prueba));
             if real == real_prueba {
                 return Ok(norma(Path::new(&gestion)));
             }
@@ -203,6 +203,11 @@ pub fn raiz_gestion(ent: &dyn Entorno, repo: &Path) -> Result<PathBuf, Error> {
     }
     if crudo.is_none() {
         crudo = gestion_declarada(&base)?;
+    }
+    if crudo.is_none() {
+        if let Some(gestion) = relay_config::gestion_del_checkout_principal(&base) {
+            return Ok(gestion);
+        }
     }
     match crudo {
         None => Ok(base),

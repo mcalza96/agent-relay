@@ -103,7 +103,7 @@ pub(crate) fn aviso_lineas(foco: &Path) -> Option<String> {
     lineas.is_dir().then(|| {
         format!(
             "[focus] {} is ignored: there is no line level; its directives live in the epic's EPIC.md.",
-            lineas.display()
+            relay_core::fs::ruta_externa(&lineas)
         )
     })
 }

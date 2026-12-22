@@ -245,465 +245,15 @@ fn cli() -> Command {
                 .action(ArgAction::SetTrue),
         )
         .arg_required_else_help(true);
-    toplevel = toplevel.subcommand(
-        Command::new("log")
-            .about("event log (native): import [--seco] | verify")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("request")
-            .about("request state (native): transition | show | reconcile | reparar-mergeada")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("resolve")
-            .about("supervisor exit from an escalated order (native): <inbox> <pedido> approve | return \"<motivo>\" | discard \"<motivo>\"")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("inbox")
-            .about("buzones (native): send|leer|ack|check")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("turn-end")
-            .about("Stop hook (native): keep a turn that closes on a promise or with a live mandate and nothing running")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("pr_watch")
-            .about("tell the PO about open PRs once per head (native): <repo>")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("control")
-            .about("auditor's check of the last N minutes, read-only (native): <repo> [minutes]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // MAPA-COMPACTACION: post-compaction code map, asked by the opencode
-    // adapter on its context hook for dev sessions.
-    toplevel = toplevel.subcommand(
-        Command::new("mapa-compactacion")
-            .about("post-compaction code map (native, MAPA-COMPACTACION): <inbox> --sesion <sid> --worktree <dir>")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // COMPROMISO-C2: the holder's open commitments, read by the stop hook
-    // and the opencode idle plugin.
-    toplevel = toplevel.subcommand(
-        Command::new("compromiso")
-            .about("open commitments (native): mios <inbox> --buzon B")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("mandate")
-            .about("mandates (native): open|close|show --inbox DIR")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("recursos")
-            .about("request resources (native): barrer [--dry-run] [--json]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("avisos")
-            .about("notices from transitions (native): pasar")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("alarma")
-            .about("production alarms (native): infra-interrumpida")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("motor")
-            .about("deadline daemon (native): [run] tick | instalar [--retirar-fondo] [--seco]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("panel")
-            .about("panel: live global view (native)")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("ancla")
-            .about("session anchor (native): [<proyecto>]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("maquina")
-            .about("machine contract (native): render docs/MAQUINA.md from the table")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("medir")
-            .about("mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("rendimiento")
-            .about("read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("presupuesto")
-            .about("tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("metricas")
-            .about("honest metrics of a management (native): <gestion> [--dias N] [--json]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("check_report")
-            .about(
-                "report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]",
-            )
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("dist")
-            .about("distribution (native): build|publish|update")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("db")
-            .about("read-only event database (native): pedido|ticket|pr|pendientes|esquema")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("lanzables")
-            .about("launchables (native): --json [--gestion DIR]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("sesiones")
-            .about("session registry (native): show|migrate <inbox> [--json]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("wake")
-            .about("manual wake (native): <inbox> <buzon> | --pm")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("stale_worktrees")
-            .about("stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    toplevel = toplevel.subcommand(
-        Command::new("skill_al_dia")
-            .about("installed skill freshness (native): <buzon> [--forzar]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // Commands without explicit registration keep a catch-all stub; every
-    // other name answers the native clap error.
-    for name in [
-        "archivar",
-        "away",
-        "borde",
-        "build",
-        "config",
-        "costo_fondo",
-        "despertar",
-        "despliegue",
-        "dev_worktree",
-        "estado",
-        "focus",
-        "gate",
-        "gate_cola",
-        "lanzar",
-        "lectura",
-        "tests",
-        "mapa",
-        "pendientes",
-        "publicar",
-        "install",
-        "scan",
-        "status",
-        "trinquete",
-        "update",
-        "generar",
-        "fusionar-registro",
-        "quien",
-        "init",
-        "registrar",
-        "verificar",
-        "orca",
-    ] {
-        let texto = match name {
-            "archivar" => "archive (native)",
-            "away" => "away mode (native)",
-            "borde" => "inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]",
-            "build" => "dist alias (native)",
-            "config" => "project config (native): show|env-cache|cache-arbol",
-            "costo_fondo" => "background cost ledger (native)",
-            "despertar" => "wake core (native)",
-            "despliegue" => "deploy (native)",
-            "dev_worktree" => "native actions plus the native help",
-            "estado" => "board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]",
-            "focus" => "focus (native)",
-            "gate" => "native gate: deliver|tree-run|full|inherited",
-            "gate_cola" => "merge queue (native): paso|ejecutar",
-            "lanzar" => "launcher (native)",
-            "lectura" => "bounded-read verdict (native): decidir",
-            "tests" => "dev test-run summary (native): resumen --log FILE --worktree DIR --comando CMD",
-            "mapa" => "exploration map query + read streak (native): consulta|racha",
-            "pendientes" => "pending projection (native)",
-            "publicar" => "dist alias (native)",
-            "install" => "dist alias (native): [PROJECT]",
-            "scan" => "bounded-scan verdict (native): decidir",
-            "status" => "board (native)",
-            "trinquete" => "ratchet (native)",
-            "update" => "dist alias (native)",
-            "generar" => "generated tree (native): [proyecto]",
-            "fusionar-registro" => "git merge driver (native): BASE OURS THEIRS [PATH]",
-            "quien" => "session mailbox (native): [cwd] [--sesion SID]",
-            "init" => "create a management directory (native, idempotent): <gestion>",
-            "registrar" => {
-                "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
-            }
-            "verificar" => "session gate (native): [proyecto]",
-            "orca" => {
-                "Orca surface (native): vistas <inbox> opens one tab per registered PM session (`PM <buzon>`), idempotent"
-            }
-            _ => "native",
-        };
+    // SKILL-COMANDOS-GENERADOS: every native command is declared once, with
+    // its one-line use and its group, in `relay_dist::comandos::COMANDOS`;
+    // this loop only builds the clap surface from that one table, so
+    // `relay --help`, `references/commands.md` and the `SKILL.md` block can
+    // never drift apart.
+    for comando in relay_dist::comandos::COMANDOS {
         toplevel = toplevel.subcommand(
-            Command::new(name)
-                .about(texto)
+            Command::new(comando.nombre)
+                .about(comando.uso)
                 .disable_help_flag(true)
                 .disable_version_flag(true)
                 .arg(
@@ -724,6 +274,50 @@ fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
         .and_then(|m| m.get_many::<String>("resto"))
         .map(|v| v.cloned().collect())
         .unwrap_or_default()
+}
+
+/// True when `resto` asks for help: any `--help`/`-h` token before `--`
+/// is help and never executes, whatever precedes it. The dispatch does not
+/// know which options take a value — `--retirar-fondo` is boolean, so
+/// `motor instalar --retirar-fondo --help` is help, not its value — and
+/// treating every `-`-token as value-taking let `--help` be consumed as
+/// one. What follows `--` belongs to the wrapped program
+/// (`recursos slot … -- cargo --help`) and is never ours. Resolved once,
+/// here, so no command can execute on `--help`.
+fn pide_ayuda(resto: &[String]) -> bool {
+    for token in resto {
+        if token == "--" {
+            return false;
+        }
+        if token == "--help" || token == "-h" {
+            return true;
+        }
+    }
+    false
+}
+
+/// The help `relay <canonical> --help` prints: the command's native text
+/// where one is already pinned (motor, inbox, wake, dev_worktree), the
+/// clap subcommand help everywhere else.
+fn texto_ayuda(canonical: &str) -> String {
+    let texto = match canonical {
+        "motor" => format!("{}\n", motor::USO),
+        "inbox" => inbox::AYUDA.to_string(),
+        "wake" => format!("{}\n", wake::AYUDA),
+        "dev_worktree" => dev_worktree_help::help().to_string(),
+        _ => {
+            let mut mando = cli();
+            match mando.find_subcommand_mut(canonical) {
+                Some(sub) => sub.render_help().to_string(),
+                None => format!("usage: relay {canonical}\n"),
+            }
+        }
+    };
+    if texto.ends_with('\n') {
+        texto
+    } else {
+        format!("{texto}\n")
+    }
 }
 
 fn main() {
@@ -748,6 +342,23 @@ fn main() {
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
     tiempos::empezar(canonical, &resto);
+    // `--help`/`-h` never executes, in any command: answered here, once,
+    // before the freshness gate and before routing, so the help cannot
+    // start, write or advance anything. `dev_worktree` with a known action
+    // answers here too, with that action's usage (the same text the bare
+    // action prints today, stderr/exit 2), or the general help when the
+    // action has none — never its router, which would execute a complete
+    // invocation (`entregar <root> --pedido ID --commit SHA --help`).
+    if pide_ayuda(&resto) {
+        if canonical == "dev_worktree" {
+            if let Some(uso) = dev_worktree_help::usage(&resto) {
+                eprintln!("{uso}");
+                tiempos::salir(2);
+            }
+        }
+        print!("{}", texto_ayuda(canonical));
+        tiempos::salir(0);
+    }
     // Skill freshness gate before acting, except EXENTOS_PUERTA above.
     // Rejection stops the action with the same `relay: …` line. Gate child
     // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
@@ -1006,4 +617,41 @@ fn main() {
     };
     eprintln!("error: unrecognized subcommand '{detalle}'\n\nUsage: relay [COMMAND]\n\nFor more information, try '--help'.");
     tiempos::salir(2);
+}
+
+#[cfg(test)]
+mod pruebas_ayuda {
+    use super::pide_ayuda;
+
+    fn v(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn ayuda_en_cualquier_posicion_antes_de_la_doble_barra() {
+        assert!(pide_ayuda(&v(&["--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "-h"])));
+        assert!(pide_ayuda(&v(&["--root=base", "--help"])));
+    }
+
+    #[test]
+    fn lo_que_sigue_a_la_doble_barra_es_del_programa_envuelto() {
+        assert!(!pide_ayuda(&v(&["slot", "x", "--", "cargo", "--help"])));
+        assert!(!pide_ayuda(&v(&["--", "--help"])));
+    }
+
+    #[test]
+    fn un_flag_booleano_no_consume_la_ayuda() {
+        // `--retirar-fondo` is boolean: `--help` after it is help, not a
+        // value. The dispatch knows no option arities, so any `--help`/`-h`
+        // before `--` asks for help (`--root --help` included).
+        assert!(pide_ayuda(&v(&["instalar", "--retirar-fondo", "--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "--retirar-fondo", "-h"])));
+        assert!(pide_ayuda(&v(&[
+            "anotar", "--root", "--help", "--tarea", "s"
+        ])));
+        assert!(!pide_ayuda(&v(&["sin", "ayuda"])));
+        assert!(!pide_ayuda(&v(&[])));
+    }
 }

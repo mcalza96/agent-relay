@@ -11,51 +11,6 @@ use relay_engine::delivery_check::{
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
 
-/// Serializes the process-wide `HOME` swap below: tests of one binary run
-/// in parallel threads sharing one environment.
-static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Isolated `HOME` with a single slot, installed as the process `HOME` for
-/// the test: no test may take the real machine slot. Restores the previous
-/// `HOME` on drop; holds the shared lock so parallel tests of this binary
-/// do not race on the process environment.
-struct IsolatedHome {
-    _lock: std::sync::MutexGuard<'static, ()>,
-    _home: tempfile::TempDir,
-    previous: Option<std::ffi::OsString>,
-}
-
-fn isolated_home_with_one_slot() -> IsolatedHome {
-    let lock = HOME_LOCK.lock().unwrap();
-    let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
-    std::fs::write(
-        home.path().join(".agent-relay/config.toml"),
-        "[resources]\nheavy_slots = 1\n",
-    )
-    .unwrap();
-    let previous = std::env::var_os("HOME");
-    // The static lock above serializes every process-env mutation
-    // of `HOME` in this test binary.
-    std::env::set_var("HOME", home.path());
-    IsolatedHome {
-        _lock: lock,
-        _home: home,
-        previous,
-    }
-}
-
-impl Drop for IsolatedHome {
-    fn drop(&mut self) {
-        // The guard still holds the lock (field drop order runs
-        // this before the fields).
-        match self.previous.take() {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-    }
-}
-
 const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 
 fn gestion(report: Option<&str>) -> tempfile::TempDir {
@@ -364,7 +319,7 @@ fn rules_timeout_is_a_timeout_not_a_red_and_red_names_its_tests() {
 // output; a project with only plain-string phases runs nothing early.
 #[test]
 fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
-    let _isolated_home = isolated_home_with_one_slot();
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
     use relay_engine::delivery_check::quick;
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
@@ -406,7 +361,7 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
 // before main declared a new phase must not run it (#1939, 2026-12-16).
 #[test]
 fn quick_reads_the_phases_of_the_judged_tree_not_the_checkout() {
-    let _isolated_home = isolated_home_with_one_slot();
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
     use relay_engine::delivery_check::quick;
     let tmp = tempfile::tempdir().unwrap();
     let (main, arbol) = (tmp.path().join("main"), tmp.path().join("arbol"));
@@ -456,7 +411,7 @@ fn quick_reads_the_phases_of_the_judged_tree_not_the_checkout() {
 #[test]
 fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     let real_home = std::env::var_os("HOME").unwrap_or_default();
-    let _isolated_home = isolated_home_with_one_slot();
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
     use relay_engine::delivery_check::quick;
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
@@ -860,7 +815,7 @@ fn a_close_section_without_bullets_is_refused_instead_of_going_quiet() {
 #[test]
 fn quick_runs_the_static_phases_before_the_tree_tests() {
     let real_home = std::env::var_os("HOME").unwrap_or_default();
-    let _isolated_home = isolated_home_with_one_slot();
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
     use relay_engine::delivery_check::quick;
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");

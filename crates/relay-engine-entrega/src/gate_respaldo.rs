@@ -1,5 +1,6 @@
 //! GATE-PASO backstop: every motor pass steps the gate queue of each
-//! gestion that holds queued rows.
+//! gestion that holds a queued row, a running one whose owner is dead, or
+//! an approval the enqueue sweep has not read.
 //!
 //! Enqueue and finish wake the drainer directly, but a dead, hung or slow
 //! `gate_cola ejecutar` child leaves the queue stalled with no bound: the
@@ -13,16 +14,25 @@
 
 use std::path::Path;
 
-/// Whether the queue holds a row waiting to start.
-#[must_use]
-pub fn hay_encolado(gestion: &Path) -> bool {
+use relay_core::proceso::{duenos, Duenos};
+use serde_json::Value;
+
+/// Whether the queue holds a row the next step would move: one waiting to
+/// start, or a running one with no live owner, which only the step rescues.
+fn hay_trabajo(gestion: &Path) -> bool {
     relay_gate::cola_io::leer(gestion)
-        .map(|filas| filas.iter().any(|f| f.estado == "encolado"))
+        .map(|filas| {
+            filas.iter().any(|f| {
+                f.estado == "encolado"
+                    || (f.estado == "corriendo"
+                        && duenos(&Value::Object(f.resto.clone())) != Duenos::Vivo)
+            })
+        })
         .unwrap_or(false)
 }
 
-/// Wakes the gate drainer of `gestion` when its queue holds queued rows;
-/// an empty queue wakes nothing and spawns no process.
+/// Wakes the gate drainer of `gestion` when its queue has work to move or
+/// an approval waits to be queued; otherwise spawns no process.
 pub fn pasar(gestion: &Path, relay: &Path) {
     pasar_con(gestion, &|g| {
         crate::merge_encolar::despertar_drenador(g, relay);
@@ -31,7 +41,7 @@ pub fn pasar(gestion: &Path, relay: &Path) {
 
 /// [`pasar`] with the wake injected, so tests count wakes without spawning.
 pub fn pasar_con(gestion: &Path, despertar: &dyn Fn(&Path)) {
-    if hay_encolado(gestion) {
+    if hay_trabajo(gestion) || crate::merge_auto::approval_waits(&gestion.join("inbox")) {
         despertar(gestion);
     }
 }

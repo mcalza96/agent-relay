@@ -100,7 +100,7 @@ fn no_declarados(raiz: &Path, selectores: &[String]) -> Vec<String> {
             format!(
                 "{} recorre crates/ y no está declarado: agrega \"-p {krate} --test {bin}\" \
                  a tests_arbol (.agent-relay/proyecto.toml)",
-                rel.display()
+                relay_core::fs::ruta_externa(rel)
             )
         })
         .collect()

@@ -347,6 +347,32 @@ pub fn selection(config: &ProyectoConfig) -> Value {
     Value::Array(items)
 }
 
+/// The declared `gate_fusion` phases, in order. Absent: none, so a merge
+/// selection that replaces the full suite runs exactly its declared
+/// phases, as before.
+#[must_use]
+pub fn gate_fusion_phases(config: &ProyectoConfig) -> Vec<String> {
+    config
+        .gate_fusion
+        .as_ref()
+        .map(|f| phases(&serde_json::to_value(f).unwrap_or(Value::Null)))
+        .unwrap_or_default()
+}
+
+/// `steps` with the declared `gate_fusion` phases appended at the end:
+/// the phases a replacing merge selection still owes the full suite it
+/// skipped. A fusion phase naming `GATE_BASE`/`GATE_HEAD` without `$`
+/// refuses the selection (`None`): the full suite decides, as with a
+/// selection phase that does the same ([`bare_gate_var`]).
+fn with_gate_fusion(config: &ProyectoConfig, mut steps: Vec<String>) -> Option<Vec<String>> {
+    let fusion = gate_fusion_phases(config);
+    if fusion.iter().any(|c| bare_gate_var(c).is_some()) {
+        return None;
+    }
+    steps.extend(fusion);
+    Some(steps)
+}
+
 /// Output and exit of the phases, cut at the first red (GATE-FAIL-FAST).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PhasesRun {
@@ -1549,9 +1575,7 @@ pub fn deliver(
     // never from the main checkout.
     let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
     let command = selection(&config);
-    let project_name = req
-        .project
-        .canonicalize()
+    let project_name = relay_core::fs::canonical(&req.project)
         .unwrap_or_else(|_| req.project.clone())
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1854,7 +1878,7 @@ fn selection_since(
     if !relay_git::ancestro(git, &req.project, &desde, tip).unwrap_or(false) {
         return None;
     }
-    Some((desde, steps))
+    Some((desde, with_gate_fusion(config, steps)?))
 }
 
 /// The selection over the merge F itself when no green base applies
@@ -1894,7 +1918,7 @@ fn selection_over_f(
     ) {
         return None;
     }
-    Some((base, steps))
+    Some((base, with_gate_fusion(config, steps)?))
 }
 
 /// Single green predicate of a book row (`runner.verde`).
@@ -2120,9 +2144,7 @@ pub fn full(
         &tip,
         req.gate_base.as_deref(),
     ) {
-        let project_name = req
-            .project
-            .canonicalize()
+        let project_name = relay_core::fs::canonical(&req.project)
             .unwrap_or_else(|_| req.project.clone())
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -2136,9 +2158,7 @@ pub fn full(
         ),
         None => None,
     };
-    let project_name = req
-        .project
-        .canonicalize()
+    let project_name = relay_core::fs::canonical(&req.project)
         .unwrap_or_else(|_| req.project.clone())
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -2503,6 +2523,44 @@ mod tests {
                 "echo seleccion".to_string(),
             ]
         );
+    }
+
+    // MERGE-SELECCION-WINDOWS: `gate_fusion` phases run only at the end of
+    // a merge selection that replaces the full suite; the delivery
+    // selection never carries them, and without the key nothing changes.
+    #[test]
+    fn gate_fusion_phases_append_only_to_a_replacing_selection() {
+        let config = ProyectoConfig {
+            gate_entrega: Some(relay_config::proyecto::ListaFases::Uno(
+                "echo entrega".to_string(),
+            )),
+            gate_fusion: Some(relay_config::proyecto::StrOLista::Lista(vec![
+                "echo fusion".to_string(),
+            ])),
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(gate_fusion_phases(&config), vec!["echo fusion"]);
+        assert_eq!(
+            with_gate_fusion(&config, phases(&selection(&config))),
+            Some(vec!["echo entrega".to_string(), "echo fusion".to_string()])
+        );
+        assert_eq!(
+            phases(&selection(&config)),
+            vec!["echo entrega".to_string()],
+            "delivery carries no fusion phase"
+        );
+        let bare = ProyectoConfig {
+            gate_fusion: Some(relay_config::proyecto::StrOLista::Texto(
+                "echo GATE_BASE".to_string(),
+            )),
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(
+            with_gate_fusion(&bare, vec!["echo entrega".to_string()]),
+            None,
+            "a bare GATE_BASE in a fusion phase refuses the selection"
+        );
+        assert!(gate_fusion_phases(&ProyectoConfig::default()).is_empty());
     }
 
     #[test]

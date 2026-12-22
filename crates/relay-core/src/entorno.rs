@@ -197,7 +197,7 @@ pub fn agent_relay_dir() -> Option<std::path::PathBuf> {
 pub fn exe_real() -> Option<std::path::PathBuf> {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| std::fs::canonicalize(exe).ok())
+        .and_then(|exe| crate::fs::canonical(&exe).ok())
 }
 
 /// Current epoch seconds (the wall clock as `f64`, `0.0` when the system
@@ -250,23 +250,116 @@ pub fn now_stamp() -> String {
 /// clock, for display fields (queue bookkeeping, log lines, local day
 /// windows). The local timezone is a presentation concern; anything stored
 /// as an event `ts` goes through `relay_core::tiempo::utc` instead.
+///
+/// Computed in-process: the epoch plus the offset in force at that very
+/// instant (see [`local_offset_at`]), formatted by
+/// `tiempo::instante_local_de`. No child process is launched, and nothing
+/// is cached, so a DST transition (or a zone change applied while this
+/// process is already running) is reflected on the next call.
 #[must_use]
 pub fn stamp_local() -> String {
-    // `date` prints `+HHMM`; stamps use `+HH:MM`.
-    std::process::Command::new("date")
-        .arg("+%Y-%m-%dT%H:%M:%S%z")
-        .output()
-        .ok()
-        .map(|o| {
-            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if t.len() > 5 {
-                let (a, b) = t.split_at(t.len() - 2);
-                format!("{a}:{b}")
-            } else {
-                t
-            }
-        })
-        .unwrap_or_default()
+    let epoch = epoch_now() as i64;
+    crate::tiempo::instante_local_de(epoch, local_offset_at(epoch))
+}
+
+/// UTC offset in seconds in force in the machine's local timezone at the
+/// given epoch instant (`0` when the OS cannot answer). Asked of the OS
+/// on every call and never cached in this process: the offset is a
+/// function of the instant (DST rules included) and of the zone
+/// configuration, both of which can change under a long-running process.
+#[must_use]
+pub fn local_offset_at(epoch_secs: i64) -> i64 {
+    #[cfg(unix)]
+    {
+        local_offset_at_unix(epoch_secs)
+    }
+    #[cfg(windows)]
+    {
+        local_offset_at_windows(epoch_secs)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = epoch_secs;
+        0
+    }
+}
+
+/// Unix: `localtime_r` applies the zone rules in force at that instant,
+/// so both sides of a DST change answer with their own `tm_gmtoff`.
+/// POSIX does not require it to re-read the zone configuration (glibc
+/// reads it only on first use), so `tzset()` is called first: a zone
+/// change applied while this process is already running (a `TZ` change
+/// or a system zone switch) is then picked up on the next call.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn local_offset_at_unix(epoch_secs: i64) -> i64 {
+    // The `libc` crate does not declare `tzset` on Unix; the symbol is
+    // provided by the system C library every Unix target links.
+    extern "C" {
+        fn tzset();
+    }
+    // SAFETY: `tzset` takes no arguments and only refreshes the C
+    // library's timezone state from the environment/filesystem.
+    unsafe {
+        tzset();
+    }
+    let instante = epoch_secs as libc::time_t;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `localtime_r` writes one `tm` into the pointed-to buffer and
+    // returns null without initializing it on failure; the buffer is only
+    // read when the returned pointer is non-null.
+    let result = unsafe { libc::localtime_r(&instante, tm.as_mut_ptr()) };
+    if result.is_null() {
+        0
+    } else {
+        // SAFETY: a non-null result means `tm` was fully initialized.
+        unsafe { tm.assume_init() }.tm_gmtoff
+    }
+}
+
+/// Windows: converting the instant with `SystemTimeToTzSpecificLocalTime`
+/// (null zone info = the system's current zone) applies the DST rules in
+/// force at that instant; the offset is the local reading minus UTC.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn local_offset_at_windows(epoch_secs: i64) -> i64 {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+
+    let (anyo, mes, dia) = crate::tiempo::civil_desde_dias(epoch_secs.div_euclid(86_400));
+    let resto = epoch_secs.rem_euclid(86_400);
+    let utc = SYSTEMTIME {
+        wYear: anyo as u16,
+        wMonth: mes as u16,
+        wDayOfWeek: 0,
+        wDay: dia as u16,
+        wHour: (resto / 3_600) as u16,
+        wMinute: (resto % 3_600 / 60) as u16,
+        wSecond: (resto % 60) as u16,
+        wMilliseconds: 0,
+    };
+    let mut local = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDayOfWeek: 0,
+        wDay: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    // SAFETY: `utc` is a valid `SYSTEMTIME`, `local` is a valid out-buffer,
+    // and the conversion is documented thread-safe.
+    let ok = unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) };
+    if ok == 0 {
+        return 0;
+    }
+    let local_secs = dias_desde_civil(local.wYear as i64, local.wMonth as i64, local.wDay as i64)
+        * 86_400
+        + (local.wHour as i64) * 3_600
+        + (local.wMinute as i64) * 60
+        + local.wSecond as i64;
+    local_secs - epoch_secs
 }
 
 /// Days from the civil epoch (1970-01-01) to a civil date (Hinnant's
@@ -383,7 +476,10 @@ pub use crate::testkit;
 
 #[cfg(test)]
 mod tests {
-    use super::{entorno_git, pin_no_editor, GIT_ENV, SESSION_NO_EDITOR};
+    use super::{
+        dias_desde_civil, entorno_git, epoch_now, local_offset_at, pin_no_editor, stamp_local,
+        GIT_ENV, SESSION_NO_EDITOR,
+    };
     use std::collections::HashMap;
 
     #[test]
@@ -429,6 +525,109 @@ mod tests {
             !map.contains_key("GIT_CONFIG_GLOBAL"),
             "user identity and credential helpers stay enabled for the PM push"
         );
+    }
+
+    #[test]
+    fn stamp_local_is_a_parseable_current_local_instant() {
+        let before = epoch_now();
+        let stamp = stamp_local();
+        let after = epoch_now();
+        assert_eq!(
+            stamp.len(),
+            25,
+            "stamp shape YYYY-MM-DDTHH:MM:SS±HH:MM, got {stamp:?}"
+        );
+        let sign = stamp.as_bytes().get(19);
+        assert!(
+            matches!(sign, Some(b'+') | Some(b'-')),
+            "offset sign at byte 19, got {stamp:?}"
+        );
+        assert_eq!(
+            stamp.as_bytes().get(22),
+            Some(&b':'),
+            "offset colon at byte 22, got {stamp:?}"
+        );
+        let parsed = crate::tiempo::parsear_iso(&stamp);
+        assert!(
+            parsed.is_some_and(|t| t >= before - 1.0 && t <= after + 1.0),
+            "stamp {stamp:?} must parse back to the current instant [{before}, {after}], got {parsed:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_offset_at_follows_the_zone_rules_around_dst_changes() {
+        // `TZ` is process-global: serialize this test against itself.
+        static TZ_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = match TZ_LOCK.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let previous_tz = std::env::var_os("TZ");
+
+        // Epoch of a civil UTC date-time, built from the civil primitive.
+        let epoch = |y: i64, m: i64, d: i64, secs: i64| dias_desde_civil(y, m, d) * 86_400 + secs;
+        let winter = epoch(2026, 1, 15, 12 * 3_600);
+        let summer = epoch(2026, 7, 15, 12 * 3_600);
+        let before_spring = epoch(2026, 3, 8, 6 * 3_600 + 59 * 60 + 59);
+        let after_spring = epoch(2026, 3, 8, 7 * 3_600);
+        let before_fall = epoch(2026, 11, 1, 5 * 3_600 + 59 * 60 + 59);
+        let after_fall = epoch(2026, 11, 1, 6 * 3_600);
+
+        std::env::set_var("TZ", "America/New_York");
+        assert_eq!(
+            local_offset_at(winter),
+            -5 * 3_600,
+            "standard time in January"
+        );
+        assert_eq!(local_offset_at(summer), -4 * 3_600, "daylight time in July");
+        assert_eq!(
+            local_offset_at(before_spring),
+            -5 * 3_600,
+            "just before spring forward"
+        );
+        assert_eq!(
+            local_offset_at(after_spring),
+            -4 * 3_600,
+            "just after spring forward"
+        );
+        assert_eq!(
+            local_offset_at(before_fall),
+            -4 * 3_600,
+            "just before fall back"
+        );
+        assert_eq!(
+            local_offset_at(after_fall),
+            -5 * 3_600,
+            "just after fall back"
+        );
+        assert_eq!(
+            crate::tiempo::instante_local_de(summer, local_offset_at(summer)),
+            "2026-07-15T08:00:00-04:00"
+        );
+        assert_eq!(
+            crate::tiempo::instante_local_de(winter, local_offset_at(winter)),
+            "2026-01-15T07:00:00-05:00"
+        );
+
+        // The zone itself changes under the already-running process: the
+        // next calls answer with the new zone, no restart involved.
+        std::env::set_var("TZ", "Europe/Madrid");
+        assert_eq!(
+            local_offset_at(winter),
+            3_600,
+            "Madrid standard time in January"
+        );
+        assert_eq!(
+            local_offset_at(summer),
+            2 * 3_600,
+            "Madrid daylight time in July"
+        );
+
+        match previous_tz {
+            Some(value) => std::env::set_var("TZ", value),
+            None => std::env::remove_var("TZ"),
+        }
     }
 
     #[test]

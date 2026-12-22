@@ -62,10 +62,12 @@ fn help_without_action_is_the_snapshot() {
 
 #[test]
 fn explicit_help_flag_answers_the_same_snapshot() {
+    // The single dispatch answers `--help` with the native snapshot on
+    // stdout and exit 0; bare `dev_worktree` (no flag) keeps exit 2.
     let (code, out, err) = relay(&["dev_worktree", "--help"]);
-    assert_eq!(code, 2, "{out}{err}");
-    assert_eq!(out, "", "{out}{err}");
-    assert_eq!(err, AYUDA, "{err}");
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, AYUDA, "{out}");
+    assert_eq!(err, "", "{err}");
 }
 
 #[test]
@@ -132,6 +134,101 @@ fn entregar_help_is_native_usage() {
     ] {
         assert!(err.contains(flag), "{err}");
     }
+}
+
+fn arbol_de(dir: &std::path::Path, base: &std::path::Path, rutas: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        rutas.push(
+            path.strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string(),
+        );
+        if path.is_dir() {
+            arbol_de(&path, base, rutas);
+        }
+    }
+}
+
+/// `--help` con los argumentos completos nunca ejecuta: el despacho
+/// central responde el uso de la acción (stderr, salida 2) sin llegar al
+/// router, así que ninguna acción conocida crea ni cambia archivo alguno
+/// en el inbox.
+#[test]
+fn help_con_argumentos_completos_no_ejecuta_ninguna_accion() {
+    let dir = inbox();
+    let root = dir.path().to_string_lossy().to_string();
+    let mut antes = Vec::new();
+    arbol_de(dir.path(), dir.path(), &mut antes);
+    antes.sort();
+
+    let casos: Vec<Vec<&str>> = vec![
+        vec!["aprobar", &root, "--pr", "1", "--sha", "abc123"],
+        vec!["cerrar", &root, "--pedido", "P-1", "--integrado", "abc123"],
+        vec![
+            "cerrar_tras_merge",
+            &root,
+            "--pedido",
+            "P-1",
+            "--pr",
+            "1",
+            "--sha",
+            "abc123",
+        ],
+        vec!["descartar", &root, "--pedido", "P-1", "--causa", "rojo-dev"],
+        vec!["detener", &root, "--pedido", "P-1"],
+        vec!["entregar", &root, "--pedido", "P-1", "--commit", "abc123"],
+        vec!["mergear", &root, "--pedido", "P-1"],
+        vec![
+            "registrar-pr",
+            &root,
+            "--pedido",
+            "P-1",
+            "--pr",
+            "1",
+            "--sha",
+            "abc123",
+        ],
+        vec!["registrar-preview", &root, "--pedido", "P-1"],
+        vec!["retener", &root, "--pedido", "P-1", "--motivo", "m"],
+        vec!["retirar_restos", &root, "--directorio", &root],
+        vec![
+            "retirar_ticket",
+            &root,
+            "--ticket",
+            "T-1",
+            "--causa",
+            "rojo-dev",
+        ],
+        vec!["reubicar", &root, "--pedido", "P-1"],
+        vec!["revisar", "P-1", "ok", "--root", &root],
+        vec!["soltar", &root, "--pedido", "P-1"],
+    ];
+    for accion_args in &casos {
+        let accion = accion_args[0];
+        for flag in ["--help", "-h"] {
+            let mut args: Vec<&str> = vec!["dev_worktree"];
+            args.extend(accion_args.iter().copied());
+            args.push(flag);
+            let (code, out, err) = relay(&args);
+            assert_eq!(code, 2, "{args:?} {out}{err}");
+            assert!(
+                err.contains(&format!("dev_worktree {accion}"))
+                    || err.contains(&format!("usage: {accion}"))
+                    || err.contains("retirar_ticket"),
+                "{args:?} {err}"
+            );
+            assert_eq!(out, "", "{args:?} {out}");
+        }
+    }
+    let mut despues = Vec::new();
+    arbol_de(dir.path(), dir.path(), &mut despues);
+    despues.sort();
+    assert_eq!(despues, antes, "la ayuda ejecutó una acción");
 }
 
 /// CAUSAS-Y-DESCARTE (13:02): a notice only names `dev_worktree` commands

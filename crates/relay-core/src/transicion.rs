@@ -8,7 +8,7 @@
 use crate::avisos_tabla::avisos_de;
 use crate::efecto::Efecto;
 use crate::estado::{EscalationClass, Estado, Fin, Intento, Pedido};
-use crate::evento::{ApprovalSource, Evento};
+use crate::evento::{ApprovalSource, Evento, ReturnCause};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, SesionId, Sha};
 
 mod pr;
@@ -310,6 +310,20 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             // ESTADO-ESCALADO: `relay resolve ... return` is the supervisor's
             // way out of the parked order.
             Estado::Escalated { .. } => devolver(p),
+            // A first delivery is `Trabajando` until its gate is green, so the
+            // delivery gate's red returns it from there. Only that gate writes
+            // `MergeRed`; a review never returns an attempt still working.
+            Estado::Trabajando
+                if matches!(
+                    e,
+                    Evento::Devuelto {
+                        cause: Some(ReturnCause::MergeRed),
+                        ..
+                    }
+                ) =>
+            {
+                devolver(p)
+            }
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
             Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),

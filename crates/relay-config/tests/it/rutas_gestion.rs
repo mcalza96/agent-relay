@@ -158,3 +158,113 @@ fn la_escalada_va_al_buzon_que_mergea_y_si_no_al_po() {
     assert_eq!(rutas::po_que_mergea(&con.display().to_string()), "TEC");
     assert_eq!(rutas::po_que_mergea(&sin.display().to_string()), "PO");
 }
+
+fn local_con_gestion(gestion: &Path) -> String {
+    format!(
+        "gestion = \"{}\"\n",
+        gestion.to_string_lossy().replace('\\', "/")
+    )
+}
+
+/// Un worktree enlazado fabricado: `.git` como archivo que nombra su
+/// gitdir bajo el principal, y el `commondir` de vuelta al principal.
+struct MundoWorktree {
+    _tmp: tempfile::TempDir,
+    principal: std::path::PathBuf,
+    efimero: std::path::PathBuf,
+    gestion: std::path::PathBuf,
+}
+
+fn mundo_worktree(local_efimero: Option<String>) -> MundoWorktree {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = tmp.path();
+    let principal = base.join("principal");
+    let gestion = base.join("gestion");
+    let gitdir = principal.join(".git").join("worktrees").join("efimero");
+    std::fs::create_dir_all(&gitdir).expect("gitdir");
+    std::fs::write(gitdir.join("commondir"), "../..\n").expect("commondir");
+    std::fs::create_dir_all(principal.join(".agent-relay")).expect("config principal");
+    let efimero = base.join("efimero");
+    std::fs::create_dir_all(efimero.join(".agent-relay")).expect("config efimero");
+    std::fs::write(efimero.join(".agent-relay/proyecto.toml"), "").expect("proyecto efimero");
+    std::fs::write(
+        efimero.join(".git"),
+        format!("gitdir: {}\n", gitdir.to_string_lossy().replace('\\', "/")),
+    )
+    .expect("puntero .git");
+    if let Some(local) = local_efimero {
+        std::fs::write(efimero.join(".agent-relay/local.toml"), local).expect("local efimero");
+    }
+    std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
+    MundoWorktree {
+        _tmp: tmp,
+        principal,
+        efimero,
+        gestion,
+    }
+}
+
+fn escribir_local(dir: &Path, contenido: &str) {
+    std::fs::write(dir.join(".agent-relay/local.toml"), contenido).expect("local");
+}
+
+/// Sin `local.toml` propio, el worktree enlazado hereda la gestión que
+/// el checkout principal declara en el suyo.
+#[test]
+fn gestion_declarada_hereda_la_local_del_checkout_principal() {
+    sin_gestion_en_env();
+    let m = mundo_worktree(None);
+    escribir_local(&m.principal, &local_con_gestion(&m.gestion));
+    assert_eq!(
+        rutas::gestion_del_checkout_principal(&m.efimero),
+        Some(m.gestion.clone())
+    );
+    assert_eq!(rutas::gestion_declarada(&m.efimero), m.gestion);
+    assert_eq!(rutas::gestion_de_args(None, &m.efimero), m.gestion);
+    assert_eq!(rutas::inbox_de(&m.efimero), m.gestion.join("inbox"));
+}
+
+/// Una `gestion` relativa del principal se resuelve contra el principal,
+/// igual que desde su checkout, no contra el worktree.
+#[test]
+fn gestion_relativa_del_principal_se_resuelve_contra_el_principal() {
+    sin_gestion_en_env();
+    let m = mundo_worktree(None);
+    escribir_local(&m.principal, "gestion = \"mi-gestion\"\n");
+    let esperada = std::fs::canonicalize(&m.principal)
+        .expect("principal")
+        .join("mi-gestion");
+    assert_eq!(rutas::gestion_declarada(&m.efimero), esperada);
+    assert_eq!(
+        rutas::gestion_del_checkout_principal(&m.efimero),
+        Some(esperada)
+    );
+}
+
+/// El `local.toml` propio del worktree manda sobre el del principal.
+#[test]
+fn la_local_propia_del_worktree_gana_sobre_la_del_principal() {
+    sin_gestion_en_env();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let otra = tmp.path().join("otra");
+    std::fs::create_dir_all(otra.join("inbox")).expect("inbox otra");
+    let m = mundo_worktree(Some(local_con_gestion(&otra)));
+    escribir_local(&m.principal, &local_con_gestion(&m.gestion));
+    assert_eq!(rutas::gestion_del_checkout_principal(&m.efimero), None);
+    assert_eq!(rutas::gestion_declarada(&m.efimero), otra);
+}
+
+/// Sin gestión en ninguno de los dos lados no hay herencia: la gestión
+/// sigue siendo el propio worktree (el error de hoy aguas arriba).
+#[test]
+fn sin_gestion_en_ningun_lado_no_hay_herencia() {
+    sin_gestion_en_env();
+    let m = mundo_worktree(None);
+    assert_eq!(rutas::gestion_del_checkout_principal(&m.efimero), None);
+    assert_eq!(rutas::gestion_declarada(&m.efimero), m.efimero);
+    assert_eq!(rutas::inbox_de(&m.efimero), m.efimero.join("inbox"));
+    // Un `local.toml` del principal sin clave `gestion` tampoco hereda.
+    escribir_local(&m.principal, "");
+    assert_eq!(rutas::gestion_del_checkout_principal(&m.efimero), None);
+    assert_eq!(rutas::gestion_declarada(&m.efimero), m.efimero);
+}

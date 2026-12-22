@@ -726,35 +726,19 @@ fn every_red_notice_is_one_short_line_naming_its_gate_row() {
 }
 
 /// AVISO-ROJO-COMANDO: no alarm text names a `relay <sub>` the binary
-/// does not have. The binary's own list is read from its registration
-/// in `relay-cli/src/main.rs` (the `Command::new` names plus the
-/// catch-all loop), and `gate_cola`'s subcommands from its help text.
+/// does not have. The names and `gate_cola`'s subcommands come from the
+/// one command table the binary builds its surface from.
 #[test]
 fn ningun_aviso_nombra_un_subcomando_que_no_existe() {
-    let ruta_main = concat!(env!("CARGO_MANIFEST_DIR"), "/../relay-cli/src/main.rs");
-    let fuente = std::fs::read_to_string(ruta_main).expect("main.rs del binario");
-    let mut subs: Vec<String> = Vec::new();
-    for trozo in fuente.split("Command::new(\"").skip(1) {
-        let nombre = trozo.split('"').next().unwrap_or_default();
-        if !nombre.is_empty() && nombre != "relay" {
-            subs.push(nombre.to_string());
-        }
-    }
-    let bucle = fuente
-        .split("for name in [")
-        .nth(1)
-        .and_then(|resto| resto.split("] {").next())
-        .expect("la lista catch-all del binario");
-    for trozo in bucle.split('"').skip(1).step_by(2) {
-        if !trozo.is_empty() {
-            subs.push(trozo.to_string());
-        }
-    }
+    let subs: Vec<String> = relay_dist::comandos::COMANDOS
+        .iter()
+        .map(|c| c.nombre.to_string())
+        .collect();
     assert!(subs.contains(&"gate_cola".to_string()), "{subs:?}");
-    let ayuda_gate_cola = fuente
-        .split("\"gate_cola\" => \"")
-        .nth(1)
-        .and_then(|resto| resto.split('"').next())
+    let ayuda_gate_cola = relay_dist::comandos::COMANDOS
+        .iter()
+        .find(|c| c.nombre == "gate_cola")
+        .map(|c| c.uso)
         .expect("la ayuda de gate_cola");
     let subs_gate_cola: Vec<String> = ayuda_gate_cola
         .split("): ")

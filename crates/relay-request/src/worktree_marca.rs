@@ -92,7 +92,7 @@ pub fn migrar_marca(proyecto: &Path) -> Result<usize, String> {
 pub fn gitdir(directory: &Path) -> Option<PathBuf> {
     let texto = std::fs::read_to_string(directory.join(".git")).ok()?;
     let sufijo = texto.trim().strip_prefix("gitdir: ")?;
-    std::fs::canonicalize(directory.join(sufijo)).ok()
+    relay_core::fs::canonical(&directory.join(sufijo)).ok()
 }
 
 /// The cycle's marker of a worktree, only when it names this directory.

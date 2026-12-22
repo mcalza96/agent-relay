@@ -999,7 +999,7 @@ pub fn raices_bajo(
     dir: &Path,
     propio: u32,
 ) -> Vec<i32> {
-    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let top = relay_core::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     // Our own chain and our own descendants (the stopper's curl and kin
     // run with its cwd, which may itself be the worktree). Only the
     // stopper's own descendants join the exclusion: an ancestor's other

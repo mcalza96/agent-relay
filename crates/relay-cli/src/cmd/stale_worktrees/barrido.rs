@@ -89,11 +89,13 @@ pub(crate) fn reap(
                 );
                 let _ = git.correr(Path::new(repo), &["worktree", "prune"]);
             }
-            let path_real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let path_real = relay_core::fs::canonical(&path).unwrap_or_else(|_| path.clone());
             let still = worktree::list(&git, Path::new(repo))
                 .unwrap_or_default()
                 .iter()
-                .any(|w| std::fs::canonicalize(w).unwrap_or_else(|_| w.to_path_buf()) == path_real);
+                .any(|w| {
+                    relay_core::fs::canonical(w).unwrap_or_else(|_| w.to_path_buf()) == path_real
+                });
             done.push(if still {
                 format!(
                     "FAILED {}: sigue registrado tras unlock/prune",
