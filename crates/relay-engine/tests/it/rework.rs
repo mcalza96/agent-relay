@@ -302,6 +302,18 @@ fn otra_ronda(c: &Caso, intento: &str, head: &str) {
     devuelto(c, Some(ReturnCause::Review), &motivo_revision());
 }
 
+/// From the rework `Encolado` to a fresh `Devuelto{conflict}`, through the
+/// one writer: the dev starts, delivers, opens the PR, signs, enqueues
+/// and clashes with main.
+fn otro_choque(c: &Caso, intento: &str, head: &str) {
+    hasta_cola_de_nuevo(c, intento, head);
+    devuelto(
+        c,
+        Some(ReturnCause::Conflict),
+        "conflicto de texto con main en src/a.rs al fusionar origin/main",
+    );
+}
+
 /// (a) `Devuelto{review}` con 2 hallazgos: `Reintentado` y un prompt que cita
 /// los dos `archivo:línea` del último `Revisado` blocking.
 #[test]
@@ -434,6 +446,115 @@ fn la_tercera_devolucion_escala_sin_relanzar() {
     assert_eq!(
         detalles["Escalated"]["class"],
         json!("rework_not_converging")
+    );
+}
+
+/// Two lens returns and one clash: the clash spends no round, so the third
+/// return still relaunches instead of escalating, and the prompt shows
+/// the new count.
+#[test]
+fn dos_devoluciones_de_lentes_y_un_choque_relanza_sin_escalar() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    revisado(&c, "inverso", 2, 2);
+    devuelto(&c, Some(ReturnCause::Review), &motivo_revision());
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otra_ronda(&c, "I-2", "dddddddddddddddddddddddddddddddddddddddd");
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otro_choque(&c, "I-3", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    // The new count: two lens returns; the clash is not a round.
+    assert_eq!(relay_engine::rework::ronda(&c.root, "T-1").unwrap(), 2);
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    let Obra::Relanzado {
+        intento, prompt, ..
+    } = obra
+    else {
+        panic!("{obra:?}");
+    };
+    assert_eq!(intento, "I-4");
+    assert_eq!(estado(&c), "Encolado");
+    assert!(
+        !tipos(&c).contains(&"Escalated".to_string()),
+        "{:?}",
+        tipos(&c)
+    );
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    assert!(texto.contains("(ronda 2 de 3)"), "{texto}");
+    assert!(texto.contains("## Conflicto con main"), "{texto}");
+}
+
+/// Three lens returns with a clash in between: the clash neither spends
+/// nor resets a round, so the third lens return escalates.
+#[test]
+fn tres_devoluciones_de_lentes_con_un_choque_en_medio_escalan() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    revisado(&c, "inverso", 2, 2);
+    devuelto(&c, Some(ReturnCause::Review), &motivo_revision());
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otro_choque(&c, "I-2", "dddddddddddddddddddddddddddddddddddddddd");
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otra_ronda(&c, "I-3", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otra_ronda(&c, "I-4", "ffffffffffffffffffffffffffffffffffffffff");
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Escalado);
+    assert_eq!(estado(&c), "Escalated");
+    // Only the relaunches of I-2, I-3 and I-4: the third lens return does
+    // not relaunch.
+    assert_eq!(tipos(&c).iter().filter(|t| *t == "Reintentado").count(), 3);
+}
+
+/// Three clashes with main: the third escalates on the rework path and
+/// the motive names the clashes.
+#[test]
+fn tres_choques_con_main_escalan_nombrando_los_choques() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    devuelto(
+        &c,
+        Some(ReturnCause::Conflict),
+        "conflicto de texto con main en src/a.rs al fusionar origin/main",
+    );
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otro_choque(&c, "I-2", "dddddddddddddddddddddddddddddddddddddddd");
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    otro_choque(&c, "I-3", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Escalado);
+    assert_eq!(estado(&c), "Escalated");
+    assert_eq!(tipos(&c).iter().filter(|t| *t == "Reintentado").count(), 2);
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let datos: String = base
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = 'T-1' AND tipo = 'Escalated'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert!(datos.contains("fueron choques con main"), "{datos}");
+    assert!(
+        datos.contains("conflictos de texto con origin/main"),
+        "{datos}"
     );
 }
 

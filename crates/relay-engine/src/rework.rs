@@ -10,8 +10,10 @@
 //! las fases rojas, los tests fallidos y el head sobre F (o los archivos del
 //! conflicto, con la orden de fusionar `origin/main`).
 //!
-//! La ronda es la cuenta de vueltas del pedido, derivada de los eventos
-//! (nunca un campo nuevo): `Devuelto` más cada rojo de merge. El intento
+//! The round count is derived from the events (never a new field): every
+//! `Devuelto` except a conflict return, plus each merge-gate red. A
+//! conflict return has its own cap: the third clash with main escalates
+//! instead of relaunching. El intento
 //! nuevo hereda el pedido: `Reintentado` fija su base (I1) y el lanzamiento
 //! entra a la cola de siempre con el mismo id, así que el cupo de máquina lo
 //! decide el tick del lanzador y un pedido sin cupo espera encolado, sin
@@ -148,11 +150,28 @@ fn rojos_de_merge(root: &Path, pedido: &str) -> Result<usize, String> {
         .count())
 }
 
-/// La ronda: cuántas vueltas lleva el pedido. Una vuelta es cada `Devuelto`
-/// registrado o cada veredicto rojo del gate de merge (que devuelve sin
-/// escribir un `Devuelto` propio): las dos causas comparten el mismo tope.
+/// The round: how many turns the order has taken. One turn is each recorded
+/// `Devuelto` or each red verdict of the merge gate (which returns without
+/// writing a `Devuelto` of its own): both share the same cap. A `Devuelto`
+/// with cause `Conflict` is not a turn: a text clash with main is not the
+/// dev's defect, and the clashes have their own cap ([`choques`]). Every
+/// other cause, a return without cause and the gate reds count as before.
 pub fn ronda(root: &Path, pedido: &str) -> Result<usize, String> {
-    Ok(devoluciones(root, pedido)?.len() + rojos_de_merge(root, pedido)?)
+    let cuenta = devoluciones(root, pedido)?
+        .iter()
+        .filter(|d| d.causa != Some(ReturnCause::Conflict))
+        .count();
+    Ok(cuenta + rojos_de_merge(root, pedido)?)
+}
+
+/// Text clashes with main of the order, counted from its `Devuelto` events
+/// with cause `Conflict` — no new state. The third clash escalates instead
+/// of relaunching, on the same path as the round cap.
+fn choques(root: &Path, pedido: &str) -> Result<usize, String> {
+    Ok(devoluciones(root, pedido)?
+        .iter()
+        .filter(|d| d.causa == Some(ReturnCause::Conflict))
+        .count())
 }
 
 /// Whether the pending return answers an escalation: the newest `Devuelto`
@@ -635,6 +654,9 @@ fn escribir_prompt(
     let propias = devoluciones(root, pedido)?;
     if !propias.is_empty() {
         crudo.push_str("\n## Devoluciones de este pedido\n");
+        // Headings carry the new round count: a clash with main is listed
+        // as such and takes no round number.
+        let mut n_ronda = 0;
         for (n, dev) in propias.iter().enumerate() {
             let causa = dev.causa.map_or("sin causa", |c| match c {
                 ReturnCause::Review => "review",
@@ -647,12 +669,15 @@ fn escribir_prompt(
             } else {
                 ""
             };
+            let titulo = if dev.causa == Some(ReturnCause::Conflict) {
+                "choque con main".to_string()
+            } else {
+                n_ronda += 1;
+                format!("ronda {n_ronda}")
+            };
             crudo.push_str(&format!(
-                "\n### ronda {} — {} el {} ({causa}){actual}\nMotivo literal:\n{}\n",
-                n + 1,
-                dev.actor,
-                dev.fecha,
-                dev.motivo
+                "\n### {titulo} — {} el {} ({causa}){actual}\nMotivo literal:\n{}\n",
+                dev.actor, dev.fecha, dev.motivo
             ));
         }
     }
@@ -790,6 +815,8 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// el mismo head vuelve a la cola; si es del código, sigue el rework (con
 /// retoque mecánico cuando todas sus fases rojas están en `[retoque]
 /// fases`). Un retorno sin causa o un rojo heredado de main no entran. A
+/// conflict return spends no round; the third clash with main of the order
+/// escalates on this same path, naming the clashes with main. A
 /// supervisor return that answers an escalation relaunches one extra round
 /// past the cap ([`answers_an_escalation`]); the failure circuit
 /// (`TOPE_FALLOS`) is never bypassed.
@@ -822,15 +849,31 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
         }
     }
     let ronda = ronda(root, pedido)?;
+    let choques = choques(root, pedido)?;
     let fallos = actual
         .as_ref()
         .map_or(0, relay_core::estado::Pedido::fallos);
+    // A clash with main spends no round (see [`ronda`]): the clashes have
+    // their own cap, counted from the events with no new state, and the
+    // third one escalates on this same path.
+    let tercer_choque = matches!(retorno, Retorno::Conflict(_)) && choques >= TOPE_RONDAS;
     // A supervisor return answering an escalation earns one extra round past
     // the cap; the next return or red escalates again, and the failure
     // circuit is checked before the bypass so it is never skipped.
     let extra = ronda >= TOPE_RONDAS && answers_an_escalation(root, pedido, &retorno)?;
-    if fallos >= relay_core::transicion::TOPE_FALLOS || (ronda >= TOPE_RONDAS && !extra) {
-        escalar(root, &pid, ronda, &retorno.motivo())?;
+    if fallos >= relay_core::transicion::TOPE_FALLOS
+        || (ronda >= TOPE_RONDAS && !extra)
+        || tercer_choque
+    {
+        let motivo = if tercer_choque {
+            format!(
+                "fueron choques con main ({choques} conflictos de texto con origin/main); {}",
+                retorno.motivo()
+            )
+        } else {
+            retorno.motivo()
+        };
+        escalar(root, &pid, ronda, &motivo)?;
         return Ok(Obra::Escalado);
     }
     let d = datos(root, pedido)?;
