@@ -155,6 +155,32 @@ pub fn ronda(root: &Path, pedido: &str) -> Result<usize, String> {
     Ok(devoluciones(root, pedido)?.len() + rojos_de_merge(root, pedido)?)
 }
 
+/// Whether the pending return answers an escalation: the newest `Devuelto`
+/// is a supervisor return and, walking back from it, the first of
+/// `Escalated` / `Devuelto` / `Reintentado` is `Escalated`. Every other
+/// type is skipped: a late lens verdict (`Revisado`, `RevisionCaida`,
+/// `RoundDecided`) can land between the escalation and the return.
+/// Deduced from the order's events alone, never from a parameter or a saved
+/// state, so exactly one extra round follows each answered escalation.
+fn answers_an_escalation(root: &Path, pedido: &str, retorno: &Retorno) -> Result<bool, String> {
+    if !matches!(retorno, Retorno::Supervisor(_)) {
+        return Ok(false);
+    }
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    let tipos = relay_log::consultas::tipos_de_eventos(&base, pedido).map_err(|e| e.to_string())?;
+    let Some(p) = tipos.iter().rposition(|t| t == "Devuelto") else {
+        return Ok(false);
+    };
+    for tipo in tipos[..p].iter().rev() {
+        match tipo.as_str() {
+            "Escalated" => return Ok(true),
+            "Devuelto" | "Reintentado" => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// El último `Revisado` por lente, en orden de lente.
 fn ultimos_revisados(root: &Path, pedido: &str) -> Result<Vec<UltimoRevisado>, String> {
     let mut por_lente: BTreeMap<String, UltimoRevisado> = BTreeMap::new();
@@ -330,7 +356,7 @@ fn base_sha(project: &Path, recibo: Option<&Value>) -> Result<String, String> {
 /// Whether a receipt marks the order as the PO's own: the boolean `propio`
 /// or the mailbox text written today (`"PO"`). `false`, `0`, null and empty
 /// text are not own (they used to read as own).
-pub(crate) fn propio_de(recibo: Option<&Value>) -> bool {
+pub fn propio_de(recibo: Option<&Value>) -> bool {
     match recibo.and_then(|v| v.get("propio")) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => !s.trim().is_empty(),
@@ -584,6 +610,7 @@ fn escribir_prompt(
     ronda: usize,
     d: &Datos,
     retorno: &Retorno,
+    extra: bool,
 ) -> Result<PathBuf, String> {
     let vuelta = match retorno {
         Retorno::Review(_) => "volvió de revisión",
@@ -592,10 +619,17 @@ fn escribir_prompt(
         Retorno::MergeRed(_) => "volvió del gate de merge",
         Retorno::Conflict(_) => "no pudo fusionarse con origin/main",
     };
+    // A round past the cap is the supervisor's extra round: the prompt never
+    // says "ronda 4 de 3".
+    let segmento = if extra {
+        "(vuelta extra pedida por el supervisor)".to_string()
+    } else {
+        format!("(ronda {ronda} de {TOPE_RONDAS})")
+    };
     let mut crudo = format!(
         "TO: dev-{}\n\n\
          Sesión nueva de rework, un solo encargo. El pedido {pedido} {vuelta} \
-         (ronda {ronda} de {TOPE_RONDAS}): corrige lo que sigue y vuelve a entregar.\n",
+         {segmento}: corrige lo que sigue y vuelve a entregar.\n",
         d.ticket
     );
     let propias = devoluciones(root, pedido)?;
@@ -755,7 +789,10 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// ([`relay_engine_servicio::reencolar::decidir`]): si el rojo es ajeno a la PR o de base,
 /// el mismo head vuelve a la cola; si es del código, sigue el rework (con
 /// retoque mecánico cuando todas sus fases rojas están en `[retoque]
-/// fases`). Un retorno sin causa o un rojo heredado de main no entran.
+/// fases`). Un retorno sin causa o un rojo heredado de main no entran. A
+/// supervisor return that answers an escalation relaunches one extra round
+/// past the cap ([`answers_an_escalation`]); the failure circuit
+/// (`TOPE_FALLOS`) is never bypassed.
 pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
     let exe = std::env::current_exe().map_err(|e| format!("sin binario actual: {e}"))?;
     tras_devuelto_con(root, pedido, &exe)
@@ -788,7 +825,11 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
     let fallos = actual
         .as_ref()
         .map_or(0, relay_core::estado::Pedido::fallos);
-    if ronda >= TOPE_RONDAS || fallos >= relay_core::transicion::TOPE_FALLOS {
+    // A supervisor return answering an escalation earns one extra round past
+    // the cap; the next return or red escalates again, and the failure
+    // circuit is checked before the bypass so it is never skipped.
+    let extra = ronda >= TOPE_RONDAS && answers_an_escalation(root, pedido, &retorno)?;
+    if fallos >= relay_core::transicion::TOPE_FALLOS || (ronda >= TOPE_RONDAS && !extra) {
         escalar(root, &pid, ronda, &retorno.motivo())?;
         return Ok(Obra::Escalado);
     }
@@ -808,7 +849,7 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
             return retocar(root, pedido, exe);
         }
     }
-    relanzar(root, pedido, &pid, &d, &retorno, ronda)
+    relanzar(root, pedido, &pid, &d, &retorno, ronda, extra)
 }
 
 /// The one reaction to a gate red: reads the pending return, asks the pure
@@ -917,11 +958,12 @@ fn relanzar(
     d: &Datos,
     retorno: &Retorno,
     ronda: usize,
+    extra: bool,
 ) -> Result<Obra, String> {
     let intento_txt = d.intento.clone();
     // The prompt first: a write that fails leaves the order untouched, never
     // an `Encolado` ghost without its launch.
-    let prompt = escribir_prompt(root, pedido, ronda, d, retorno)?;
+    let prompt = escribir_prompt(root, pedido, ronda, d, retorno, extra)?;
     let evento = Evento::Reintentado {
         pedido: pid.clone(),
         intento: IntentoId::nuevo(intento_txt.clone()).map_err(|e| e.to_string())?,

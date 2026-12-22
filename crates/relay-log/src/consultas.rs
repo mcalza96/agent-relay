@@ -762,6 +762,19 @@ pub fn cuerpos_de_tipo(base: &Connection, pedido: &str, tipo: &str) -> Result<Ve
     Ok(salida)
 }
 
+/// Event types of `pedido`, oldest first: the order of the store, so a
+/// reader can tell which fact immediately precedes another (the rework
+/// reads whether a supervisor return answers an escalation).
+pub fn tipos_de_eventos(base: &Connection, pedido: &str) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id")?;
+    let filas = consulta.query_map([pedido], |f| f.get::<_, String>(0))?;
+    let mut salida = Vec::new();
+    for fila in filas {
+        salida.push(fila?);
+    }
+    Ok(salida)
+}
+
 /// Línea del pedido: eventos por instante, estado de la proyección y recibo.
 pub fn linea_pedido(base: &Connection, pedido: &str, limite: i64) -> Result<Value, Error> {
     let mut eventos = todas(
