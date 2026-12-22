@@ -99,7 +99,7 @@ impl Mundo {
             app.join(".git")
                 .join("worktrees")
                 .join(ID)
-                .join("scrum-dev.json"),
+                .join("relay-dev.json"),
             entry.to_string(),
         )
         .map_err(|e| e.to_string())?;

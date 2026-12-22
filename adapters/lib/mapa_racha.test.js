@@ -11,7 +11,7 @@ function worktreeDev() {
   const dir = mkdtempSync(join(tmpdir(), "mapa-racha-"));
   const gitdir = join(dir, "gitdir-real");
   mkdirSync(gitdir);
-  writeFileSync(join(gitdir, "scrum-dev.json"), JSON.stringify({ ticket: "MAPA-EXPLORACION" }));
+  writeFileSync(join(gitdir, "relay-dev.json"), JSON.stringify({ ticket: "MAPA-EXPLORACION" }));
   writeFileSync(join(dir, ".git"), `gitdir: ${gitdir}\n`);
   return dir;
 }

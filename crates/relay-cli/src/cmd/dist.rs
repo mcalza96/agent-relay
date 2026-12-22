@@ -44,7 +44,7 @@ fn es_dev(checkout: &Path) -> bool {
     if rel.is_empty() {
         return false;
     }
-    checkout.join(rel).join("scrum-dev.json").is_file()
+    checkout.join(rel).join("relay-dev.json").is_file()
 }
 
 fn sesion_de(repo: &Path) -> publish::Sesion {
@@ -295,6 +295,14 @@ fn install_cli(args: &[String]) -> i32 {
     match instalar::instalar(&p) {
         Ok(hecho) => {
             print!("{}", instalar::informe(&hecho, p.check));
+            if !p.check {
+                if let Err(e) = relay_request::worktree_marca::migrar_marca(&repo) {
+                    eprintln!(
+                        "relay dist install: migración de marca en {} ({e})",
+                        repo.display()
+                    );
+                }
+            }
             let plugin_ok = plugin_claude(&repo, p.check);
             if hecho.errores.is_empty() && plugin_ok {
                 0

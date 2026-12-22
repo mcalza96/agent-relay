@@ -415,7 +415,7 @@ mod pruebas {
         )
         .expect("git");
         std::fs::write(
-            gitdir.join("scrum-dev.json"),
+            gitdir.join("relay-dev.json"),
             serde_json::json!({
                 "directory": proyecto.path().to_str().expect("utf8"),
                 "gestion": gestion.path().to_str().expect("utf8"),

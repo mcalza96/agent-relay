@@ -83,7 +83,7 @@ impl Mundo {
         let marcador = json!({"id": ID, "project": app, "branch": rama, "base": base_sha,
             "gestion": base.join("gestion"), "directory": dir_s});
         let gitdir = app.join(".git").join("worktrees").join(ID);
-        std::fs::write(gitdir.join("scrum-dev.json"), marcador.to_string()).unwrap();
+        std::fs::write(gitdir.join("relay-dev.json"), marcador.to_string()).unwrap();
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
         // The reap already processed the session: retiring does not wait on it.
         relay_log::notice::mark_dev(

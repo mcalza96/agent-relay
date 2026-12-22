@@ -45,7 +45,7 @@ fn fixture() -> Fixture {
         app.join(".git")
             .join("worktrees")
             .join(ID)
-            .join("scrum-dev.json"),
+            .join("relay-dev.json"),
         datos.to_string(),
     )
     .unwrap();
@@ -231,7 +231,7 @@ fn the_worktree_marker_must_match_the_launch_record() {
         .join(".git")
         .join("worktrees")
         .join(ID)
-        .join("scrum-dev.json");
+        .join("relay-dev.json");
     let mut datos: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
     datos["base"] = json!("0000000");
@@ -593,7 +593,7 @@ fn fixture_rebased() -> Rebased {
         app.join(".git")
             .join("worktrees")
             .join(ID)
-            .join("scrum-dev.json"),
+            .join("relay-dev.json"),
         datos.to_string(),
     )
     .unwrap();

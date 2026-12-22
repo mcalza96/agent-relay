@@ -115,7 +115,7 @@ function managedWorktrees(repo) {
   for (const dir of dirs) {
     try {
       const gd = join(common, "worktrees", dir);
-      const data = JSON.parse(readFileSync(join(gd, "scrum-dev.json"), "utf8"));
+      const data = JSON.parse(readFileSync(join(gd, "relay-dev.json"), "utf8"));
       const linked = dirname(readFileSync(join(gd, "gitdir"), "utf8").trim());
       if (data.directory !== linked || !data.id || !data.gestion || !data.branch ||
           gitPaths(data.project)[1] !== common) continue;
