@@ -129,6 +129,21 @@ impl Opencode {
         Some(Path::new(&casa).join(".local/share/opencode/opencode.db"))
     }
 
+    /// Same store and service source, with the live-run snapshot re-read
+    /// now ([`invalidar_corridas`] drops the cached one first): a reader
+    /// built at watch start keeps that start's runs forever, so the CLI
+    /// it ended still reads as running its dev turn. Readers that judge
+    /// a turn after that ending ask for this fresh copy instead.
+    #[must_use]
+    pub fn con_foto_fresca(&self) -> Self {
+        invalidar_corridas();
+        let foto = foto_viva();
+        Self::en(self.db.clone())
+            .con_procesos(foto.as_ref().map(|f| f.corridas.clone()))
+            .con_servicio(foto.as_ref().and_then(|f| f.servicio_desde_ms))
+            .con_activas(self.activas.clone())
+    }
+
     /// Bind the command lines of the live `opencode run` processes. Devs run
     /// as `opencode run --title "dev <ticket> [<request>]"`: a dev session
     /// still marked busy with no live run carrying its title lost its turn to

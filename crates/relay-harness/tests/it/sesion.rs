@@ -155,6 +155,38 @@ fn a_dev_turn_the_service_does_not_list_is_idle() {
     );
 }
 
+/// A reader built while the dev's CLI ran keeps that run in its photo
+/// forever: the resumed turn that later dies without writing idle
+/// still reads busy through it. A fresh photo re-reads the live runs —
+/// the CLI is gone — and the same dead turn reads idle.
+#[test]
+fn una_foto_fresca_olvida_la_corrida_del_cli_ya_cerrado() {
+    let (dir, _) = store(&[]);
+    let path = dir.path().join("opencode.db");
+    let titulo = "dev FOTO-FRESCA-PRUEBA-9q7 [FOTO--PM-x--9]";
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "insert into session_v2 (id, title, time_busy, time_idle) values \
+         ('reanudada-sin-idle', ?1, 30000, 20000)",
+        [titulo],
+    )
+    .unwrap();
+    drop(db);
+    let congelada = Opencode::en(&path).con_procesos(Some(vec![format!(
+        "opencode run --model m --title {titulo} --format json"
+    )]));
+    assert_eq!(
+        congelada.estado("reanudada-sin-idle"),
+        Ok(Estado::Ocupada),
+        "la foto congelada al arrancar el vigía aún lista la corrida muerta"
+    );
+    assert_eq!(
+        congelada.con_foto_fresca().estado("reanudada-sin-idle"),
+        Ok(Estado::Inactiva),
+        "la foto fresca ya no lista el CLI cerrado: el turno murió sin idle"
+    );
+}
+
 #[test]
 fn a_store_without_the_table_or_file_is_not_observed() {
     let dir = tempfile::tempdir().unwrap();

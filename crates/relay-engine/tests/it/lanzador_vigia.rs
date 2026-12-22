@@ -40,6 +40,11 @@ struct Falso {
     vivo_al_reanudar: Vec<bool>,
     /// The pedido no longer waits (delivered, stopped, lens done).
     pedido_ya_cerrado: bool,
+    /// When > 0, `pedido_cerrado` answers true from that call on: the
+    /// pedido stops waiting mid-silence (delivered and relaunched with
+    /// another session) between the watcher's own readings.
+    pedido_cierra_en_llamada: u32,
+    pedido_cerrado_llamadas: Cell<u32>,
     /// The dev's last text, for the `[bloqueo]`.
     texto_dev: String,
     pedido_id: String,
@@ -79,7 +84,10 @@ impl Ojos for Falso {
         self.ultimo_tool
     }
     fn pedido_cerrado(&self) -> bool {
+        let llamada = self.pedido_cerrado_llamadas.get() + 1;
+        self.pedido_cerrado_llamadas.set(llamada);
         self.pedido_ya_cerrado
+            || (self.pedido_cierra_en_llamada > 0 && llamada >= self.pedido_cierra_en_llamada)
     }
     fn ultimo_texto(&self) -> String {
         self.texto_dev.clone()
@@ -573,6 +581,11 @@ fn a_dev_that_uses_a_tool_after_waking_may_be_woken_again() {
     );
     assert_eq!(o.reanudado.len(), 2, "{:?}", o.reanudado);
     assert_eq!(
+        p.intentos.get(),
+        1,
+        "dos despertares, un solo cierre: el pid muerto pudo reutilizarse"
+    );
+    assert_eq!(
         o.vivo_al_reanudar,
         vec![false, false],
         "cada despertar termina el CLI antes de reanudar: {:?}",
@@ -634,4 +647,79 @@ fn a_closed_pedido_is_never_woken() {
     v.silencio(&mut o, &mut p);
     assert!(o.reanudado.is_empty() && o.avisos.is_empty());
     assert_eq!(o.registro, vec!["silencio 60"]);
+}
+
+/// Two wakes in two stretches close the watched CLI once: the first
+/// wake already ended it, and a dead pid may have been reused, so the
+/// second wake never asks again — it resumes the session directly.
+#[test]
+fn two_wakes_close_the_cli_once() {
+    let (vivo, mut p) = cli_vigilado(true);
+    let mut o = Falso {
+        cerrado: true,
+        cli_vivo: vivo,
+        actividad: Some(1_000),
+        ultimo_tool: Some(500),
+        ..Falso::default()
+    };
+    let mut v = Vigia::nuevo("ses_q", "T", "PM-x", 60, 30.0, 1.0, false);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(p.intentos.get(), 1, "el primer despertar cierra el CLI");
+    assert_eq!(o.reanudado.len(), 1, "{:?}", o.reanudado);
+    // The dev retakes and uses a tool after the wake: a new stretch.
+    o.ultimo_tool = Some(999_000);
+    v.silencio(&mut o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(o.reanudado.len(), 2, "{:?}", o.reanudado);
+    assert_eq!(
+        p.intentos.get(),
+        1,
+        "un solo cierre para los dos despertares: {:?}",
+        o.vivo_al_reanudar
+    );
+    assert!(o.avisos.is_empty(), "{:?}", o.avisos);
+}
+
+/// The pedido stops waiting on this watcher mid-silence (delivered,
+/// returned and relaunched with another session before the next
+/// plazo): checked right before ending the CLI and right before
+/// resuming, the old session is neither killed for, woken nor
+/// notified — zero wakes, zero avisos.
+#[test]
+fn a_pedido_relaunched_mid_silence_is_not_woken_or_notified() {
+    // Stops waiting at the reading right before ending the CLI.
+    let (vivo, mut p) = cli_vigilado(true);
+    let mut o = Falso {
+        cerrado: true,
+        cli_vivo: vivo.clone(),
+        pedido_cierra_en_llamada: 2,
+        ..Falso::default()
+    };
+    let mut v = Vigia::nuevo("ses_r", "T", "PM-x", 60, 30.0, 1.0, false);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(p.intentos.get(), 0, "sin cierre del CLI: ya no espera");
+    assert!(vivo.get(), "el CLI ni siquiera se pidió cerrar");
+    assert!(
+        o.reanudado.is_empty() && o.vivo_al_reanudar.is_empty() && o.avisos.is_empty(),
+        "cero despertares y cero avisos: {:?} {:?}",
+        o.reanudado,
+        o.avisos
+    );
+    // Stops waiting at the reading right before resuming.
+    let (vivo, mut p) = cli_vigilado(true);
+    let mut o = Falso {
+        cerrado: true,
+        cli_vivo: vivo,
+        pedido_cierra_en_llamada: 3,
+        ..Falso::default()
+    };
+    let mut v = Vigia::nuevo("ses_s", "T", "PM-x", 60, 30.0, 1.0, false);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(p.intentos.get(), 1, "el CLI ya se había cerrado");
+    assert!(
+        o.reanudado.is_empty() && o.vivo_al_reanudar.is_empty() && o.avisos.is_empty(),
+        "cero despertares y cero avisos: {:?} {:?}",
+        o.reanudado,
+        o.avisos
+    );
 }

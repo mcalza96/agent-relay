@@ -131,6 +131,20 @@ impl OjosReales {
             return true;
         }
         let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
+        // Relaunched with another session (the delivery was returned and
+        // the pedido launched again): this watcher follows the old
+        // session, which no longer waits to be woken here — waking it
+        // would put two devs in the same worktree. A receipt without a
+        // session says nothing about which session waits.
+        if let Some(sesion) = recibo
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if !self.sid.is_empty() && sesion != self.sid {
+                return true;
+            }
+        }
         // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
         // background work; its shells were stopped with the session.
         if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
@@ -170,7 +184,11 @@ impl Ojos for OjosReales {
         let Some(o) = self.opencode.as_ref().filter(|_| self.es_opencode()) else {
             return false;
         };
-        matches!(o.estado(&self.sid), Ok(Estado::Inactiva))
+        // Fresh photo, not the one frozen at watch start: after the CLI
+        // was ended to wake the session, that snapshot still lists its
+        // run, so a resumed turn that dies without writing idle would
+        // read busy forever and the one `[bloqueo]` never goes out.
+        matches!(o.con_foto_fresca().estado(&self.sid), Ok(Estado::Inactiva))
     }
     fn actividad(&self) -> Option<i64> {
         // After a wake the dev's turn runs in the shared service: the
@@ -225,6 +243,9 @@ impl Ojos for OjosReales {
         .collect()
     }
     fn reanudar(&mut self, mensaje: &str) -> bool {
+        if self.pedido_ya_no_espera() {
+            return false;
+        }
         let Some(tienda) = self.opencode.as_ref() else {
             return false;
         };
@@ -524,6 +545,97 @@ mod fondo_guard {
                 .fondo(0)
                 .is_empty(),
             "a lens with its verdict written never resumes"
+        );
+    }
+
+    fn dejar_recibo_con_sesion(root: &Path, pedido: &str, sesion: &str) {
+        let dir = root.join(".lanzar");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{pedido}.delivery")),
+            serde_json::json!({"id": pedido, "status": "launched", "session": sesion}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The pedido was returned and relaunched with another session
+    /// while this watcher still followed the old one: the pedido no
+    /// longer waits on this watcher — it neither wakes nor resumes
+    /// the old session (two devs in one worktree). A receipt naming
+    /// the watched session, or none at all, still waits.
+    #[test]
+    fn un_pedido_relanzado_con_otra_sesion_ya_no_espera_a_este_vigia() {
+        let root = tempfile::tempdir().unwrap();
+        let directorio = tempfile::tempdir().unwrap();
+        let pedido = "DEV-PRUEBA--20260101000000-1";
+        let mut vigilante = ojos(root.path(), directorio.path(), pedido);
+        vigilante.sid = "ses-vieja".into();
+        // No session recorded yet: says nothing about who waits.
+        dejar_recibo(root.path(), pedido, "launched");
+        assert!(
+            !vigilante.pedido_cerrado(),
+            "sin sesión en el recibo, el pedido sigue esperando a este vigía"
+        );
+        dejar_recibo_con_sesion(root.path(), pedido, "ses-vieja");
+        assert!(
+            !vigilante.pedido_cerrado(),
+            "la sesión vigente es la vigilada: sí espera"
+        );
+        dejar_recibo_con_sesion(root.path(), pedido, "ses-nueva");
+        assert!(
+            vigilante.pedido_cerrado(),
+            "relanzado con otra sesión: este vigía ya no despierta ni avisa"
+        );
+        assert!(
+            vigilante.fondo(0).is_empty(),
+            "tampoco reanuda trabajo del turno viejo tras el fin"
+        );
+    }
+
+    /// The store built at watch start freezes the CLI's run: after the
+    /// wake ended that CLI, `turno_cerrado` reads state with a fresh
+    /// photo, so the resumed turn that dies without writing idle
+    /// reads closed (the frozen reader still says busy) and the
+    /// watcher's one `[bloqueo]` can go out.
+    #[test]
+    fn turno_cerrado_lee_con_foto_fresca_tras_cerrar_el_cli() {
+        let root = tempfile::tempdir().unwrap();
+        let directorio = tempfile::tempdir().unwrap();
+        let db_path = root.path().join("opencode.db");
+        let titulo = "dev FOTO-FRESCA-PRUEBA-9q7 [DEV-PRUEBA--20260101000000-1]";
+        {
+            let db = rusqlite::Connection::open(&db_path).unwrap();
+            db.execute_batch(
+                "create table session_v2 (id text primary key, title text, \
+                 time_archived integer, time_busy integer, time_idle integer);",
+            )
+            .unwrap();
+            db.execute(
+                "insert into session_v2 (id, title, time_busy, time_idle) \
+                 values ('ses-x', ?1, 30000, 20000)",
+                [titulo],
+            )
+            .unwrap();
+        }
+        let congelada = Opencode::en(&db_path).con_procesos(Some(vec![format!(
+            "opencode run --model m --title {titulo} --format json"
+        )]));
+        assert_eq!(
+            congelada.estado("ses-x"),
+            Ok(Estado::Ocupada),
+            "control: la foto congelada aún lista la corrida del CLI \
+             y lee el turno ocupado"
+        );
+        let mut vigilante = ojos(
+            root.path(),
+            directorio.path(),
+            "DEV-PRUEBA--20260101000000-1",
+        );
+        vigilante.sid = "ses-x".into();
+        vigilante.opencode = Some(congelada);
+        assert!(
+            vigilante.turno_cerrado(),
+            "con foto fresca el turno reanudado muerto sin idle lee cerrado"
         );
     }
 

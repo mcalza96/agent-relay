@@ -120,13 +120,19 @@ pub struct Fondo {
 /// line delegates to the single process owner.
 pub struct Vigilado {
     pid: u64,
+    /// This pid was already ended and proven dead: never signal it again —
+    /// the number may belong to an unrelated process by now.
+    cerrado: bool,
 }
 
 impl Vigilado {
     /// Watches `pid`: the launcher's child the vigia follows until it ends.
     #[must_use]
     pub fn nuevo(pid: u64) -> Self {
-        Self { pid }
+        Self {
+            pid,
+            cerrado: false,
+        }
     }
 }
 
@@ -138,11 +144,21 @@ impl Proceso for Vigilado {
         relay_core::proceso::viva_u64(self.pid)
     }
     fn matar(&mut self) {
+        if self.cerrado {
+            return;
+        }
+        if !self.viva() {
+            self.cerrado = true;
+            return;
+        }
         if let Ok(pid) = i32::try_from(self.pid) {
             // candado-detencion: acepta-sin-prueba: el dueño del proceso ya
             // pidió la detención; un árbol que sobrevive al SIGKILL no tiene
             // otra salida desde aquí.
             let _ = relay_core::proceso::terminar_arbol(pid);
+        }
+        if !self.viva() {
+            self.cerrado = true;
         }
     }
 }
@@ -360,14 +376,28 @@ impl Vigia {
             // through the `reanudar` door `tras_fin` uses: only then is a
             // single process attending it. A CLI that does not end is
             // never woken around — two servers could open a turn each.
-            p.matar();
-            if p.viva() {
-                self.avisar_bloqueo_silencio(
-                    o,
-                    sin_s,
-                    "el CLI vigilado no terminó al pedirle el cierre: no se reanudó \
-                     la sesión para no atenderla dos veces",
-                );
+            // The pedido may stop waiting on this watcher between the
+            // check above and the wake (delivered and relaunched with
+            // another session): re-read it right before ending the CLI
+            // and right before resuming, and stay silent in that case.
+            // The CLI is only asked to end while it lives and never
+            // after it was already ended: a dead pid may be reused.
+            if o.pedido_cerrado() {
+                return;
+            }
+            if !self.cli_cerrado_por_despertar && p.viva() {
+                p.matar();
+                if p.viva() {
+                    self.avisar_bloqueo_silencio(
+                        o,
+                        sin_s,
+                        "el CLI vigilado no terminó al pedirle el cierre: no se reanudó \
+                         la sesión para no atenderla dos veces",
+                    );
+                    return;
+                }
+            }
+            if o.pedido_cerrado() {
                 return;
             }
             self.cli_cerrado_por_despertar = true;
