@@ -1343,7 +1343,7 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
     while !ruta_disco.exists() && !ruta_disco.pop() {
         break;
     }
-    let tmp_dir = relay_config::tmp_dir_maquina_en(casa).unwrap_or_else(|| std::env::temp_dir());
+    let tmp_dir = relay_config::tmp_dir_maquina_en(casa).unwrap_or_else(std::env::temp_dir);
     let tmp_en_memoria = tmp_en_memoria(&tmp_dir);
     let devs =
         relay_engine_base::cupo::cupo_maquina(Some(casa), relay_engine_base::cupo::Tipo::Dev);
