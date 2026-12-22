@@ -8,7 +8,9 @@
 //! it, never the ack. The quiet clock runs from the last progress on the
 //! object: one term of silence reminds the holder, two escalate to the
 //! technical role, four to the owner, each once per quiet stretch
-//! (idempotency keys carry the stretch). A `ticket:` commitment is quiet
+//! (idempotency keys carry the stretch); a holder that already is the
+//! technical role or the PO skips the technical rung and goes straight to
+//! the owner. A `ticket:` commitment is quiet
 //! only while nobody works on the ticket: a live attempt holds the clock.
 
 use relay_log::compromiso::Encargo;
@@ -397,12 +399,18 @@ fn asegurar(
 /// (OBLIGATIONS-ONE-STORE: every message that asks for action is a row in
 /// `eventos.db`, never a pattern over mailbox text):
 /// - an `[encargo]` to a role mailbox, from a person, or (S1) from a system
-///   sender that declared the object whose event fulfils it (`con_objeto`);
+///   sender that declared the object whose event fulfils it (`con_objeto`).
+///   The PO's mailbox is a role mailbox like any other for a person: a
+///   person's `[encargo]` to the PO opens one with or without an object (so
+///   another project's PO gets the same follow-up as any role). A system
+///   sender's `[encargo]` to the PO never opens one, object or not: the PO
+///   is the rung that watches the ladder, not a holder of system notices;
 /// - a `[bloqueo]` from a person (a dev, a PM, the PO);
 /// - a `[decisión]` from a PM to a mailbox that is not a PM (a question to the
 ///   PO). The PO's `[decisión]` to a PM is a directive and opens nothing.
 ///
-/// The mailboxes of the roles come from `cfg`: no name decides a role.
+/// A message to oneself (`de == para`) opens nothing. The mailboxes of the
+/// roles come from `cfg`: no name decides a role.
 #[must_use]
 pub fn abre(
     texto: &str,
@@ -418,7 +426,13 @@ pub fn abre(
     let po = relay_config::po_de(cfg);
     let es_pm = |buzon: &str| buzon != po && relay_config::roles::es_pm(buzon, cfg);
     match etiqueta(texto).as_str() {
-        "encargo" => es_pm(para) && (con_objeto || persona),
+        "encargo" => {
+            if para == po {
+                persona
+            } else {
+                es_pm(para) && (con_objeto || persona)
+            }
+        }
         "bloqueo" => persona,
         "decisión" | "decision" => persona && es_pm(de) && !es_pm(para),
         _ => false,
