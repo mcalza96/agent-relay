@@ -2155,6 +2155,7 @@ dependencies = [
  "relay-avisos",
  "relay-config",
  "relay-core",
+ "relay-dist",
  "relay-gate",
  "relay-git",
  "relay-log",
