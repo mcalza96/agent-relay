@@ -262,3 +262,90 @@ fn skill_flujos_cumple_todos_los_puntos() {
     verificar_cuando_usar_y_cadenas(&skill);
     verificar_lente_sin_revisar(&skill);
 }
+
+/// ONBOARDING-README point 3: the macOS scanner notes moved out of the README
+/// into `references/macos.md`, and the README only links to them.
+#[test]
+fn macos_scanner_notes_live_in_references() {
+    let macos =
+        std::fs::read_to_string(raiz().join("references/macos.md")).expect("references/macos.md");
+    for nota in [
+        "Developer Tools",
+        "Spotlight",
+        "syspolicyd",
+        "mds_stores",
+        "Cmd+Shift+G",
+    ] {
+        assert!(macos.contains(nota), "macos note missing: {nota}");
+    }
+    let readme = std::fs::read_to_string(raiz().join("README.md")).expect("README.md");
+    assert!(
+        readme.contains("[`references/macos.md`](references/macos.md)"),
+        "README does not link the macos reference"
+    );
+    for nota in ["Cmd+Shift+G", "Search Privacy", "### macOS:"] {
+        assert!(!readme.contains(nota), "macos note still in README: {nota}");
+    }
+}
+
+/// ONBOARDING-README point 4: «Equipo nuevo» no longer repeats the
+/// installation; it is only a pointer to the README guide, and `SKILL.md`
+/// carries no such section of its own.
+#[test]
+fn equipo_nuevo_is_only_a_pointer_to_the_quick_start() {
+    let operacion = std::fs::read_to_string(raiz().join("references/operation.md"))
+        .expect("references/operation.md");
+    let seccion = entre(&operacion, "## Equipo nuevo", "## When to use");
+    assert!(
+        seccion.contains("../README.md#quick-start"),
+        "equipo nuevo does not point at the guide: {seccion}"
+    );
+    for repetido in ["relay install", "Clona la skill"] {
+        assert!(
+            !seccion.contains(repetido),
+            "equipo nuevo repeats the installation: {repetido}"
+        );
+    }
+    assert!(
+        !skill().contains("## Equipo nuevo"),
+        "SKILL.md repeats the installation section"
+    );
+}
+
+/// ONBOARDING-README point 5: the Signature step, rule 11 and the heavy-slot
+/// row describe what the motor does — a unanimous round outside the `[firma]`
+/// zones with no deleted assertions approves alone (`source: reviewers`), the
+/// supervisor signs the others, and heavy jobs run up to `heavy_slots` at
+/// once, not always one.
+#[test]
+fn skill_signature_and_heavy_slot_match_the_motor() {
+    let skill = skill();
+    let flujo = entre(&skill, "## The flow, end to end", "## If this happens");
+    let firma = flujo
+        .lines()
+        .find(|l| l.contains("| Signature |"))
+        .expect("signature row");
+    for frase in [
+        "source: reviewers",
+        "[firma]",
+        "supervisor signs the others",
+    ] {
+        assert!(firma.contains(frase), "signature row missing: {frase}");
+    }
+    let fallas = entre(&skill, "## If this happens, do this", "## When to run what");
+    let ranura = fallas
+        .lines()
+        .find(|l| l.contains("Waiting for the heavy"))
+        .expect("heavy slot row");
+    assert!(ranura.contains("heavy_slots"), "heavy row: {ranura}");
+    assert!(
+        !ranura.contains("one heavy job at a time"),
+        "heavy row still caps at one: {ranura}"
+    );
+    let reglas =
+        std::fs::read_to_string(raiz().join("references/rules.md")).expect("references/rules.md");
+    let regla11 = entre(&reglas, "11. **The team talks", "12. **");
+    for frase in ["both deciding lenses", "[firma]", "source: reviewers"] {
+        assert!(regla11.contains(frase), "rule 11 missing: {frase}");
+    }
+}

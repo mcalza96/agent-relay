@@ -434,3 +434,161 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     );
     assert_eq!(en_cola(), 1, "la firma del PO encola el merge");
 }
+
+/// Slice of `texto` from `desde` (included) to `hasta` (excluded).
+fn seccion_entre<'a>(texto: &'a str, desde: &str, hasta: &str) -> &'a str {
+    let inicio = texto.find(desde).expect(desde);
+    let resto = &texto[inicio..];
+    let fin = resto.find(hasta).expect(hasta);
+    &resto[..fin]
+}
+
+fn readme_de_la_raiz() -> String {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::fs::read_to_string(raiz.join("README.md")).expect("root README.md")
+}
+
+/// The leading `relay …` command path of a snippet, if it starts one: the
+/// leading run of plain words, at most two (same shape as the generated-docs
+/// scan above).
+fn ruta_relay(trozo: &str) -> Option<Vec<String>> {
+    let mut it = trozo.split_whitespace();
+    if it.next() != Some("relay") {
+        return None;
+    }
+    let mut ruta = Vec::new();
+    for w in it {
+        let plano = !w.is_empty()
+            && w.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && w.chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_' || c == '-');
+        if !plano {
+            break;
+        }
+        ruta.push(w.to_string());
+        if ruta.len() == 2 {
+            break;
+        }
+    }
+    (!ruta.is_empty()).then_some(ruta)
+}
+
+/// Every `relay …` command named in `texto` (fenced lines and inline backtick
+/// spans), in order, duplicates kept.
+fn comandos_relay_en_orden(texto: &str) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for linea in texto.lines() {
+        let limpia = linea.trim();
+        if limpia.starts_with("```") {
+            continue;
+        }
+        if let Some(ruta) = ruta_relay(limpia) {
+            out.push(ruta);
+            continue;
+        }
+        for (i, trozo) in linea.split('`').enumerate() {
+            if i % 2 == 1 {
+                if let Some(ruta) = ruta_relay(trozo) {
+                    out.push(ruta);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn posicion(cmds: &[Vec<String>], buscado: &[&str]) -> usize {
+    cmds.iter()
+        .position(|r| r.iter().map(String::as_str).collect::<Vec<_>>() == buscado)
+        .unwrap_or_else(|| panic!("{buscado:?} not named, in {cmds:?}"))
+}
+
+/// Every distinct command in `cmds` must exist in the binary: `--help` on an
+/// absent subcommand answers `unrecognized subcommand`, and a two-word path
+/// whose second word is not a live action of the first answers `live actions`.
+fn assert_named_commands_exist(cmds: &[Vec<String>], base: &Path) {
+    let mut unicos: Vec<&Vec<String>> = Vec::new();
+    for ruta in cmds {
+        if !unicos.contains(&ruta) {
+            unicos.push(ruta);
+        }
+    }
+    let mut faltan = Vec::new();
+    for ruta in &unicos {
+        let mut args: Vec<&str> = ruta.iter().map(String::as_str).collect();
+        args.push("--help");
+        let o = relay(&args, base, &[]);
+        let t = texto(&o);
+        if t.contains("unrecognized subcommand") {
+            faltan.push(ruta.join(" "));
+        }
+        if ruta.len() == 2 && t.contains("live actions") {
+            faltan.push(ruta.join(" "));
+        }
+    }
+    assert!(faltan.is_empty(), "named but absent: {faltan:?}");
+}
+
+/// ONBOARDING-README point 1: the root README Quick start walks, in order,
+/// from install to an integrated first ticket, and every `relay` command it
+/// names exists. The walk to a merge itself is the INSTALACION-LIMPIA
+/// end-to-end above, reused here rather than rewritten.
+#[test]
+fn quick_start_in_the_readme_names_real_commands_in_order() {
+    let readme = readme_de_la_raiz();
+    let qs = seccion_entre(&readme, "## Quick start", "## Updating");
+    assert!(
+        !qs.contains("git clone https://github.com/mcalza96/agent-relay"),
+        "quick start must not start from a clone that brings no bin/relay"
+    );
+    for esperado in [
+        "curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh",
+        "relay setup",
+        "relay registrar --rol po",
+        "relay inbox lanzar",
+        "relay panel",
+        "relay estado",
+        "`closed`",
+    ] {
+        assert!(qs.contains(esperado), "quick start step missing: {esperado}");
+    }
+    let cmds = comandos_relay_en_orden(qs);
+    let p_setup = posicion(&cmds, &["setup"]);
+    let p_registrar = posicion(&cmds, &["registrar"]);
+    let p_lanzar = posicion(&cmds, &["inbox", "lanzar"]);
+    let p_panel = posicion(&cmds, &["panel"]);
+    let p_estado = posicion(&cmds, &["estado"]);
+    assert!(
+        p_setup < p_registrar && p_registrar < p_lanzar && p_lanzar < p_panel && p_panel < p_estado,
+        "quick start commands out of order: {cmds:?}"
+    );
+    let (_t, base) = mundo();
+    assert_named_commands_exist(&cmds, &base);
+    #[cfg(unix)]
+    from_an_empty_directory_to_a_merge_reaching_the_gate();
+}
+
+/// ONBOARDING-README point 2: `Updating` names `relay update` with `--check`
+/// and `--rollback`, `If something fails` starts at `relay verificar`, and
+/// every command those sections name exists in the binary.
+#[test]
+fn readme_updating_and_troubleshooting_start_with_real_commands() {
+    let readme = readme_de_la_raiz();
+    let updating = seccion_entre(&readme, "## Updating", "## If something fails");
+    for esperado in [
+        "relay update",
+        "relay update --check",
+        "relay update --rollback",
+    ] {
+        assert!(updating.contains(esperado), "updating missing: {esperado}");
+    }
+    let fallas = seccion_entre(&readme, "## If something fails", "## Current results");
+    let cmds = comandos_relay_en_orden(&fallas);
+    assert!(
+        matches!(cmds.first(), Some(r) if r.len() == 1 && r[0] == "verificar"),
+        "if-something-fails must start at relay verificar: {cmds:?}"
+    );
+    let (_t, base) = mundo();
+    assert_named_commands_exist(&cmds, &base);
+    assert_named_commands_exist(&comandos_relay_en_orden(updating), &base);
+}
