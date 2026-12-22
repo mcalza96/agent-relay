@@ -200,6 +200,39 @@ fn init_is_idempotent_and_builds_the_event_store_and_mailboxes() {
 }
 
 #[test]
+fn init_avisa_gate_sin_gate_entrega_y_el_codigo_no_cambia() {
+    let (_t, base) = mundo();
+    let gestion_con = |nombre: &str, toml: &str| -> PathBuf {
+        let gestion = base.join(nombre);
+        std::fs::create_dir_all(gestion.join(".agent-relay")).unwrap();
+        std::fs::write(gestion.join(".agent-relay/proyecto.toml"), toml).unwrap();
+        gestion
+    };
+    let sin_entrega = gestion_con("gestion-sin-entrega", "gate = \"true\"\n");
+    let o = relay(&["init", sin_entrega.to_str().unwrap()], &base, &[]);
+    assert!(o.status.success(), "{}", texto(&o));
+    let t = texto(&o);
+    assert!(t.contains("falta gate_entrega"), "{t}");
+    assert!(t.contains("la entrega no prueba nada"), "{t}");
+    assert!(t.contains("templates/gate/"), "{t}");
+    // La rama ya inicializada también avisa, sin tocar nada.
+    let o2 = relay(&["init", sin_entrega.to_str().unwrap()], &base, &[]);
+    assert!(o2.status.success(), "{}", texto(&o2));
+    assert!(texto(&o2).contains("falta gate_entrega"), "{}", texto(&o2));
+    let con_ambos = gestion_con(
+        "gestion-con-ambos",
+        "gate = \"true\"\ngate_entrega = \"true\"\n",
+    );
+    let o = relay(&["init", con_ambos.to_str().unwrap()], &base, &[]);
+    assert!(o.status.success(), "{}", texto(&o));
+    assert!(!texto(&o).contains("falta gate_entrega"), "{}", texto(&o));
+    let sin_gate = gestion_con("gestion-sin-gate", "gate_entrega = \"true\"\n");
+    let o = relay(&["init", sin_gate.to_str().unwrap()], &base, &[]);
+    assert!(o.status.success(), "{}", texto(&o));
+    assert!(!texto(&o).contains("falta gate_entrega"), "{}", texto(&o));
+}
+
+#[test]
 fn registrar_enrolls_the_calling_session_with_its_harness() {
     let (_t, base) = mundo();
     let gestion = base.join("gestion");

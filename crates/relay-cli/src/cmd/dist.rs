@@ -279,6 +279,19 @@ fn install_cli(args: &[String]) -> i32 {
     let Some(repo) = repo_arg(args) else {
         return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
     };
+    // AVISO-SIN-GATE-ENTREGA: `--check` revisa el proyecto; si declara
+    // `gate` sin `gate_entrega` se avisa en stderr sin tocar el código
+    // de salida (la función única decide y arma el texto).
+    let aviso = if tiene(args, "--check") {
+        relay_config::leer(&repo)
+            .ok()
+            .and_then(|config| relay_config::aviso_sin_gate_entrega(&config))
+    } else {
+        None
+    };
+    if let Some(aviso) = aviso {
+        eprintln!("{aviso}");
+    }
     let crudo = match modo_crudo(args, &repo) {
         Ok(crudo) => crudo,
         Err(e) => return falla(PROG, &e),

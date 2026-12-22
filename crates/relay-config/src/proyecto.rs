@@ -1090,6 +1090,29 @@ pub fn aviso_modelo_dev(app: &ProyectoConfig, gestion: &ProyectoConfig) -> Optio
     ))
 }
 
+/// Aviso cuando hay `gate` declarado y falta `gate_entrega`
+/// (AVISO-SIN-GATE-ENTREGA): sin la selección declarada la entrega no
+/// prueba nada y todo rojo aparece recién en la suite completa del
+/// merge. Una o dos líneas: qué falta, la consecuencia y dónde hay
+/// ejemplos. `None` cuando no hay `gate` o cuando `gate_entrega` está
+/// declarado. Es solo un aviso: quien lo imprime no cambia su código
+/// de salida por él.
+#[must_use]
+pub fn aviso_sin_gate_entrega(config: &ProyectoConfig) -> Option<String> {
+    if config.gate.is_none() || config.gate_entrega.is_some() {
+        return None;
+    }
+    Some(
+        concat!(
+            "[aviso] falta gate_entrega en proyecto.toml (hay gate declarado): ",
+            "la entrega no prueba nada y los rojos aparecen recién al mergear, ",
+            "con la suite completa.\n",
+            "Agrega gate_entrega; ejemplos en templates/gate/.",
+        )
+        .to_string(),
+    )
+}
+
 /// Whether the project at `project` opted in to the `## Transiciones`
 /// check (`maquina_transiciones = true` in its
 /// `.agent-relay/proyecto.toml`, off by default). Missing, empty or
