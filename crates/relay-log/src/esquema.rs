@@ -585,8 +585,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
 fn puede_migrar(ruta: &Path) -> bool {
     let real = |p: &Path| relay_core::fs::canonical(p).ok();
     migra(
-        std::env::current_exe()
-            .ok()
+        relay_core::entorno::exe_actual()
             .and_then(|e| real(&e))
             .as_deref(),
         real(&relay_core::fs::skill_dir()).as_deref(),
@@ -611,7 +610,7 @@ fn migracion_ajena(ruta: &Path, version: i64) -> Error {
             .join("bin/relay")
             .display()
             .to_string(),
-        exe: std::env::current_exe()
+        exe: relay_core::entorno::exe_actual()
             .map(|e| e.display().to_string())
             .unwrap_or_default(),
     }

@@ -58,7 +58,7 @@ fn avisar(root: &Path, base: Envio<'_>, pr: u64, head: &str, detalle: &str) {
         head,
         ..base
     };
-    let relay = std::env::current_exe().ok();
+    let relay = relay_core::entorno::exe_actual();
     let entorno = EntornoReal {
         root: root.to_path_buf(),
         relay,

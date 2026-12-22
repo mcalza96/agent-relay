@@ -70,7 +70,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         };
     }
-    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     let hecho = revisar(&Revision {
         root: &root,
         id,

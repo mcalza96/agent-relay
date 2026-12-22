@@ -155,6 +155,9 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("civil_from_days", &[]),
     ("epoch_now", &["relay-core/src/entorno.rs"]),
+    // RUTA-PROPIA-LINUX: the running binary's live path lives with
+    // `exe_real` in entorno; callers must not read `current_exe()` directly.
+    ("exe_actual", &["relay-core/src/entorno.rs"]),
     ("stamp", &[]),
     ("tz_offset_s", &[]),
     ("_texto_para_prueba", &[]),
@@ -352,6 +355,52 @@ fn each_shared_definition_lives_only_in_its_owner() {
     assert!(
         violations.is_empty(),
         "duplicate definitions:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// RUTA-PROPIA-LINUX lock: no production `current_exe()` outside
+/// `relay-core/src/entorno.rs`, the single owner that turns the operating
+/// system's path into a live one (`exe_actual`, stripping Linux's
+/// ` (deleted)` suffix after an install replaced the binary). Production
+/// lines only: comments and `#[cfg(test)]` modules are out of scope.
+#[test]
+fn no_current_exe_outside_entorno() {
+    const OWNER: &str = "relay-core/src/entorno.rs";
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") || rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if line.contains("current_exe()") {
+                violations.push(format!(
+                    "{rel}:{}: current_exe() outside entorno (use relay_core::entorno::exe_actual)",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "resolve the running binary through exe_actual:\n{}",
         violations.join("\n")
     );
 }

@@ -36,7 +36,7 @@ impl Avisar for Buzon {
         match Mailbox::new(raiz_inbox, po).and_then(|b| b.send(&request)) {
             Ok(enviado) => {
                 if !enviado.duplicated && relay_avisos::ruteo::despierta(&texto, REMITENTE) {
-                    if let Ok(exe) = std::env::current_exe() {
+                    if let Some(exe) = relay_core::entorno::exe_actual() {
                         relay_engine::avisos_real::despertar_buzon(&exe, raiz_inbox, po);
                     }
                 }
@@ -230,7 +230,7 @@ pub fn run(args: &[String]) -> i32 {
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+            let exe = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
             let mut runner_rec = relay_engine_servicio::legacy_pass::LiveRunner;
             let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
             let mut paso = relay_engine_motor::reconciliar::PasoReal {
@@ -275,9 +275,9 @@ pub fn run(args: &[String]) -> i32 {
         Destino::Instalar => {
             let resto = &args[1..];
             let casa = casa_de(resto);
-            let binario = std::env::current_exe()
+            let binario = relay_core::entorno::exe_actual()
                 .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| "relay".to_string());
+                .unwrap_or_else(|| "relay".to_string());
             let path_gate = Sistema.var("PATH").unwrap_or_default();
             let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
             // One resolution for --seco and the real install: the new env
@@ -327,9 +327,9 @@ pub fn run(args: &[String]) -> i32 {
         Destino::Desinstalar => {
             let resto = &args[1..];
             let casa = casa_de(resto);
-            let binario = std::env::current_exe()
+            let binario = relay_core::entorno::exe_actual()
                 .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| "relay".to_string());
+                .unwrap_or_else(|| "relay".to_string());
             let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
             let self_hosted = instalacion::self_hosted_para_instalar(
                 &home,
@@ -496,7 +496,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     // the scoped passes behind it (MOTOR-PASADA-COMPARTIDA).
     relay_engine_servicio::forja_memo::activar_fondo();
     rt.block_on(async move {
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+        let exe = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
         let propio = relay_engine_servicio::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
         let mut cursores = relay_engine_servicio::novedades::Cursores::nuevo();

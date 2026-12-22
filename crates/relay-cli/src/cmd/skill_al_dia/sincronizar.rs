@@ -399,7 +399,7 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
     if relay_core::entorno::en_suite() {
         return SCHEDULED_LINE.to_string();
     }
-    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     let mut cmd = std::process::Command::new(&relay);
     cmd.arg("skill_al_dia")
         .arg(BACKGROUND_FLAG)

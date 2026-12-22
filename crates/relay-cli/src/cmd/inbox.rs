@@ -47,7 +47,7 @@ pub(crate) fn relay_para_despertar() -> Option<std::path::PathBuf> {
     if relay_core::entorno::en_suite() {
         return None;
     }
-    std::env::current_exe().ok()
+    relay_core::entorno::exe_actual()
 }
 
 /// `--to PO` is the role, not a mailbox name: it goes to the mailbox the

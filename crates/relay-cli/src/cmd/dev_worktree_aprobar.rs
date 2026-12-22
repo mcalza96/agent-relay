@@ -109,7 +109,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         propio: &propio,
         sistema: &SistemaReal,
     };
-    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     aprobar(&Aprobacion {
         root,
         pr,

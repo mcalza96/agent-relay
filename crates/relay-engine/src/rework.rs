@@ -829,7 +829,7 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// past the cap ([`answers_an_escalation`]); the failure circuit
 /// (`TOPE_FALLOS`) is never bypassed.
 pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("sin binario actual: {e}"))?;
+    let exe = relay_core::entorno::exe_actual().ok_or_else(|| "sin binario actual".to_string())?;
     tras_devuelto_con(root, pedido, &exe)
 }
 
@@ -918,7 +918,7 @@ pub fn reaccionar_al_rojo(
     pedido: &str,
     reencolar: &ReencolarFn,
 ) -> Result<Obra, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("sin binario actual: {e}"))?;
+    let exe = relay_core::entorno::exe_actual().ok_or_else(|| "sin binario actual".to_string())?;
     reaccionar_al_rojo_con(root, pedido, &exe, reencolar)
 }
 

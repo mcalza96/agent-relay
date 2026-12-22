@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn relay() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"))
+    relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"))
 }
 
 pub fn run(args: &[String]) -> i32 {

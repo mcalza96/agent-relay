@@ -76,7 +76,7 @@ pub fn run(args: &[String]) -> i32 {
     let (concurrencia, carril) = paso::topes(&casa);
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let cupo = Cupo::con_carga(concurrencia, carril, relay_gate::delivery::load_1m(), cpus);
-    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     let mut hijo = Hijo { relay };
     let yo = i64::from(std::process::id());
     let mut codigo = 0;

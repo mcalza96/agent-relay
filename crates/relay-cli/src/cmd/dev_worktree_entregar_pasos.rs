@@ -118,7 +118,7 @@ pub(crate) fn avisar_listo(
     };
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: root.to_path_buf(),
-        relay: std::env::current_exe().ok(),
+        relay: relay_core::entorno::exe_actual(),
     };
     relay_avisos::envio::enviar(root, &envio, &entorno)
         .map(|_| ())
@@ -167,7 +167,7 @@ pub(crate) fn avisar_rechazo(root: &Path, id: &str, commit: &str, motivo: &str) 
     };
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: root.to_path_buf(),
-        relay: std::env::current_exe().ok(),
+        relay: relay_core::entorno::exe_actual(),
     };
     if let Err(e) = relay_avisos::envio::enviar(root, &envio, &entorno) {
         eprintln!("entregar: PM notice for the refused delivery failed ({e}); the refusal stands");
@@ -793,7 +793,7 @@ pub(crate) fn marcar_superado_previo(
 /// enqueue the motor runs); answers the short row.
 pub(crate) fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<Value, String> {
     let gestion = relay_config::gestion_declarada(Path::new(texto(entry, "project")));
-    let relay = std::env::current_exe().map_err(|e| e.to_string())?;
+    let relay = relay_core::entorno::exe_actual().ok_or_else(|| "no current exe".to_string())?;
     let fila = encolar_entrega(root, &gestion, id, entry, sha, &relay)?;
     // Parity with `delivery.deliver`: the queued lane writes no receipt; the
     // gate worker projects `en_gate` on success.

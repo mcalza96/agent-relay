@@ -964,7 +964,7 @@ fn aviso_linea(
     let texto = format!("{etiqueta} {linea}");
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: root.to_path_buf(),
-        relay: std::env::current_exe().ok(),
+        relay: relay_core::entorno::exe_actual(),
     };
     let po = Some(relay_config::po_de_en(root)).filter(|b| !b.is_empty());
     let mut destinos = vec![fila.quien.clone().filter(|q| !q.is_empty())];
@@ -1050,7 +1050,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let gestion = PathBuf::from(&args[1]);
     let tool = crate::raiz::raiz_repo().unwrap_or_else(|| gestion.clone());
-    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let relay = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
     let produccion = Produccion {
         tool: tool.clone(),
         home: None,

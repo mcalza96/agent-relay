@@ -11,6 +11,7 @@ mod detener_al_cerrar;
 mod devolucion_anulada;
 mod escalado;
 mod esquema;
+mod exe_actual;
 mod inbox_require;
 mod legacy;
 mod maquina;
