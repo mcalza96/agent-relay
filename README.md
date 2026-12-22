@@ -96,12 +96,12 @@ command to run and what you should see.
 
 ### 1. Requirements
 
-- macOS, or Linux on `x86_64` (Windows is not supported).
+- macOS, or Linux on `x86_64`; Windows on `x86_64` is experimental (see step 2).
 - `git`, and your project inside a git repository.
 - `gh` (the GitHub CLI), installed and logged in: run `gh auth login` if it is not.
 - A supported agent harness on your `PATH` (see `adapters/` — for example opencode or
   Claude Code).
-- For the installer in step 2: `curl`, `tar` and a SHA-256 tool (`sha256sum` or `shasum`).
+- For the Unix installer in step 2: `curl`, `tar` and a SHA-256 tool (`sha256sum` or `shasum`); the Windows installer uses the `tar` that ships with Windows. On Windows, Git for Windows must be installed (relay uses its `sh`).
 
 `relay setup` (step 3) checks these and names the fix for each missing one; it never
 installs programs for you.
@@ -116,9 +116,17 @@ curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/inst
 relay --version
 ```
 
+On Windows (experimental), in PowerShell:
+
+```powershell
+irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex
+relay --version
+```
+
 You should see `Installed agent-relay (...) at ~/.agents/skills/agent-relay` and
-`Next step: relay setup`. The installer links `relay` into `~/.local/bin`; if it prints a
+`Next step: relay setup`. On macOS/Linux the installer links `relay` into `~/.local/bin`; if it prints a
 line telling you to extend your `PATH`, add it and open a new terminal before continuing.
+On Windows (experimental) it creates no link: it adds the skill's `bin` folder to your user `PATH` instead (open a new terminal to use it there).
 
 ### 3. Set up your project
 

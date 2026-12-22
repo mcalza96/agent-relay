@@ -8,7 +8,7 @@
 # and executes nothing. Pin a version with RELAY_VERSION (e.g. 0.3.0;
 # a leading v is tolerated). The release base URL can be overridden
 # with RELAY_RELEASE_BASE (used by the tests to serve a fake release).
-# Windows is out of scope.
+# On Windows (experimental) the PowerShell installer does the install.
 
 main() {
     set -eu
@@ -60,6 +60,9 @@ main() {
                     die "no package for Linux on $arch (only x86_64 is published)"
                     ;;
             esac
+            ;;
+        *MINGW*|*MSYS*|*CYGWIN*)
+            die "Windows is experimental; install from PowerShell instead: irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex"
             ;;
         *)
             die "unsupported platform: $os on $arch (macOS and Linux x86_64 only; Windows is not supported)"
