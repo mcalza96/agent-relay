@@ -503,24 +503,98 @@ pub fn skill_dir() -> PathBuf {
         .join(".agents/skills/scrum-kanban-agents")
 }
 
-/// Name of the directory, beside each repository, that holds its managed
-/// worktrees: the single owner of the `.scrum-worktrees` spelling.
+/// Name of the legacy directory, beside each repository, that held its
+/// managed worktrees: the single owner of the `.scrum-worktrees`
+/// spelling. New worktrees are born under [`WORKTREES_HOME`]; this name
+/// only remains so the legacy roots can still be read while they drain.
 pub const WORKTREES: &str = ".scrum-worktrees";
 
-/// `<parent>/.scrum-worktrees`: the directory beside every repository (or
-/// under the user's home, for the machine-wide roots) that holds each
-/// repository's [`worktrees_root`].
+/// Name of the directory under the machine registry dir
+/// ([`crate::entorno::agent_relay_dir`]) that holds every repository's
+/// [`worktrees_root`]: new managed worktrees are born here.
+pub const WORKTREES_HOME: &str = "worktrees";
+
+/// `<parent>/.scrum-worktrees`: the legacy directory beside every
+/// repository (or under the user's home, for the machine-wide roots)
+/// that held each repository's worktrees before they moved under the
+/// machine registry dir. Reading only; nothing new is born here.
 #[must_use]
 pub fn worktrees_dir(parent: &Path) -> PathBuf {
     parent.join(WORKTREES)
 }
 
 /// `<parent>/.scrum-worktrees/<repo>`: where the managed worktrees of
-/// `project` (dev requests, lines, warm gate slots) live.
+/// `project` lived before [`worktrees_root`] moved under the machine
+/// registry dir. The legacy root drains on its own: a worktree there
+/// retires with its request and is never recreated here.
+#[must_use]
+pub fn legacy_worktrees_root(project: &Path) -> PathBuf {
+    let nombre = project.file_name().unwrap_or_default();
+    worktrees_dir(project.parent().unwrap_or(project)).join(nombre)
+}
+
+/// `<casa>/worktrees/<repo>`, with the casa that already resolves
+/// `AGENT_RELAY_DIR` ([`crate::entorno::agent_relay_dir`]): where the
+/// managed worktrees of `project` (dev requests, lines, warm gate
+/// slots) are born now. Two repositories with the same name in
+/// different folders share this root, so whoever walks it must only
+/// touch worktrees whose marker or receipt names `project`. Without a
+/// resolvable casa the legacy root is the fallback.
 #[must_use]
 pub fn worktrees_root(project: &Path) -> PathBuf {
     let nombre = project.file_name().unwrap_or_default();
-    worktrees_dir(project.parent().unwrap_or(project)).join(nombre)
+    crate::entorno::agent_relay_dir().map_or_else(
+        || legacy_worktrees_root(project),
+        |casa| casa.join(WORKTREES_HOME).join(nombre),
+    )
+}
+
+/// Every root that can hold managed worktrees of `project`, newest
+/// first: [`worktrees_root`], then [`legacy_worktrees_root`]. The
+/// single list every walker of the roots reads, so no caller spells
+/// the legacy dir; walkers skip roots they cannot read, so the legacy
+/// entry costs nothing once it has drained.
+#[must_use]
+pub fn worktrees_roots(project: &Path) -> Vec<PathBuf> {
+    let nueva = worktrees_root(project);
+    let antigua = legacy_worktrees_root(project);
+    if nueva == antigua {
+        vec![nueva]
+    } else {
+        vec![nueva, antigua]
+    }
+}
+
+/// The folder of one request's managed worktree: the legacy folder
+/// when it exists on disk (the request was born there and keeps
+/// delivering, relocating and closing there), otherwise the new one
+/// under [`worktrees_root`]. The single answer every place that used
+/// to spell `worktrees_root(project).join(id)` now shares.
+#[must_use]
+pub fn worktree_dir(project: &Path, id: &str) -> PathBuf {
+    let antigua = legacy_worktrees_root(project).join(id);
+    if antigua.exists() {
+        antigua
+    } else {
+        worktrees_root(project).join(id)
+    }
+}
+
+/// The machine-wide parents whose direct children are the per-repo
+/// worktrees roots: the new `<casa>/worktrees` first, then the legacy
+/// `<home>/.scrum-worktrees`. The single list the disk notice sizes,
+/// so both generations count while the legacy one drains.
+#[must_use]
+pub fn worktrees_parents(home: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(casa) = crate::entorno::agent_relay_dir() {
+        out.push(casa.join(WORKTREES_HOME));
+    }
+    let antigua = worktrees_dir(home);
+    if !out.contains(&antigua) {
+        out.push(antigua);
+    }
+    out
 }
 
 /// Bytes under `dir`, without following symlinks.
@@ -975,10 +1049,20 @@ mod pruebas {
         let dir = worktrees_dir(parent);
         assert_eq!(dir.parent(), Some(parent));
         assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new(WORKTREES)));
-        let project = parent.join("app");
-        assert_eq!(worktrees_root(&project), dir.join("app"));
         let home = Path::new("/home/u");
         assert_eq!(worktrees_dir(home).parent(), Some(home));
+    }
+
+    #[test]
+    fn worktrees_root_is_under_the_machine_registry_dir() {
+        let guard = crate::testkit::IsolatedHome::new().with_registry_dir();
+        let casa = guard.path().unwrap().join(".agent-relay");
+        let project = Path::new("/x/app");
+        assert_eq!(
+            worktrees_root(project),
+            casa.join("worktrees").join("app"),
+            "new worktrees are born under the registry dir"
+        );
     }
 
     fn mtime_of(path: &Path) -> std::time::SystemTime {

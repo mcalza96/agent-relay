@@ -17,7 +17,9 @@ use std::process::Command;
 #[test]
 fn retocar_corre_fija_y_entrega_de_nuevo() {
     let d = tempfile::tempdir().unwrap();
-    let project = relay_core::fs::canonical(d.path()).unwrap().join("app");
+    let base = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
+    let project = base.join("app");
     let root = project.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();

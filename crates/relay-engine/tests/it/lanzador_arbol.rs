@@ -77,6 +77,7 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
     }
     let d = tempfile::tempdir().unwrap();
     let d = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", d.join(".agent-relay"));
     let (repo, root) = (d.join("app"), d.join("g/inbox"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
@@ -140,6 +141,7 @@ fn prepare_recovers_a_marker_whose_paths_a_previous_binary_spelled_differently()
     }
     let d = tempfile::tempdir().unwrap();
     let d = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", d.join(".agent-relay"));
     let (repo, root) = (d.join("app"), d.join("g/inbox"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
@@ -210,6 +212,7 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
     }
     let d = tempfile::tempdir().unwrap();
     let d = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", d.join(".agent-relay"));
     let (repo, root) = (d.join("app"), d.join("g/inbox"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
@@ -323,6 +326,7 @@ fn a_retry_with_no_local_branch_starts_from_the_remote_pr_head() {
     }
     let d = tempfile::tempdir().unwrap();
     let d = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", d.join(".agent-relay"));
     let (repo, root, origin) = (d.join("app"), d.join("g/inbox"), d.join("origin.git"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
@@ -585,6 +589,7 @@ fn a_resumed_tree_merges_fresh_main_or_names_the_conflict() {
     }
     let d = tempfile::tempdir().unwrap();
     let d = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", d.join(".agent-relay"));
     let (repo, root) = (d.join("app"), d.join("g/inbox"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&repo).unwrap();

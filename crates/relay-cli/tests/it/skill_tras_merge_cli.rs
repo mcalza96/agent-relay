@@ -112,6 +112,7 @@ impl Mundo {
         let inbox = gestion.join("inbox");
         let skill = base.join("skill");
         let casa = base.join("casa");
+        std::env::set_var("AGENT_RELAY_DIR", &casa);
         let home = base.join("home");
         let gh = base.join("ghbin");
         let cargobin = base.join("cargobin");

@@ -264,6 +264,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     }
     let base = tempfile::tempdir().unwrap();
     let base_path = relay_core::fs::canonical(base.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base_path.join(".agent-relay"));
     let project = base_path.join("app");
     let gestion = base_path.join("gestion");
     let root = gestion.join("inbox");
@@ -519,6 +520,7 @@ fn git_en(dir: &std::path::Path, args: &[&str]) -> String {
 fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
     let base = tempfile::tempdir().unwrap();
     let base_path = relay_core::fs::canonical(base.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base_path.join(".agent-relay"));
     let project = base_path.join("app");
     let gestion = base_path.join("gestion");
     let root = gestion.join("inbox");

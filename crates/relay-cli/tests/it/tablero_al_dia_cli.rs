@@ -131,6 +131,10 @@ impl Mundo {
         );
         let o = relay_core::testkit::bin::relay!()
             .current_dir(&self.app)
+            .env(
+                "AGENT_RELAY_DIR",
+                self.app.parent().unwrap().join(".agent-relay"),
+            )
             .env("PATH", ruta)
             .env(
                 "AGENT_RELAY_GESTION",
@@ -239,6 +243,10 @@ fn descartado_sin_entrega_integrada_no_cierra_la_fila() {
         let root = m.root.to_string_lossy().to_string();
         let o = relay_core::testkit::bin::relay!()
             .current_dir(&m.app)
+            .env(
+                "AGENT_RELAY_DIR",
+                m.app.parent().unwrap().join(".agent-relay"),
+            )
             .env("AGENT_RELAY_GESTION", m.root.parent().unwrap_or(&m.root))
             .env_remove("AGENT_RELAY_BUZON")
             .args([

@@ -49,6 +49,7 @@ impl Mundo {
     fn nuevo_con(config: impl FnOnce(&Path) -> String) -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
+        std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
         let config_proyecto = config(&base);
         let config_proyecto = config_proyecto.as_str();
         let app = base.join("app");

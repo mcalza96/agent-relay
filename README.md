@@ -158,7 +158,7 @@ running: `syspolicyd` went from 163 % CPU to under 2 % after step 1.
 2. **Spotlight.** `mds_stores` indexes every file the builds write. Add these folders under
    *System Settings → Spotlight → Search Privacy* (or *Siri & Spotlight → Spotlight
    Privacy*):
-   - the dev worktrees (default `~/.scrum-worktrees`);
+   - the dev worktrees (default `~/.agent-relay/worktrees`);
    - the build caches (`~/.cache/agent-relay`, and `target/` if you build in the project
      checkout);
    - the management folder (`<project>-gestion`).

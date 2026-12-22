@@ -274,9 +274,14 @@ fn es_resto_sin_registro(git: &dyn Git, project: &Path, dir: &Path) -> bool {
         return false;
     }
     let canon = |p: &Path| relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf());
-    let raiz = canon(&relay_core::fs::worktrees_root(project));
     let dir_c = canon(dir);
-    if dir_c == raiz || !dir_c.starts_with(&raiz) {
+    // Both roots count while the legacy one drains (the list is owned
+    // by `relay_core::fs`): a leftover may stand in either folder.
+    let bajo_raiz = relay_core::fs::worktrees_roots(project)
+        .iter()
+        .map(|r| canon(r))
+        .any(|raiz| dir_c != raiz && dir_c.starts_with(&raiz));
+    if !bajo_raiz {
         return false;
     }
     match git.correr(project, &["worktree", "list", "--porcelain"]) {
@@ -601,6 +606,41 @@ mod tests {
         let ps = fake(&[], [false; 3]);
         assert!(retire_with(&git, &project, &dir, false, &ps).is_ok());
         assert!(!dir.exists());
+    }
+    #[test]
+    fn a_plain_dir_inside_either_worktrees_root_is_taken_directly() {
+        // A leftover may stand in the new registry root or in the
+        // legacy one beside the repo; both qualify while both drain.
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        let previo = std::env::var_os("AGENT_RELAY_DIR");
+        std::env::set_var("AGENT_RELAY_DIR", &casa);
+        let project = tmp.path().join("repo");
+        let dirs = [
+            casa.join("worktrees/repo/pedido-nuevo"),
+            tmp.path().join(".scrum-worktrees/repo/pedido-viejo"),
+        ];
+        for dir in &dirs {
+            std::fs::create_dir_all(dir).unwrap();
+            let git = Falso::default()
+                .con(&format!("worktree remove {}", dir.display()), Err("busy"))
+                .con(
+                    "worktree list --porcelain",
+                    Ok(&format!("worktree {}\n", project.display())),
+                )
+                .con("worktree prune", Ok(""));
+            let ps = fake(&[], [false; 3]);
+            assert!(
+                retire_with(&git, &project, dir, false, &ps).is_ok(),
+                "plain leftover taken from {}",
+                dir.display()
+            );
+            assert!(!dir.exists());
+        }
+        match previo {
+            Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+            None => std::env::remove_var("AGENT_RELAY_DIR"),
+        }
     }
     #[test]
     fn inside_dies_before_a_failing_remove() {

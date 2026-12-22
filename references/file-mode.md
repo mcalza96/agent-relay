@@ -126,7 +126,7 @@ permite a `relay medir` distinguir devs de otras sesiones. Tope: 10 devs en la m
 
 El proyecto se guarda al encolar (`--repo`, o el Git del directorio actual). Nunca se infiere de
 la carpeta del buzón. Antes de arrancar, el lanzador exige las entradas canónicas commiteadas en
-`main` y crea `.scrum-worktrees/<proyecto>/<pedido>` junto al checkout principal, con rama
+`main` y crea `~/.agent-relay/worktrees/<proyecto>/<pedido>` (o la antigua `.scrum-worktrees/<proyecto>/<pedido>` junto al checkout principal si el pedido ya nació ahí), con rama
 `dev/<pedido>`. Usa el `main` actual al lanzar, sin copiar cambios pendientes ni `.env`.
 Reescribe las rutas absolutas de la app en el prompt; conserva las rutas del buzón y de gestión.
 La metadata privada de Git mantiene el mismo buzón aunque `.agent-relay/local.toml` use una ruta relativa.

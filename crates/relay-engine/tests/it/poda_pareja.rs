@@ -124,9 +124,23 @@ impl Mundo {
         session: &str,
         integrado: bool,
     ) -> Result<(PathBuf, String), String> {
+        let dir = relay_core::fs::worktrees_root(&self.app).join(id);
+        self.agregar_en_dir(id, session, integrado, &dir)
+    }
+
+    /// Like [`Self::agregar`] but the worktree is born at an explicit
+    /// `dir` (a test that plants one in a specific root: the new
+    /// registry root, the legacy root, a shared root).
+    fn agregar_en_dir(
+        &self,
+        id: &str,
+        session: &str,
+        integrado: bool,
+        dir: &Path,
+    ) -> Result<(PathBuf, String), String> {
         correr(&self.app, "git", &["fetch", "-q", "origin"])?;
         let base_sha = correr(&self.app, "git", &["rev-parse", "origin/main"])?;
-        let dir = relay_core::fs::worktrees_root(&self.app).join(id);
+        let dir = dir.to_path_buf();
         let rama = format!("dev/{id}");
         let dir_s = dir.to_string_lossy().to_string();
         // From `origin/main`, not local `main`: an integrated push lands
@@ -1218,5 +1232,136 @@ fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String>
         "el hecho dice por qué se conserva: {texto}"
     );
     assert!(po_texto(&m)?.is_empty(), "ninguna fila en el buzón PO");
+    Ok(())
+}
+
+// The orphan sweep reads both worktrees roots while the legacy one
+// drains: an integrated orphan planted in the new registry root and
+// one in the legacy root beside the repo are both retired.
+#[test]
+fn sweep_covers_worktrees_in_both_roots() -> Result<(), String> {
+    let casa_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let casa = casa_dir.path().to_path_buf();
+    let previo = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let m = Mundo::nuevo("", true)?;
+    let id_nuevo = "TK-NUEVO--PM-a--002";
+    let dir_nuevo = casa.join("worktrees/app").join(id_nuevo);
+    m.agregar_en_dir(id_nuevo, "", true, &dir_nuevo)?;
+    let id_legado = "TK-LEGADO--PM-a--003";
+    let dir_legado = m.base.join(".scrum-worktrees/app").join(id_legado);
+    m.agregar_en_dir(id_legado, "", true, &dir_legado)?;
+    for id in [id_nuevo, id_legado] {
+        std::fs::remove_file(m.root.join(".lanzar").join(format!("{id}.delivery")))
+            .map_err(|e| e.to_string())?;
+    }
+    // Building the fixture re-pinned the registry at its own base;
+    // point it back at the shared casa the new root was planted in.
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
+    match previo {
+        Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
+    }
+    assert!(!dir_nuevo.exists(), "new root swept: {lineas:?}");
+    assert!(!dir_legado.exists(), "legacy root swept: {lineas:?}");
+    Ok(())
+}
+
+// Two repositories named `app` share the new root: sweeping one must
+// leave the other's worktree (and branch) alone, even though the
+// other's orphan worktree would retire cleanly as its own.
+#[test]
+fn sweep_leaves_the_other_same_named_repos_worktree_alone() -> Result<(), String> {
+    let casa_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let casa = casa_dir.path().to_path_buf();
+    let previo = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let a = Mundo::nuevo_con("TK-SEED-A--PM-a--004", "", true)?;
+    let b = Mundo::nuevo_con("TK-SEED-B--PM-a--005", "", true)?;
+    // Plant one integrated orphan per repo in the same shared root
+    // (`app` is both repos' name), then sweep as the first repo.
+    let id_a = "TK-A--PM-a--006";
+    let dir_a = casa.join("worktrees/app").join(id_a);
+    a.agregar_en_dir(id_a, "", true, &dir_a)?;
+    std::fs::remove_file(a.root.join(".lanzar").join(format!("{id_a}.delivery")))
+        .map_err(|e| e.to_string())?;
+    let id_b = "TK-B--PM-a--007";
+    let dir_b = casa.join("worktrees/app").join(id_b);
+    b.agregar_en_dir(id_b, "", true, &dir_b)?;
+    std::fs::remove_file(b.root.join(".lanzar").join(format!("{id_b}.delivery")))
+        .map_err(|e| e.to_string())?;
+    let rama_b = format!("dev/{id_b}");
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &a.root,
+        &a.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
+    match previo {
+        Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
+    }
+    assert!(!dir_a.exists(), "own worktree swept: {lineas:?}");
+    assert!(
+        dir_b.exists(),
+        "the other same-named repo's worktree stays: {lineas:?}"
+    );
+    assert!(
+        b.rama_existe_para(&rama_b),
+        "and its branch too: {lineas:?}"
+    );
+    Ok(())
+}
+
+// Cache candidates count worktrees in both roots (new registry root
+// and legacy root beside the repo) while the legacy one drains.
+#[test]
+fn cache_candidates_cover_both_worktree_roots() -> Result<(), String> {
+    use relay_engine::lanzador::cupo_maquina::cache_candidates;
+    let raiz = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let casa = raiz.path().join("casa");
+    let previo = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let app = raiz.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).map_err(|e| e.to_string())?;
+    std::fs::write(
+        app.join(".agent-relay").join("proyecto.toml"),
+        "[resources]\nbuild_dirs = [\"target\"]\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let gestion = raiz.path().join("gestion");
+    let wt_nuevo = casa.join("worktrees/app/wt-nuevo");
+    let wt_viejo = raiz.path().join(".scrum-worktrees/app/wt-viejo");
+    for wt in [&wt_nuevo, &wt_viejo] {
+        std::fs::create_dir_all(wt.join("target")).map_err(|e| e.to_string())?;
+        std::fs::write(wt.join("target/blob.o"), b"output").map_err(|e| e.to_string())?;
+    }
+    let candidatos = cache_candidates(&[(app, gestion)]);
+    match previo {
+        Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
+    }
+    let dirs: Vec<PathBuf> = candidatos.iter().map(|c| c.dir.clone()).collect();
+    assert!(
+        dirs.contains(&wt_nuevo.join("target")),
+        "new root counted: {dirs:?}"
+    );
+    assert!(
+        dirs.contains(&wt_viejo.join("target")),
+        "legacy root counted: {dirs:?}"
+    );
     Ok(())
 }

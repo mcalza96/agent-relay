@@ -28,6 +28,7 @@ fn touch_old(paths: &[PathBuf]) {
 /// A project declaring `build_dirs = ["target"]` with a compiled
 /// `target/` carrying `content`.
 fn project_with_target(root: &Path, content: &str) -> PathBuf {
+    std::env::set_var("AGENT_RELAY_DIR", root.join(".agent-relay"));
     let project = root.join("app");
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
     std::fs::write(

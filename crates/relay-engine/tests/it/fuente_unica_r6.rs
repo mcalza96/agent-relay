@@ -178,6 +178,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
 
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -305,6 +306,7 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
 
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -763,6 +765,7 @@ fn recursos_reads_base_rows() {
 
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
+    std::env::set_var("AGENT_RELAY_DIR", base.join(".agent-relay"));
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");

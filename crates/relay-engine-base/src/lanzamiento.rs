@@ -8,11 +8,14 @@ use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// `(directory, branch)` of a request's managed worktree.
+/// `(directory, branch)` of a request's managed worktree: the legacy
+/// folder while it exists on disk, otherwise the new one under the
+/// machine registry dir ([`relay_core::fs::worktree_dir`], the single
+/// owner of that answer).
 #[must_use]
 pub fn ubicacion(project: &Path, id: &str) -> (PathBuf, String) {
     (
-        relay_core::fs::worktrees_root(project).join(id),
+        relay_core::fs::worktree_dir(project, id),
         format!("dev/{id}"),
     )
 }
@@ -87,8 +90,14 @@ pub fn entrada(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
         return Err("pedido sin lanzamiento único registrado".to_string());
     };
     let project = Path::new(texto_opt(entry, "project").unwrap_or_default());
-    let (esperado, rama) = ubicacion(project, id);
-    let administrado = texto_opt(entry, "directory") == esperado.to_str()
+    let (_, rama) = ubicacion(project, id);
+    // A request born in the legacy root stays verified there even after
+    // its folder was retired: `ubicacion` only answers the legacy folder
+    // while it exists on disk, so accept `<root>/<id>` for every root.
+    let directory = texto_opt(entry, "directory");
+    let administrado = relay_core::fs::worktrees_roots(project)
+        .iter()
+        .any(|root| directory == root.join(id).to_str())
         && texto_opt(entry, "base").is_some_and(|b| !b.is_empty());
     let rama_ok = texto_opt(entry, "branch")
         .is_some_and(|b| b == rama || Some(b) == texto_opt(entry, "rama_pr"));
@@ -97,4 +106,33 @@ pub fn entrada(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
     }
     vinculo(root, project, git)?;
     Ok(entry.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ubicacion;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_new_request_is_born_in_the_registry_dir_and_an_old_one_stays_in_the_legacy_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let casa = dir.path().join("casa");
+        let previo = std::env::var_os("AGENT_RELAY_DIR");
+        std::env::set_var("AGENT_RELAY_DIR", &casa);
+        let proyecto = dir.path().join("app");
+        std::fs::create_dir_all(&proyecto).unwrap();
+        let (nueva, rama) = ubicacion(&proyecto, "pedido-nuevo");
+        assert_eq!(nueva, casa.join("worktrees/app/pedido-nuevo"));
+        assert_eq!(rama, "dev/pedido-nuevo");
+        // A request whose worktree already stands in the legacy dir
+        // keeps that folder: it delivers, relocates and closes there.
+        let vieja = dir.path().join(".scrum-worktrees/app/pedido-viejo");
+        std::fs::create_dir_all(&vieja).unwrap();
+        let (ubicada, _) = ubicacion(&proyecto, "pedido-viejo");
+        assert_eq!(ubicada, vieja);
+        match previo {
+            Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+            None => std::env::remove_var("AGENT_RELAY_DIR"),
+        }
+    }
 }

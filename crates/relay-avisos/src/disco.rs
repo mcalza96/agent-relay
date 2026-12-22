@@ -44,10 +44,11 @@ pub fn libre_gb(ruta: &Path) -> f64 {
 }
 
 /// Candidate dirs the notice sizes: the direct children of the user's home,
-/// of each worktree root (`~/.scrum-worktrees/*`) and of the machine temp
-/// roots, plus the engine's `extras` (its build-cache dirs). Deduped and
-/// sorted; only entries that still exist, without symlinks or newlines
-/// (a newline would corrupt the batched `du` parsing below).
+/// of each worktree root (the new registry parent and the legacy one,
+/// while it drains) and of the machine temp roots, plus the engine's
+/// `extras` (its build-cache dirs). Deduped and sorted; only entries
+/// that still exist, without symlinks or newlines (a newline would
+/// corrupt the batched `du` parsing below).
 #[must_use]
 pub fn top_candidates(extras: &[PathBuf]) -> Vec<PathBuf> {
     top_candidates_en(
@@ -116,22 +117,22 @@ fn children_of(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Worktree roots of this machine: `~/.scrum-worktrees/*`, one per repo
-/// whose managed worktrees live there.
+/// Worktree roots of this machine: one per repo under every parent of
+/// [`relay_core::fs::worktrees_parents`] (the new registry parent and
+/// the legacy one beside the repos, while it drains).
 fn worktree_roots(home: &Path) -> Vec<PathBuf> {
-    let base = relay_core::fs::worktrees_dir(home);
-    let Ok(entries) = std::fs::read_dir(&base) else {
-        return Vec::new();
-    };
-    let mut roots: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for base in relay_core::fs::worktrees_parents(home) {
+        let Ok(entries) = std::fs::read_dir(&base) else {
+            continue;
+        };
+        roots.extend(entries.flatten().map(|e| e.path()).filter(|p| {
             p.symlink_metadata()
                 .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
-        })
-        .collect();
+        }));
+    }
     roots.sort();
+    roots.dedup();
     roots
 }
 
