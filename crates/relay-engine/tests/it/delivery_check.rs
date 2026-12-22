@@ -470,7 +470,7 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
          [entorno_dev]\n\
          RUSTUP_HOME = \"{home}/.rustup\"\n\
          CARGO_HOME = \"{home}/.cargo\"\n",
-        home = real_home.to_string_lossy()
+        home = relay_core::testkit::repo::escaped_path(Path::new(&real_home))
     );
     std::fs::write(app.join(".agent-relay/proyecto.toml"), &config).unwrap();
     // A one-file project whose only test is red: the declared tree test.
@@ -875,8 +875,8 @@ fn quick_runs_the_static_phases_before_the_tree_tests() {
          [entorno_dev]\n\
          RUSTUP_HOME = \"{home}/.rustup\"\n\
          CARGO_HOME = \"{home}/.cargo\"\n",
-        marca = marca.display(),
-        home = real_home.to_string_lossy()
+        marca = relay_core::testkit::repo::escaped_path(&marca),
+        home = relay_core::testkit::repo::escaped_path(Path::new(&real_home))
     );
     std::fs::write(app.join(".agent-relay/proyecto.toml"), &config).unwrap();
     std::fs::write(

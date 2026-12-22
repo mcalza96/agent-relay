@@ -163,11 +163,14 @@ impl Mundo {
     /// [`Self::entregar`] with `shims` first on `PATH`: a test's mcview
     /// double, never the machine's.
     fn entregar_con_shims(&self, shims: &Path) -> (i32, String, String) {
-        let ruta = format!(
-            "{}:{}",
-            shims.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let mut rutas = vec![shims.to_path_buf()];
+        rutas.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let ruta = std::env::join_paths(rutas)
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         self.entregar_env(&[("PATH", ruta.as_str())])
     }
 
@@ -358,7 +361,7 @@ fn con_doble(salida: &str) -> impl FnOnce(&Path) -> String + '_ {
              [mapa]\n\
              duplicados = \"sh {} {{base}}\"\n\
              timeout_s = 5\n",
-            base.join("doble.sh").display()
+            relay_core::testkit::repo::escaped_path(&base.join("doble.sh"))
         )
     }
 }

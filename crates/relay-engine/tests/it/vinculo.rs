@@ -94,14 +94,13 @@ fn invalid_role_errors_naming_the_file() {
 fn readable_config_with_matching_inbox_links() {
     let _env = CleanEnv::hold();
     let (_base, project, inbox) = layout(None);
-    let gestion = inbox
-        .parent()
-        .expect("gestion")
-        .to_string_lossy()
-        .into_owned();
+    let gestion = inbox.parent().expect("gestion");
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{gestion}\"\n"),
+        format!(
+            "gestion = {}\n",
+            relay_core::testkit::repo::quoted_path(gestion)
+        ),
     )
     .expect("config");
     let linked = vinculo(&inbox, &project, &git_for(&project)).expect("matching inbox links");
