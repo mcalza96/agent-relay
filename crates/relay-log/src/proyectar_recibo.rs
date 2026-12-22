@@ -597,55 +597,89 @@ pub const RETRY_STATE: &str = "reintento.json";
 /// answers the row. Without a base the files alone answer. The launcher's
 /// [`RETRY_STATE`] is never an entry. Sorted by name.
 pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
-    let mut rows: BTreeMap<String, crate::consultas::QueueRow> = BTreeMap::new();
-    if let Some(base) = base {
-        for row in crate::consultas::queue_rows(base).unwrap_or_default() {
-            rows.insert(row.id.clone(), row);
-        }
-    }
+    let rows = base
+        .and_then(|base| crate::consultas::queue_rows(base).ok())
+        .unwrap_or_default();
+    join_queue(raiz, rows, queue_files(raiz).unwrap_or_default())
+}
+
+/// [`show_queue`] by root, failing when the base or the queue directory
+/// cannot be read: for readers that act on a request's absence. Only a
+/// fresh inbox without a base answers from the files alone.
+pub fn queue_at_strict(root: &Path) -> Result<Vec<QueueEntry>, String> {
+    let db = crate::ruta_db(root);
+    let rows = if db.is_file() {
+        crate::conectar(&db)
+            .and_then(|base| crate::consultas::queue_rows(&base))
+            .map_err(|e| format!("event base {} unreadable: {e}", db.display()))?
+    } else {
+        Vec::new()
+    };
+    let files = queue_files(root).map_err(|e| format!("launch queue unreadable: {e}"))?;
+    Ok(join_queue(root, rows, files))
+}
+
+/// Live queue files of `raiz`, by name; a missing queue directory is empty.
+fn queue_files(raiz: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let rd = match fs::read_dir(raiz.join(".lanzar")) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut rutas: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| QUEUE_SUFFIXES.iter().any(|s| n.ends_with(s)))
+        })
+        .collect();
+    rutas.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    Ok(rutas)
+}
+
+/// The union [`show_queue`] documents, over rows and files already read.
+fn join_queue(
+    raiz: &Path,
+    rows: Vec<crate::consultas::QueueRow>,
+    rutas: Vec<PathBuf>,
+) -> Vec<QueueEntry> {
     let is_state = |id: &str| RETRY_STATE.strip_suffix(".json") == Some(id);
-    rows.retain(|id, _| !is_state(id));
+    let rows: BTreeMap<String, crate::consultas::QueueRow> = rows
+        .into_iter()
+        .filter(|row| !is_state(&row.id))
+        .map(|row| (row.id.clone(), row))
+        .collect();
     let mut entries = Vec::new();
     let mut file_ids = std::collections::BTreeSet::new();
-    if let Ok(rd) = fs::read_dir(raiz.join(".lanzar")) {
-        let mut rutas: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| QUEUE_SUFFIXES.iter().any(|s| n.ends_with(s)))
-            })
-            .collect();
-        rutas.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-        for ruta in rutas {
-            let nombre = ruta
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let Some(sufijo) = QUEUE_SUFFIXES.iter().find(|s| nombre.ends_with(**s)) else {
-                continue;
-            };
-            let Some(datos) = leer_json(&ruta).filter(Value::is_object) else {
-                continue;
-            };
-            let id = nombre.strip_suffix(sufijo).unwrap_or(&nombre).to_string();
-            if is_state(&id) {
-                continue;
-            }
-            file_ids.insert(id.clone());
-            let datos = match rows.get(&id) {
-                Some(row) if row.suffix == *sufijo => row.data.clone(),
-                _ => datos,
-            };
-            entries.push(QueueEntry {
-                name: nombre,
-                suffix: (*sufijo).to_string(),
-                path: ruta.clone(),
-                data: datos,
-                ts: mtime_iso(&ruta),
-            });
+    for ruta in rutas {
+        let nombre = ruta
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Some(sufijo) = QUEUE_SUFFIXES.iter().find(|s| nombre.ends_with(**s)) else {
+            continue;
+        };
+        let Some(datos) = leer_json(&ruta).filter(Value::is_object) else {
+            continue;
+        };
+        let id = nombre.strip_suffix(sufijo).unwrap_or(&nombre).to_string();
+        if is_state(&id) {
+            continue;
         }
+        file_ids.insert(id.clone());
+        let datos = match rows.get(&id) {
+            Some(row) if row.suffix == *sufijo => row.data.clone(),
+            _ => datos,
+        };
+        entries.push(QueueEntry {
+            name: nombre,
+            suffix: (*sufijo).to_string(),
+            path: ruta.clone(),
+            data: datos,
+            ts: mtime_iso(&ruta),
+        });
     }
     for (id, row) in &rows {
         if file_ids.contains(id) {

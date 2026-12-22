@@ -310,17 +310,9 @@ pub fn sesion_viva_con(puerto: &dyn crate::lanzador::encolar::Puerto, datos: &Va
 /// hold instead of inventing a wait away.
 #[must_use]
 pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
-    let base = relay_engine_base::receipt_base::base(raiz);
     let ahora = relay_core::entorno::epoch_now();
-    relay_log::show_queue(base.as_ref(), raiz)
-        .into_iter()
-        .any(|e| {
-            if ![".json", ".json.claim", ".json.blocked"].contains(&e.suffix.as_str()) {
-                return false;
-            }
-            if e.data.get("ticket").and_then(Value::as_str) != Some(ticket) {
-                return false;
-            }
+    cola_del_ticket(raiz, ticket).is_ok_and(|cola| {
+        cola.iter().any(|e| {
             let inicio = relay_core::reloj::epoch_of(&e.ts)
                 .map(|s| s as f64)
                 .or_else(|| relay_core::tiempo::parsear_iso(&e.ts));
@@ -329,6 +321,24 @@ pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
                 None => true,
             }
         })
+    })
+}
+
+/// The open launch-queue entries of `ticket`: waiting, claimed or blocked.
+/// A request whose receipt already ended is not open, whatever queue file
+/// it left behind (an old `.json.claim` outlives its request). An
+/// unreadable queue is an error, never an empty one.
+fn cola_del_ticket(raiz: &Path, ticket: &str) -> Result<Vec<relay_log::QueueEntry>, String> {
+    let mut cola = relay_log::queue_at_strict(raiz)?;
+    cola.retain(|e| {
+        [".json", ".json.claim", ".json.blocked"].contains(&e.suffix.as_str())
+            && e.data.get("ticket").and_then(Value::as_str) == Some(ticket)
+            && !crate::destinatario_envio::recibo_terminal(
+                raiz,
+                e.name.strip_suffix(&e.suffix).unwrap_or(&e.name),
+            )
+    });
+    Ok(cola)
 }
 
 /// COMPROMISO C1: where `ticket` stands, from the board, its receipts and
@@ -556,26 +566,13 @@ fn dev_titular_terminado(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
         return false;
     }
     // A request still in the launch queue has no launch record yet: its
-    // dev has not started, it has not finished either.
-    let cola = relay_engine_base::lanzador::tick::qdir(raiz);
-    let Ok(rd) = std::fs::read_dir(&cola) else {
-        return true;
-    };
-    !rd.flatten().any(|entrada| {
-        let ruta = entrada.path();
-        let nombre = ruta.file_name().unwrap_or_default().to_string_lossy();
-        if !(nombre.ends_with(".json") || nombre.ends_with(".json.claim")) {
-            return false;
-        }
-        std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| {
-                v.get("ticket")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-            })
-            .is_some_and(|t| t == ticket)
+    // dev has not started, it has not finished either. A blocked one waits
+    // for a relaunch, not for a dev; a review request is not the dev's; an
+    // unreadable queue proves nothing.
+    cola_del_ticket(raiz, ticket).is_ok_and(|cola| {
+        !cola
+            .iter()
+            .any(|e| e.suffix != ".json.blocked" && !crate::revisores::es_revision(&e.data))
     })
 }
 
