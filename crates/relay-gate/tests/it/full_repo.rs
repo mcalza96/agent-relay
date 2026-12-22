@@ -875,6 +875,94 @@ fn a_missing_or_linked_dependency_needs_the_install() {
     );
 }
 
+/// GATE-TARGET-SEMBRADO: a first tree publishes its `target/` to the
+/// store under the lock key; a second tree starts seeded with it and the
+/// seeding sanitize drops the first tree's build-script output; with
+/// `piloto = false` the same store copies nothing.
+#[test]
+fn a_second_tree_is_seeded_from_the_store_and_a_switched_off_pilot_copies_nothing() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let on = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"]
+    })))
+    .unwrap();
+    let make = "mkdir -p target/debug/deps \
+        target/debug/build/recyc/aa11/out target/debug/build/recyc/aa11/fingerprint \
+        && printf warm > target/debug/deps/marker \
+        && printf foreign > target/debug/build/recyc/aa11/out/bindgen.rs \
+        && printf x > target/debug/build/recyc/aa11/fingerprint/run-build-script-x";
+    let first = run(
+        &setup(r.path(), g.path(), &head, make, on.clone()),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    assert!(!first.seeded, "an empty store seeds nothing");
+
+    let check = "if test -f target/debug/deps/marker; then echo seeded-marker; fi; \
+        if test ! -e target/debug/build/recyc/aa11/out/bindgen.rs; then echo foreign-gone; fi; true";
+    let second = run(&setup(r.path(), g.path(), &head, check, on), &GitCli, true).unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert!(
+        second.seeded,
+        "the second tree starts seeded from the store"
+    );
+    assert!(
+        second.run.output.contains("seeded-marker"),
+        "the stored target arrived: {}",
+        second.run.output
+    );
+    assert!(
+        second.run.output.contains("foreign-gone"),
+        "the origin tree's build output was sanitized away: {}",
+        second.run.output
+    );
+
+    let off = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"], "piloto": false
+    })))
+    .unwrap();
+    let third = run(&setup(r.path(), g.path(), &head, check, off), &GitCli, true).unwrap();
+    assert!(!third.seeded, "piloto=false seeds nothing");
+    assert!(
+        !third.run.output.contains("seeded-marker"),
+        "nothing changed with the pilot off: {}",
+        third.run.output
+    );
+}
+
+/// GATE-TARGET-SEMBRADO: the `gate.finished` row records whether the tree
+/// started seeded, so the pilot measures off the book.
+#[test]
+fn the_gate_row_records_whether_the_tree_started_seeded() {
+    let phase = "if test -f target/debug/deps/marker; then echo was-seeded; fi; \
+        mkdir -p r target/debug/deps \
+        && printf warm > target/debug/deps/marker \
+        && cp fx/pass.xml r/a.xml";
+    let config = format!(
+        "gate = \"{phase}\"\njunit = \"r/a.xml\"\n[estado]\ncaches = [\"target\"]\nclave = [\"Cargo.lock\"]\n"
+    );
+    let (r, g, head) = repo(
+        &config,
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let first = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert!(!first.output.contains("was-seeded"), "{}", first.output);
+    assert_eq!(book(g.path())[0]["sembrado"], false);
+
+    std::fs::write(r.path().join("app/second.txt"), "2\n").unwrap();
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "second"]).unwrap();
+    let head2 = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let second = full(&request(r.path(), g.path(), &head2), &GitCli, r.path()).unwrap();
+    assert!(second.output.contains("was-seeded"), "{}", second.output);
+    assert_eq!(book(g.path())[1]["sembrado"], true);
+}
+
 /// A fake `gh` on PATH: `pr view` says MERGED once `marker` exists and
 /// OPEN before, so a phase can merge its own PR mid-run.
 fn gh_falso(bin: &Path, marker: &Path) {
