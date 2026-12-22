@@ -241,10 +241,10 @@ fn ciclo_tramos(
         if !(a <= v && v <= b && b <= main) {
             continue;
         }
-        tramos.get_mut("lanzar_entrega").unwrap().push(v - a);
-        tramos.get_mut("entrega_aprobada").unwrap().push(b - v);
-        tramos.get_mut("aprobada_main").unwrap().push(main - b);
-        tramos.get_mut("total").unwrap().push(main - a);
+        tramos.entry("lanzar_entrega").or_default().push(v - a);
+        tramos.entry("entrega_aprobada").or_default().push(b - v);
+        tramos.entry("aprobada_main").or_default().push(main - b);
+        tramos.entry("total").or_default().push(main - a);
     }
     let total_n = tramos["total"].len();
     let mut out = json!({"n": total_n});

@@ -15,7 +15,7 @@ pub const SIN_DUENO: &str = "sin dueño registrado";
 
 fn val_num(v: Option<&Value>) -> Value {
     match v {
-        Some(Value::Number(_)) => v.unwrap().clone(),
+        Some(value @ Value::Number(_)) => value.clone(),
         _ => Value::Null,
     }
 }

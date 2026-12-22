@@ -2141,3 +2141,75 @@ fn the_one_binary_lock_names_a_crate_with_two_binaries_and_passes_one() {
         "{stale:?}"
     );
 }
+
+/// True when `manifest` enables the workspace lints: a `[lints]` table
+/// with `workspace = true` (the form every crate under `crates/` uses).
+fn has_workspace_lints(manifest: &str) -> bool {
+    let mut in_lints = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_lints = line == "[lints]";
+            if in_lints && line.contains("workspace = true") {
+                return true;
+            }
+            continue;
+        }
+        if in_lints && line == "workspace = true" {
+            return true;
+        }
+    }
+    false
+}
+
+/// One line per crate under `crates` whose `Cargo.toml` does not enable
+/// `[lints] workspace = true`, so the workspace `unwrap_used`/`expect_used`
+/// denies never reach its product code.
+fn workspace_lints_verdict(crates: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(crates)
+        .expect("read crates/")
+        .flatten()
+        .filter(|e| e.path().join("Cargo.toml").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let mut problems = Vec::new();
+    for krate in &names {
+        let manifest = std::fs::read_to_string(crates.join(krate).join("Cargo.toml"))
+            .expect("read Cargo.toml");
+        if !has_workspace_lints(&manifest) {
+            problems.push(format!(
+                "crates/{krate}: Cargo.toml lacks `[lints] workspace = true`"
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn every_crate_enables_the_workspace_lints() {
+    let problems = workspace_lints_verdict(&workspace_root().join("crates"));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_workspace_lints_lock_names_a_crate_without_lints_and_passes_one_with_them() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let krate = tmp.path().join("relay-x");
+    std::fs::create_dir_all(&krate).expect("mkdir");
+    std::fs::write(krate.join("Cargo.toml"), "[package]\nname = \"relay-x\"\n").expect("write");
+    let problems = workspace_lints_verdict(tmp.path());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("crates/relay-x"), "{problems:?}");
+    assert!(
+        problems[0].contains("[lints] workspace = true"),
+        "{problems:?}"
+    );
+
+    std::fs::write(
+        krate.join("Cargo.toml"),
+        "[package]\nname = \"relay-x\"\n\n[lints]\nworkspace = true\n",
+    )
+    .expect("write");
+    assert!(workspace_lints_verdict(tmp.path()).is_empty());
+}

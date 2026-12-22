@@ -4,6 +4,7 @@
 //! Only std: the fixture is copied to a tempdir and the binary runs with
 //! `--gestion` pointing at it (no git needed: `CliDiffs` degrades to empty).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 

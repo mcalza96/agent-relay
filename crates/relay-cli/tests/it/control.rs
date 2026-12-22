@@ -6,6 +6,7 @@
 //! store (an active session with a forbidden command and a PO turn). The
 //! report must name every section and the fixture rows; misuse exits 2.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;

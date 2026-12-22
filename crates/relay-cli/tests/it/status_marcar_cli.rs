@@ -2,6 +2,7 @@
 //! state. Only the new state is checked (the Python `status.marcar` rule);
 //! a pending row can be dropped with a reason.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -2,6 +2,7 @@
 //! `STATUS.md` is the generated view rendering them (with the
 //! generated header); `relay estado --json` reads the same derivation.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

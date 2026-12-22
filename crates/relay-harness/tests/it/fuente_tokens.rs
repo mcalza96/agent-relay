@@ -1,5 +1,6 @@
 //! Single token source readers (TOKENS-FUENTE-UNICA): one row per message.
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_harness::fuente_tokens::opencode_messages;
 use rusqlite::Connection;

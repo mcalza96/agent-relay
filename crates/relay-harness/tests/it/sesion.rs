@@ -1,5 +1,6 @@
 //! Session observation over a throwaway opencode store, and the `_idle` rule.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_harness::sesion::{
     exigir_terminada, Activas, Estado, NoObservada, ObservarSesion, Opencode,
 };

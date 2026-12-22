@@ -2,6 +2,7 @@
 //! commitments, a mandate opening ensures one per in-scope ticket with
 //! `raiz = MD-N`, and the deleted planner verbs answer usage errors.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
 
 fn temporal(nombre: &str) -> PathBuf {
