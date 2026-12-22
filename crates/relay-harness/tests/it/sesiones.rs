@@ -6,8 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use relay_harness::sesiones::{
-    current_id, entry_id, is_home, merge_legacy, resolve, session, truthy, valid_harness,
-    LegacyRow, Resolved, SessionEvent,
+    current_id, is_home, resolve, session, truthy, valid_harness, Resolved, SessionEvent,
 };
 use relay_harness::sesiones_decision::{plan, valid_id, Plan, PlanEvidence};
 use serde_json::{json, Value};
@@ -46,57 +45,6 @@ fn show_reproduces_the_python_registry_bytes() {
     let bytes =
         std::fs::read_to_string(out.path().join(relay_harness::sesiones::REGISTRY)).unwrap();
     assert_eq!(bytes, REGISTRY_BYTES);
-}
-
-#[test]
-fn migrate_absorbs_the_newest_legacy_first() {
-    let mut merged = records(fixture_registry());
-    let changed = merge_legacy(
-        &mut merged,
-        "opencode",
-        &[
-            LegacyRow {
-                plain: "PM-d".to_string(),
-                harness: "foo".to_string(),
-                sid: "ses_444".to_string(),
-                mtime_ms: 1000,
-            },
-            LegacyRow {
-                plain: "PM-a".to_string(),
-                harness: "foo".to_string(),
-                sid: "ses_X".to_string(),
-                mtime_ms: 1000,
-            },
-            LegacyRow {
-                plain: "PM-e".to_string(),
-                harness: "opencode".to_string(),
-                sid: "ses_555".to_string(),
-                mtime_ms: 2000,
-            },
-        ],
-    );
-    assert!(changed);
-    // Python `migrar` capture: existing wins, newest legacy fills the gaps,
-    // plain ids and harness-less cards name the own harness.
-    assert_eq!(merged.get("PM-a").and_then(entry_id), Some("ses_111"));
-    assert_eq!(
-        merged.get("PM-b").cloned(),
-        Some(json!({"harness": "opencode", "id": "ses_222"}))
-    );
-    assert_eq!(
-        merged.get("PM-c").cloned(),
-        Some(json!({"harness": "opencode", "id": "ses_333"}))
-    );
-    assert_eq!(
-        merged.get("PM-d").cloned(),
-        Some(json!({"harness": "foo", "id": "ses_444"}))
-    );
-    assert_eq!(
-        merged.get("PM-e").cloned(),
-        Some(json!({"harness": "opencode", "id": "ses_555"}))
-    );
-    // A second pass over the merged map changes nothing.
-    assert!(!merge_legacy(&mut merged, "opencode", &[]));
 }
 
 #[test]

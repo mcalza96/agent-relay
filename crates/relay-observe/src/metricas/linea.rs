@@ -1658,7 +1658,6 @@ mod tests {
             reason: reason.map(str::to_string),
             sesion: None,
             pr: None,
-            actor: String::new(),
         };
         let dentro = "2026-12-05T12:00:00+00:00";
         let fuera = "2026-11-20T12:00:00+00:00";

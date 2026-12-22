@@ -387,7 +387,6 @@ fn recorrido_help_no_crea_ni_cambia_archivos_en_el_home() {
         "publicar",
         "quien",
         "skill_al_dia",
-        "stale_worktrees",
         "status",
         "trinquete",
         "update",

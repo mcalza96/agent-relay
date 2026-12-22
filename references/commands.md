@@ -6,7 +6,6 @@
 
 - `relay resolve` — supervisor exit from an escalated order (native): <inbox> <pedido> approve | return "<motivo>" | discard "<motivo>"
 - `relay inbox` — buzones (native): send|leer|ack|check
-- `relay control` — auditor's check of the last N minutes, read-only (native): <repo> [minutes]
 - `relay panel` — panel: live global view (native)
 - `relay medir` — mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]
 - `relay rendimiento` — read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]
@@ -16,7 +15,6 @@
 - `relay dist` — distribution (native): build|publish|update
 - `relay db` — read-only event database (native): pedido|ticket|pr|pendientes|esquema
 - `relay wake` — manual wake (native): <inbox> <buzon> | --pm
-- `relay stale_worktrees` — stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]
 - `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
 - `relay away` — away mode (native)
 - `relay build` — dist alias (native)
@@ -51,7 +49,7 @@ Los comandos internos los corre el motor, un hook o el lanzador: nadie los corre
 - `relay ancla` — session anchor (native): [<proyecto>]
 - `relay maquina` — machine contract (native): render docs/MAQUINA.md from the table
 - `relay lanzables` — launchables (native): --json [--gestion DIR]
-- `relay sesiones` — session registry (native): show|migrate <inbox> [--json]
+- `relay sesiones` — session registry (native): show <inbox> [--json]
 - `relay archivar` — archive (native)
 - `relay borde` — inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]
 - `relay despertar` — wake core (native)
@@ -65,4 +63,3 @@ Los comandos internos los corre el motor, un hook o el lanzador: nadie los corre
 - `relay pendientes` — pending projection (native)
 - `relay scan` — bounded-scan verdict (native): decidir
 - `relay verificar` — session gate (native): [proyecto]
-- `relay orca` — Orca surface (native): vistas <inbox> opens one tab per registered PM session (`PM <buzon>`), idempotent

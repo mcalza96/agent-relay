@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use relay_harness::arrancar::arrancar_en;
 use relay_harness::lanzar_opencode::sesion_de_linea;
-use relay_harness::superficie::{asegurar_vista, envolver_orca, guion, Orca};
+use relay_harness::superficie::{envolver_orca, guion, Orca};
 use relay_harness::testkit::orca_falso;
 
 fn sh(script: &str) -> Vec<String> {
@@ -201,14 +201,4 @@ fn the_stop_closes_the_stored_tab() {
             "--json"
         ]
     );
-}
-
-/// A view tab opens once: a second call finds its title live.
-#[test]
-fn a_view_tab_is_opened_once() {
-    let d = tempfile::tempdir().unwrap();
-    let (bin, _) = orca_falso(d.path(), false);
-    let orca = Orca::en(&bin.to_string_lossy());
-    assert_eq!(asegurar_vista(&orca, d.path(), "PM a", "true"), Ok(true));
-    assert_eq!(asegurar_vista(&orca, d.path(), "PM a", "true"), Ok(false));
 }

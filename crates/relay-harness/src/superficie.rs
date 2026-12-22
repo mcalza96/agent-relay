@@ -37,8 +37,6 @@ pub trait Superficie {
     fn abrir(&self, dir: &Path, titulo: &str, comando: &str) -> Result<Abierta, String>;
     /// Closes the tab `handle`, stopping its process.
     fn cerrar(&self, handle: &str) -> Result<(), String>;
-    /// Titles of the tabs still running, or `None` when unreadable.
-    fn titulos_vivos(&self) -> Option<Vec<String>>;
 }
 
 /// The receipt record of a launch hosted by `s` (stored next to the
@@ -103,37 +101,6 @@ pub fn envolver_orca(binario: &str, worktree: &Path, titulo: &str, comando: &str
         comando.to_string(),
         "--json".into(),
     ]
-}
-
-/// The shell command of a view template declared by a harness adapter
-/// (`vista = ["opencode", "-s", "{sesion}"]`) for `sesion`, each word
-/// quoted; `None` for an empty template.
-#[must_use]
-pub fn comando_vista(plantilla: &[String], sesion: &str) -> Option<String> {
-    (!plantilla.is_empty()).then(|| {
-        plantilla
-            .iter()
-            .map(|p| citar(&p.replace("{sesion}", sesion)))
-            .collect::<Vec<_>>()
-            .join(" ")
-    })
-}
-
-/// Ensures one tab titled `titulo` runs `comando` in `dir`: `Ok(true)` when
-/// it opened one, `Ok(false)` when a live tab already has that title.
-pub fn asegurar_vista(
-    s: &dyn Superficie,
-    dir: &Path,
-    titulo: &str,
-    comando: &str,
-) -> Result<bool, String> {
-    let vivos = s
-        .titulos_vivos()
-        .ok_or_else(|| format!("{}: cannot list its tabs", s.nombre()))?;
-    if vivos.iter().any(|t| t == titulo) {
-        return Ok(false);
-    }
-    s.abrir(dir, titulo, comando).map(|_| true)
 }
 
 /// The Orca desktop app, driven through its `orca` CLI.
@@ -201,17 +168,5 @@ impl Superficie for Orca {
     fn cerrar(&self, handle: &str) -> Result<(), String> {
         self.correr(&["terminal", "close", "--terminal", handle, "--json"])
             .map(|_| ())
-    }
-
-    fn titulos_vivos(&self) -> Option<Vec<String>> {
-        let valor = self.correr(&["terminal", "list", "--json"]).ok()?;
-        let lista = valor["result"]["terminals"].as_array()?;
-        Some(
-            lista
-                .iter()
-                .filter(|t| t["verdict"].as_str() != Some("exited"))
-                .filter_map(|t| t["title"].as_str().map(str::to_string))
-                .collect(),
-        )
     }
 }

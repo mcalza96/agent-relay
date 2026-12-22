@@ -1331,7 +1331,6 @@ fn no_test_launches_relay_outside_testkit_bin() {
         "relay-cli/tests/it/mapa_compactacion_cli.rs",
         "relay-cli/tests/it/mapa_preparar.rs",
         "relay-cli/tests/it/mapa_uso.rs",
-        "relay-cli/tests/it/orca_vistas_cli.rs",
         "relay-cli/tests/it/pulso_cli.rs",
         "relay-cli/tests/it/raiz_symlink.rs",
         "relay-cli/tests/it/recursos_ranuras.rs",

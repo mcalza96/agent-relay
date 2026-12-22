@@ -22,7 +22,6 @@ decisions. This skill is tool-agnostic: any coding agent, any board.
 <!-- >>> generado por `relay generar` desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS); no editar entre marcas. -->
 - `relay resolve` — supervisor exit from an escalated order (native): <inbox> <pedido> approve | return "<motivo>" | discard "<motivo>"
 - `relay inbox` — buzones (native): send|leer|ack|check
-- `relay control` — auditor's check of the last N minutes, read-only (native): <repo> [minutes]
 - `relay panel` — panel: live global view (native)
 - `relay medir` — mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]
 - `relay rendimiento` — read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]
@@ -32,7 +31,6 @@ decisions. This skill is tool-agnostic: any coding agent, any board.
 - `relay dist` — distribution (native): build|publish|update
 - `relay db` — read-only event database (native): pedido|ticket|pr|pendientes|esquema
 - `relay wake` — manual wake (native): <inbox> <buzon> | --pm
-- `relay stale_worktrees` — stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]
 - `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
 - `relay away` — away mode (native)
 - `relay build` — dist alias (native)
@@ -139,12 +137,10 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | A delivered pedido conflicts with main | `relay dev_worktree reubicar <inbox> --pedido <ID>` | merges `origin/main` in the pedido's own worktree; resolve there, `git add`, then repeat with `--continuar` (or `--abortar`). A clean merge needs none of this: the merge row integrates it |
 | Did the new skill get installed? | `relay skill_al_dia <buzon>` | the installed-skill freshness verdict for that mailbox; after an away merge, `relay skill_al_dia <buzon> --forzar` installs it without waiting for the next merge |
 | A session is idle and must hear about something | `relay wake <inbox> <buzon>` | manual wake: delivers the mailbox's pending notice and confirms the session turns busy (`--pm` targets the PM) |
-| What happened in the last N minutes? | `relay control <repo> [minutes]` | the auditor's read-only check of the last minutes |
 | Post-merge reds since a date | `relay medir rojos-post-merge <gestion> --desde <FECHA>` | the post-merge red metrics of the management since that date (`--hasta`, `--json` available) |
 | Mailbox load since a date | `relay medir buzon <gestion> --rol <rol> --desde <FECHA>` | unread and pending counts for that rol's mailbox (`--buzon <B>` instead of `--rol`) |
 | Gate state in one line | `relay panel` | the live global view, including each gate's finished row over its exact commit |
 | Re-run a report's pasted evidence myself | `relay check_report <report> --run` | exit 1 with the diff when a pasted output differs from re-running it, or a timeout |
-| Worktrees a closed ticket left behind | `relay stale_worktrees <repo>` | lists the stale ones first; add `--reap [--older-than <H>]` to remove them, saving their work as `conserva/wt-<name>` |
 | Start of session, after a compaction, before a verdict | `relay focus anchor <PATH> --epic <EPIC.md>` | prints the project and epic anchors; `relay focus check <FILE>` flags what lets an objective drift |
 | I just edited `proyecto.toml` | `relay generar <app>` | regenerates the derived tree (including the command block above); commit it together with `proyecto.toml` |
 | Is the build cache declared and applied? | `relay config cache-arbol <app>` | names what is missing per tree; `relay config cache-arbol --aplicar <app> [tree]` adds it |

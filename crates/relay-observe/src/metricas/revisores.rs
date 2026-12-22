@@ -55,14 +55,14 @@ pub struct Fuente {
 /// Whose voice an actor carries, with the effective roles of a management:
 /// the PO and the technical role are the PO; a PM line is a PM.
 #[derive(Debug, Clone)]
-pub struct Voces {
+struct Voces {
     po: BTreeSet<String>,
     proyecto: ProyectoConfig,
 }
 
 impl Voces {
     /// The roles of `gestion` with the project config of `repo`.
-    pub fn leer(gestion: &Path, repo: Option<&Path>) -> Voces {
+    fn leer(gestion: &Path, repo: Option<&Path>) -> Voces {
         let proyecto = repo
             .and_then(|r| relay_config::proyecto::leer(r).ok())
             .unwrap_or_else(ProyectoConfig::vacia);
@@ -77,7 +77,7 @@ impl Voces {
 
     /// The voice of `actor`, `None` for a tool or a machine.
     #[must_use]
-    pub fn de(&self, actor: &str) -> Option<Voice> {
+    fn de(&self, actor: &str) -> Option<Voice> {
         if relay_config::es_nombre_po(actor) || self.po.contains(actor) {
             Some(Voice::Po)
         } else if relay_config::roles::es_pm(actor, &self.proyecto) {

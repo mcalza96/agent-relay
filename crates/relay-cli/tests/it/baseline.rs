@@ -100,7 +100,7 @@ fn codigos_de_help_no_cambian() {
         .collect::<Vec<_>>()
         .join("\n");
     // `--help` never executes and always exits 0 (single dispatch);
-    // only the removed Python-era names keep the clap error code 2.
+    // only the removed names keep the clap error code 2.
     insta::assert_snapshot!(texto, @"
     archivar 0
     away 0
@@ -129,7 +129,7 @@ fn codigos_de_help_no_cambian() {
     quien 0
     roles 2
     skill_al_dia 0
-    stale_worktrees 0
+    stale_worktrees 2
     status 0
     trinquete 0
     update 0
@@ -151,6 +151,9 @@ fn desconocidos_nunca_delegan_a_python() {
         "harness",
         "proyectos",
         "roles",
+        "control",
+        "orca",
+        "stale_worktrees",
     ] {
         let (codigo, _, error) = corre(comando, &["--help"], tmp.path());
         assert_eq!(codigo, 2, "{comando}");

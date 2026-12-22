@@ -187,63 +187,6 @@ pub fn entry_id(entry: &Value) -> Option<&str> {
     }
 }
 
-/// Normalizes one entry in place: plain ids name the own harness, id cards
-/// without harness gain it. Mirrors `migrar`'s first loop exactly.
-pub fn normalize_entry(entry: &mut Value, own: &str) {
-    match entry {
-        Value::String(s) if !s.is_empty() => {
-            *entry = serde_json::json!({"harness": own, "id": s});
-        }
-        Value::Object(m)
-            if m.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty())
-                && !m.contains_key("harness") =>
-        {
-            m.insert("harness".to_string(), Value::String(own.to_string()));
-        }
-        _ => {}
-    }
-}
-
-/// A legacy `.*-sessions.json` row already attributed to a mailbox.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LegacyRow {
-    /// Mailbox with whitespace folded, like `inbox.plain`.
-    pub plain: String,
-    /// Harness from the file stem (`pm` already mapped to the own one).
-    pub harness: String,
-    /// Session id, never empty and never under creation.
-    pub sid: String,
-    /// File mtime in ms: the newest file wins each mailbox.
-    pub mtime_ms: i64,
-}
-
-/// Merges legacy rows (newest first) over the normalized projection.
-/// Returns whether anything changed; saving and deleting stay with the
-/// caller, which also gathers the rows (it owns the mailbox spelling).
-pub fn merge_legacy(
-    records: &mut BTreeMap<String, Value>,
-    own: &str,
-    legacy: &[LegacyRow],
-) -> bool {
-    for entry in records.values_mut() {
-        normalize_entry(entry, own);
-    }
-    let before = records.clone();
-    let mut rows = legacy.to_vec();
-    rows.sort_by_key(|a| std::cmp::Reverse(a.mtime_ms));
-    for row in &rows {
-        if !records.contains_key(&row.plain) {
-            records.insert(
-                row.plain.clone(),
-                serde_json::json!({"harness": row.harness, "id": row.sid}),
-            );
-        }
-    }
-    *records != before
-}
-
 /// How a mailbox resolves: its harness and session, no binding, or a
 /// blank card. Only a missing entry falls back to the config (`ficha`);
 /// a blank card resolves to nothing, like Python.
