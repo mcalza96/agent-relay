@@ -62,14 +62,10 @@ fn paridad_con_el_snapshot_python() {
         &tmp.path().join("gestion"),
     );
     let gestion = tmp.path().join("gestion");
-    let memo = tmp.path().join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = relay_engine::proyeccion::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));
@@ -214,7 +210,7 @@ fn motivo_espera_pendiente() {
 #[test]
 fn motivo_sin_cupo_cierra_las_lanzables() {
     // `lanzables()` en Python: todo motivo de cupo que empieza con `sin cupo`
-    // se publica exactamente como `sin cupo`; el texto de parte justa sobrevive.
+    // se publica exactamente como `sin cupo`; otro motivo de máquina sobrevive.
     let bloqueado = candidato("T-0");
     let filas = evaluar(&Proyeccion {
         candidatos: vec![bloqueado, candidato("T-1")],
@@ -233,14 +229,11 @@ fn motivo_sin_cupo_cierra_las_lanzables() {
         candidatos: vec![candidato("T-1")],
         cupo: Cupo {
             puede: false,
-            motivo: Some("parte justa llena (6/6) y repo-b espera".to_string()),
+            motivo: Some("free disk 1 GB < 20 GB".to_string()),
         },
         ..proyeccion(Vec::new())
     });
-    assert_eq!(
-        filas[0].motivo.as_deref(),
-        Some("parte justa llena (6/6) y repo-b espera")
-    );
+    assert_eq!(filas[0].motivo.as_deref(), Some("free disk 1 GB < 20 GB"));
 }
 
 #[test]
@@ -311,14 +304,10 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
         .to_string(),
     )
     .unwrap();
-    let memo = tmp.path().join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = relay_engine::proyeccion::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsTodoEnMain));
@@ -431,14 +420,10 @@ fn semilla_e_hijo_fuera_de_orden_frenan_con_su_motivo() {
         std::fs::write(epic.join("tickets").join(format!("{id}.md")), texto).unwrap();
     }
     std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
-    let memo = tmp.path().join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = relay_engine::proyeccion::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));

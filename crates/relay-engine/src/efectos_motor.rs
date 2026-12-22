@@ -408,13 +408,10 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
 pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
     let gestion = raiz.parent().unwrap_or(raiz);
     let cfg = crate::avisos_real::config_de(raiz);
-    let memo = relay_engine_base::contexto::memo_dir();
     let filas = crate::proyeccion::lanzables(&crate::proyeccion::Entrada {
         gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     });
     let en_espera: std::collections::BTreeSet<&str> = filas

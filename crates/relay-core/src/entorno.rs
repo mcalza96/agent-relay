@@ -226,16 +226,6 @@ pub fn epoch_now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-/// [`epoch_now`] keeping the clock-failure case distinct (`None` before the
-/// epoch instead of the `0.0` collapse): the demand-memo freshness variant.
-#[must_use]
-pub fn epoch_now_opcional() -> Option<f64> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs_f64())
-}
-
 /// [`epoch_now`] with the `RELAY_AHORA_EPOCH` test override (a fixed epoch
 /// from the launcher environment wins over the wall clock): the variant the
 /// archivar/pendientes CLI edges shared as a copied `ahora_epoch` fn.

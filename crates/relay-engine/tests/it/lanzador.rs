@@ -354,7 +354,8 @@ fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
 
 #[test]
 fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
-    use relay_engine_lanzador::lanzador::cuota::{marcas, reanudar};
+    use relay_engine_base::despertar_cuota::marcas;
+    use relay_engine_lanzador::lanzador::cuota::reanudar;
     let d = tempfile::tempdir().unwrap();
     let inbox = d.path().join("inbox");
     let q = inbox.join(".lanzar");

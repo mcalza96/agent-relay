@@ -13,6 +13,37 @@ use serde_json::{json, Value};
 /// Quota mark file prefix (`<buzon>/.cuota-<harness>`).
 pub const CUOTA_PREFIJO: &str = ".cuota-";
 
+/// The pause in force: `inbox/.pausa` = `<owner PM> <ticket> [why]`; the owner is `None` unless it starts with `PM`.
+pub fn pausa(root: &Path) -> Option<Option<String>> {
+    let texto = std::fs::read_to_string(root.join(".pausa")).ok()?;
+    let primera = texto.lines().next().unwrap_or("");
+    Some(
+        primera
+            .split_whitespace()
+            .next()
+            .filter(|w| w.starts_with("PM"))
+            .map(str::to_string),
+    )
+}
+
+/// Harness names with a quota mark in `root`.
+pub fn marcas(root: &Path) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = dir
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()?
+                .strip_prefix(CUOTA_PREFIJO)
+                .map(str::to_string)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// The mark path for a harness; `None` on a bad harness name.
 #[must_use]
 pub fn ruta_cuota(root: &Path, harness: &str) -> Option<std::path::PathBuf> {

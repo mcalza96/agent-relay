@@ -71,7 +71,7 @@ impl Proyeccion {
 /// Machine quota resolved by the feeder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cupo {
-    /// Whether the machine (and fair share) still admits launches.
+    /// Whether the machine still admits launches.
     pub puede: bool,
     /// Reason when shut (`sin cupo…`, fair-share text, …).
     pub motivo: Option<String>,
@@ -129,10 +129,8 @@ pub fn evaluar(proyeccion: &Proyeccion) -> Vec<Fila> {
     filas
 }
 
-/// The query without the machine quota (`_evaluar_sin_cupo`): the demand
-/// writer and the panel need every row before the last filter.
-#[must_use]
-pub fn evaluar_sin_cupo(proyeccion: &Proyeccion) -> Vec<Fila> {
+/// Every row before the last filter, the machine quota.
+fn evaluar_sin_cupo(proyeccion: &Proyeccion) -> Vec<Fila> {
     proyeccion
         .candidatos
         .iter()
