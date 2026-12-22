@@ -178,6 +178,13 @@ impl Ojos for OjosReales {
         let o = self.opencode.as_ref().filter(|_| self.es_opencode())?;
         o.ultima_actividad(&self.sid)
     }
+    fn ultima_herramienta(&self) -> Option<i64> {
+        // After a wake, only a tool part newer than the wake is the dev
+        // moving again: the wake's own user message also lands in the
+        // store and must not restart the stretch.
+        let o = self.opencode.as_ref().filter(|_| self.es_opencode())?;
+        o.ultima_herramienta(&self.sid)
+    }
     fn pedido_cerrado(&self) -> bool {
         self.pedido_ya_no_espera() || relay_engine::recursos::delivery_in_flight(&self.pedido, 0)
     }

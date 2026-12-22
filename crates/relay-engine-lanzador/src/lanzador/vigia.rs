@@ -19,10 +19,12 @@
 //! second time), and only then wakes that same session once per stretch
 //! through the same `reanudar` door [`Vigia::tras_fin`] uses. A CLI that
 //! does not end is never woken around: one `[bloqueo]`. After the wake the
-//! turn runs in the shared service, so progress and a second silence are
-//! measured by the session's store activity, not by the dead CLI's output
-//! file, and the watcher stays with the session until the pedido closes
-//! or the one `[bloqueo]` goes out. A second equal silence after the
+//! turn runs in the shared service, beyond the dead CLI's output file, so
+//! the stretch restarts there only when the dev uses a tool after the
+//! wake (a later `tool` part in the store): the wake message itself, a
+//! user or synthetic message, or loose model text is not progress. The
+//! watcher stays with the session until the pedido closes or the one
+//! `[bloqueo]` goes out. A second equal silence after the
 //! wake, or a wake the harness refuses, raises that one `[bloqueo]` to
 //! the supervisor naming the pedido and the dev's last text. A turn still
 //! open (the model is generating) is never woken: there the silence is
@@ -58,6 +60,12 @@ pub trait Ojos {
     /// turn writes while it runs in the shared service, where the watched
     /// CLI's output file never grows. `None` when the store cannot tell.
     fn actividad(&self) -> Option<i64> {
+        None
+    }
+    /// Epoch ms of the session's newest tool use in the store (a `tool`
+    /// part): after a wake, only a tool part newer than the wake restarts
+    /// the stretch. `None` when the store has none or cannot be read.
+    fn ultima_herramienta(&self) -> Option<i64> {
         None
     }
     /// Whether this pedido no longer waits on the dev: already delivered
@@ -163,9 +171,16 @@ pub struct Vigia {
     /// This stretch already woke the closed turn once: a second equal
     /// silence escalates to `[bloqueo]` instead of waking again.
     despertado_silencio: bool,
-    /// Store activity last seen: a newer write is the dev moving again,
-    /// so the stretch (and its one wake / one `[bloqueo]`) starts over.
+    /// Store activity last seen: before any wake, a newer write is the
+    /// dev moving again, so the stretch (and its one wake / one
+    /// `[bloqueo]`) starts over. After a wake it is only tracked: the
+    /// wake message itself writes activity, and only a tool part newer
+    /// than the wake restarts the stretch.
     actividad_vista: Option<i64>,
+    /// Newest tool use when the wake succeeded: a later tool part is the
+    /// dev moving again after that wake, so a new silence may wake once
+    /// more (and only then).
+    herramienta_al_despertar: Option<i64>,
     /// The watched CLI was ended to wake the session: the watcher stays
     /// on the store after it, instead of reading the end as a death.
     cli_cerrado_por_despertar: bool,
@@ -198,6 +213,7 @@ impl Vigia {
             espera_proceso: false,
             despertado_silencio: false,
             actividad_vista: None,
+            herramienta_al_despertar: None,
             cli_cerrado_por_despertar: false,
             bloqueado_silencio: false,
         }
@@ -210,6 +226,7 @@ impl Vigia {
         self.callado = 0;
         self.avisado_silencio = false;
         self.despertado_silencio = false;
+        self.herramienta_al_despertar = None;
         self.bloqueado_silencio = false;
     }
 
@@ -256,15 +273,32 @@ impl Vigia {
             return;
         };
         if let Some(actividad) = o.actividad() {
-            // A newer store write is the session moving (after a wake it
-            // runs in the service, beyond the CLI output file): a new
-            // stretch starts, so a later silence may wake it once more.
+            // Before any wake, a newer store write is the session moving:
+            // a new stretch starts, so a later silence may wake it once
+            // more. After a wake the write is tracked but does not restart
+            // the stretch: the wake message itself lands in the store
+            // (`session_message`), so counting it would clear
+            // `despertado_silencio` and wake forever, never blocking.
             let nueva = self.actividad_vista.is_some_and(|vista| actividad > vista);
             self.actividad_vista = Some(
                 self.actividad_vista
                     .map_or(actividad, |vista| vista.max(actividad)),
             );
-            if nueva {
+            if nueva && !self.despertado_silencio {
+                self.reiniciar_tramo();
+            }
+        }
+        if self.despertado_silencio {
+            // After the wake, only the dev using a tool restarts the
+            // stretch: a `tool` part newer than the wake. A user or
+            // synthetic message and loose model text raise the activity
+            // above without using a tool, so they are not progress.
+            let uso = match (o.ultima_herramienta(), self.herramienta_al_despertar) {
+                (Some(actual), Some(base)) => actual > base,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if uso {
                 self.reiniciar_tramo();
             }
         }
@@ -343,6 +377,7 @@ impl Vigia {
                  a tu PM si falta algo.";
             if o.reanudar(texto) {
                 self.despertado_silencio = true;
+                self.herramienta_al_despertar = o.ultima_herramienta();
                 self.avisado_silencio = true;
                 // The escalation below waits for another equal silence.
                 self.callado = 0;
@@ -367,9 +402,10 @@ impl Vigia {
     /// a double advances with the eyes: the live handle ignores `fijar_ahora`
     /// and the fake sleep ends exactly when the test says. When a wake ends
     /// the CLI on purpose, the watch does not read that end as the dev's
-    /// death: it stays on the session's store activity (the resumed turn
-    /// runs in the shared service, beyond the output file) until the
-    /// pedido no longer waits or the one `[bloqueo]` goes out.
+    /// death: it stays on the session's store (the resumed turn runs in
+    /// the shared service, beyond the output file; only a tool part after
+    /// the wake restarts the stretch there) until the pedido no longer
+    /// waits or the one `[bloqueo]` goes out.
     pub fn vigilar(&mut self, o: &mut impl Ojos, p: &mut impl Proceso, paso: Duration) {
         let vigilado = p.pid();
         let mut tamano = o.tamano();
@@ -378,8 +414,9 @@ impl Vigia {
             o.dormir(paso);
             p.fijar_ahora(o.ahora_ms() as f64 / 1000.0);
             if !p.viva() {
-                // Post-wake: no output file grows; progress and a second
-                // silence are the store activity `silencio` reads.
+                // Post-wake: no output file grows; a second silence and
+                // a tool after the wake are what `silencio` reads in the
+                // store.
                 if o.ahora_ms() - desde >= (self.plazo_s * 1000) as i64 {
                     if o.pedido_cerrado() {
                         break;

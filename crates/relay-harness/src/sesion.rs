@@ -322,6 +322,33 @@ impl Opencode {
         mejor
     }
 
+    /// Epoch ms of the session's newest tool use in the store: the newest
+    /// `tool` part (`time_updated`, else `time_created`), from whichever
+    /// column carries it. Messages (user, synthetic or assistant text)
+    /// never count: after a wake the watcher restarts the stretch only
+    /// when the dev used a tool after that wake. `None` when the store
+    /// has no tool part or cannot be read.
+    #[must_use]
+    pub fn ultima_herramienta(&self, sesion: &str) -> Option<i64> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let mut mejor: Option<i64> = None;
+        for columna in ["time_updated", "time_created"] {
+            let consulta = format!(
+                "select max({columna}) from session_part \
+                 where session_id = ?1 and type = 'tool'"
+            );
+            if let Ok(Some(valor)) =
+                db.query_row(&consulta, [sesion], |f| f.get::<_, Option<i64>>(0))
+            {
+                mejor = Some(mejor.map_or(valor, |actual: i64| actual.max(valor)));
+            }
+        }
+        mejor
+    }
+
     /// `ultimo_turno(sid).outcome` of the last idle turn (`succeeded`, ...).
     #[must_use]
     pub fn ultimo_resultado(&self, sesion: &str) -> Option<String> {

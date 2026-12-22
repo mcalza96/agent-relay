@@ -25,9 +25,13 @@ struct Falso {
     cerrado: bool,
     /// Last store activity (epoch ms) of the session, when observable.
     actividad: Option<i64>,
-    /// When > 0 and the clock reaches it, the store activity jumps: the
-    /// session moved again (a wake-resumed turn writing in the service).
-    actividad_en: i64,
+    /// Newest tool use in the store (epoch ms of its `tool` part), when
+    /// observable: after a wake only a tool newer than the wake is the
+    /// dev moving again.
+    ultimo_tool: Option<i64>,
+    /// When > 0 and the clock reaches it, a tool part lands in the store:
+    /// the wake-resumed dev ran a tool in the service.
+    tool_en: i64,
     /// When > 0 and the clock reaches it, the pedido stops waiting.
     cierra_pedido_en: i64,
     /// Whether the watched CLI still ran, shared with its process fake:
@@ -71,6 +75,9 @@ impl Ojos for Falso {
     fn actividad(&self) -> Option<i64> {
         self.actividad
     }
+    fn ultima_herramienta(&self) -> Option<i64> {
+        self.ultimo_tool
+    }
     fn pedido_cerrado(&self) -> bool {
         self.pedido_ya_cerrado
     }
@@ -89,6 +96,14 @@ impl Ojos for Falso {
             return false;
         }
         self.reanudado.push(mensaje.to_string());
+        // As in production, the wake message itself lands in the store
+        // (`session_message`): the session activity rises by the wake.
+        self.actividad = Some(
+            self.actividad
+                .unwrap_or(0)
+                .max(self.reloj)
+                .saturating_add(1),
+        );
         true
     }
     fn ya_reanudado(&self, clave: &str) -> bool {
@@ -116,9 +131,9 @@ impl Ojos for Falso {
             self.escribe_hasta = self.reloj + 1;
             self.reanuda_en = 0;
         }
-        if self.actividad_en > 0 && self.reloj >= self.actividad_en {
-            self.actividad = Some(999_000);
-            self.actividad_en = 0;
+        if self.tool_en > 0 && self.reloj >= self.tool_en {
+            self.ultimo_tool = Some(999_000);
+            self.tool_en = 0;
         }
         if self.cierra_pedido_en > 0 && self.reloj >= self.cierra_pedido_en {
             self.pedido_ya_cerrado = true;
@@ -404,15 +419,17 @@ fn a_refused_resume_is_not_marked() {
 /// met: the watcher ends the watched CLI first (its own server attends
 /// the session too) and only then wakes that same session once, through
 /// the same `reanudar` door, telling it to read its background output
-/// and go on. A second equal silence after the wake raises one
-/// `[bloqueo]` naming the pedido and the dev's last text, and never
-/// repeats.
+/// and go on. The wake message lands in the store like in production
+/// (`reanudar` raises the activity), but that rise is not progress: a
+/// second equal silence after the wake raises one `[bloqueo]` naming the
+/// pedido and the dev's last text, and never repeats.
 #[test]
 fn closed_turn_silence_wakes_once_then_blocks_once() {
     let (vivo, mut p) = cli_vigilado(true);
     let mut o = Falso {
         cerrado: true,
         cli_vivo: vivo,
+        actividad: Some(1_000),
         texto_dev: "el clippy ya terminó, espero el aviso".into(),
         pedido_id: "DEV-PRUEBA--20261222000000-9".into(),
         ..Falso::default()
@@ -434,7 +451,13 @@ fn closed_turn_silence_wakes_once_then_blocks_once() {
     );
     assert!(o.avisos.is_empty(), "el despertar no avisa: {:?}", o.avisos);
     assert_eq!(o.registro, vec!["despertado 60"]);
-    // Otro silencio igual, sin que el dev escriba: un solo bloqueo.
+    assert_eq!(
+        o.actividad,
+        Some(1_001),
+        "el mensaje de despertar subió la actividad del store, como en producción"
+    );
+    // Otro silencio igual, sin que el dev use una herramienta: la subida
+    // por el propio despertar no reinicia el tramo; un solo bloqueo.
     v.silencio(&mut o, &mut p);
     assert_eq!(o.reanudado.len(), 1, "no se despierta dos veces seguidas");
     assert_eq!(o.avisos.len(), 1, "{:?}", o.avisos);
@@ -523,20 +546,23 @@ fn a_cli_that_does_not_end_is_not_woken_and_blocks_once() {
     );
 }
 
-/// After the wake the turn runs in the service: progress is the session's
-/// store activity, not the dead CLI's output file. The dev retakes and
-/// writes to the store at 70 s: the stretch restarts, no `[bloqueo]`, and
-/// a later silence wakes it once more. Driven through `vigilar`: awake
-/// at 60 s, store activity at 70 s starts a new stretch, awake again at
-/// 180 s, and the pedido closing at 200 s ends the watch.
+/// After the wake the turn runs in the service, beyond the dead CLI's
+/// output file: only a tool part after the wake is progress there. The
+/// dev retakes and uses a tool at 70 s (a `tool` part newer than the
+/// wake; the wake's own activity rise does not count): the stretch
+/// restarts, no `[bloqueo]`, and a later silence wakes it once more.
+/// Driven through `vigilar`: awake at 60 s, tool use at 70 s starts a
+/// new stretch, awake again at 180 s, and the pedido closing at 200 s
+/// ends the watch.
 #[test]
-fn a_dev_that_retakes_and_writes_may_be_woken_again() {
+fn a_dev_that_uses_a_tool_after_waking_may_be_woken_again() {
     let (vivo, mut p) = cli_vigilado(true);
     let mut o = Falso {
         cerrado: true,
         cli_vivo: vivo,
         actividad: Some(1_000),
-        actividad_en: 70_000,
+        ultimo_tool: Some(500),
+        tool_en: 70_000,
         cierra_pedido_en: 200_000,
         ..Falso::default()
     };
