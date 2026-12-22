@@ -33,7 +33,8 @@ fn timing_line_lands_in_agent_relay_dir_not_home() {
         .env("HOME", &home)
         .output()
         .expect("relay binary runs");
-    assert_eq!(output.status.code(), Some(2));
+    // `--help` is answered by the single dispatch: exit 0, no execution.
+    assert_eq!(output.status.code(), Some(0));
 
     let timings = machine.join("tiempos.jsonl");
     let body = std::fs::read_to_string(&timings).expect("timing line in AGENT_RELAY_DIR");
@@ -42,11 +43,11 @@ fn timing_line_lands_in_agent_relay_dir_not_home() {
             .any(|line| line.contains("\"cmd\":\"verificar\"")),
         "expected a verificar line in {timings:?}: {body}"
     );
-    // TIEMPOS-CON-ARGS: the line names the subcommand and flags it ran and,
-    // since `--help` ends in the usage exit code, its error class.
+    // TIEMPOS-CON-ARGS: the line names the subcommand and flags it ran;
+    // `--help` exits 0 from the single dispatch, so no error class.
     let linea: serde_json::Value =
         serde_json::from_str(body.lines().next().expect("one line")).expect("line is JSON");
-    assert_eq!(linea["args"], "verificar --help [uso]");
+    assert_eq!(linea["args"], "verificar --help");
 
     let leaked = home.join(".agent-relay").join("tiempos.jsonl");
     assert!(!leaked.exists(), "timing line leaked into HOME: {leaked:?}");

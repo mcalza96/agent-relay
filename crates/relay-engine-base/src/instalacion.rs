@@ -459,6 +459,37 @@ fn launchctl(args: &[String]) -> Result<std::process::ExitStatus, String> {
         .map_err(|e| format!("cannot run launchctl ({e})"))
 }
 
+/// Top (bound) for waiting out an unload: polling `launchctl list` until
+/// the label leaves. A reload that runs past it fails loudly instead of
+/// loading over a still-live job (which is how the old job kept running
+/// with the old environment).
+#[cfg(target_os = "macos")]
+const ESPERA_DESCARGA: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// True when launchd holds `label` (`launchctl list <label>` succeeds).
+/// A launchctl that cannot even run counts as not loaded here; the load
+/// that follows surfaces that failure on its own.
+#[cfg(target_os = "macos")]
+fn etiqueta_cargada(label: &str) -> bool {
+    launchctl(&["list".to_string(), label.to_string()]).is_ok_and(|estado| estado.success())
+}
+
+/// Waits, with a top, for `label` to leave launchd after an unload.
+#[cfg(target_os = "macos")]
+fn esperar_descargado(label: &str) -> Result<(), String> {
+    let inicio = std::time::Instant::now();
+    while etiqueta_cargada(label) {
+        if inicio.elapsed() >= ESPERA_DESCARGA {
+            return Err(format!(
+                "launchctl unload did not remove {label} within {}s",
+                ESPERA_DESCARGA.as_secs()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn install_service_macos(spec: &ServiceSpec) -> Result<(), String> {
     let home = servicio_home()?;
@@ -466,6 +497,18 @@ fn install_service_macos(spec: &ServiceSpec) -> Result<(), String> {
     if let Some(padre) = dest.parent() {
         std::fs::create_dir_all(padre)
             .map_err(|e| format!("cannot create {} ({e})", padre.display()))?;
+    }
+    // Reload, do not just load: a label launchd already holds makes
+    // `load` fail (or no-op) and the old job keeps running with the old
+    // environment. Unload it first and wait for the label to disappear,
+    // with a top, before writing and loading the new plist.
+    if etiqueta_cargada(&spec.label) {
+        launchctl(&[
+            "unload".to_string(),
+            "-w".to_string(),
+            dest.to_string_lossy().into_owned(),
+        ])?;
+        esperar_descargado(&spec.label)?;
     }
     std::fs::write(&dest, plist_from_spec(spec))
         .map_err(|e| format!("cannot write {} ({e})", dest.display()))?;
@@ -476,6 +519,11 @@ fn install_service_macos(spec: &ServiceSpec) -> Result<(), String> {
     ])?;
     if !estado.success() {
         return Err(format!("launchctl load failed for {}", dest.display()));
+    }
+    // `launchctl load` can exit 0 without loading anything: the proof is
+    // the label actually being held, not the exit status.
+    if !etiqueta_cargada(&spec.label) {
+        return Err(format!("launchctl load did not load {}", spec.label));
     }
     Ok(())
 }
@@ -521,8 +569,20 @@ fn install_service_linux(spec: &ServiceSpec) -> Result<(), String> {
     if !systemctl(&["daemon-reload"])?.success() {
         return Err("systemctl --user daemon-reload failed".to_string());
     }
-    if !systemctl(&["enable", "--now", &nombre])?.success() {
-        return Err(format!("systemctl --user enable --now {nombre} failed"));
+    if !systemctl(&["enable", &nombre])?.success() {
+        return Err(format!("systemctl --user enable {nombre} failed"));
+    }
+    // Reload, do not just start: `enable --now` leaves an already-running
+    // unit on its old definition and environment, same hole as launchd.
+    // `restart` stops and starts it (and starts it when it was down), so
+    // the motor that comes up is always the one just written.
+    if !systemctl(&["restart", &nombre])?.success() {
+        return Err(format!("systemctl --user restart {nombre} failed"));
+    }
+    if !systemctl(&["is-active", "--quiet", &nombre])?.success() {
+        return Err(format!(
+            "systemctl --user is-active {nombre} failed: unit is not active"
+        ));
     }
     Ok(())
 }

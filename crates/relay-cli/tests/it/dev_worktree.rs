@@ -62,10 +62,12 @@ fn help_without_action_is_the_snapshot() {
 
 #[test]
 fn explicit_help_flag_answers_the_same_snapshot() {
+    // The single dispatch answers `--help` with the native snapshot on
+    // stdout and exit 0; bare `dev_worktree` (no flag) keeps exit 2.
     let (code, out, err) = relay(&["dev_worktree", "--help"]);
-    assert_eq!(code, 2, "{out}{err}");
-    assert_eq!(out, "", "{out}{err}");
-    assert_eq!(err, AYUDA, "{err}");
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, AYUDA, "{out}");
+    assert_eq!(err, "", "{err}");
 }
 
 #[test]

@@ -101,41 +101,43 @@ fn codigos_de_help_no_cambian() {
         .map(|(c, n)| format!("{c} {n}"))
         .collect::<Vec<_>>()
         .join("\n");
+    // `--help` never executes and always exits 0 (single dispatch);
+    // only the removed Python-era names keep the clap error code 2.
     insta::assert_snapshot!(texto, @"
-    archivar 2
-    away 2
+    archivar 0
+    away 0
     barrido 2
     barrido_maquina 2
     build 0
-    check_report 2
-    costo_fondo 2
-    despertar 2
-    despliegue 2
-    dev_worktree 2
-    estado 2
-    focus 2
+    check_report 0
+    costo_fondo 0
+    despertar 0
+    despliegue 0
+    dev_worktree 0
+    estado 0
+    focus 0
     frontera 2
-    fusionar-registro 2
-    gate_cola 2
-    generar 2
+    fusionar-registro 0
+    gate_cola 0
+    generar 0
     harness 2
     inbox 0
     install 0
-    lanzar 2
-    medir 2
+    lanzar 0
+    medir 0
     motor 0
-    panel 2
-    pendientes 2
+    panel 0
+    pendientes 0
     proyectos 2
     publicar 0
-    quien 2
+    quien 0
     roles 2
     skill_al_dia 0
     stale_worktrees 0
-    status 2
+    status 0
     trinquete 0
     update 0
-    verificar 2
+    verificar 0
     wake 0
     ");
 }

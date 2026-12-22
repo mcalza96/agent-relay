@@ -82,7 +82,8 @@ fn cada_s(args: &[String]) -> u64 {
 /// Usage of the command, printed by `--help`/`-h` (stdout, exit 0) and
 /// by unknown flags or subcommands (stderr, exit 2). Printing it never
 /// touches the casa: no lock, no start, no side effect.
-const USO: &str = "uso: relay motor [run] [tick] [instalar --seco] [desinstalar] [--casa DIR]";
+pub(crate) const USO: &str =
+    "uso: relay motor [run] [tick] [instalar --seco] [desinstalar] [--casa DIR]";
 
 /// First-argument dispatch, pure so tests pin it: only `Correr` and `Paso`
 /// touch the casa. Any dash flag other than help is a usage error, never a

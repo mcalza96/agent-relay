@@ -63,6 +63,7 @@ mod mapa_preparar;
 mod mapa_racha;
 mod mapa_uso;
 mod migrar_descartes_cli;
+mod motor_instalar_recarga;
 mod motor_unico;
 mod nextest_tope;
 mod orca_vistas_cli;

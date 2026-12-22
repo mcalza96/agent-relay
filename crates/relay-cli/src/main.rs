@@ -726,6 +726,55 @@ fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// True when `resto` asks for help: a `--help`/`-h` token before any `--`
+/// and not sitting in an option's value. What follows `--` belongs to the
+/// wrapped program (`recursos slot … -- cargo --help`) and is never ours;
+/// `--root --help` names the value of `--root`, not the help. An option
+/// spelled `--root=valor` carries its value inline, so the next token is
+/// free again. Resolved once, here, so no command can execute on `--help`
+/// (`motor instalar --help` rewrote the real plist and ran the load).
+fn pide_ayuda(resto: &[String]) -> bool {
+    let mut valor_de_opcion = false;
+    for token in resto {
+        if valor_de_opcion {
+            valor_de_opcion = false;
+            continue;
+        }
+        if token == "--" {
+            return false;
+        }
+        if token == "--help" || token == "-h" {
+            return true;
+        }
+        valor_de_opcion = token.starts_with('-') && token.len() > 1 && !token.contains('=');
+    }
+    false
+}
+
+/// The help `relay <canonical> --help` prints: the command's native text
+/// where one is already pinned (motor, inbox, wake, dev_worktree), the
+/// clap subcommand help everywhere else.
+fn texto_ayuda(canonical: &str) -> String {
+    let texto = match canonical {
+        "motor" => format!("{}\n", motor::USO),
+        "inbox" => inbox::AYUDA.to_string(),
+        "wake" => format!("{}\n", wake::AYUDA),
+        "dev_worktree" => dev_worktree_help::help().to_string(),
+        _ => {
+            let mut mando = cli();
+            match mando.find_subcommand_mut(canonical) {
+                Some(sub) => sub.render_help().to_string(),
+                None => format!("usage: relay {canonical}\n"),
+            }
+        }
+    };
+    if texto.ends_with('\n') {
+        texto
+    } else {
+        format!("{texto}\n")
+    }
+}
+
 fn main() {
     let matches = match cli().try_get_matches_from(std::env::args()) {
         Ok(m) => m,
@@ -748,6 +797,17 @@ fn main() {
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
     tiempos::empezar(canonical, &resto);
+    // `--help`/`-h` never executes, in any command: answered here, once,
+    // before the freshness gate and before routing, so the help cannot
+    // start, write or advance anything. One exception: `dev_worktree`
+    // with a known action keeps its router, which already answers the
+    // per-action usage without executing (e.g. `entregar --help`).
+    let accion_dev_worktree_conocida =
+        canonical == "dev_worktree" && dev_worktree_help::is_known(&resto);
+    if pide_ayuda(&resto) && !accion_dev_worktree_conocida {
+        print!("{}", texto_ayuda(canonical));
+        tiempos::salir(0);
+    }
     // Skill freshness gate before acting, except EXENTOS_PUERTA above.
     // Rejection stops the action with the same `relay: …` line. Gate child
     // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
@@ -1006,4 +1066,36 @@ fn main() {
     };
     eprintln!("error: unrecognized subcommand '{detalle}'\n\nUsage: relay [COMMAND]\n\nFor more information, try '--help'.");
     tiempos::salir(2);
+}
+
+#[cfg(test)]
+mod pruebas_ayuda {
+    use super::pide_ayuda;
+
+    fn v(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn ayuda_en_cualquier_posicion_antes_de_la_doble_barra() {
+        assert!(pide_ayuda(&v(&["--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "--help"])));
+        assert!(pide_ayuda(&v(&["instalar", "-h"])));
+        assert!(pide_ayuda(&v(&["--root=base", "--help"])));
+    }
+
+    #[test]
+    fn lo_que_sigue_a_la_doble_barra_es_del_programa_envuelto() {
+        assert!(!pide_ayuda(&v(&["slot", "x", "--", "cargo", "--help"])));
+        assert!(!pide_ayuda(&v(&["--", "--help"])));
+    }
+
+    #[test]
+    fn el_valor_de_una_opcion_no_pide_ayuda() {
+        assert!(!pide_ayuda(&v(&[
+            "anotar", "--root", "--help", "--tarea", "s"
+        ])));
+        assert!(!pide_ayuda(&v(&["sin", "ayuda"])));
+        assert!(!pide_ayuda(&v(&[])));
+    }
 }
