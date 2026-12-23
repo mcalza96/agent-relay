@@ -2021,9 +2021,12 @@ fn tmp_dir_maquina() -> Option<PathBuf> {
 
 /// The short root of a `g-…` run tree named `name`: the machine-declared
 /// temp dir when the full root stays within the 60 chars [`temp_root`]
-/// allows and no ancestor of it carries `.git` or `.agent-relay` (a tree
-/// above would leak its project config into the phases, see
-/// [`DevRunTmp`]); otherwise [`relay_core::fs::short_temp_dir`] as always.
+/// allows and no ancestor of it is a tree (`.git`, or a project recognised
+/// by `.agent-relay/proyecto.toml` — the machine house itself,
+/// `~/.agent-relay`, carries no such file, so a declared dir under home
+/// stays usable; a tree above would leak its project config into the
+/// phases, see [`DevRunTmp`]); otherwise
+/// [`relay_core::fs::short_temp_dir`] as always.
 fn raiz_corta(name: &str) -> PathBuf {
     raiz_corta_en(name, tmp_dir_maquina().as_deref())
 }
@@ -2033,7 +2036,8 @@ fn raiz_corta_en(name: &str, declarada: Option<&Path>) -> PathBuf {
     if let Some(base) = declarada {
         let candidate = base.join(name);
         let fuera_de_arboles = base.ancestors().all(|ancestor| {
-            !ancestor.join(".git").exists() && !ancestor.join(".agent-relay").exists()
+            !ancestor.join(".git").exists()
+                && !ancestor.join(".agent-relay/proyecto.toml").is_file()
         });
         if candidate.as_os_str().len() <= 60 && fuera_de_arboles {
             return candidate;
@@ -2697,12 +2701,35 @@ mod tests {
         let en_repo = repo.path().join("t");
         std::fs::create_dir_all(&en_repo).unwrap();
         assert_eq!(raiz_corta_en(name, Some(&en_repo)), short);
-        // Inside a tree with relay config: an ancestor carries `.agent-relay`.
+        // Inside a relay project: an ancestor carries
+        // `.agent-relay/proyecto.toml` (the file that marks a project).
         let proyecto = FixtureCorto::new("p");
-        std::fs::create_dir_all(proyecto.path().join(".agent-relay")).unwrap();
+        let relay_dir = proyecto.path().join(".agent-relay");
+        std::fs::create_dir_all(&relay_dir).unwrap();
+        std::fs::write(relay_dir.join("proyecto.toml"), "").unwrap();
         let en_proyecto = proyecto.path().join("t");
         std::fs::create_dir_all(&en_proyecto).unwrap();
         assert_eq!(raiz_corta_en(name, Some(&en_proyecto)), short);
+    }
+
+    #[test]
+    fn raiz_corta_uses_machine_tmp_dir_below_house_without_proyecto_toml() {
+        // The machine house is `~/.agent-relay` itself: an ancestor with
+        // `.agent-relay/config.toml` but no `proyecto.toml` is the house,
+        // not a project, so a declared dir under home (e.g. `~/tmp`) is
+        // used instead of falling back.
+        let casa = FixtureCorto::new("h");
+        let relay_dir = casa.path().join(".agent-relay");
+        std::fs::create_dir_all(&relay_dir).unwrap();
+        std::fs::write(relay_dir.join("config.toml"), "[resources]\n").unwrap();
+        assert!(!relay_dir.join("proyecto.toml").exists());
+        let declarada = casa.path().join("t");
+        std::fs::create_dir_all(&declarada).unwrap();
+        let name = "g-1-1-1";
+        if declarada.join(name).as_os_str().len() > 60 {
+            return;
+        }
+        assert_eq!(raiz_corta_en(name, Some(&declarada)), declarada.join(name));
     }
 
     #[test]
