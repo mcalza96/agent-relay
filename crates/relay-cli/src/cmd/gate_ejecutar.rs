@@ -2065,14 +2065,19 @@ mod tests {
         .expect("enqueue a")
         .fila
         .id;
-        let id_b = cola_io::enqueue(
-            &gestion,
-            nuevo_merge("/fake/proj", "f00f00", &root),
-            &iso_fija(),
-        )
-        .expect("enqueue b")
-        .fila
-        .id;
+        // Another PR of another request: the queue folds repeats of one PR.
+        let mut otra = nuevo_merge("/fake/proj", "beef00", &root);
+        otra.pr = Some(8);
+        otra.ticket = Some("EJ-3".to_string());
+        otra.extra.insert(
+            "origen".to_string(),
+            json!({"request_id": "EJ-3--PM-x--1", "pr": 8}),
+        );
+        let id_b = cola_io::enqueue(&gestion, otra, &iso_fija())
+            .expect("enqueue b")
+            .fila
+            .id;
+        assert_ne!(id_a, id_b, "two rows compete for the turn");
         // Same class, fixed enqueue stamps: A first, B after.
         cola_io::con_bloqueo(&gestion, || {
             let mut filas = cola_io::leer(&gestion).expect("queue reads");
