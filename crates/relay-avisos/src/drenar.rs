@@ -1009,7 +1009,6 @@ fn pasar_compromisos(
     use crate::compromiso::{
         clave, escalamiento, escalamiento_al_dueno, paso, ticket_de, Paso, Situacion, Titular,
     };
-    use crate::ruteo::es_sistema;
     use relay_log::compromiso::Movimiento;
     let inbox = raiz.to_string_lossy();
     let cfg = ejecutor.compromiso();
@@ -1203,7 +1202,7 @@ fn pasar_compromisos(
         // ever fulfils it: such a row (opened before `abre` refused them)
         // closes instead of staying open forever. With an object (a PR or a
         // ticket) it is a commitment like any other.
-        if es_sistema(&e.de) && e.objeto.is_none() {
+        if relay_notify::format::is_system_sender(&e.de) && e.objeto.is_none() {
             relay_log::compromiso::cerrar(base, &e.para, &e.id, "sistema sin objeto", cuando)?;
             reporte.lineas.push(format!(
                 "compromiso {} de {}: sistema sin objeto",

@@ -235,7 +235,7 @@ fn trabajo_para_ticket(base: &rusqlite::Connection, inbox: &std::path::Path, tic
     if relay_gate::cola_io::leer(gestion).is_ok_and(|filas| {
         filas.iter().any(|f| {
             f.ticket.as_deref() == Some(ticket)
-                && matches!(f.estado.as_str(), "encolado" | "corriendo" | "espera")
+                && relay_gate::cola::VIVOS_O_ESPERA.contains(&f.estado.as_str())
         })
     }) {
         return true;
@@ -306,7 +306,7 @@ fn recibo_corre(estado: &str) -> bool {
 fn trabajo_para_pr(base: &rusqlite::Connection, gestion: &std::path::Path, pr: u64) -> bool {
     if relay_gate::cola_io::leer(gestion).is_ok_and(|filas| {
         filas.iter().any(|f| {
-            f.pr == Some(pr) && matches!(f.estado.as_str(), "encolado" | "corriendo" | "espera")
+            f.pr == Some(pr) && relay_gate::cola::VIVOS_O_ESPERA.contains(&f.estado.as_str())
         })
     }) {
         return true;

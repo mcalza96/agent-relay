@@ -7,52 +7,23 @@ use std::path::Path;
 
 use crate::proyeccion::diffs::Diffs;
 
-/// Ids named by the ticket header's `**Depende de:**`, in declaration
-/// order. Only the leading comma-separated ids count: `—`, `nada` and
-/// `ninguno` name none, and prose after the first id (`en main`, `porque…`)
-/// is not a dependency. The segment ends at the next bold field.
+/// Ids the ticket file declares as dependencies, in declaration order, as
+/// the one ticket reader names them ([`relay_rules::ticket::deps_declaradas`]);
+/// an item that starts with no id (prose) is not a dependency.
 pub fn depende_declarada(gestion: &Path, ticket: &str) -> Vec<String> {
-    let Some(ruta) = relay_config::ruta_ticket(gestion, ticket) else {
-        return Vec::new();
-    };
-    let Ok(texto) = std::fs::read_to_string(&ruta) else {
-        return Vec::new();
-    };
-    for linea in texto.lines() {
-        let Some(ini) = linea.find("**Depende de:**") else {
-            continue;
-        };
-        let resto = &linea[ini + "**Depende de:**".len()..];
-        let segmento = resto.split("**").next().unwrap_or("");
-        return ids_declarados(segmento);
-    }
-    Vec::new()
-}
-
-/// Leading uppercase ids of a `**Depende de:**` segment, comma-separated.
-fn ids_declarados(segmento: &str) -> Vec<String> {
-    let mut salida = Vec::new();
-    let mut resto = segmento;
-    loop {
-        resto = resto.trim_start();
-        let Some(id) = relay_engine_base::lanzables::deps::id_al_inicio(resto) else {
-            break;
-        };
-        let id_len = id.len();
-        if !salida.contains(&id) {
-            salida.push(id);
+    let mut ids: Vec<String> = Vec::new();
+    let declaradas = relay_config::ruta_ticket(gestion, ticket)
+        .and_then(|ruta| std::fs::read_to_string(ruta).ok())
+        .and_then(|texto| relay_rules::ticket::deps_declaradas(&texto))
+        .unwrap_or_default();
+    for parte in &declaradas {
+        if let Some(id) = relay_engine_base::lanzables::deps::id_al_inicio(parte) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
         }
-        resto = resto.trim_start();
-        // Advance past the id just read plus the separator.
-        resto = &resto[id_len..];
-        resto = resto.trim_start();
-        if let Some(siguiente) = resto.strip_prefix(',').or_else(|| resto.strip_prefix(';')) {
-            resto = siguiente;
-            continue;
-        }
-        break;
     }
-    salida
+    ids
 }
 
 /// Derived verdict for an open-written row.
@@ -86,7 +57,11 @@ pub(crate) fn derivacion<D: Diffs>(
         .filter(|(id, _)| !esperando.contains(*id))
         .map(|(_, d)| d)
         .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
-        .filter(|d| !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or("")))
+        .filter(|d| {
+            !relay_log::consultas::es_sin_entrega(
+                d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+            )
+        })
         .collect();
     if entregas.is_empty() {
         return Derivacion::Abierta;
@@ -108,11 +83,6 @@ pub(crate) fn derivacion<D: Diffs>(
         return Derivacion::Excluida;
     }
     Derivacion::Abierta
-}
-
-/// Receipt states without delivery: never an `entrega`.
-pub(crate) fn es_sin_entrega(estado: &str) -> bool {
-    matches!(estado, "descartado" | "superseded" | "dropped")
 }
 
 /// `en_main`: closed receipt, or its commit merged into the repo main.

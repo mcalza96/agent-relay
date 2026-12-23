@@ -55,8 +55,6 @@ pub struct Pedido<'a> {
     pub rework: Option<&'a str>,
 }
 
-const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
-
 pub(crate) fn s<'v>(v: &'v Value, k: &str) -> Option<&'v str> {
     v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())
 }
@@ -311,7 +309,7 @@ pub fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> R
         .and_then(|r| s(r, "status").map(str::to_string));
     if actual
         .as_deref()
-        .is_some_and(|a| FINAL.contains(&relay_log::consultas::normalizar(a)))
+        .is_some_and(relay_log::consultas::es_final)
     {
         let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
         return Ok(());
@@ -593,9 +591,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 let pid = s(e, "id").unwrap_or("");
                 if pid.is_empty()
                     || Some(pid) == q.rework
-                    || FINAL.contains(&relay_log::consultas::normalizar(
-                        estado_crudo(&root, e).as_str(),
-                    ))
+                    || relay_log::consultas::es_final(&estado_crudo(&root, e))
                 {
                     continue;
                 }
@@ -658,11 +654,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             .iter()
             .filter(|e| s(e, "ticket") == Some(q.ticket))
             .filter(|e| s(e, "id") != q.rework)
-            .filter(|e| {
-                !FINAL.contains(&relay_log::consultas::normalizar(
-                    estado_crudo(&root, e).as_str(),
-                ))
-            })
+            .filter(|e| !relay_log::consultas::es_final(&estado_crudo(&root, e)))
             .collect();
         if !retry
             && previos

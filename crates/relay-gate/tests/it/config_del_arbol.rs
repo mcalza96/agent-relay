@@ -269,6 +269,35 @@ fn the_lock_rule_names_keys_and_honours_the_seal() {
     assert_eq!(rechazo_candado(&[], None), None);
 }
 
+/// CANDADO-CLAVES-GATE: what the gate selects, runs over the tree or excuses
+/// needs the seal too, each key on its own; a comment in them does not.
+#[test]
+fn what_the_gate_proves_is_locked_key_by_key() {
+    let leer = |texto: &str| {
+        relay_config::proyecto::desde_texto(texto, Path::new("proyecto.toml")).unwrap()
+    };
+    let base = "tests_arbol = [\"arch::\"]\nfallos_conocidos = \"known.txt\"\n\
+                [seleccion]\nunidades = \"crates\"\ngrafo = \"cargo\"\n\
+                por_unidad = \"-p {unidad}\"\ntodas = \"--workspace\"\n";
+    let main = leer(base);
+    for (clave, de, a) in [
+        ("seleccion", "\"crates\"", "\"packages\""),
+        ("tests_arbol", "[\"arch::\"]", "[]"),
+        ("fallos_conocidos", "known.txt", "other.txt"),
+    ] {
+        let claves = claves_gate_cambiadas(&main, &leer(&base.replace(de, a)));
+        assert_eq!(claves, [clave]);
+        let rechazo = rechazo_candado(&claves, None).unwrap();
+        assert!(rechazo.contains(clave), "{rechazo}");
+        assert_eq!(rechazo_candado(&claves, Some("owner OK M-2")), None);
+    }
+    let comentado = base.replace("[seleccion]\n", "# why\n[seleccion]\n# units\n");
+    assert_eq!(
+        claves_gate_cambiadas(&main, &leer(&comentado)),
+        Vec::<String>::new()
+    );
+}
+
 /// CANDADO-GATE-SOLO-PR: a PR behind main that never touched the gate
 /// config is not charged main's own change to it (#1845 after #1856); a PR
 /// that does change it still needs the seal.

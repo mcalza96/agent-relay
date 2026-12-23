@@ -10,12 +10,11 @@
 
 use std::path::Path;
 
-use relay_notify::format::is_valid_name;
+use relay_notify::format::{is_system_sender, is_valid_name};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::ruteo::SISTEMA;
 use crate::Error;
 
 /// Sender of the bounce: a system sender, so it opens no new obligation.
@@ -115,7 +114,7 @@ pub fn pasar(
             }
             if mensaje.sender != buzon
                 && is_valid_name(&mensaje.sender)
-                && !SISTEMA.contains(&mensaje.sender.as_str())
+                && !is_system_sender(&mensaje.sender)
             {
                 let aviso = crate::ruteo::marcado(&texto_de_rebote(&buzon, &mensaje.id, &estado));
                 Mailbox::new(raiz, &mensaje.sender)?.send(&SendRequest {

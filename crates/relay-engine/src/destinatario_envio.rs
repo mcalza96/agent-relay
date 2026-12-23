@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use relay_avisos::ruteo::SISTEMA;
+use relay_notify::format::is_system_sender;
 use serde_json::Value;
 
 use crate::destinatario::dev_vivo;
@@ -103,7 +103,7 @@ pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
 /// a missing one frees the historic mailboxes.
 pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
     use crate::avisos_real;
-    if SISTEMA.contains(&destino) {
+    if is_system_sender(destino) {
         let po = relay_config::po_de_en(inbox);
         return Err(format!(
             "{destino} es un remitente de sistema y no recibe mensajes; \
@@ -137,7 +137,7 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
 /// [`crate::destinatario::tiene_buzon_posible`]).
 #[must_use]
 pub fn tiene_buzon_posible(nombre: &str) -> bool {
-    buzon_posible(nombre, SISTEMA.contains(&nombre))
+    buzon_posible(nombre, is_system_sender(nombre))
 }
 
 /// [`validar_para_envio`] with the `--re` exception

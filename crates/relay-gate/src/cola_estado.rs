@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::cola::{
     veredicto_de, Entrada, VerdictoFila, REEMPLAZADO, SIN_VEREDICTO, TOPE_ESPERA_TESTS, VIVOS,
+    VIVOS_O_ESPERA,
 };
 
 /// What `terminar_con_firma` did with the row.
@@ -148,7 +149,7 @@ pub fn terminar_con_firma(
 }
 
 fn es_terminal(estado: &str) -> bool {
-    !VIVOS.contains(&estado) && estado != "espera"
+    !VIVOS_O_ESPERA.contains(&estado)
 }
 
 fn tiene_motivo(p: &Entrada) -> bool {

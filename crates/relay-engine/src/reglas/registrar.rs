@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{Contexto, Falla, Regla, FINAL};
+use crate::avanzar::{Contexto, Falla, Regla};
 use relay_core::json::texto_lleno;
 
 use super::{entero, verdadero, Mundo};
@@ -323,8 +323,7 @@ impl<'a> Registrar<'a> {
                 continue;
             }
             let estado = texto_lleno(vista, "status").unwrap_or("");
-            if estado != "superseded" && !FINAL.contains(&relay_log::consultas::normalizar(estado))
-            {
+            if !relay_log::consultas::es_final(estado) {
                 continue;
             }
             let proyecto = texto_lleno(otro, "project")

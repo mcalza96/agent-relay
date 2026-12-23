@@ -15,6 +15,7 @@ path = "tests/it/main.rs"
 [dependencies]
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
+relay-gate = { path = "../relay-gate" }
 relay-log = { path = "../relay-log" }
 relay-request = { path = "../relay-request" }
 serde_json.workspace = true

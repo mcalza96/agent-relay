@@ -18,7 +18,7 @@ pub struct Candidato {
     pub ticket: String,
     /// Raw lane cell (`pm/ejecutable`, `PM-rust`, …).
     pub lane: String,
-    /// Ids from the ticket file's `**Depende de:**` (the STATUS cell is
+    /// Ids from the ticket file's dependency header (the STATUS cell is
     /// not the only source); `#[serde(default)]` keeps older projections
     /// readable.
     #[serde(default)]

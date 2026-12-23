@@ -117,6 +117,13 @@ pub fn es_final(estado: &str) -> bool {
         .is_ok_and(|e| e.es_terminal())
 }
 
+/// Final receipt states without delivery, in any spelling: never an
+/// `entrega`.
+#[must_use]
+pub fn es_sin_entrega(estado: &str) -> bool {
+    es_final(estado) && normalizar(estado) != "closed"
+}
+
 /// Sufijo vigente (solo `.delivery`).
 const SUFIJO_VIGENTE: &str = ".delivery";
 

@@ -7,8 +7,6 @@ use std::path::Path;
 
 use relay_engine_base::cola_lanzar::EntradaCola;
 
-use crate::proyeccion::tickets::es_sin_entrega;
-
 // RUST-66 (3a/2): the receipt walk lives in relay-request::recibos so the
 // request layer (lines, close) reads receipts without the engine.
 
@@ -193,7 +191,7 @@ pub(crate) fn estados_cola(
                 let sit = e.get("status").and_then(|v| v.as_str()).unwrap_or("");
                 if sit == "closed" {
                     "cerrado".to_string()
-                } else if es_sin_entrega(sit) {
+                } else if relay_log::consultas::es_sin_entrega(sit) {
                     (if sit == "superseded" {
                         "superseded"
                     } else {

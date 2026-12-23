@@ -76,7 +76,8 @@ pub fn maquina(project: &Path, config: &ProyectoConfig) -> Result<Maquina, Error
 }
 
 /// Gate-defining keys whose values differ between `main` and the judged
-/// tree: the gate commands, the JUnit and the gate thresholds.
+/// tree: the gate commands, the JUnit, what the gate selects, excuses or
+/// runs over the tree, and the gate thresholds.
 #[must_use]
 pub fn claves_gate_cambiadas(main: &ProyectoConfig, arbol: &ProyectoConfig) -> Vec<String> {
     let mut claves = Vec::new();
@@ -88,6 +89,12 @@ pub fn claves_gate_cambiadas(main: &ProyectoConfig, arbol: &ProyectoConfig) -> V
     cambia("gate", main.gate != arbol.gate);
     cambia("gate_entrega", main.gate_entrega != arbol.gate_entrega);
     cambia("junit", main.junit != arbol.junit);
+    cambia("seleccion", main.seleccion != arbol.seleccion);
+    cambia("tests_arbol", main.tests_arbol != arbol.tests_arbol);
+    cambia(
+        "fallos_conocidos",
+        main.fallos_conocidos != arbol.fallos_conocidos,
+    );
     cambia(
         "topes.gate_tope_s",
         main.topes.gate_tope_s.to_bits() != arbol.topes.gate_tope_s.to_bits(),

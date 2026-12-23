@@ -174,6 +174,31 @@ fn a_declared_missing_dependency_is_inexistent_not_open() {
         .starts_with("EJ-R no se lanza: predecesor abierto OTRO"));
 }
 
+/// GEMELOS-UNO: every header `status alta` reads as a dependency holds the
+/// launch too, and an aside after the id names no other one.
+#[test]
+fn every_declared_dependency_header_holds_the_launch() {
+    for campo in [
+        "**Depends on:** OTRO",
+        "**Deps:** OTRO",
+        "Lane **X** · Depends on: OTRO · Decided by: PO",
+        "OK dueño. **Depende de:** OTRO (en main, PR #12).",
+    ] {
+        let g = gestion_con_tickets(
+            &[
+                ("OTRO", "—", "in progress 2026-11-23"),
+                ("EJ-R", "—", "pending 2026-11-23"),
+            ],
+            &[("EJ-R", &format!("# EJ-R\n\n{campo}\n"))],
+        );
+        let motivo = check(g.path(), "EJ-R").unwrap_or_default();
+        assert!(
+            motivo.starts_with("EJ-R no se lanza: predecesor abierto OTRO"),
+            "{campo}: {motivo}"
+        );
+    }
+}
+
 #[test]
 fn an_archived_predecessor_counts_as_closed() {
     let g = gestion(&[("HIJO-B", "depende: PADRE-A", "pending 2026-11-23")]);

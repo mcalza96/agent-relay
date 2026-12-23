@@ -12,8 +12,11 @@ use serde_json::{Map, Value};
 use crate::carriles;
 use crate::Error;
 
-/// States with pending or running work; anything else is terminal.
+/// States with pending or running work.
 pub const VIVOS: &[&str] = &["encolado", "corriendo"];
+/// [`VIVOS`] plus the merge held for a red main (`espera`): the row still
+/// holds its attempt. Anything else is terminal.
+pub const VIVOS_O_ESPERA: &[&str] = &["encolado", "corriendo", "espera"];
 /// A merged entry replaced by a newer delivery.
 pub const REEMPLAZADO: &str = "reemplazado";
 /// The only queue types, in claim priority order.

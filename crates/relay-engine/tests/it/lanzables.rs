@@ -299,6 +299,53 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
     assert_eq!(fila.motivo, None);
 }
 
+/// GEMELOS-UNO: a discarded request delivers no part, in any spelling: one
+/// closed part and one discarded leave the second part pending.
+#[test]
+fn a_discarded_part_leaves_the_ticket_a_candidate() {
+    for descartado in ["discarded", "descartado", "dropped"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let gestion = tmp.path().join("gestion");
+        let epic = gestion.join("epic-x");
+        let raiz = gestion.join("inbox").join(".lanzar");
+        std::fs::create_dir_all(epic.join("tickets")).unwrap();
+        std::fs::create_dir_all(&raiz).unwrap();
+        std::fs::write(
+            epic.join("STATUS.md"),
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T-2 | pm/a |  | pending |  |  |  |\n",
+        )
+        .unwrap();
+        std::fs::write(
+            epic.join("tickets").join("T-2.md"),
+            "# T-2\n\n## Partes\n\n- p1 — depende: —\n- p2 — depende: —\n",
+        )
+        .unwrap();
+        std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
+        for (id, status) in [("001", "closed"), ("002", descartado)] {
+            std::fs::write(
+                raiz.join(format!("T-2--PM-a--{id}.delivery")),
+                serde_json::json!({
+                    "id": format!("T-2--PM-a--{id}"), "ticket": "T-2",
+                    "project": "repo", "status": status,
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let entrada = relay_engine::proyeccion::Entrada {
+            gestion: &gestion,
+            casa: None,
+            ahora_min: None,
+            estados: None,
+        };
+        let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsTodoEnMain));
+        let fila = filas.iter().find(|f| f.ticket == "T-2");
+        assert_eq!(fila.map(|f| &f.motivo), Some(&None), "{descartado}");
+    }
+}
+
 /// 500 tickets evaluate in under 50 ms (same budget as the sweep pass).
 #[test]
 fn quinientos_tickets_en_menos_de_50ms() {

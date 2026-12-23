@@ -12,8 +12,7 @@
 //! open, or a plain question).
 
 use relay_log::compromiso::Encargo;
-
-use crate::ruteo::es_sistema;
+use relay_notify::format::is_system_sender;
 
 /// Facts about one commitment's object, as producers observe them.
 ///
@@ -325,14 +324,14 @@ fn filas_gate(raiz: &std::path::Path) -> Option<Vec<serde_json::Value>> {
     Some(filas)
 }
 
-/// Whether a gate row is a live delivery (`encolado`, `corriendo`, `espera`):
-/// the states in which the gate still holds an attempt.
+/// Whether a gate row is a live delivery: a state in which the gate still
+/// holds an attempt.
 fn fila_viva_entrega(fila: &serde_json::Value) -> bool {
     let estado = fila
         .get("estado")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
-    matches!(estado, "encolado" | "corriendo" | "espera" | "esperando")
+    relay_gate::cola::VIVOS_O_ESPERA.contains(&estado)
         && !fila
             .get("tipo")
             .and_then(serde_json::Value::as_str)
@@ -766,7 +765,7 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
             ts = e.abierta_ts,
             quieto = e.quieto_desde(),
         ),
-        Accion::PrOwed if es_sistema(&e.de) => format!(
+        Accion::PrOwed if is_system_sender(&e.de) => format!(
             "[encargo] {id} de {de} sigue abierto desde {ts}. No se cierra respondiendo: \
              se cierra cuando la PR registre un head nuevo, se mergee o se cierre. \
              Si te traba, avisa al PO: {bloqueo}. El ack no lo cierra; escribirlo en tu turno \
@@ -780,7 +779,7 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
         // names it. The commitment closes on the event its object names
         // (the green gate run for a `gate-test:` one); blockers go to the
         // PO as `[bloqueo]` citing the id.
-        Accion::Question if es_sistema(&e.de) => {
+        Accion::Question if is_system_sender(&e.de) => {
             let evento = match e.objeto.as_deref() {
                 Some(objeto) => format!("el gate registre su hecho (--objeto {objeto})"),
                 None => "su hecho quede registrado".to_string(),

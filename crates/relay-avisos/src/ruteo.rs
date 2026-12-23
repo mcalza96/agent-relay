@@ -7,6 +7,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use relay_notify::format::is_system_sender;
+
 use crate::Error;
 
 /// The four authorized message classes travel as an enum; the routing table
@@ -278,26 +280,6 @@ mod pruebas {
     }
 }
 
-/// Senders of the system (`messaging.store.SISTEMA`): their wake rule is the class mode.
-pub const SISTEMA: [&str; 17] = [
-    "check",
-    "wake",
-    "barrido",
-    "lanzador",
-    "registrar-pr",
-    "vigilante",
-    "vigia",
-    "gate-cola",
-    "mergear",
-    "aprobar",
-    "dev_worktree",
-    "pr-watch",
-    "motor",
-    "main-rojo",
-    "relay",
-    "lanzables",
-    "tablero",
-];
 const DESPIERTAN: [&str; 8] = [
     "encargo",
     "decisión-dueño",
@@ -346,12 +328,6 @@ pub fn etiqueta(texto: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Whether `sender` is a system sender (its messages are never answered).
-#[must_use]
-pub fn es_sistema(sender: &str) -> bool {
-    SISTEMA.contains(&sender)
-}
-
 /// The class of a system notice whose writer names none, by its label:
 /// `[bloqueo]` blocks, `[al-dueño]` goes to the owner, `[encargo]` asks
 /// for an action; anything else is a result that waits to be read.
@@ -380,14 +356,14 @@ pub fn marcado(texto: &str) -> String {
 /// A person or PM message is never silent by this rule.
 #[must_use]
 pub fn es_silencioso(texto: &str, sender: &str) -> bool {
-    es_sistema(sender) && !despierta_por_modo(clase_de(texto).as_deref())
+    is_system_sender(sender) && !despierta_por_modo(clase_de(texto).as_deref())
 }
 
 /// `messaging.store.despierta`: does a message to a mailbox wake it?
 /// System senders follow the class mode; people and the PO, the label.
 #[must_use]
 pub fn despierta(texto: &str, sender: &str) -> bool {
-    if SISTEMA.contains(&sender) {
+    if is_system_sender(sender) {
         return despierta_por_modo(clase_de(texto).as_deref());
     }
     let etiqueta = etiqueta(texto);
@@ -437,6 +413,8 @@ mod tests_despierta {
     #[test]
     fn system_senders_follow_the_class_mode_and_fail_closed() {
         assert!(!despierta("[encargo] sin clase", "gate-cola"));
+        assert!(!despierta("[bloqueo] sin clase", "detener"));
+        assert!(despierta("[bloqueo] no paró {clase:bloqueo}", "detener"));
     }
 
     #[test]
