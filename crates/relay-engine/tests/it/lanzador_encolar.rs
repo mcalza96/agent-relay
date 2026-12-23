@@ -596,3 +596,76 @@ fn retry_refuses_under_a_live_dev_without_discarding() {
     assert_eq!(cola(&m.root, ".json"), vec![format!("{viejo}.json")]);
     assert_eq!(fila(&m.root, &viejo)["status"], json!("lanzado"));
 }
+
+/// Writes the board with the one row of `ticket`.
+fn board(m: &Mundo, ticket: &str, depends: &str, note: &str) -> PathBuf {
+    let gestion = m.root.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+    std::fs::write(
+        gestion.join("epic-x/STATUS.md"),
+        format!(
+            "| Ticket | PM | Depende | Estado | Nota |\n|---|---|---|---|---|\n\
+             | {ticket} uno | PM-x | {depends} | pending 2026-12-20 | {note} |\n"
+        ),
+    )
+    .unwrap();
+    gestion
+}
+
+/// LANZAR-RESPETA-ESPERA: a launch by hand and `lanzables` answer the same
+/// for a held row, and an owner exception cited in it lifts the hold.
+#[test]
+fn a_held_row_refuses_the_launch_as_lanzables_does() {
+    for (depends, note, hold) in [
+        ("—", "NO lanzar", Some("marca «NO lanzar»")),
+        ("espera: merge:#12", "—", Some("espera: merge:#12")),
+        ("—", "NO lanzar; [decisión-dueño] M-7", None),
+        ("espera: merge:#12", "decisiones/ya.md", None),
+        ("—", "—", None),
+    ] {
+        let m = mundo();
+        let gestion = board(&m, "T-1", depends, note);
+        let rows = relay_engine::proyeccion::lanzables(&relay_engine::proyeccion::Entrada {
+            gestion: &gestion,
+            casa: None,
+            ahora_min: None,
+            estados: None,
+        });
+        assert_eq!(rows.len(), 1, "{depends} | {note}");
+        assert_eq!(rows[0].motivo.as_deref(), hold, "{depends} | {note}");
+        assert_eq!(rows[0].espera_ajena, hold.is_some(), "{depends} | {note}");
+
+        let launched = encolar(&pedido(&m, m.prompt.to_str().unwrap(), false, None), &Caido);
+        match hold {
+            Some(reason) => {
+                let err = launched.unwrap_err();
+                assert!(err.contains(reason) && err.contains("quita la"), "{err}");
+                assert!(err.contains("[decisión-dueño] M-NNN"), "{err}");
+                assert!(cola(&m.root, ".json").is_empty(), "nothing queued");
+            }
+            None => assert_eq!(
+                cola(&m.root, ".json"),
+                vec![format!("{}.json", launched.unwrap())]
+            ),
+        }
+    }
+}
+
+/// The hold is only for a new order: `--retry`, the motor's rework and a
+/// ticket without a row launch as before.
+#[test]
+fn a_hold_leaves_retry_rework_and_a_rowless_ticket_alone() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    board(&m, "T-2", "—", "NO lanzar");
+    let first = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
+    board(&m, "T-1", "espera: merge:#12", "NO lanzar");
+    let mut rework = pedido(&m, p, false, None);
+    rework.rework = Some(&first);
+    assert_eq!(encolar(&rework, &Caido).as_deref(), Ok(first.as_str()));
+
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    board(&m, "T-1", "espera: merge:#12", "NO lanzar");
+    encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap();
+}

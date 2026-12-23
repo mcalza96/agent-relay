@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::lanzables::evaluar::Proyeccion;
-use relay_engine_base::lanzables::espera::resolver_espera;
+use relay_engine_base::lanzables::espera::{resolver_espera, Espera};
 use relay_engine_base::proyeccion::status::{celda, estado_escrito, tickets_de_status};
 
 use crate::proyeccion::cupo::cupo_de;
@@ -104,17 +104,27 @@ impl Reunion {
         let mut proyeccion = self.proyeccion.clone();
         if ahora_min.is_some() {
             for c in &mut proyeccion.candidatos {
-                (c.espera, c.avisar) = resolver_espera(
-                    &c.depende,
-                    &proyeccion.cerrados,
-                    &self.conocidos,
-                    &self.merges,
-                    &self.decisiones,
-                    ahora_min,
-                );
+                (c.espera, c.avisar) = self.resolve_waits(&c.depende, ahora_min);
             }
         }
         proyeccion
+    }
+
+    /// The `espera:` conditions of a `Depends on` cell, resolved against
+    /// this view at `ahora_min`, and its `al-cumplirse:` target.
+    pub(crate) fn resolve_waits(
+        &self,
+        depende: &str,
+        ahora_min: Option<u32>,
+    ) -> (Vec<Espera>, Option<String>) {
+        resolver_espera(
+            depende,
+            &self.proyeccion.cerrados,
+            &self.conocidos,
+            &self.merges,
+            &self.decisiones,
+            ahora_min,
+        )
     }
 
     /// Tickets closed for dependency filtering (see

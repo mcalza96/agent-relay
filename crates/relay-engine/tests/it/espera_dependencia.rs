@@ -178,6 +178,22 @@ fn an_open_predecessor_queues_and_a_closed_one_releases() {
     assert!(mensajes(&m.root, "PO").is_empty(), "still no message");
 }
 
+/// LANZAR-RESPETA-ESPERA: a hold written on the row after queueing never
+/// refuses the queued order; its predecessor alone releases it.
+#[test]
+fn a_hold_added_later_does_not_refuse_a_queued_order() {
+    let m = mundo();
+    let id = encolar_b(&m);
+    status(&m, "pending", "depende: A; espera: merge:#12", "NO lanzar");
+    assert!(decidir(&m, &id), "A open: B still waits");
+    recibo(&m.root, "A", "closed");
+    assert!(!decidir(&m, &id), "A closed: B is released");
+    assert_eq!(
+        relay_engine::launch_check::rechazo_de_pedido(&m.gestion, &id, Some("B"), false),
+        None
+    );
+}
+
 /// C2: a discarded predecessor keeps B queued and one `[decisión]` names it.
 #[test]
 fn a_discarded_predecessor_keeps_the_order_and_asks_once() {
