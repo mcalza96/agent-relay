@@ -442,9 +442,10 @@ pub fn uninstall_service(spec: &ServiceSpec) -> Result<(), String> {
 /// What the service machinery says about one installed service: the
 /// service file is written (`instalado`) and the platform holds the
 /// service (`encendido`: a loaded launchd label, an active systemd
-/// unit, an existing Task Scheduler task). The one status reading
-/// `relay motor` already makes at install time, exposed read-only so
-/// `relay setup --check` never grows a second one.
+/// unit, a running Task Scheduler task — created is not running).
+/// The one status reading `relay motor` already makes at install
+/// time, exposed read-only so `relay setup --check` never grows a
+/// second one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EstadoServicio {
     pub instalado: bool,
@@ -453,9 +454,10 @@ pub struct EstadoServicio {
 
 /// Reads [`EstadoServicio`] of `spec` through the same platform probes
 /// the install path uses to prove a load (`etiqueta_cargada`,
-/// `systemctl is-active`, `service_exists_windows`) plus the service
-/// file each platform writes. Read-only: nothing is loaded, started
-/// or written.
+/// `systemctl is-active`, `service_exists_windows` for existence and
+/// `service_running_windows` for running) plus the service file
+/// each platform writes. Read-only: nothing is loaded, started or
+/// written.
 #[must_use]
 pub fn estado_servicio(spec: &ServiceSpec) -> EstadoServicio {
     #[cfg(target_os = "macos")]
@@ -485,7 +487,7 @@ pub fn estado_servicio(spec: &ServiceSpec) -> EstadoServicio {
         let existe = service_exists_windows(&spec.label);
         EstadoServicio {
             instalado: existe,
-            encendido: existe,
+            encendido: existe && service_running_windows(&spec.label),
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -724,7 +726,10 @@ fn task_xml(spec: &ServiceSpec) -> Result<String, String> {
     if let Some(log) = &spec.log {
         linea.push_str(&format!(" >> \"{}\" 2>&1", log.display()));
     }
-    let argumentos = xml_escape(&linea);
+    // Without `/C` cmd ignores the line and opens an idle interactive
+    // interpreter, so the task never runs its command. With `/S`, cmd
+    // strips only the first and last quote of `/C "<linea>"`.
+    let argumentos = xml_escape(&format!("/D /S /C \"{linea}\""));
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -774,6 +779,75 @@ fn utf16le_with_bom(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// Arguments to start the task right after creating it: on demand is
+/// allowed by the definition (`AllowStartOnDemand`), and
+/// `MultipleInstancesPolicy` `IgnoreNew` keeps a reinstall from
+/// doubling a motor that is already up.
+#[cfg(any(windows, test))]
+fn schtasks_arrancar_args(label: &str) -> Vec<String> {
+    vec!["/Run".to_string(), "/TN".to_string(), label.to_string()]
+}
+
+/// Arguments to stop a running instance before recreating it, so the
+/// reinstall leaves the motor just written running — never the old
+/// one beside (or instead of) it.
+#[cfg(any(windows, test))]
+fn schtasks_detener_args(label: &str) -> Vec<String> {
+    vec!["/End".to_string(), "/TN".to_string(), label.to_string()]
+}
+
+/// `schtasks` failure text: what it printed, on either stream.
+#[cfg(any(windows, test))]
+fn texto_salida_schtasks(stdout: &[u8], stderr: &[u8]) -> String {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+    let stdout = stdout.trim();
+    let stderr = stderr.trim();
+    match (stdout.is_empty(), stderr.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => stdout.to_string(),
+        (true, false) => stderr.to_string(),
+        (false, false) => format!("{stdout}; {stderr}"),
+    }
+}
+
+/// `TASK_STATE_RUNNING` of the Task Scheduler state enum, as the
+/// number PowerShell prints for `[int](Get-ScheduledTask …).State`.
+/// A number, never the localized word (`Running`, `En ejecución`, …)
+/// `schtasks /Query` prints: the reading cannot depend on the
+/// language of the Windows installation.
+#[cfg(any(windows, test))]
+const CODIGO_ESTADO_CORRIENDO: i64 = 4;
+
+/// Arguments of the one PowerShell probe that reads the task state
+/// as that number. A label is a name, not code: single quotes are
+/// doubled, PowerShell's escape inside a single-quoted string.
+#[cfg(any(windows, test))]
+fn powershell_estado_args(label: &str) -> Vec<String> {
+    let escapada = label.replace('\'', "''");
+    vec![
+        "-NoProfile".to_string(),
+        "-NonInteractive".to_string(),
+        "-Command".to_string(),
+        format!(
+            "[int](Get-ScheduledTask -TaskName '{escapada}' -TaskPath '\\' \
+             -ErrorAction SilentlyContinue).State"
+        ),
+    ]
+}
+
+/// Whether a state probe output says the task is running. The bytes
+/// may arrive UTF-16LE (NUL between ASCII digits) when PowerShell's
+/// output is redirected, so NULs go first; anything that is not the
+/// running code — a word in any language, an empty answer, another
+/// state — reads as not running.
+#[cfg(any(windows, test))]
+fn corriendo_con_salida_estado(salida: &[u8]) -> bool {
+    let texto = String::from_utf8_lossy(salida);
+    let limpio: String = texto.chars().filter(|c| *c != '\0').collect();
+    limpio.trim().parse::<i64>() == Ok(CODIGO_ESTADO_CORRIENDO)
+}
+
 #[cfg(windows)]
 fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
     std::process::Command::new("schtasks")
@@ -782,8 +856,40 @@ fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
         .map_err(|e| format!("cannot run schtasks ({e})"))
 }
 
+/// Top (bound) for waiting out a stop before recreating the task:
+/// starting over a still-dying instance would be ignored as a
+/// second instance and leave nothing running once the old one ends.
+#[cfg(windows)]
+const ESPERA_DETENER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits, with a top, for `label` to leave the running state.
+#[cfg(windows)]
+fn esperar_tarea_detenida(label: &str) -> Result<(), String> {
+    let inicio = std::time::Instant::now();
+    while service_running_windows(label) {
+        if inicio.elapsed() >= ESPERA_DETENER {
+            return Err(format!(
+                "schtasks /End did not stop {label} within {}s",
+                ESPERA_DETENER.as_secs()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn install_service_windows(spec: &ServiceSpec) -> Result<(), String> {
+    // Stop a running instance first (best-effort: `/End` fails when
+    // the task exists but is not running) and wait it out, so a
+    // reinstall leaves exactly one motor — the one just written —
+    // instead of the old definition still running over the new task.
+    if service_exists_windows(&spec.label) {
+        let detener = schtasks_detener_args(&spec.label);
+        let refs: Vec<&str> = detener.iter().map(String::as_str).collect();
+        let _ = schtasks(&refs);
+        esperar_tarea_detenida(&spec.label)?;
+    }
     let xml = utf16le_with_bom(&task_xml(spec)?);
     let ruta = std::env::temp_dir().join(format!("relay-service-{}.xml", std::process::id()));
     std::fs::write(&ruta, xml).map_err(|e| format!("cannot write {} ({e})", ruta.display()))?;
@@ -797,13 +903,26 @@ fn install_service_windows(spec: &ServiceSpec) -> Result<(), String> {
     ]);
     let _ = std::fs::remove_file(&ruta);
     let salida = salida?;
+    if !salida.status.success() {
+        return Err(format!(
+            "schtasks /Create failed for {}: {}",
+            spec.label,
+            String::from_utf8_lossy(&salida.stderr).trim()
+        ));
+    }
+    // Start it right away: creating the task alone would leave the
+    // motor dark until the next logon, saying nothing. A failed
+    // start names what `schtasks` answered.
+    let arrancar = schtasks_arrancar_args(&spec.label);
+    let refs: Vec<&str> = arrancar.iter().map(String::as_str).collect();
+    let salida = schtasks(&refs)?;
     if salida.status.success() {
         Ok(())
     } else {
         Err(format!(
-            "schtasks /Create failed for {}: {}",
+            "schtasks /Run failed for {}: {}",
             spec.label,
-            String::from_utf8_lossy(&salida.stderr).trim()
+            texto_salida_schtasks(&salida.stdout, &salida.stderr)
         ))
     }
 }
@@ -829,12 +948,28 @@ fn service_exists_windows(label: &str) -> bool {
     schtasks(&["/Query", "/TN", label]).is_ok_and(|salida| salida.status.success())
 }
 
+/// Whether the task is running — not merely created. `schtasks
+/// /Query` prints that state as a localized word, so the reading goes
+/// through PowerShell's numeric state instead (see
+/// [`powershell_estado_args`]); a probe that cannot run, or that
+/// finds no task, reads as not running.
+#[cfg(windows)]
+fn service_running_windows(label: &str) -> bool {
+    let args = powershell_estado_args(label);
+    let salida = std::process::Command::new("powershell.exe")
+        .args(&args)
+        .output();
+    salida.is_ok_and(|salida| corriendo_con_salida_estado(&salida.stdout))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::{
-        motor_spec, self_hosted_para_instalar, systemd_unit_from_spec, systemd_unit_path, task_xml,
-        utf16le_with_bom, valor_self_hosted, ServiceSpec,
+        corriendo_con_salida_estado, motor_spec, powershell_estado_args, schtasks_arrancar_args,
+        schtasks_detener_args, self_hosted_para_instalar, systemd_unit_from_spec,
+        systemd_unit_path, task_xml, texto_salida_schtasks, utf16le_with_bom, valor_self_hosted,
+        ServiceSpec,
     };
 
     #[test]
@@ -923,10 +1058,35 @@ mod tests {
         assert!(xml.contains("<RestartOnFailure>"), "{xml}");
         assert!(xml.contains("<Count>3</Count>"), "{xml}");
         assert!(
+            xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"),
+            "{xml}"
+        );
+        assert!(
             xml.contains("set &quot;AGENT_RELAY_DIR=C:\\relay&quot;"),
             "{xml}"
         );
         assert!(xml.contains("&gt;&gt;"), "{xml}");
+    }
+
+    #[test]
+    fn task_xml_arguments_run_line_via_cmd_c_with_env_and_log() {
+        let spec = ServiceSpec {
+            label: "cl.jitdata.relay.motor".to_string(),
+            command: vec!["C:\\relay\\relay.exe".to_string(), "motor".to_string()],
+            env: vec![
+                ("AGENT_RELAY_DIR".to_string(), "C:\\relay".to_string()),
+                ("PATH".to_string(), "C:\\Windows".to_string()),
+            ],
+            log: Some(std::path::PathBuf::from("C:\\relay\\motor.log")),
+        };
+        let xml = task_xml(&spec).expect("xml");
+        assert!(xml.contains("<Command>cmd.exe</Command>"), "{xml}");
+        assert!(
+            xml.contains(
+                r#"<Arguments>/D /S /C &quot;set &quot;AGENT_RELAY_DIR=C:\relay&quot;&amp;&amp; set &quot;PATH=C:\Windows&quot;&amp;&amp; &quot;C:\relay\relay.exe&quot; &quot;motor&quot; &gt;&gt; &quot;C:\relay\motor.log&quot; 2&gt;&amp;1&quot;</Arguments>"#
+            ),
+            "{xml}"
+        );
     }
 
     #[test]
@@ -954,26 +1114,256 @@ mod tests {
         assert_eq!(String::from_utf16(&units).expect("utf16"), xml);
     }
 
-    /// Windows: create the task, query it, delete it (the motor spec in
-    /// harmless form: `cmd /C exit 0` under a throwaway label).
+    #[test]
+    fn schtasks_run_and_end_command_text() {
+        let etiqueta = "cl.jitdata.relay.motor";
+        assert_eq!(
+            schtasks_arrancar_args(etiqueta),
+            vec!["/Run".to_string(), "/TN".to_string(), etiqueta.to_string()]
+        );
+        assert_eq!(
+            schtasks_detener_args(etiqueta),
+            vec!["/End".to_string(), "/TN".to_string(), etiqueta.to_string()]
+        );
+    }
+
+    #[test]
+    fn schtasks_failure_text_names_its_output() {
+        assert_eq!(
+            texto_salida_schtasks(b"attempted", b"  ERROR: denied\n"),
+            "attempted; ERROR: denied"
+        );
+        assert_eq!(
+            texto_salida_schtasks(b"", b"ERROR: denied"),
+            "ERROR: denied"
+        );
+        assert_eq!(texto_salida_schtasks(b"attempted", b""), "attempted");
+        assert_eq!(texto_salida_schtasks(b" ", b"\n"), "");
+    }
+
+    #[test]
+    fn windows_state_reading_uses_numeric_code_not_localized_text() {
+        let args = powershell_estado_args("cl.jitdata.relay.motor");
+        assert_eq!(args[..3], ["-NoProfile", "-NonInteractive", "-Command"]);
+        let script = &args[3];
+        assert!(script.contains("[int](Get-ScheduledTask"), "{script}");
+        assert!(
+            script.contains("-TaskName 'cl.jitdata.relay.motor'"),
+            "{script}"
+        );
+        assert!(!script.contains("Running"), "{script}");
+        // A quote in a label is data, doubled — never code.
+        let args = powershell_estado_args("a'b");
+        assert!(args[3].contains("-TaskName 'a''b'"), "{}", args[3]);
+
+        // The running code, as text or UTF-16LE bytes, and only it.
+        assert!(corriendo_con_salida_estado(b"4"));
+        assert!(corriendo_con_salida_estado(b"4\r\n"));
+        assert!(corriendo_con_salida_estado(b"4\0"));
+        assert!(!corriendo_con_salida_estado(b"3"));
+        assert!(!corriendo_con_salida_estado(b"0"));
+        assert!(!corriendo_con_salida_estado(b""));
+        assert!(!corriendo_con_salida_estado("Running".as_bytes()));
+        assert!(!corriendo_con_salida_estado("En ejecución".as_bytes()));
+    }
+
+    /// A long-running throwaway spec for the Windows round trip: each
+    /// start appends its own PID to `pid_file` and then sleeps, so the
+    /// test can count live instances by PID. The label is its own
+    /// (unique per test and run) and is always deleted by the guard.
+    #[cfg(windows)]
+    fn spec_tarea_larga_windows(sufijo: &str) -> (ServiceSpec, std::path::PathBuf) {
+        let pid = std::process::id();
+        let label = format!("cl.jitdata.relay.motor.test{pid}{sufijo}");
+        let pid_file = std::env::temp_dir().join(format!("relay-motor-test-{pid}{sufijo}.txt"));
+        let _ = std::fs::remove_file(&pid_file);
+        let script = format!(
+            "[IO.File]::AppendAllText('{}', $PID.ToString() + [char]10); \
+             Start-Sleep -Seconds 45",
+            pid_file.display()
+        );
+        (
+            ServiceSpec {
+                label,
+                command: vec![
+                    "powershell.exe".to_string(),
+                    "-NoProfile".to_string(),
+                    "-Command".to_string(),
+                    script,
+                ],
+                env: Vec::new(),
+                log: None,
+            },
+            pid_file,
+        )
+    }
+
+    /// Deletes the throwaway task (stopping it first) and its PID file
+    /// on every exit path, panic included.
+    #[cfg(windows)]
+    struct LimpiezaTareaWindows {
+        spec: ServiceSpec,
+        pid_file: std::path::PathBuf,
+    }
+
+    #[cfg(windows)]
+    impl Drop for LimpiezaTareaWindows {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("schtasks")
+                .args(["/End", "/TN", &self.spec.label])
+                .output();
+            let _ = super::uninstall_service(&self.spec);
+            let _ = std::fs::remove_file(&self.pid_file);
+        }
+    }
+
+    #[cfg(windows)]
+    fn esperar_hasta<F: FnMut() -> bool>(mut condicion: F, limite: std::time::Duration) -> bool {
+        let inicio = std::time::Instant::now();
+        loop {
+            if condicion() {
+                return true;
+            }
+            if inicio.elapsed() >= limite {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    #[cfg(windows)]
+    fn pid_vivo(pid: u32) -> bool {
+        let salida = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output();
+        let Ok(salida) = salida else {
+            return false;
+        };
+        let texto = String::from_utf8_lossy(&salida.stdout);
+        let buscado = pid.to_string();
+        texto.lines().any(|linea| {
+            linea
+                .split(',')
+                .nth(1)
+                .is_some_and(|campo| campo.trim().trim_matches('"') == buscado)
+        })
+    }
+
+    #[cfg(windows)]
+    fn pids_vivos(pid_file: &std::path::Path) -> Vec<u32> {
+        let Ok(texto) = std::fs::read_to_string(pid_file) else {
+            return Vec::new();
+        };
+        let mut vivos: Vec<u32> = texto
+            .lines()
+            .filter_map(|linea| linea.trim().parse::<u32>().ok())
+            .filter(|pid| pid_vivo(*pid))
+            .collect();
+        vivos.sort_unstable();
+        vivos.dedup();
+        vivos
+    }
+
+    /// Windows round trip: install (the task starts), verify it is
+    /// running, reinstall with it running (exactly one live instance
+    /// stays), stop it (created reads installed, not running), delete.
     #[test]
     #[cfg(windows)]
     fn task_round_trips_create_query_delete() {
-        use super::{install_service, service_exists_windows, uninstall_service};
-        let spec = ServiceSpec {
-            label: format!("cl.jitdata.relay.motor.test{}", std::process::id()),
-            command: vec![
-                "cmd.exe".to_string(),
-                "/C".to_string(),
-                "exit 0".to_string(),
-            ],
-            env: Vec::new(),
-            log: None,
+        use super::{estado_servicio, install_service, service_exists_windows, uninstall_service};
+        let (spec, pid_file) = spec_tarea_larga_windows("a");
+        let _limpieza = LimpiezaTareaWindows {
+            spec: spec.clone(),
+            pid_file: pid_file.clone(),
         };
         let _ = uninstall_service(&spec);
-        install_service(&spec).expect("create the task");
+        install_service(&spec).expect("create and start the task");
         assert!(service_exists_windows(&spec.label), "the task queries back");
+        assert!(
+            esperar_hasta(
+                || estado_servicio(&spec).encendido,
+                std::time::Duration::from_secs(20),
+            ),
+            "the task is running right after install"
+        );
+        assert!(
+            esperar_hasta(
+                || pids_vivos(&pid_file).len() == 1,
+                std::time::Duration::from_secs(20),
+            ),
+            "exactly one instance started: {:?}",
+            pids_vivos(&pid_file)
+        );
+
+        install_service(&spec).expect("reinstall over the running task");
+        assert!(
+            esperar_hasta(
+                || pids_vivos(&pid_file).len() == 1 && estado_servicio(&spec).encendido,
+                std::time::Duration::from_secs(20),
+            ),
+            "reinstalling leaves exactly one running instance: {:?}",
+            pids_vivos(&pid_file)
+        );
+
+        let _ = std::process::Command::new("schtasks")
+            .args(["/End", "/TN", &spec.label])
+            .output();
+        assert!(
+            esperar_hasta(
+                || {
+                    let estado = estado_servicio(&spec);
+                    estado.instalado && !estado.encendido
+                },
+                std::time::Duration::from_secs(20),
+            ),
+            "a created-but-stopped task reads installed and not running"
+        );
+
         uninstall_service(&spec).expect("delete the task");
         assert!(!service_exists_windows(&spec.label), "the task is gone");
+        let estado = estado_servicio(&spec);
+        assert!(!estado.instalado && !estado.encendido, "{estado:?}");
+    }
+
+    /// The reading behind `relay setup --check`'s motor row: a task
+    /// that exists but is not running is installed and off, never
+    /// conflated into running.
+    #[test]
+    #[cfg(windows)]
+    fn task_created_but_not_running_reads_installed_and_off() {
+        use super::{estado_servicio, install_service, uninstall_service};
+        let (spec, pid_file) = spec_tarea_larga_windows("b");
+        let _limpieza = LimpiezaTareaWindows {
+            spec: spec.clone(),
+            pid_file,
+        };
+        let _ = uninstall_service(&spec);
+        install_service(&spec).expect("create and start the task");
+        assert!(
+            esperar_hasta(
+                || estado_servicio(&spec).encendido,
+                std::time::Duration::from_secs(20),
+            ),
+            "the task is running after install"
+        );
+        let _ = std::process::Command::new("schtasks")
+            .args(["/End", "/TN", &spec.label])
+            .output();
+        assert!(
+            esperar_hasta(
+                || {
+                    let estado = estado_servicio(&spec);
+                    estado.instalado && !estado.encendido
+                },
+                std::time::Duration::from_secs(20),
+            ),
+            "after /End the task still exists but is not running"
+        );
+        let estado = estado_servicio(&spec);
+        assert_eq!(
+            (estado.instalado, estado.encendido),
+            (true, false),
+            "{estado:?}"
+        );
     }
 }
