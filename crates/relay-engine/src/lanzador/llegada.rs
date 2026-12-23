@@ -4,6 +4,7 @@
 //! own queue; before taking a slot it lets the older requests of the others
 //! go first, as many as there are free slots.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::elegir::{cola_pendiente, default_dev_harness, Candidato};
@@ -19,8 +20,9 @@ struct Esperando {
 }
 
 /// The dev requests of `gestion` that would launch with a free slot. One the
-/// launcher would skip or refuse (a paused project, a blocked request, an
-/// open dependency, an exhausted harness) never holds the line for others.
+/// launcher would skip or refuse (a paused project, a project whose motor
+/// is off, a blocked request, an open dependency, an exhausted harness)
+/// never holds the line for others.
 ///
 /// TURNO-NO-RETENIDO: expiry is not judged here. This list answers
 /// «would launch with a free slot» for the asking project itself, and
@@ -33,6 +35,12 @@ fn esperando(gestion: &Path) -> Vec<Esperando> {
     if pausado(gestion) || relay_engine_base::despertar_cuota::pausa(&inbox).is_some() {
         return Vec::new();
     }
+    // The project of a request is the one it names, else the repo the
+    // registry pairs with this gestion. A request with neither keeps
+    // counting: no project is known to have its motor off.
+    let repo_registro = relay_core::entorno::agent_relay_dir()
+        .and_then(|casa| relay_config::repo_de_registro(gestion, &casa).map(PathBuf::from));
+    let mut motor: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let marcas = relay_engine_base::despertar_cuota::marcas(&inbox);
     let agotado = |c: &Candidato| {
         !marcas.is_empty()
@@ -43,6 +51,18 @@ fn esperando(gestion: &Path) -> Vec<Esperando> {
     };
     cola_pendiente(&inbox)
         .iter()
+        .filter(|c| {
+            let proyecto = c
+                .campo("project")
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| repo_registro.clone());
+            proyecto.is_none_or(|p| {
+                *motor
+                    .entry(p.clone())
+                    .or_insert_with(|| relay_config::motor_encendido(&p))
+            })
+        })
         .filter(|c| !crate::revisores::es_revision(&c.datos))
         .filter(|c| c.campo("status") != Some("blocked"))
         .filter(|c| !agotado(c))

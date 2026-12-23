@@ -314,6 +314,11 @@ pub fn estado(args: &[String]) -> i32 {
     let (devs, tope_devs) = lane(relay_engine_base::cupo::Tipo::Dev);
     let (revisores, tope_revisores) = lane(relay_engine_base::cupo::Tipo::Revisor);
     println!("cupo: devs {devs}/{tope_devs} · revisores {revisores}/{tope_revisores}");
+    // The same motivo the motor pass logs when the motor is off and
+    // requests are queued: estado says why the queue does not move.
+    if let Some(linea) = linea_motor_apagado(ruta, &gestion) {
+        println!("{linea}");
+    }
     // MAPA-PREPARAR §4: the technical role sees, after its section,
     // one `Mapa: <listo> falta (<motivo>)` line per map tool still
     // missing after the last attempt. The project is the one named
@@ -341,6 +346,37 @@ pub fn estado(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+/// The motor-off motivo when `gestion` has requests queued and the
+/// project behind them has its motor off: the project is the one a
+/// queued request names, else the repo the registry pairs with the
+/// gestion, else `ruta` itself when it carries the project config.
+pub(crate) fn linea_motor_apagado(ruta: &Path, gestion: &Path) -> Option<String> {
+    let inbox = gestion.join("inbox");
+    let cola = relay_engine::lanzador::elegir::cola_pendiente(&inbox);
+    if cola.is_empty() {
+        return None;
+    }
+    let proyecto = cola
+        .iter()
+        .find_map(|c| {
+            c.campo("project")
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            relay_core::entorno::agent_relay_dir()
+                .and_then(|casa| relay_config::repo_de_registro(gestion, &casa).map(PathBuf::from))
+        })
+        .or_else(|| {
+            let tiene_config = ruta.join(relay_config::proyecto::RUTA_CONFIG).is_file()
+                || ruta.join(relay_config::proyecto::RUTA_LOCAL).is_file()
+                || ruta.join(".agent-relay").is_dir();
+            tiene_config.then(|| ruta.to_path_buf())
+        })?;
+    (!relay_config::motor_encendido(&proyecto))
+        .then(|| relay_config::motivo_motor_apagado(&proyecto))
 }
 
 fn uso_estado() -> i32 {
@@ -392,4 +428,58 @@ fn estado_json(gestion: &Path) -> String {
         }));
     }
     serde_json::json!({"tickets": tickets}).to_string()
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn mundo(config: &str, encolar: bool) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = tmp.path().join("repo");
+        let gestion = tmp.path().join("repo-gestion");
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(repo.join(".agent-relay")).expect("config dir");
+        std::fs::write(repo.join(".agent-relay/proyecto.toml"), config).expect("config");
+        std::fs::create_dir_all(inbox.join(".lanzar")).expect("inbox");
+        if encolar {
+            let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+            let datos = serde_json::json!({
+                "id": "synth-9--20261221000000-1", "ticket": "synth-9",
+                "status": "pending", "retry": false,
+                "project": repo.to_string_lossy(),
+            });
+            base.execute(
+                "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.json', '2026-12-21T00:00:10Z')",
+                rusqlite::params!["synth-9--20261221000000-1", datos.to_string()],
+            )
+            .expect("fila");
+        }
+        (tmp, repo, gestion)
+    }
+
+    /// With requests queued and the motor off, estado shows the same
+    /// motivo the motor pass logs; with the motor on, or with an empty
+    /// queue, it shows nothing.
+    #[test]
+    fn linea_motor_apagado_solo_con_cola_y_motor_apagado() {
+        let (_tmp, repo, gestion) = mundo("gate = \"true\"\n", true);
+        let linea = linea_motor_apagado(&repo, &gestion).expect("motivo");
+        assert!(linea.contains("motor apagado"), "{linea}");
+        assert!(linea.contains("motor = true"), "{linea}");
+        assert!(
+            linea.contains(
+                &repo
+                    .join(".agent-relay/proyecto.toml")
+                    .display()
+                    .to_string()
+            ),
+            "{linea}"
+        );
+        std::fs::write(repo.join(".agent-relay/proyecto.toml"), "motor = true\n").unwrap();
+        assert_eq!(linea_motor_apagado(&repo, &gestion), None);
+        let (_tmp2, repo2, gestion2) = mundo("gate = \"true\"\n", false);
+        assert_eq!(linea_motor_apagado(&repo2, &gestion2), None);
+    }
 }
