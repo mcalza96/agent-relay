@@ -59,6 +59,22 @@ fn listed_keys_win_and_the_rest_of_each_table_stays() {
 }
 
 #[test]
+fn local_toml_can_set_estado_en_sitio_over_the_versioned_file() {
+    let tmp = project(VERSIONED, "[estado]\nen_sitio = true\n");
+    let c = leer_estricto(tmp.path()).expect("en_sitio is a listed local key");
+    let estado = c.estado.expect("estado");
+    assert_eq!(estado["en_sitio"], true);
+    assert_eq!(estado["piloto"], false, "the versioned pilot stays off");
+    assert_eq!(estado["caches"][0], "target");
+    let clean = project(VERSIONED, "");
+    let c = leer_estricto(clean.path()).expect("reads");
+    assert!(
+        c.estado.expect("estado").get("en_sitio").is_none(),
+        "without local.toml nothing turns en_sitio on"
+    );
+}
+
+#[test]
 fn a_key_that_decides_a_merge_is_refused_or_ignored() {
     let clean = project(VERSIONED, "");
     let expected = leer(clean.path()).expect("reads").a_json().unwrap();

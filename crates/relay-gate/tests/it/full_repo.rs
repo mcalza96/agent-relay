@@ -1924,6 +1924,552 @@ fn the_gate_row_records_whether_the_tree_started_seeded() {
     assert_eq!(book(g.path())[1]["sembrado"], true);
 }
 
+fn en_sitio_state() -> State {
+    State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"], "en_sitio": true
+    })))
+    .unwrap()
+}
+
+fn pwd_of(output: &str) -> String {
+    output
+        .lines()
+        .find_map(|l| l.strip_prefix("PWD="))
+        .unwrap()
+        .to_string()
+}
+
+/// GATE-TARGET-EN-SITIO: two gate runs in a row take the same fixed
+/// path, the second sees the first run's cache, and only then is it
+/// seeded.
+#[test]
+fn en_sitio_reuses_the_fixed_path_and_marks_seeded_only_when_a_cache_was_kept() {
+    // No `.gitignore` for `target/`: a kept cache is not dirt either way.
+    let (r, g, head) = repo("", &[("Cargo.lock", "lock1\n")]);
+    let make = "echo PWD=$(pwd) && mkdir -p target/debug/deps \
+                && printf warm > target/debug/deps/marker";
+    let first = run(
+        &setup(r.path(), g.path(), &head, make, en_sitio_state()),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    assert!(!first.seeded, "a fresh fixed slot keeps no cache yet");
+
+    let check = "echo PWD=$(pwd) && \
+                 if test -f target/debug/deps/marker; then echo seeded-marker; fi; true";
+    let second = run(
+        &setup(r.path(), g.path(), &head, check, en_sitio_state()),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert_eq!(
+        pwd_of(&first.run.output),
+        pwd_of(&second.run.output),
+        "the fixed path is reused: {}",
+        second.run.output
+    );
+    assert!(second.seeded, "a kept non-empty cache seeds the run");
+    assert!(second.run.output.contains("seeded-marker"));
+}
+
+/// GATE-TARGET-EN-SITIO: a loose file, `target/tmp`, `target/nextest`
+/// and the previous JUnit do not reach the next run, while the
+/// compilation cache does.
+#[test]
+fn en_sitio_drops_loose_tmp_nextest_and_junit_leftovers_before_the_phases() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let mut first_setup = setup(
+        r.path(),
+        g.path(),
+        &head,
+        "echo PWD=$(pwd) && printf loose > suelto.txt \
+         && mkdir -p target/tmp target/nextest target/debug/deps r \
+         && printf x > target/tmp/rest && printf x > target/nextest/rest \
+         && printf warm > target/debug/deps/marker && cp fx/pass.xml r/a.xml",
+        en_sitio_state(),
+    );
+    first_setup.junit = vec!["r/a.xml".to_string()];
+    let first = run(&first_setup, &GitCli, true).unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+
+    let mut second_setup = setup(
+        r.path(),
+        g.path(),
+        &head,
+        "echo PWD=$(pwd) && \
+         if test ! -e suelto.txt; then echo loose-gone; fi; \
+         if test ! -e target/tmp/rest; then echo tmp-gone; fi; \
+         if test ! -e target/nextest/rest; then echo nextest-gone; fi; \
+         if test ! -e r/a.xml; then echo junit-gone; fi; \
+         if test -f target/debug/deps/marker; then echo cache-kept; fi; true",
+        en_sitio_state(),
+    );
+    second_setup.junit = vec!["r/a.xml".to_string()];
+    let second = run(&second_setup, &GitCli, true).unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert_eq!(pwd_of(&first.run.output), pwd_of(&second.run.output));
+    for gone in [
+        "loose-gone",
+        "tmp-gone",
+        "nextest-gone",
+        "junit-gone",
+        "cache-kept",
+    ] {
+        assert!(
+            second.run.output.contains(gone),
+            "{gone}: {}",
+            second.run.output
+        );
+    }
+    assert!(second.seeded);
+}
+
+/// GATE-TARGET-EN-SITIO: changing a `clave` file empties the kept
+/// caches; the new clave is then the one kept for the next run.
+#[test]
+fn en_sitio_empties_the_cache_when_a_clave_file_changes() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let make = "mkdir -p target/debug/deps && printf warm > target/debug/deps/marker";
+    let first = run(
+        &setup(r.path(), g.path(), &head, make, en_sitio_state()),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+
+    std::fs::write(r.path().join("app/Cargo.lock"), "lock2\n").unwrap();
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "lock2"]).unwrap();
+    let head2 = r.git(&["rev-parse", "HEAD"]).unwrap();
+
+    let check_and_remake = "if test ! -f target/debug/deps/marker; then echo cache-emptied; fi; \
+                            mkdir -p target/debug/deps && printf warm > target/debug/deps/marker";
+    let second = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head2,
+            check_and_remake,
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert!(second.run.output.contains("cache-emptied"));
+    assert!(!second.seeded, "an emptied cache seeds nothing");
+
+    let third = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head2,
+            "if test -f target/debug/deps/marker; then echo cache-kept; fi; true",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(third.run.code, 0, "{}", third.run.output);
+    assert!(third.run.output.contains("cache-kept"));
+    assert!(third.seeded, "the new clave is recorded for the next run");
+}
+
+/// GATE-TARGET-EN-SITIO: past the (injectable) size ceiling the kept
+/// caches are emptied; at or under it they are kept.
+#[test]
+fn en_sitio_empties_the_cache_when_it_passes_the_injected_size_ceiling() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let mut small = en_sitio_state();
+    small.cache_max_bytes = 4;
+    let first = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "mkdir -p target/debug/deps && printf 0123456789 > target/debug/deps/marker",
+            small.clone(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+
+    let second = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "if test ! -f target/debug/deps/marker; then echo cache-emptied; fi; \
+             mkdir -p target/debug/deps && printf x > target/debug/deps/marker",
+            small.clone(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert!(second.run.output.contains("cache-emptied"));
+    assert!(!second.seeded);
+
+    let third = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "if test -f target/debug/deps/marker; then echo cache-kept; fi; true",
+            small,
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(third.run.code, 0, "{}", third.run.output);
+    assert!(third.run.output.contains("cache-kept"));
+    assert!(third.seeded, "one byte is under the injected ceiling");
+}
+
+/// GATE-TARGET-EN-SITIO: when the previous run's `clave` fingerprint
+/// cannot be checked (its record is gone), the caches are emptied.
+#[test]
+fn en_sitio_empties_the_cache_when_the_clave_cannot_be_checked() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let first = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "mkdir -p target/debug/deps && printf warm > target/debug/deps/marker",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    let record = relay_gate::tree::warm_root(&r.path().join("app")).join("0.clave-en-sitio.txt");
+    assert!(
+        record.is_file(),
+        "the first run records the clave fingerprint"
+    );
+    std::fs::remove_file(&record).unwrap();
+
+    let second = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "if test ! -f target/debug/deps/marker; then echo cache-emptied; fi; true",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert!(second.run.output.contains("cache-emptied"));
+    assert!(!second.seeded);
+}
+
+/// GATE-TARGET-EN-SITIO: a busy fixed slot is never shared — the run
+/// takes another slot — and with no slot free the gate uses its
+/// temporary tree, as today.
+#[test]
+fn en_sitio_busy_slot_takes_another_path_and_no_free_slot_uses_a_temp_tree() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let p = r.path().join("app");
+    let first = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && mkdir -p target/debug/deps \
+             && printf warm > target/debug/deps/marker",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    let first_pwd = pwd_of(&first.run.output);
+
+    let root = relay_gate::tree::warm_root(&p);
+    let mut busy: Vec<std::fs::File> = Vec::new();
+    for i in 0..relay_gate::tree::SLOTS {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join(format!("{i}.lock")))
+            .unwrap();
+        file.lock().unwrap();
+        busy.push(file);
+        if i == 0 {
+            let second = run(
+                &setup(
+                    r.path(),
+                    g.path(),
+                    &head,
+                    "echo PWD=$(pwd) && \
+                     if test ! -f target/debug/deps/marker; then echo no-shared-cache; fi; true",
+                    en_sitio_state(),
+                ),
+                &GitCli,
+                true,
+            )
+            .unwrap();
+            assert_eq!(second.run.code, 0, "{}", second.run.output);
+            let second_pwd = pwd_of(&second.run.output);
+            assert_ne!(second_pwd, first_pwd, "a busy slot is not shared");
+            assert!(
+                second_pwd.contains(".gate-tibio"),
+                "another fixed slot: {second_pwd}"
+            );
+            assert!(second.run.output.contains("no-shared-cache"));
+            assert!(!second.seeded);
+        }
+    }
+    let third = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test ! -f target/debug/deps/marker; then echo cold-temp; fi; true",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(third.run.code, 0, "{}", third.run.output);
+    let third_pwd = pwd_of(&third.run.output);
+    assert!(
+        !third_pwd.contains(".gate-tibio"),
+        "no free slot: the temporary tree, as today: {third_pwd}"
+    );
+    assert!(third.run.output.contains("cold-temp"));
+    assert!(!third.seeded);
+    drop(busy);
+}
+
+/// GATE-TARGET-EN-SITIO: without the key, or with `gate == false`, runs
+/// keep today's path and behaviour — a fresh temporary tree each time.
+#[test]
+fn without_en_sitio_or_without_gate_the_tree_is_todays_temp_tree() {
+    // The second arm carries the pilot off so the temp fallback clones
+    // nothing, as today for that state: only the path is under test.
+    let en_sitio_sin_piloto = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"],
+        "piloto": false, "en_sitio": true
+    })))
+    .unwrap();
+    for (state, gate) in [(state(&[]), true), (en_sitio_sin_piloto, false)] {
+        let (r, g, head) = repo("", &[(".gitignore", "target/\n")]);
+        let make = "echo PWD=$(pwd) && mkdir -p target/debug/deps \
+                    && printf warm > target/debug/deps/marker";
+        let first = run(
+            &setup(r.path(), g.path(), &head, make, state.clone()),
+            &GitCli,
+            gate,
+        )
+        .unwrap();
+        assert_eq!(first.run.code, 0, "{}", first.run.output);
+        let second = run(
+            &setup(
+                r.path(),
+                g.path(),
+                &head,
+                "echo PWD=$(pwd) && \
+                 if test ! -f target/debug/deps/marker; then echo cold-temp; fi; true",
+                state,
+            ),
+            &GitCli,
+            gate,
+        )
+        .unwrap();
+        assert_eq!(second.run.code, 0, "{}", second.run.output);
+        assert_ne!(
+            pwd_of(&first.run.output),
+            pwd_of(&second.run.output),
+            "gate={gate}: a temp tree per run"
+        );
+        assert!(
+            second.run.output.contains("cold-temp"),
+            "gate={gate}: {}",
+            second.run.output
+        );
+        assert!(!second.seeded);
+    }
+}
+
+/// GATE-TARGET-EN-SITIO with `piloto = false`: only the caches are
+/// reused in the fixed slot — dependencies never arrive, and nothing
+/// is published to the store for a later temp run to clone.
+#[test]
+fn en_sitio_with_the_pilot_off_reuses_only_the_caches_and_publishes_nothing() {
+    let (r, g, head) = repo(
+        "",
+        &[
+            ("Cargo.lock", "lock1\n"),
+            (".gitignore", "target/\nvendor/\n"),
+        ],
+    );
+    let p = r.path().join("app");
+    std::fs::create_dir_all(p.join("vendor")).unwrap();
+    std::fs::write(p.join("vendor/v.txt"), "v\n").unwrap();
+    let off = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["vendor"], "caches": ["target"],
+        "clave": ["Cargo.lock"], "piloto": false, "en_sitio": true
+    })))
+    .unwrap();
+    assert!(off.dependencies.is_empty());
+
+    let first = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test -e vendor/v.txt; then echo has-vendor; fi; \
+             mkdir -p target/debug/deps && printf warm > target/debug/deps/marker",
+            off.clone(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    assert!(!first.run.output.contains("has-vendor"));
+
+    let second = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test -f target/debug/deps/marker; then echo cache-kept; fi; true",
+            off,
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert_eq!(pwd_of(&first.run.output), pwd_of(&second.run.output));
+    assert!(second.run.output.contains("cache-kept"));
+    assert!(second.seeded);
+
+    // The fixed runs published nothing: a plain temp run clones nothing.
+    let on = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"]
+    })))
+    .unwrap();
+    let third = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "if test ! -f target/debug/deps/marker; then echo store-empty; fi; true",
+            on,
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(third.run.code, 0, "{}", third.run.output);
+    assert!(third.run.output.contains("store-empty"));
+    assert!(!third.seeded);
+}
+
+/// GATE-TARGET-EN-SITIO: in a fixed slot the caches are never cloned
+/// from the store, even when the store holds this clave's cache.
+#[test]
+fn en_sitio_fixed_slot_never_clones_caches_from_the_store() {
+    let (r, g, head) = repo(
+        "",
+        &[("Cargo.lock", "lock1\n"), (".gitignore", "target/\n")],
+    );
+    let on = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"]
+    })))
+    .unwrap();
+    let stored = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "mkdir -p target/debug/deps && printf stored > target/debug/deps/store-marker",
+            on,
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(stored.run.code, 0, "{}", stored.run.output);
+
+    let fixed = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test ! -f target/debug/deps/store-marker; then echo store-not-cloned; fi; \
+             mkdir -p target/debug/deps && printf fixed > target/debug/deps/fixed-marker",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(fixed.run.code, 0, "{}", fixed.run.output);
+    assert!(fixed.run.output.contains("store-not-cloned"));
+    assert!(!fixed.seeded);
+
+    let again = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "if test -f target/debug/deps/fixed-marker; then echo fixed-kept; fi; \
+             if test ! -f target/debug/deps/store-marker; then echo store-still-absent; fi; true",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(again.run.code, 0, "{}", again.run.output);
+    assert!(again.run.output.contains("fixed-kept"));
+    assert!(again.run.output.contains("store-still-absent"));
+    assert!(again.seeded);
+}
+
 /// A fake `gh` on PATH: `pr view` says MERGED once `marker` exists and
 /// OPEN before, so a phase can merge its own PR mid-run.
 fn gh_falso(bin: &Path, marker: &Path) {

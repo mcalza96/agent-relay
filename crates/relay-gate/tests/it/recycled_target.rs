@@ -433,6 +433,60 @@ fn a_switched_off_pilot_validates_but_reads_as_absent() {
     );
 }
 
+/// `[estado].en_sitio` must be a boolean (false by default), and with
+/// the pilot off it keeps only caches/clave for reuse in a fixed slot:
+/// no dependencies, no install, and the pilot stays off so nothing is
+/// cloned or published.
+#[test]
+fn en_sitio_must_be_a_boolean_and_with_the_pilot_off_keeps_only_the_caches() {
+    let off_on_site = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["vendor"],
+        "caches": ["target"],
+        "clave": ["Cargo.lock"],
+        "instalar": "true",
+        "piloto": false,
+        "en_sitio": true
+    })))
+    .unwrap();
+    assert!(off_on_site.en_sitio);
+    assert!(!off_on_site.piloto);
+    assert!(
+        off_on_site.dependencies.is_empty(),
+        "no dependencies: {off_on_site:?}"
+    );
+    assert!(off_on_site.install.is_none(), "no install: {off_on_site:?}");
+    assert_eq!(off_on_site.caches, ["target"]);
+    assert_eq!(off_on_site.keys, ["Cargo.lock"]);
+    assert_eq!(
+        off_on_site.cache_max_bytes,
+        relay_gate::tree::EN_SITIO_CACHE_MAX_BYTES
+    );
+
+    let on = State::from_config(Some(&serde_json::json!({ "caches": ["target"] }))).unwrap();
+    assert!(
+        !on.en_sitio && on.piloto,
+        "absent en_sitio defaults to false"
+    );
+
+    for bad in [
+        serde_json::json!("yes"),
+        serde_json::json!(1),
+        serde_json::json!(["target"]),
+    ] {
+        assert!(
+            State::from_config(Some(&serde_json::json!({ "en_sitio": bad }))).is_err(),
+            "en_sitio={bad:?} must be rejected"
+        );
+    }
+    assert!(
+        State::from_config(Some(
+            &serde_json::json!({ "caches": ["/abs"], "piloto": false, "en_sitio": true })
+        ))
+        .is_err(),
+        "malformed entries still fail while en_sitio reuses the caches"
+    );
+}
+
 /// The shared cargo home the way the reader resolves it (test mirror):
 /// `CARGO_HOME`, else `casa()` plus `.cargo` — on Windows `casa()` finds
 /// `USERPROFILE` when `HOME` is unset, which a bare `HOME` read misses.

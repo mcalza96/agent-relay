@@ -21,8 +21,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Warm slots per project: one per simultaneous gate; past them, a temporary tree.
 pub const SLOTS: usize = 4;
 
+/// Default size ceiling for caches kept in a fixed slot (`en_sitio`):
+/// past 6 GB the kept caches are emptied before the run.
+pub const EN_SITIO_CACHE_MAX_BYTES: u64 = 6 * 1024 * 1024 * 1024;
+
 /// `[estado]` of the project: dependencies, caches and cache key files.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct State {
     pub dependencies: Vec<String>,
     pub caches: Vec<String>,
@@ -30,6 +34,30 @@ pub struct State {
     /// `[estado].instalar`: run in the tree before the phases when a `clave`
     /// file of the tree differs from the project checkout's (GATE-TIBIO-INSTALAR).
     pub install: Option<String>,
+    /// `[estado].en_sitio`: a gate run reuses a fixed warm slot at a
+    /// stable path and keeps the declared caches there (GATE-TARGET-EN-SITIO).
+    pub en_sitio: bool,
+    /// Effective `[estado].piloto`: `false` only when the project declares
+    /// it so. With the pilot off nothing is cloned or published; with
+    /// `en_sitio` on, only the caches stay for reuse in the fixed slot.
+    pub piloto: bool,
+    /// Ceiling in bytes for caches kept `en_sitio`; injectable so a test
+    /// need not write gigabytes to pass the ceiling.
+    pub cache_max_bytes: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            dependencies: Vec::new(),
+            caches: Vec::new(),
+            keys: Vec::new(),
+            install: None,
+            en_sitio: false,
+            piloto: true,
+            cache_max_bytes: EN_SITIO_CACHE_MAX_BYTES,
+        }
+    }
 }
 
 impl State {
@@ -51,32 +79,64 @@ impl State {
                 ))),
             }
         };
-        let state = Self {
-            dependencies: list("dependencias")?,
-            caches: list("caches")?,
-            keys: list("clave")?,
-            install: match table.get("instalar") {
-                None => None,
-                Some(Value::String(c)) if !c.trim().is_empty() => Some(c.clone()),
-                Some(v) => {
-                    return Err(Error::Refused(format!(
-                        "estado.instalar debe ser un comando no vacío: {v}"
-                    )))
-                }
-            },
+        let dependencies = list("dependencias")?;
+        let caches = list("caches")?;
+        let keys = list("clave")?;
+        let install = match table.get("instalar") {
+            None => None,
+            Some(Value::String(c)) if !c.trim().is_empty() => Some(c.clone()),
+            Some(v) => {
+                return Err(Error::Refused(format!(
+                    "estado.instalar debe ser un comando no vacío: {v}"
+                )))
+            }
         };
         // `[estado].piloto = false` declares the seeding but keeps it off
         // (GATE-TARGET-SEMBRADO): the entries above still validate, then
-        // the whole state reads as absent, so nothing clones, publishes
-        // or takes a warm slot — exactly as without the table. Absent or
-        // `true` keeps the historical behavior for projects already on.
-        match table.get("piloto") {
-            None | Some(Value::Bool(true)) => Ok(state),
-            Some(Value::Bool(false)) => Ok(Self::default()),
-            Some(v) => Err(Error::Refused(format!(
-                "estado.piloto debe ser un booleano: {v}"
-            ))),
+        // the seeding state reads as absent, so nothing clones or
+        // publishes — exactly as without the table. Absent or `true`
+        // keeps the historical behavior for projects already on.
+        // `en_sitio` (GATE-TARGET-EN-SITIO) is the one exception: with
+        // the pilot off it keeps only `caches` and `clave` for reuse in
+        // a fixed slot — no dependencies, no install, and no copies.
+        let piloto = match table.get("piloto") {
+            None | Some(Value::Bool(true)) => true,
+            Some(Value::Bool(false)) => false,
+            Some(v) => {
+                return Err(Error::Refused(format!(
+                    "estado.piloto debe ser un booleano: {v}"
+                )))
+            }
+        };
+        let en_sitio = match table.get("en_sitio") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(v) => {
+                return Err(Error::Refused(format!(
+                    "estado.en_sitio debe ser un booleano: {v}"
+                )))
+            }
+        };
+        if !piloto && !en_sitio {
+            return Ok(Self {
+                dependencies: Vec::new(),
+                caches: Vec::new(),
+                keys: Vec::new(),
+                install: None,
+                en_sitio: false,
+                piloto: false,
+                cache_max_bytes: EN_SITIO_CACHE_MAX_BYTES,
+            });
         }
+        Ok(Self {
+            dependencies: if piloto { dependencies } else { Vec::new() },
+            caches,
+            keys,
+            install: if piloto { install } else { None },
+            en_sitio,
+            piloto,
+            cache_max_bytes: EN_SITIO_CACHE_MAX_BYTES,
+        })
     }
 
     fn is_empty(&self) -> bool {
@@ -275,8 +335,10 @@ pub struct Ran {
     pub no_data: Option<String>,
     pub warnings: Vec<String>,
     /// The tree started seeded: `clone_state` copied at least one declared
-    /// dependency or store cache into it (GATE-TARGET-SEMBRADO). The gate
-    /// row records it as `sembrado` so a seeding pilot can be measured.
+    /// dependency or store cache into it (GATE-TARGET-SEMBRADO), or — in a
+    /// fixed `en_sitio` slot — a non-empty cache was preserved there
+    /// (GATE-TARGET-EN-SITIO). The gate row records it as `sembrado` so
+    /// a seeding pilot can be measured.
     pub seeded: bool,
 }
 
@@ -398,13 +460,109 @@ fn common_dir(dir: &Path) -> Option<PathBuf> {
     .map(|p| relay_core::fs::canonical(Path::new(&p)).unwrap_or_else(|_| PathBuf::from(p)))
 }
 
-/// Leave `wt` clean at `tip`; keep only the dependencies whose seal held.
+/// Fingerprint of the `clave` files of `tree` at its current checkout:
+/// `None` when any of them cannot be read, so the caller cannot check
+/// whether the kept caches still belong to this key.
+fn huella_clave(tree: &Path, keys: &[String]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut content = String::new();
+    for name in keys {
+        let bytes = clave_bytes(&tree.join(name))?;
+        content.push_str(name);
+        content.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    Some(
+        Sha256::digest(content.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+/// Remember the current `clave` fingerprint of `tree` for the next run
+/// of this slot, or forget it when the fingerprint cannot be checked.
+fn registrar_huella(tree: &Path, state: &State, record: Option<&Path>) {
+    let Some(record) = record else {
+        return;
+    };
+    if !state.en_sitio {
+        let _ = std::fs::remove_file(record);
+        return;
+    }
+    match huella_clave(tree, &state.keys) {
+        Some(huella) => {
+            let _ = std::fs::write(record, huella);
+        }
+        None => {
+            let _ = std::fs::remove_file(record);
+        }
+    }
+}
+
+/// Bytes the declared caches of `tree` occupy, files counted directly
+/// and directories by [`tree_bytes`].
+fn caches_bytes(tree: &Path, caches: &[String]) -> u64 {
+    caches
+        .iter()
+        .map(|c| {
+            let path = tree.join(c);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {
+                    tree_bytes(&path)
+                }
+                Ok(meta) => meta.len(),
+                Err(_) => 0,
+            }
+        })
+        .sum()
+}
+
+/// Empty the declared caches of `tree` (file or directory each).
+fn vaciar_caches(tree: &Path, caches: &[String]) {
+    for c in caches {
+        let _ = remove_any(&tree.join(c));
+    }
+}
+
+/// Whether the `en_sitio` caches of a registered slot survive this
+/// cleaning: only with `en_sitio` on, a `clave` fingerprint that can be
+/// checked and matches the previous run of this slot, and a size at or
+/// under the ceiling. Anything else empties them, and the current
+/// fingerprint is recorded for the next run either way.
+fn conservar_caches(tree: &Path, state: &State, record: Option<&Path>) -> bool {
+    if !state.en_sitio || state.caches.is_empty() {
+        return false;
+    }
+    let Some(current) = huella_clave(tree, &state.keys) else {
+        vaciar_caches(tree, &state.caches);
+        if let Some(record) = record {
+            let _ = std::fs::remove_file(record);
+        }
+        return false;
+    };
+    let previous = record
+        .and_then(|r| std::fs::read_to_string(r).ok())
+        .map(|t| t.trim().to_string());
+    let keep = previous.as_deref() == Some(current.as_str())
+        && caches_bytes(tree, &state.caches) <= state.cache_max_bytes;
+    if !keep {
+        vaciar_caches(tree, &state.caches);
+    }
+    if let Some(record) = record {
+        let _ = std::fs::write(record, &current);
+    }
+    keep
+}
+
+/// Leave `wt` clean at `tip`; keep only the dependencies whose seal held
+/// and, with `en_sitio`, the caches [`conservar_caches`] lets through.
 fn prepare(
     project: &Path,
     wt: &Path,
     tip: &str,
-    deps: &[String],
+    state: &State,
     seals: &mut BTreeMap<String, i128>,
+    clave_record: Option<&Path>,
 ) -> bool {
     let registered =
         wt.is_dir() && common_dir(wt).is_some() && common_dir(wt) == common_dir(project);
@@ -413,24 +571,45 @@ fn prepare(
         let _ = git_ok(project, &["worktree", "prune"]);
         seals.clear();
         let path = wt.display().to_string();
-        return git_ok(project, &["worktree", "add", "--detach", &path, tip]).is_some();
+        let added = git_ok(project, &["worktree", "add", "--detach", &path, tip]).is_some();
+        if added {
+            registrar_huella(wt, state, clave_record);
+        }
+        return added;
     }
     if git_ok(wt, &["checkout", "-q", "--detach", "-f", tip]).is_none() {
         return false;
     }
-    seals.retain(|r, s| deps.contains(r) && *s == seal(&project.join(r)));
+    seals.retain(|r, s| state.dependencies.contains(r) && *s == seal(&project.join(r)));
+    let keep_caches = conservar_caches(wt, state, clave_record);
     // NOTE (TARGET-SIN-RUTAS-AJENAS): the slot worktree keeps one stable
     // path across runs, so a kept `target/` never goes foreign — no sanitize
     // here. Only a `target/` copied to another path needs
     // `sanitize_recycled_target` (TARGET-CLONADO).
+    let mut kept_paths: Vec<&str> = seals.keys().map(String::as_str).collect();
+    if keep_caches {
+        kept_paths.extend(state.caches.iter().map(String::as_str));
+    }
     let mut args = vec!["clean".to_string(), "-ffdxq".to_string()];
-    for r in seals.keys() {
+    for r in &kept_paths {
         args.push("-e".to_string());
         args.push(format!("/{}", r.trim_matches('/')));
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Everything else must be clean; a kept path is not dirt, ignored or not.
     git_ok(wt, &args).is_some()
-        && git_ok(wt, &["status", "--porcelain"]).is_some_and(|s| s.is_empty())
+        && git_ok(wt, &["status", "--porcelain"]).is_some_and(|s| {
+            s.lines().all(|line| {
+                let path = line.get(3..).unwrap_or(line).trim().trim_matches('"');
+                kept_paths.iter().any(|k| {
+                    let k = k.trim_matches('/');
+                    path == k
+                        || path
+                            .strip_prefix(k)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+            })
+        })
 }
 
 /// A warm slot: the locked file keeps it ours until dropped.
@@ -456,8 +635,11 @@ fn lock_with_retries(lock: &std::fs::File) -> bool {
 }
 
 /// Take a free warm slot clean at `tip`, or `None` (no deps, no slot, git failed).
-fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
-    if deps.is_empty() {
+/// With no dependencies, only a gate run (`gate`) with `en_sitio` on
+/// takes a slot; a busy or absent slot leaves `None` and the caller
+/// uses its temporary tree, as today.
+fn take_warm(project: &Path, tip: &str, state: &State, gate: bool) -> Option<Warm> {
+    if state.dependencies.is_empty() && !(state.en_sitio && gate) {
         return None;
     }
     let base = warm_root(project);
@@ -477,16 +659,18 @@ fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
         }
         let wt = base.join(i.to_string());
         let seals_path = base.join(format!("{i}.sellos.json"));
+        let clave_path = base.join(format!("{i}.clave-en-sitio.txt"));
         let mut seals: BTreeMap<String, i128> = std::fs::read_to_string(&seals_path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        if !prepare(project, &wt, tip, deps, &mut seals) {
+        if !prepare(project, &wt, tip, state, &mut seals, Some(&clave_path)) {
             let _ = std::fs::remove_file(&seals_path);
+            let _ = std::fs::remove_file(&clave_path);
             return None;
         }
         // Sealed before copying: a source that changes mid-run is copied again next time.
-        for r in deps {
+        for r in &state.dependencies {
             seals.insert(r.clone(), seal(&project.join(r)));
         }
         let _ = std::fs::write(
@@ -500,6 +684,20 @@ fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
         });
     }
     None
+}
+
+/// Before the phases of a fixed `en_sitio` run, drop what a previous
+/// run left behind that is not compilation: the `tmp` and `nextest`
+/// folders inside each kept cache, and the declared JUnit files.
+fn limpiar_restos_previos(tree: &Path, caches: &[String], junit: &[String]) {
+    for c in caches {
+        for resto in ["tmp", "nextest"] {
+            let _ = remove_any(&tree.join(c).join(resto));
+        }
+    }
+    for relative in junit {
+        let _ = remove_any(&tree.join(relative));
+    }
 }
 
 /// Cache store of the current key: `<common-dir>/agent-relay/estado/<sha256>`.
@@ -1099,7 +1297,7 @@ fn copy_tree(from: &Path, to: &Path) -> bool {
 /// Returns whether anything was copied in: the tree started seeded
 /// (GATE-TARGET-SEMBRADO), which the gate row records to measure pilots.
 pub fn clone_state(project: &Path, tree: &Path, state: &State) -> bool {
-    if state.is_empty() {
+    if state.is_empty() || !state.piloto {
         return false;
     }
     let cached = store(project, tree, &state.keys).map(|(_, dir)| dir);
@@ -1519,6 +1717,9 @@ pub fn seed_worktree(project: &Path, tree: &Path, state: &State, max_entries: us
         caches: state.caches.clone(),
         keys: state.keys.clone(),
         install: state.install.clone(),
+        en_sitio: state.en_sitio,
+        piloto: state.piloto,
+        cache_max_bytes: state.cache_max_bytes,
     };
     let caches_seeded = clone_state(project, tree, &caches_only);
     seeded || caches_seeded
@@ -1629,7 +1830,7 @@ pub fn return_worktree_dependencies(project: &Path, tree: &Path, max_entries: us
 
 /// Publish the caches of `tree` under the current key; older keys are dropped.
 fn publish_state(project: &Path, tree: &Path, state: &State) {
-    if state.is_empty() {
+    if state.is_empty() || !state.piloto {
         return;
     }
     let Some((root, dir)) = store(project, tree, &state.keys) else {
@@ -2044,7 +2245,7 @@ pub fn run_con_corte(
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
-    let warm = take_warm(&setup.project, &setup.tip, &setup.state.dependencies);
+    let warm = take_warm(&setup.project, &setup.tip, &setup.state, gate);
     let tree = warm
         .as_ref()
         .map_or_else(|| base.join("wt"), |w| w.path.clone());
@@ -2065,12 +2266,31 @@ pub fn run_con_corte(
                 let _ = sanitize_recycled_target(&recycled);
             }
         }
-        let seeded = clone_state(&setup.project, &tree, &setup.state);
+        // In a fixed `en_sitio` slot the caches are already there (or
+        // were emptied by `prepare`): no clone or publish for them, only
+        // the dependencies may still be copied into a fresh slot.
+        let fija_en_sitio = warm.is_some() && setup.state.en_sitio;
+        let mut seeded = if fija_en_sitio {
+            let mut deps_only = setup.state.clone();
+            deps_only.caches = Vec::new();
+            deps_only.keys = Vec::new();
+            deps_only.install = None;
+            deps_only.en_sitio = false;
+            let _ = clone_state(&setup.project, &tree, &deps_only);
+            false
+        } else {
+            clone_state(&setup.project, &tree, &setup.state)
+        };
         let install = setup.state.needs_install(&setup.project, &tree);
         if install {
             if let Some(w) = &warm {
                 let _ = std::fs::remove_file(&w.seals);
             }
+        }
+        if fija_en_sitio {
+            limpiar_restos_previos(&tree, &setup.state.caches, &setup.junit);
+            // `sembrado` only when a non-empty cache was preserved.
+            seeded = caches_bytes(&tree, &setup.state.caches) > 0;
         }
         for relative in &setup.junit {
             if let Some(dir) = Path::new(relative).parent() {
@@ -2105,7 +2325,7 @@ pub fn run_con_corte(
             gate,
             corte,
         )?;
-        if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
+        if !fija_en_sitio && (run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file())) {
             publish_state(&setup.project, &tree, &setup.state);
         }
         let (summary, detail, no_data, warnings) = crate::delivery::read_junits(
@@ -2334,6 +2554,9 @@ mod tests {
             caches: Vec::new(),
             keys: vec!["lock.txt".to_string()],
             install: Some("true".to_string()),
+            en_sitio: false,
+            piloto: true,
+            cache_max_bytes: EN_SITIO_CACHE_MAX_BYTES,
         };
         assert!(!state.needs_install(project.path(), tree.path()));
         std::fs::write(project.path().join("lock.txt"), "v1\n").unwrap();
