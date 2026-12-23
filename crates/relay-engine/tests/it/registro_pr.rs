@@ -520,8 +520,8 @@ fn previo_de_entrega_evita_repetir_el_diff_mcview() {
     let marca = |c: &Caso| c.root.join("corrio-check");
     let check = |c: &Caso| {
         format!(
-            "'mcview --json --diff \"$GATE_BASE\" || true; touch {}'",
-            marca(c).display()
+            "'mcview --json --diff \"$GATE_BASE\" || true; touch \"{}\"'",
+            marca(c).display().to_string().replace('\\', "/")
         )
     };
 

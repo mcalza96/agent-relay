@@ -42,9 +42,10 @@ fn contexto<'a>(head: &'a str, inbox: &'a Path) -> Contexto<'a> {
 /// run leaves `marca` behind, so a test can tell whether it ran at all.
 fn check_con_marca(marca: &Path) -> String {
     // No comillas simples: el fragmento viaja entre comillas simples del toml.
+    // Ruta entre comillas dobles y con `/`: en Windows el shell se come las `\`.
     format!(
-        "mcview --json --diff \"$GATE_BASE\" || true; touch {}",
-        marca.display()
+        "mcview --json --diff \"$GATE_BASE\" || true; touch \"{}\"",
+        marca.display().to_string().replace('\\', "/")
     )
 }
 
