@@ -97,13 +97,24 @@ fn fusion_vacia(repo: &str, sha: &str) -> bool {
 
 /// Gather the board once: rows, receipts with `en_main`, launch liveness.
 pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
-    tablero_para(gestion, None)
+    tablero_para(gestion, None, None)
+}
+
+/// [`tablero_de`] over a read the caller already made of `gestion`'s
+/// inbox (`relay estado`): receipts, queue and gate answer from it
+/// instead of being enumerated again for the board.
+pub fn tablero_con(gestion: &Path, lecturas: &vida_lecturas::Lecturas) -> reunir::Tablero {
+    tablero_para(gestion, None, Some(lecturas))
 }
 
 /// [`tablero_de`] limited to the receipts and launches of `solo` when given:
 /// a one-row refresh (`refrescar_ticket`, run by every `cerrar`) asks git and
 /// the queues only about that ticket, not about every launch.
-fn tablero_para(gestion: &Path, solo: Option<&str>) -> reunir::Tablero {
+fn tablero_para(
+    gestion: &Path,
+    solo: Option<&str>,
+    lecturas: Option<&vida_lecturas::Lecturas>,
+) -> reunir::Tablero {
     let inbox = gestion.join("inbox");
     let de_solo = |ticket: Option<String>| solo.is_none_or(|s| ticket.as_deref() == Some(s));
     let mut filas = filas::filas(gestion, None, "STATUS.md");
@@ -119,7 +130,13 @@ fn tablero_para(gestion: &Path, solo: Option<&str>) -> reunir::Tablero {
     }
     // A review round is never the ticket's work (REVISOR-MUERE-CON-PEDIDO):
     // its receipt neither decides the row nor makes it "in progress".
-    let mut crudos = relay_log::receipts_at(&inbox);
+    let mut crudos = match lecturas {
+        Some(leido) => leido.recibos().clone(),
+        None => {
+            relay_engine_base::proyeccion::conteo::anotar("recibos", gestion);
+            relay_log::receipts_at(&inbox)
+        }
+    };
     crudos.retain(|_, d| !crate::revisores::es_revision(d));
     let mut lanzamientos = relay_log::launches_at(&inbox);
     lanzamientos.retain(|e| !crate::revisores::es_revision(e));
@@ -135,7 +152,14 @@ fn tablero_para(gestion: &Path, solo: Option<&str>) -> reunir::Tablero {
     // Liveness per launch id, observed through the same sources as `vida`,
     // read once: per launch, the queue directory and `gate-cola.jsonl` made
     // a board pass take ~40 s with ~500 launches (2026-12-17).
-    let lecturas = vida_lecturas::Lecturas::leer(&inbox);
+    let lecturas_propias;
+    let lecturas = match lecturas {
+        Some(leido) => leido,
+        None => {
+            lecturas_propias = vida_lecturas::Lecturas::leer(&inbox);
+            &lecturas_propias
+        }
+    };
     let mut vivos = BTreeSet::new();
     for e in &lanzamientos {
         let Some(pid) = e.get("id").and_then(|v| v.as_str()) else {
@@ -246,7 +270,7 @@ pub fn ticket_de(root: &Path, id: &str) -> String {
 /// escritor. Fail-open: si el tablero no se puede leer o escribir se avisa
 /// por stderr y el cierre/merge/descarte que lo invoca sigue igual.
 pub fn refrescar_ticket(gestion: &Path, ticket: &str) {
-    let tablero = tablero_para(gestion, Some(ticket));
+    let tablero = tablero_para(gestion, Some(ticket), None);
     let diff = diferencias(gestion, &tablero);
     let Some((ruta, _, celdas, derivado, motivo)) =
         diff.into_iter().find(|(_, t, _, _, _)| t == ticket)

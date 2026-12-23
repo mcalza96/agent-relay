@@ -29,19 +29,23 @@ pub(crate) struct Lanz {
 /// reader (the engine never resolves the port by itself). Without
 /// `estados` the file-visible subset keeps live tickets as candidates
 /// (`en_vuelo` never fires), which is why the CLI must hand them over.
-pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
+pub(crate) fn gather_lanzables(
+    gestion: &Path,
+    args: &[String],
+    lecturas: &vida_lecturas::Lecturas,
+) -> Vec<Lanz> {
     let root = gestion.join("inbox");
-    let recibos = relay_log::receipts_at(&root);
+    let recibos = lecturas.recibos();
     let lanzamientos = relay_log::launches_at(&root);
     let en_log: BTreeSet<String> = lanzamientos
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
         .collect();
     let hechos = vida_lecturas::procesados(&root);
-    // One queue/gate/signatures read for the whole pass: the free
-    // `vida_lecturas` readers re-read all three sources per launch
-    // (ESTADO-LENTO: ~500 launches made `estado` take minutes).
-    let lecturas = vida_lecturas::Lecturas::leer(&root);
+    // One queue/gate/signatures/receipts read for the whole run,
+    // handed in by the caller: the free `vida_lecturas` readers
+    // re-read all sources per launch (ESTADO-LENTO: ~500 launches made
+    // `estado` take minutes).
     let mut estados: BTreeMap<String, String> = BTreeMap::new();
     for e in &lanzamientos {
         let Some(pid) = e.get("id").and_then(|v| v.as_str()) else {
@@ -80,7 +84,7 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         ),
         estados: Some(estados),
     };
-    relay_engine::proyeccion::lanzables(&entrada)
+    relay_engine::proyeccion::lanzables_con(&entrada, lecturas)
         .into_iter()
         .map(|f| Lanz {
             ticket: f.ticket,
@@ -95,8 +99,11 @@ pub(crate) struct Abierta {
     pub(crate) ticket: String,
 }
 
-pub(crate) fn abiertas_de(root: &Path) -> Vec<(Abierta, String)> {
-    relay_engine::proyeccion::entregas_abiertas(root)
+pub(crate) fn abiertas_de(
+    root: &Path,
+    lecturas: &vida_lecturas::Lecturas,
+) -> Vec<(Abierta, String)> {
+    relay_engine::proyeccion::entregas_abiertas_con(root, lecturas.recibos())
         .into_iter()
         .map(|e| {
             (
@@ -173,26 +180,41 @@ pub fn run(args: &[String]) -> i32 {
     let root = gestion.join("inbox");
     let ahora = relay_core::entorno::epoch_now_fijo();
     let buzon = buzon.trim();
+    // One read of the queue, receipts, gate and signatures for the
+    // whole run, handed to every section (ESTADO-LEE-UNA-VEZ).
+    let lecturas = vida_lecturas::Lecturas::leer_con_recibos(&root);
+    cuerpo_run(&gestion, &root, buzon, ahora, args, &lecturas)
+}
+
+/// The PM/PO body of `pendientes`/`estado` over the run's one read.
+fn cuerpo_run(
+    gestion: &Path,
+    root: &Path,
+    buzon: &str,
+    ahora: f64,
+    args: &[String],
+    lecturas: &vida_lecturas::Lecturas,
+) -> i32 {
     let nombre = buzon.rsplit('/').next().unwrap_or(buzon);
     let es_po = relay_config::es_nombre_po(nombre)
         || nombre == "po"
-        || nombre == relay_config::po_de_en(&gestion);
+        || nombre == relay_config::po_de_en(gestion);
     if !es_po {
         // The PM section reads only open deliveries and unread mail. Building the board here cost a full `tablero_de` — one
         // `git merge-tree` pair per receipt — for a result nobody used
         // (ESTADO-LENTO).
-        let abiertas = abiertas_de(&root);
-        let noleidos = noleidos_de(&root, buzon);
+        let abiertas = abiertas_de(root, lecturas);
+        let noleidos = noleidos_de(root, buzon);
         print!(
             "{}",
             crate::pendientes_secciones::seccion_pm(buzon, &abiertas, &noleidos).join("\n") + "\n"
         );
         return 0;
     }
-    let lanz = gather_lanzables(&gestion, args);
+    let lanz = gather_lanzables(gestion, args, lecturas);
     // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
     // like `mailbox._filas_status` so plans count main like Python.
-    let tablero = crate::status::tablero_de(&gestion);
+    let tablero = relay_engine::tablero::tablero_con(gestion, lecturas);
     let mut filas_tab: Vec<(String, String, Vec<String>)> = Vec::new();
     for (ruta, _, celdas) in &tablero.filas {
         let epic = ruta
@@ -238,14 +260,20 @@ pub fn run(args: &[String]) -> i32 {
         }
         let celda = celdas.get(3).map_or("", String::as_str);
         let (derivado, _) = reunir::derivar_ticket(&tablero, ticket, celda, &|t| {
-            relay_board::partes::partes(&gestion, t).len()
+            relay_board::partes::partes(gestion, t).len()
         });
         derivados.insert(ticket.clone(), derivado);
     }
     print!(
         "{}",
         crate::pendientes_secciones::seccion_po(
-            &gestion, &root, ahora, &lanz, &filas_tab, &derivados
+            gestion,
+            root,
+            ahora,
+            &lanz,
+            &filas_tab,
+            &derivados,
+            lecturas.gate_filas(),
         )
         .join("\n")
             + "\n"
@@ -281,22 +309,28 @@ pub fn estado(args: &[String]) -> i32 {
     } else {
         relay_config::gestion_raiz(ruta)
     };
+    // One read of the queue, the receipts, the gate and the signatures
+    // for the whole run: every section below answers from it instead
+    // of re-reading (ESTADO-LEE-UNA-VEZ).
+    let inbox = gestion.join("inbox");
+    let lecturas = vida_lecturas::Lecturas::leer_con_recibos(&inbox);
     if args.iter().any(|a| a == "--json") {
-        println!("{}", estado_json(&gestion));
+        println!("{}", estado_json(&gestion, &lecturas));
         return 0;
     }
     let buzon = relay_config::buzon_de_rol_en(&gestion, &rol).unwrap_or_else(|| rol.clone());
-    run(&[
-        "--gestion".to_string(),
-        gestion.to_string_lossy().into_owned(),
-        "--buzon".to_string(),
-        buzon,
-    ]);
+    cuerpo_run(
+        &gestion,
+        &inbox,
+        &buzon,
+        relay_core::entorno::epoch_now_fijo(),
+        &[],
+        &lecturas,
+    );
     // ESTADO-POR-HOOKS: a life nobody could verify still holds its slot;
     // the board says which and why instead of counting it silently.
-    let inbox = gestion.join("inbox");
     let puerto = relay_engine::recursos::puerto_real(&inbox);
-    let ciegos = relay_engine::lanzador::vivos::no_verificables(&inbox, Some(&puerto));
+    let ciegos = relay_engine::lanzador::vivos::no_verificables(&inbox, &lecturas, Some(&puerto));
     if !ciegos.is_empty() {
         let lista: Vec<String> = ciegos.iter().map(|(id, r)| format!("{id} ({r})")).collect();
         println!(
@@ -306,7 +340,7 @@ pub fn estado(args: &[String]) -> i32 {
     }
     // A request refused at launch: its ticket, recorded motive and fix,
     // until it is relaunched or discarded.
-    for r in relay_engine::proyeccion::rechazados(&inbox) {
+    for r in relay_engine::proyeccion::rechazados_con(&inbox, lecturas.recibos()) {
         println!(
             "rechazado: {} ({}): {} — {}",
             r.ticket, r.pedido, r.motivo, r.arreglo
@@ -316,7 +350,9 @@ pub fn estado(args: &[String]) -> i32 {
     let corriendo =
         |e: &serde_json::Value| relay_engine::lanzador::vivos::corriendo(Some(&puerto), e);
     let lane = |tipo| {
-        let vivos = relay_engine::lanzador::vivos::vivos_en(&inbox, &corriendo, Some(tipo)).len();
+        let vivos =
+            relay_engine::lanzador::vivos::vivos_en_con(&inbox, &lecturas, &corriendo, Some(tipo))
+                .len();
         (vivos, relay_engine::lanzador::cupo_maquina::tope(tipo))
     };
     let (devs, tope_devs) = lane(relay_engine_base::cupo::Tipo::Dev);
@@ -324,17 +360,17 @@ pub fn estado(args: &[String]) -> i32 {
     println!("cupo: devs {devs}/{tope_devs} · revisores {revisores}/{tope_revisores}");
     // MERGE-ESPERA-CI: a merge row waiting on a forge check says so, with
     // the PR and the check it waits on.
-    for linea in lineas_espera_ci(&gestion) {
+    for linea in lineas_espera_ci(lecturas.gate_filas()) {
         println!("{linea}");
     }
     // GATE-DISCO-SE-REINTENTA: a gate row waiting for disk space says so,
     // with the free space and the floor it waits under.
-    for linea in lineas_espera_disco(&gestion) {
+    for linea in lineas_espera_disco(lecturas.gate_filas()) {
         println!("{linea}");
     }
     // The same motivo the motor pass logs when the motor is off and
     // requests are queued: estado says why the queue does not move.
-    if let Some(linea) = linea_motor_apagado(ruta, &gestion) {
+    if let Some(linea) = linea_motor_apagado(ruta, &gestion, &lecturas) {
         println!("{linea}");
     }
     // MAPA-PREPARAR §4: the technical role sees, after its section,
@@ -368,9 +404,8 @@ pub fn estado(args: &[String]) -> i32 {
 
 /// One line per queued merge row waiting on a forge check
 /// (`PR #<n> espera el chequeo <name>`), from the row's own `ci_espera`.
-fn lineas_espera_ci(gestion: &Path) -> Vec<String> {
-    relay_gate::cola_io::leer(gestion)
-        .unwrap_or_default()
+fn lineas_espera_ci(filas: &[relay_gate::cola::Entrada]) -> Vec<String> {
+    filas
         .iter()
         .filter(|f| f.tipo == "merge" && matches!(f.estado.as_str(), "encolado" | "corriendo"))
         .filter_map(|f| {
@@ -397,9 +432,8 @@ fn lineas_espera_ci(gestion: &Path) -> Vec<String> {
 /// One line per queued gate row waiting for disk space
 /// (`gate <id> espera espacio: <libre> GB libres < <min> GB mínimos`),
 /// from the row's own `disco_libre_gb`/`disco_min_gb` stamps.
-fn lineas_espera_disco(gestion: &Path) -> Vec<String> {
-    relay_gate::cola_io::leer(gestion)
-        .unwrap_or_default()
+fn lineas_espera_disco(filas: &[relay_gate::cola::Entrada]) -> Vec<String> {
+    filas
         .iter()
         .filter(|f| f.estado == "encolado")
         .filter_map(|f| {
@@ -423,9 +457,12 @@ fn lineas_espera_disco(gestion: &Path) -> Vec<String> {
 /// project behind them has its motor off: the project is the one a
 /// queued request names, else the repo the registry pairs with the
 /// gestion, else `ruta` itself when it carries the project config.
-pub(crate) fn linea_motor_apagado(ruta: &Path, gestion: &Path) -> Option<String> {
-    let inbox = gestion.join("inbox");
-    let cola = relay_engine::lanzador::elegir::cola_pendiente(&inbox);
+pub(crate) fn linea_motor_apagado(
+    ruta: &Path,
+    gestion: &Path,
+    lecturas: &vida_lecturas::Lecturas,
+) -> Option<String> {
+    let cola = relay_engine::lanzador::elegir::cola_pendiente_con(lecturas.cola_entradas());
     if cola.is_empty() {
         return None;
     }
@@ -459,8 +496,8 @@ fn uso_estado() -> i32 {
 /// generated `STATUS.md` view (static cells); `state` is the derived
 /// state with hand decisions applied (`ticket.decidido` events), the
 /// same computation `relay status migrar` reports.
-fn estado_json(gestion: &Path) -> String {
-    let tablero = crate::status::tablero_de(gestion);
+fn estado_json(gestion: &Path, lecturas: &vida_lecturas::Lecturas) -> String {
+    let tablero = relay_engine::tablero::tablero_con(gestion, lecturas);
     let mut tickets = Vec::new();
     for (ruta, _, celdas) in &tablero.filas {
         let epic = ruta
@@ -501,7 +538,7 @@ fn estado_json(gestion: &Path) -> String {
     // Requests refused at launch, from their blocked receipts: ticket,
     // recorded motive and fix, until relaunched or discarded.
     let rechazados: Vec<serde_json::Value> =
-        relay_engine::proyeccion::rechazados(&gestion.join("inbox"))
+        relay_engine::proyeccion::rechazados_con(&gestion.join("inbox"), lecturas.recibos())
             .into_iter()
             .map(|r| {
                 serde_json::json!({
@@ -557,12 +594,8 @@ mod tests {
                 serde_json::json!({"ci_espera": null}),
             ),
         ];
-        relay_gate::cola_io::con_bloqueo(&gestion, || {
-            relay_gate::cola_io::escribir(&gestion, &filas)
-        })
-        .unwrap();
         assert_eq!(
-            lineas_espera_ci(&gestion),
+            lineas_espera_ci(&filas),
             ["PR #11 espera el chequeo demo-ci"]
         );
     }
@@ -593,12 +626,8 @@ mod tests {
                 serde_json::json!({"disco_libre_gb": null, "disco_min_gb": null}),
             ),
         ];
-        relay_gate::cola_io::con_bloqueo(&gestion, || {
-            relay_gate::cola_io::escribir(&gestion, &filas)
-        })
-        .unwrap();
         assert_eq!(
-            lineas_espera_disco(&gestion),
+            lineas_espera_disco(&filas),
             ["gate G-1 espera espacio: 5.0 GB libres < 20 GB mínimos"]
         );
     }
@@ -627,13 +656,87 @@ mod tests {
         (tmp, repo, gestion)
     }
 
+    /// ESTADO-LEE-UNA-VEZ: one full `estado` run reads the queue, the
+    /// receipts and the gate once each (conteo), however many sections
+    /// ask for them.
+    #[test]
+    fn estado_lee_cola_recibos_y_gate_una_sola_vez() {
+        use relay_engine_base::proyeccion::conteo;
+        let dir = tempfile::tempdir().unwrap();
+        let casa = dir.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        std::fs::write(casa.join("config.toml"), "[topes]\ndevs_maquina = 4\n").unwrap();
+        std::env::set_var("AGENT_RELAY_DIR", &casa);
+        let gestion = dir.path().join("gestion");
+        let epic = gestion.join("epic-x");
+        std::fs::create_dir_all(epic.join("tickets")).unwrap();
+        let root = gestion.join("inbox");
+        let cola = root.join(".lanzar");
+        std::fs::create_dir_all(&cola).unwrap();
+        std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+        std::fs::write(
+            epic.join("STATUS.md"),
+            "# STATUS\n\n\
+             | Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T-1 titulo | PM-a |  | pending 2026-12-09 |  |  | 2026-12-09 |\n\
+             | T-2 titulo | PM-a |  | closed 2026-12-09 |  |  | 2026-12-09 |\n",
+        )
+        .unwrap();
+        std::fs::write(
+            cola.join("log"),
+            "{\"id\":\"T-1--PM-a--1\",\"ticket\":\"T-1\",\"pm\":\"PM-a\",\"session\":\"ses_1\"}\n\
+             {\"id\":\"T-2--PM-a--2\",\"ticket\":\"T-2\",\"pm\":\"PM-a\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            cola.join("T-1--PM-a--1.delivery"),
+            "{\"id\":\"T-1--PM-a--1\",\"ticket\":\"T-1\",\"status\":\"lanzado\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            cola.join("T-2--PM-a--2.delivery"),
+            "{\"id\":\"T-2--PM-a--2\",\"ticket\":\"T-2\",\"status\":\"closed\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            cola.join("T-1--PM-a--1.json"),
+            "{\"id\":\"T-1--PM-a--1\",\"ticket\":\"T-1\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            gestion.join(".sesiones/gate-cola.jsonl"),
+            "{\"id\":\"G-1\",\"seq\":1,\"tipo\":\"entrega\",\"estado\":\"corriendo\",\"ticket\":\"T-1\",\"request_id\":\"T-1--PM-a--1\"}\n",
+        )
+        .unwrap();
+        conteo::reiniciar();
+        let codigo = estado(&[gestion.to_string_lossy().into_owned()]);
+        assert_eq!(codigo, 0);
+        assert_eq!(
+            conteo::cuantas("cola", &gestion),
+            1,
+            "la cola se lee una sola vez por corrida de estado"
+        );
+        assert_eq!(
+            conteo::cuantas("recibos", &gestion),
+            1,
+            "los recibos se leen una sola vez por corrida de estado"
+        );
+        assert_eq!(
+            conteo::cuantas("gate", &gestion),
+            1,
+            "el gate se lee una sola vez por corrida de estado"
+        );
+    }
+
     /// With requests queued and the motor off, estado shows the same
     /// motivo the motor pass logs; with the motor on, or with an empty
     /// queue, it shows nothing.
     #[test]
     fn linea_motor_apagado_solo_con_cola_y_motor_apagado() {
         let (_tmp, repo, gestion) = mundo("gate = \"true\"\n", true);
-        let linea = linea_motor_apagado(&repo, &gestion).expect("motivo");
+        let lecturas = vida_lecturas::Lecturas::leer(&gestion.join("inbox"));
+        let linea = linea_motor_apagado(&repo, &gestion, &lecturas).expect("motivo");
         assert!(linea.contains("motor apagado"), "{linea}");
         assert!(linea.contains("motor = true"), "{linea}");
         assert!(
@@ -646,8 +749,9 @@ mod tests {
             "{linea}"
         );
         std::fs::write(repo.join(".agent-relay/proyecto.toml"), "motor = true\n").unwrap();
-        assert_eq!(linea_motor_apagado(&repo, &gestion), None);
+        assert_eq!(linea_motor_apagado(&repo, &gestion, &lecturas), None);
         let (_tmp2, repo2, gestion2) = mundo("gate = \"true\"\n", false);
-        assert_eq!(linea_motor_apagado(&repo2, &gestion2), None);
+        let lecturas2 = vida_lecturas::Lecturas::leer(&gestion2.join("inbox"));
+        assert_eq!(linea_motor_apagado(&repo2, &gestion2, &lecturas2), None);
     }
 }

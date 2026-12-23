@@ -9,7 +9,9 @@ use crate::lanzables::evaluar::Proyeccion;
 use relay_engine_base::lanzables::espera::{resolver_espera, Espera};
 use relay_engine_base::proyeccion::status::{celda, estado_escrito, tickets_de_status};
 
-use crate::proyeccion::cupo::cupo_de;
+use relay_engine_base::vida_lecturas::Lecturas;
+
+use crate::proyeccion::cupo::{cupo_de, cupo_de_con};
 use crate::proyeccion::diffs::Diffs;
 use crate::proyeccion::recibos::{
     estados_cola, pedido_para_ticket_idx, prs_mergeadas, recibos_por_ticket, IndicesPedido,
@@ -51,19 +53,34 @@ fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<V
 /// gather of the gestion (shared by the open [`crate::proyeccion::Pasada`]), the
 /// caller's clock and the machine quota.
 pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
-    let mut proyeccion =
-        reunion(entrada, diffs).con_reloj(entrada.ahora_min, entrada.estados.is_some());
-    proyeccion.cupo = cupo_de(entrada, &entrada.gestion.join("inbox"));
+    leer_con(entrada, diffs, None)
+}
+
+/// [`leer`] reusing a read the caller already made of this gestion
+/// (`relay estado`): the gather and the machine quota answer from it
+/// instead of enumerating receipts and queue again.
+pub fn leer_con<D: Diffs>(entrada: &Entrada, diffs: &D, lecturas: Option<&Lecturas>) -> Proyeccion {
+    let root = entrada.gestion.join("inbox");
+    let mut proyeccion = reunion_con(entrada, diffs, lecturas)
+        .con_reloj(entrada.ahora_min, entrada.estados.is_some());
+    proyeccion.cupo = match lecturas {
+        Some(leido) => cupo_de_con(entrada, &root, Some(leido)),
+        None => cupo_de(entrada, &root),
+    };
     proyeccion
 }
 
 /// The gather of `entrada`: the open pass's when the caller resolved no
 /// liveness of its own (`estados`), recomputed when its inputs changed.
-fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
+fn reunion_con<D: Diffs>(
+    entrada: &Entrada,
+    diffs: &D,
+    lecturas: Option<&Lecturas>,
+) -> std::rc::Rc<Reunion> {
     if entrada.estados.is_none() {
         if let Some(pasada) = crate::proyeccion::CacheDiffs::en_pasada(entrada.gestion) {
             let huella = relay_engine_base::proyeccion::huella::entradas(entrada.gestion);
-            return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs));
+            return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs, None));
         }
     }
     // Fingerprint before gathering (LANZAR-CPU-PERFIL): a write landing
@@ -73,7 +90,12 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
     let huella = pasada
         .as_ref()
         .map(|_| relay_engine_base::proyeccion::huella::entradas(entrada.gestion));
-    let reunion = std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs));
+    let reunion = std::rc::Rc::new(reunir(
+        entrada.gestion,
+        entrada.estados.as_ref(),
+        diffs,
+        lecturas,
+    ));
     // One gather per pass (LANZAR-CPU-PERFIL): a caller that resolved the
     // liveness states itself still seeds the pass, so the file-visible
     // readers of the same corrida (the launch check's wait) reuse this
@@ -100,9 +122,10 @@ pub fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
         ahora_min: None,
         estados: None,
     };
-    reunion(
+    reunion_con(
         &entrada,
         &crate::proyeccion::diffs::CacheDiffs::persistente(gestion),
+        None,
     )
 }
 
@@ -222,6 +245,7 @@ fn reunir<D: Diffs>(
     gestion: &Path,
     estados_vivos: Option<&BTreeMap<String, String>>,
     diffs: &D,
+    lecturas: Option<&Lecturas>,
 ) -> Reunion {
     relay_engine_base::proyeccion::conteo::anotar("leer", gestion);
     let root = gestion.join("inbox");
@@ -245,22 +269,40 @@ fn reunir<D: Diffs>(
     }
     let (archivados, _) = tickets_de_status(gestion);
     cerrados.extend(archivados);
-    let recibos = relay_log::receipts_at(&root);
-    for (ticket, datos) in recibos_por_ticket(&recibos) {
+    // The one receipts enumeration and queue read, from the caller's
+    // snapshot when it made one (`relay estado`); fresh otherwise.
+    let recibos_propios;
+    let recibos: &BTreeMap<String, Value> = match lecturas {
+        Some(leido) => leido.recibos(),
+        None => {
+            relay_engine_base::proyeccion::conteo::anotar("recibos", gestion);
+            recibos_propios = relay_log::receipts_at(&root);
+            &recibos_propios
+        }
+    };
+    for (ticket, datos) in recibos_por_ticket(recibos) {
         if datos.get("status").and_then(|s| s.as_str()) == Some("closed") {
             cerrados.insert(ticket);
         }
     }
-    let cola = relay_log::queue_at(&root);
+    let cola_propios;
+    let cola: &[relay_log::QueueEntry] = match lecturas {
+        Some(leido) => leido.cola_entradas(),
+        None => {
+            relay_engine_base::proyeccion::conteo::anotar("cola", gestion);
+            cola_propios = relay_log::queue_at(&root);
+            &cola_propios
+        }
+    };
     let registros = relay_log::launches_at(&root);
-    let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
-    let merges = prs_mergeadas(&recibos);
+    let estados = estados_cola(&root, cola, &registros, recibos, estados_vivos);
+    let merges = prs_mergeadas(recibos);
     let decisiones = relay_engine_base::contexto::decisiones_tomadas(gestion);
     // Receipts indexed by ticket once (LANZAR-CPU-PERFIL): the derivation,
     // in-flight and next-part questions read their ticket's receipts only,
     // instead of scanning every receipt per board ticket.
-    let (recibos_del_ticket, entregas_ids_por_ticket) = indices_recibos(&recibos);
-    let indices_pedido = IndicesPedido::armar(&cola, &estados);
+    let (recibos_del_ticket, entregas_ids_por_ticket) = indices_recibos(recibos);
+    let indices_pedido = IndicesPedido::armar(cola, &estados);
     // File-visible twin of the queue indexes, derived from the same
     // readings: the pass readers that resolve no liveness of their own
     // (`vista`'s `descartado`, a later file-visible `leer`) must keep
@@ -270,8 +312,8 @@ fn reunir<D: Diffs>(
     let indices_sin: &IndicesPedido = if estados_vivos.is_none() {
         &indices_pedido
     } else {
-        estados_sin = estados_cola(&root, &cola, &registros, &recibos, None);
-        indices_sin_local = IndicesPedido::armar(&cola, &estados_sin);
+        estados_sin = estados_cola(&root, cola, &registros, recibos, None);
+        indices_sin_local = IndicesPedido::armar(cola, &estados_sin);
         &indices_sin_local
     };
     let base_proyeccion = relay_engine_base::receipt_base::base(&root);
@@ -408,7 +450,7 @@ fn reunir<D: Diffs>(
     // file-visible indexes: only `vista` readers ask `descartado`, and
     // they resolve no liveness of their own.
     let nadie: BTreeSet<String> = BTreeSet::new();
-    let discarded = discarded_tickets(&recibos)
+    let discarded = discarded_tickets(recibos)
         .into_iter()
         .filter(|t| por_ticket.contains_key(t) && !cerrados.contains(t))
         .filter(|t| {
@@ -480,6 +522,17 @@ pub fn lanzables(entrada: &Entrada) -> Vec<crate::lanzables::Fila> {
     ))
 }
 
+/// [`lanzables`] over a read the caller already made of this gestion:
+/// the gather and the quota answer from it, without re-reading.
+#[must_use]
+pub fn lanzables_con(entrada: &Entrada, lecturas: &Lecturas) -> Vec<crate::lanzables::Fila> {
+    crate::lanzables::evaluar(&leer_con(
+        entrada,
+        &crate::proyeccion::diffs::CacheDiffs::persistente(entrada.gestion),
+        Some(lecturas),
+    ))
+}
+
 /// One non-final receipt with its owner and ticket.
 pub struct EntregaAbierta {
     pub pid: String,
@@ -492,16 +545,44 @@ pub struct EntregaAbierta {
 /// Non-final receipts of `root`: the pm and ticket come from the launch log.
 #[must_use]
 pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
+    let base = relay_engine_base::receipt_base::base(root);
+    let filas = relay_log::receipts_with_paths(base.as_ref(), root).unwrap_or_default();
+    abiertas_de(root, filas)
+}
+
+/// [`entregas_abiertas`] over receipts already enumerated by the
+/// caller (`relay estado`): the same non-final set, in path order,
+/// without enumerating them again.
+#[must_use]
+pub fn entregas_abiertas_con(
+    root: &Path,
+    recibos: &BTreeMap<String, Value>,
+) -> Vec<EntregaAbierta> {
+    let mut filas: Vec<(String, std::path::PathBuf, Value)> = recibos
+        .iter()
+        .map(|(pid, datos)| {
+            (
+                pid.clone(),
+                relay_log::live_receipt_path(root, pid),
+                datos.clone(),
+            )
+        })
+        .collect();
+    filas.sort_by(|a, b| a.1.cmp(&b.1));
+    abiertas_de(root, filas)
+}
+
+fn abiertas_de(
+    root: &Path,
+    filas: Vec<(String, std::path::PathBuf, Value)>,
+) -> Vec<EntregaAbierta> {
     let registros = relay_log::launches_at(root);
     let por_id: BTreeMap<&str, &serde_json::Value> = registros
         .iter()
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
         .collect();
     let mut abiertas = Vec::new();
-    let base = relay_engine_base::receipt_base::base(root);
-    for (pid, ruta, datos) in
-        relay_log::receipts_with_paths(base.as_ref(), root).unwrap_or_default()
-    {
+    for (pid, ruta, datos) in filas {
         if relay_log::consultas::es_final(
             datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
         ) {
@@ -546,8 +627,19 @@ pub struct RechazoVisible {
 /// discard closes it, so both stop answering here on their own.
 #[must_use]
 pub fn rechazados(root: &Path) -> Vec<RechazoVisible> {
-    relay_log::receipts_at(root)
-        .into_iter()
+    let recibos = relay_log::receipts_at(root);
+    rechazados_de(root, &recibos)
+}
+
+/// [`rechazados`] over receipts already enumerated by the caller.
+#[must_use]
+pub fn rechazados_con(root: &Path, recibos: &BTreeMap<String, Value>) -> Vec<RechazoVisible> {
+    rechazados_de(root, recibos)
+}
+
+fn rechazados_de(root: &Path, recibos: &BTreeMap<String, Value>) -> Vec<RechazoVisible> {
+    recibos
+        .iter()
         .filter_map(|(pid, datos)| {
             let status = datos.get("status").and_then(Value::as_str).unwrap_or("");
             if relay_log::consultas::normalizar(status) != "blocked" {
@@ -561,18 +653,15 @@ pub fn rechazados(root: &Path) -> Vec<RechazoVisible> {
                 .get("ticket")
                 .and_then(Value::as_str)
                 .filter(|t| !t.is_empty())
-                .map_or_else(
-                    || crate::launch_check::ticket_of(&pid, None),
-                    str::to_string,
-                );
+                .map_or_else(|| crate::launch_check::ticket_of(pid, None), str::to_string);
             if ticket.is_empty() {
                 return None;
             }
             Some(RechazoVisible {
                 ticket,
-                pedido: pid,
+                pedido: pid.clone(),
                 motivo: motivo.to_string(),
-                arreglo: crate::lanzador::aviso::arreglo(root, &datos),
+                arreglo: crate::lanzador::aviso::arreglo(root, datos),
             })
         })
         .collect()
