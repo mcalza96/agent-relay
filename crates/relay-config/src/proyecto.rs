@@ -832,8 +832,6 @@ pub struct ProyectoConfig {
     pub precios: HashMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gestion: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<String>,
     /// Release repo `relay dist update` downloads from
     /// (`mcalza96/agent-relay` when absent). The repo lives in config,
     /// never hard-coded at the call site.
@@ -944,7 +942,6 @@ impl Default for ProyectoConfig {
             por_defecto: HashMap::new(),
             precios: HashMap::new(),
             gestion: None,
-            relay: None,
             releases: None,
             asistente_dueno: None,
             modelo_claude: None,

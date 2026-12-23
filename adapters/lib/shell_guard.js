@@ -373,23 +373,13 @@ function esWakePmMutante(args) {
   return flags.includes("--pm") && (flags.includes("--adoptar") || flags.includes("--repo"));
 }
 
-// DIST-PUBLICAR-R2: solo el dueño publica releases en agent-relay-releases
-// (antes solo estaba en el docstring de publicar.py). Dev y PM no crean
-// releases: ni por `relay publicar` / `publicar.py` ni directo con
-// `gh release create` (la misma acción por fuera del script). `gh release
-// view` (lectura) y mencionarlo (echo) pasan.
+// DIST-PUBLICAR-R2: solo el dueño publica releases: ningún agente corre
+// `gh release create`. `gh release view` (lectura) y mencionarlo (echo) pasan.
 export function isPublicarBlocked(cmd) {
   for (const words of shellSegments(cmd.split("<<")[0])) {
     const args = [...words];
     while (/^\w+=/.test(args[0] || "")) args.shift();
     if (!args.length) continue;
-    const prog = basename(args[0]);
-    if (prog === "relay" && args[1] === "publicar") return true;
-    if (prog === "publicar.py") return true;
-    if ((prog === "python3" || prog === "python") && args[1]) {
-      const script = basename(args[1]);
-      if (script === "publicar.py") return true;
-    }
     if (args[0] === "gh" && args[1] === "release" && args[2] === "create") return true;
   }
   return false;
@@ -480,7 +470,7 @@ export function isAwayOn(cmd) {
     const args = [...palabras];
     while (/^\w+=/.test(args[0] || "")) args.shift();
     const i = /^python3?$/.test(basename(args[0] || "")) ? 1 : 0;
-    return /^relay(\.pyz?)?$/.test(basename(args[i] || "")) && args[i + 1] === "away" && args[i + 2] === "on";
+    return /^relay(\.py)?$/.test(basename(args[i] || "")) && args[i + 1] === "away" && args[i + 2] === "on";
   });
 }
 
@@ -508,7 +498,7 @@ export function enforcePublicarSoloDueno(root, event, projectDir) {
   logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", detalle);
   const destino = nombre === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
   throw new Error(`bloqueado: publicar-solo-dueno (${nombre}, ${detalle}). Solo el dueño ` +
-    `publica releases en agent-relay-releases. Si hace falta un release, pide por buzón con ` +
+    `publica releases. Si hace falta un release, pide por buzón con ` +
     `\`relay inbox send ${root} ${destino} "[publicar] <motivo>"\` y sigue con otro encargo.`);
 }
 
@@ -580,7 +570,7 @@ export function enforceQuestion(root, event, projectDir) {
   logBloqueo(root, event.sessionID || "unknown", "question", "question", rol.detalle);
   const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
   const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-  const [rcmd, ...rargs] = relayCmdPara(projectDir, ancla,
+  const [rcmd, ...rargs] = relayCmdPara(ancla,
     "inbox", "send", root, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
   throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
     `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
@@ -635,7 +625,7 @@ export function enforceBoundedRead(root, event, projectDir, ejecutar = null) {
 function ejecutarRelayLectura(projectDir, args) {
   try {
     const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-    const cmd = relayCmdPara(projectDir, ancla, ...args);
+    const cmd = relayCmdPara(ancla, ...args);
     const res = spawnSync(cmd[0], cmd.slice(1), {
       encoding: "utf8", timeout: 15000, cwd: projectDir, maxBuffer: 1024 * 1024,
     });
@@ -669,7 +659,7 @@ export function enforceUnboundedScan(root, event, projectDir, ejecutar = null) {
 function ejecutarRelayScan(projectDir, args) {
   try {
     const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-    const cmd = relayCmdPara(projectDir, ancla, ...args);
+    const cmd = relayCmdPara(ancla, ...args);
     const res = spawnSync(cmd[0], cmd.slice(1), {
       encoding: "utf8", timeout: 15000, cwd: projectDir, maxBuffer: 1024 * 1024,
     });
@@ -832,7 +822,7 @@ export function aplicarMapaAResultado(event) {
 function ejecutarRelayMapa(projectDir, args) {
   try {
     const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-    const cmd = relayCmdPara(projectDir, ancla, ...args);
+    const cmd = relayCmdPara(ancla, ...args);
     const res = spawnSync(cmd[0], cmd.slice(1), {
       encoding: "utf8", timeout: 20000, cwd: projectDir, maxBuffer: 1024 * 1024,
     });

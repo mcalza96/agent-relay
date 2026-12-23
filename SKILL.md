@@ -28,7 +28,7 @@ decisions. This skill is tool-agnostic: any coding agent, any board.
 - `relay presupuesto` — tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]
 - `relay metricas` — honest metrics of a management (native): <gestion> [--dias N] [--json]
 - `relay check_report` — report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]
-- `relay dist` — distribution (native): build|publish|update
+- `relay dist` — distribution (native): build|update|install
 - `relay db` — read-only event database (native): pedido|ticket|pr|pendientes|esquema
 - `relay wake` — manual wake (native): <inbox> <buzon> | --pm
 - `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
@@ -38,7 +38,6 @@ decisions. This skill is tool-agnostic: any coding agent, any board.
 - `relay dev_worktree` — native actions plus the native help
 - `relay estado` — board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]
 - `relay focus` — focus (native)
-- `relay publicar` — dist alias (native)
 - `relay install` — dist alias (native): [PROJECT]
 - `relay status` — board (native)
 - `relay trinquete` — ratchet (native)
@@ -160,7 +159,7 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | What are the honest totals? | `relay metricas <gestion>` | the management's metrics with their sources, never a target |
 | Answer an authorization request | `relay inbox read <inbox> <buzon>` | the unread requests; reply citing the request's `M-NNN` (and `relay inbox ack <inbox> <buzon> M-N...` once acted on) |
 | Install the skill in a new project | `relay install <proyecto>` | writes the project entries and the plugin; `relay install <proyecto> --check` verifies and names the first problem if any |
-| Ship a new relay | `relay dist build\|publish\|update` | build, publish or update the distribution; `relay build`, `relay publicar` and `relay update` are its aliases |
+| Ship a new relay | push a version tag | `.github/workflows/release.yml` packages each platform with `relay dist build` (alias `relay build`) and publishes the release; `relay update` installs it |
 
 ### Common chains
 

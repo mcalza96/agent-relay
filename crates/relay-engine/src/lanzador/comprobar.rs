@@ -31,15 +31,6 @@ pub fn auto_hospedado(project: &Path) -> bool {
         .any(|t| relay_core::fs::canonical(Path::new(t)).is_ok_and(|c| c == esperado))
 }
 
-/// `config.ruta_binario`: `Some(pyz)` when the project runs the binary.
-pub(crate) fn pyz(project: &Path) -> Option<PathBuf> {
-    let crudo = relay_config::proyecto::leer(project).ok()?.relay?;
-    if crudo.ends_with(".pyz") {
-        return Some(project.join(crudo));
-    }
-    (crudo.to_lowercase() == "binario").then(|| project.join("relay.pyz"))
-}
-
 pub struct Reales<'a, G: Git> {
     pub root: &'a Path,
     pub git: &'a G,
@@ -89,13 +80,10 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
 
     fn validar_base(&self, project: &Path, base: &str, main: &str) -> Result<(), String> {
         let adapters = skill().join("adapters");
-        let pyz = pyz(project);
         let auto = auto_hospedado(project);
         let gestion = relay_config::gestion_declarada(project);
         let i = Instalacion {
             adapters: &adapters,
-            pyz: pyz.as_deref(),
-            binario: pyz.is_some(),
             gestion: &gestion,
         };
         let faltan = errores(project, &i);

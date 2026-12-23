@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::proyecto::{leer_archivo_con_retiradas, Tabla, RUTA_CONFIG, RUTA_LOCAL};
 
 /// Dotted paths no reader has; a table goes with everything under it.
-pub const RETIRED_KEYS: [&str; 40] = [
+pub const RETIRED_KEYS: [&str; 41] = [
     "app",
     "compartidos",
     "gate_siempre",
@@ -19,6 +19,7 @@ pub const RETIRED_KEYS: [&str; 40] = [
     "preview_env",
     "registros_por_linea",
     "regla",
+    "relay",
     "roles.patrulla",
     "topes.activos_min",
     "topes.al_dueno_min",

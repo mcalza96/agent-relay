@@ -836,10 +836,6 @@ fn no_raw_os_files_outside_fs() {
             "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
         ),
         (
-            "relay-dist/src/build.rs",
-            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido, ya bajo cfg(unix)); reclamar al entrar a main",
-        ),
-        (
             "relay-dist/src/firma.rs",
             "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido, ya bajo cfg(unix)); reclamar al entrar a main",
         ),
@@ -1005,7 +1001,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-cli/tests/it/tablero_al_dia_cli.rs",
         "relay-cli/tests/it/turn_end_progreso.rs",
         "relay-dist/tests/it/dist_build.rs",
-        "relay-dist/tests/it/dist_publish.rs",
         "relay-dist/tests/it/firma.rs",
         "relay-engine/tests/it/alarma_merge.rs",
         "relay-engine/tests/it/auto_prompt.rs",
@@ -1780,14 +1775,10 @@ fn el_candado_de_dobles_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
 
 /// BASE-DE-TRABAJO-UNICA: the work base of a head (`merge-base main head`)
 /// has one definition, `relay_git::base_de_trabajo`. A bare `"merge-base", `
-/// argv (not `--is-ancestor`) anywhere else in a `src` tree fails. The
-/// exception list only shrinks.
+/// argv (not `--is-ancestor`) anywhere else in a `src` tree fails.
 #[test]
 fn merge_base_lives_only_in_ancestro() {
     const OWNER: &str = "relay-git/src/ancestro.rs";
-    // Ancestry read by output comparison (`merge-base head remote == head`),
-    // not a work base: documented at the call.
-    const EXCEPTIONS: &[&str] = &["relay-dist/src/publish.rs"];
     let root = workspace_root();
     let mut files = vec![];
     collect_rs(&root.join("crates"), &mut files);
@@ -1795,7 +1786,6 @@ fn merge_base_lives_only_in_ancestro() {
 
     let mut violations: Vec<String> = vec![];
     let mut owner_hit = false;
-    let mut exception_hits: Vec<&str> = vec![];
     for file in &files {
         let rel = file
             .strip_prefix(root.join("crates"))
@@ -1815,8 +1805,6 @@ fn merge_base_lives_only_in_ancestro() {
             }
             if rel == OWNER {
                 owner_hit = true;
-            } else if let Some(e) = EXCEPTIONS.iter().find(|e| rel == **e) {
-                exception_hits.push(e);
             } else {
                 violations.push(format!(
                     "{rel}:{}: merge-base outside relay_git::base_de_trabajo",
@@ -1831,12 +1819,6 @@ fn merge_base_lives_only_in_ancestro() {
         violations.join("\n")
     );
     assert!(owner_hit, "{OWNER} defines no merge-base (stale owner?)");
-    for e in EXCEPTIONS {
-        assert!(
-            exception_hits.contains(e),
-            "exception {e} no longer calls merge-base: remove it from the list"
-        );
-    }
 }
 
 /// TESTKIT-EN-INGLES: the testkit identifiers are English. `PALABRAS_TESTKIT`

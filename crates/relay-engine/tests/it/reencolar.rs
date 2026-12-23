@@ -1,7 +1,7 @@
-//! MERGE-REENCOLAR-MISMO-HEAD: tras un rojo de merge ajeno a la PR,
-//! `mergear --pr N` reencola el mismo head y registra `EncoladaMerge`;
-//! el tercer rojo se rechaza; un rojo en un test que la PR sí toca
-//! devuelve el pedido como hoy. A través de `mergear`, que ya existe.
+//! MERGE-REENCOLAR-MISMO-HEAD: tras un rojo de merge que no es de la PR
+//! (main avanzó, la corrida no juzgó o el rojo es de base), `mergear --pr N`
+//! reencola el mismo head y registra `EncoladaMerge`; el tercer rojo se
+//! rechaza; un rojo por tests devuelve el pedido. A través de `mergear`.
 //! UNA-REACCION-AL-ROJO: la reacción del motor (`reaccionar_al_rojo`) decide con
 //! el mismo dictamen y reencola sin relanzar dev.
 //!
@@ -35,9 +35,7 @@ fn reencolar_real(
 
 const AHORA: &str = "2026-12-14T12:00:00Z";
 const ACTOR: &str = "PM-x";
-const FALLO_AJENO: &str = "status_alta_mapa::StatusAltaMapa::test_el_tope_corta_cuando_corresponde";
-const FALLO_PROPIO: &str = "pagos::Cobro::test_cobra";
-const TEST_ENTREGA: &str = "pagos.Cobro.test_cobra";
+const FALLO: &str = "pagos::Cobro::test_cobra";
 
 struct Caso {
     repo: Repo,
@@ -167,13 +165,14 @@ fn rojo_merge(c: &Caso, n: u32) {
     );
 }
 
-/// Entrega verde sobre el head con su selección ya computada.
-fn entrega_verde(c: &Caso, tests: &[&str]) {
+/// Entrega verde sobre el head, con la fila que escribe el gate.
+fn entrega_verde(c: &Caso) {
     let fila = json!({
         "inicio": AHORA, "proyecto": "app", "ticket": "T", "pr": 7,
         "clase": "mejora", "sha": c.head, "tree": "t", "etapa": "entrega",
         "modo": "incremental", "resultado": "ok-incremental",
-        "tests": tests, "fallos": [],
+        "tests": {"corridos": 10, "fallidos": 0, "errores": 0, "saltados": 0},
+        "fallos": [],
     });
     relay_log::gate::record_at(&c.gestion, &fila).expect("libro de entrega");
 }
@@ -260,6 +259,22 @@ fn fusion_sobre_main(c: &mut Caso) -> String {
     fusion
 }
 
+/// `origin/main` avanza un commit sobre el que juzgó el rojo.
+fn main_avanza(c: &Caso) {
+    let viejo = c
+        .repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
+    let arbol = c.repo.git(&["write-tree"]).unwrap();
+    let nuevo = c
+        .repo
+        .git(&["commit-tree", &arbol, "-p", &viejo, "-m", "main avanza"])
+        .unwrap();
+    c.repo
+        .git(&["update-ref", "refs/remotes/origin/main", &nuevo])
+        .unwrap();
+}
+
 fn encoladas_merge(c: &Caso) -> i64 {
     let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).expect("db");
     base.query_row(
@@ -270,18 +285,20 @@ fn encoladas_merge(c: &Caso) -> i64 {
     .expect("conteo")
 }
 
-/// Tras un rojo ajeno a la PR, `mergear --pr N` reencola el mismo head y
-/// registra `EncoladaMerge` (una vez por llamada, sin nuevo dev).
+/// Main avanzó desde el rojo (la fusión roja ya no tiene a `origin/main`
+/// como base): `mergear --pr N` reencola el mismo head aunque el rojo nombre
+/// tests y registra `EncoladaMerge` (una vez por llamada, sin nuevo dev).
 #[test]
-fn tras_rojo_ajeno_mergear_reencola_el_mismo_head() {
+fn con_main_nuevo_mergear_reencola_el_mismo_head() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_AJENO);
+    entrega_verde(&c);
+    fila_roja(&c, FALLO);
+    main_avanza(&c);
     let antes: Vec<String> = relay_gate::cola_io::leer(&c.gestion)
         .unwrap()
         .into_iter()
@@ -327,8 +344,9 @@ fn el_tercer_rojo_sobre_el_mismo_head_se_rechaza() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_AJENO);
+    entrega_verde(&c);
+    fila_roja(&c, FALLO);
+    main_avanza(&c);
     mergear(&por_pr(&c, &f)).expect("primer reencolado");
     // Segundo rojo y segundo reencolado: el tope son dos.
     rojo_merge(&c, 2);
@@ -353,57 +371,28 @@ fn el_tercer_rojo_sobre_el_mismo_head_se_rechaza() {
     );
 }
 
-/// Un rojo en un test que la PR sí toca devuelve el pedido como hoy: sin
-/// reencolado.
+/// Un merge rojo por tests devuelve el pedido, sin reencolado, con la
+/// entrega verde escrita como la escribe el gate.
 #[test]
-fn el_rojo_en_un_test_tocado_devuelve_el_pedido_como_hoy() {
+fn a_merge_red_by_tests_returns_the_order() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_PROPIO);
+    entrega_verde(&c);
+    fila_roja(&c, FALLO);
     let filas_antes = relay_gate::cola_io::leer(&c.gestion).unwrap().len();
     let e = mergear(&por_pr(&c, &f)).expect_err("el rojo propio no reencola");
-    assert!(e.contains("toca tests de la PR"), "{e}");
+    assert!(e.contains("nombra tests fallidos ("), "{e}");
     assert_eq!(
         relay_gate::cola_io::leer(&c.gestion).unwrap().len(),
         filas_antes,
         "nada encolado ante rojo propio"
     );
     assert_eq!(encoladas_merge(&c), 1, "sin EncoladaMerge nueva");
-}
-
-/// Main avanzó desde el rojo (la fusión roja ya no tiene a `origin/main`
-/// como base): el mismo head reencola aunque el rojo toque tests de la PR
-/// o no nombre tests; el gate vuelve a juzgar sobre el main nuevo.
-#[test]
-fn con_main_nuevo_el_rojo_propio_reencola_el_mismo_head() {
-    let c = caso();
-    lanzar(&c);
-    recibo(&c);
-    let f = FakeGitHub::default();
-    primer_encolado(&c, &f);
-    rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_PROPIO);
-    let viejo = c
-        .repo
-        .git(&["rev-parse", "refs/remotes/origin/main"])
-        .unwrap();
-    std::fs::write(c.project.join("b.txt"), "arreglo en main\n").unwrap();
-    let arbol = c.repo.git(&["write-tree"]).unwrap();
-    let nuevo = c
-        .repo
-        .git(&["commit-tree", &arbol, "-p", &viejo, "-m", "fix main"])
-        .unwrap();
-    c.repo
-        .git(&["update-ref", "refs/remotes/origin/main", &nuevo])
-        .unwrap();
-    mergear(&por_pr(&c, &f)).expect("main nuevo reencola el mismo head");
-    assert_eq!(encoladas_merge(&c), 2, "una EncoladaMerge nueva");
+    assert_eq!(estado(&c), Estado::Devuelto);
 }
 
 /// ROJO-LEE-FUSION: un rojo propio sobre la fusión probada (primer padre
@@ -418,14 +407,14 @@ fn un_rojo_propio_no_reencola_cuando_la_fusion_cuelga_del_main_actual() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
+    entrega_verde(&c);
     fila_roja_con_fusion(
         &c,
-        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {FALLO_PROPIO}"),
+        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {FALLO}"),
         &fusion,
     );
     let e = mergear(&por_pr(&c, &f)).expect_err("el rojo propio no reencola");
-    assert!(e.contains("toca tests de la PR"), "{e}");
+    assert!(e.contains("nombra tests fallidos ("), "{e}");
     assert_eq!(encoladas_merge(&c), 1, "sin EncoladaMerge nueva");
 }
 
@@ -440,31 +429,13 @@ fn un_rojo_propio_reencola_cuando_main_avanza_sobre_la_fusion() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
+    entrega_verde(&c);
     fila_roja_con_fusion(
         &c,
-        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {FALLO_PROPIO}"),
+        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {FALLO}"),
         &fusion,
     );
-    let viejo_main = c
-        .repo
-        .git(&["rev-parse", "refs/remotes/origin/main"])
-        .unwrap();
-    let arbol = c.repo.git(&["write-tree"]).unwrap();
-    let nuevo_main = c
-        .repo
-        .git(&[
-            "commit-tree",
-            &arbol,
-            "-p",
-            &viejo_main,
-            "-m",
-            "main avanza",
-        ])
-        .unwrap();
-    c.repo
-        .git(&["update-ref", "refs/remotes/origin/main", &nuevo_main])
-        .unwrap();
+    main_avanza(&c);
     let salida = mergear(&por_pr(&c, &f)).expect("main adelantado reencola");
     assert_eq!(salida["estado"], "merge-encolado", "{salida}");
     assert_eq!(encoladas_merge(&c), 2, "una EncoladaMerge nueva");
@@ -484,7 +455,7 @@ fn el_rojo_de_merge_se_lee_sobre_la_fusion_probada() {
             "inicio": AHORA, "proyecto": "app", "ticket": "T", "pr": 7,
             "clase": "mejora", "sha": fusion, "tree": "t", "etapa": "mergear",
             "modo": "incremental", "resultado": "rojo",
-            "tests": [], "fallos": [FALLO_PROPIO],
+            "tests": [], "fallos": [FALLO],
         }),
     )
     .expect("libro de la fusion");
@@ -492,7 +463,7 @@ fn el_rojo_de_merge_se_lee_sobre_la_fusion_probada() {
         relay_engine_servicio::reencolar::rojo_de(&c.gestion, &c.head).expect("fila roja del head");
     assert_eq!(leido.fusion.as_deref(), Some(fusion));
     assert!(leido.juez.is_some(), "la fila del libro es la de la fusion");
-    assert_eq!(leido.fallos, vec![FALLO_PROPIO.to_string()]);
+    assert_eq!(leido.fallos, vec![FALLO.to_string()]);
 }
 
 /// El dictamen de main: base de la fusión distinta de `origin/main`.
@@ -546,7 +517,7 @@ fn la_devolucion_de_revision_no_reencola() {
         None,
     )
     .expect("registra la devolución de revisión");
-    entrega_verde(&c, &[TEST_ENTREGA]);
+    entrega_verde(&c);
     let e = mergear(&por_pr(&c, &f)).expect_err("la revisión no reencola");
     assert!(e.contains("no vino del gate de merge"), "{e}");
     assert_eq!(encoladas_merge(&c), 1, "sin EncoladaMerge nueva");
@@ -561,8 +532,9 @@ fn el_reencolado_exige_al_pm_o_al_po() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_AJENO);
+    entrega_verde(&c);
+    fila_roja(&c, FALLO);
+    main_avanza(&c);
     let criterio = |actor| relay_engine_servicio::reencolar::Criterio {
         root: &c.root,
         gestion: &c.gestion,
@@ -589,7 +561,7 @@ fn el_rojo_sin_resultados_reencola_y_el_rojo_mudo_no() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
+    entrega_verde(&c);
     fila_roja_con(&c, "gate rechazado (1); se conserva el worktree");
     let e = mergear(&por_pr(&c, &f)).expect_err("un rojo mudo no reencola");
     assert!(e.contains("no nombra tests fallidos"), "{e}");
@@ -600,7 +572,7 @@ fn el_rojo_sin_resultados_reencola_y_el_rojo_mudo_no() {
 }
 
 /// UNA-REACCION-AL-ROJO: la reacción al rojo (`reaccionar_al_rojo`) usa el mismo
-/// dictamen que el guard de `mergear`: un rojo ajeno reencola el mismo head
+/// dictamen que el guard de `mergear`: con main nuevo reencola el mismo head
 /// sin relanzar dev, y la segunda entrada no repite la reacción.
 #[test]
 fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
@@ -610,8 +582,9 @@ fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_AJENO);
+    entrega_verde(&c);
+    fila_roja(&c, FALLO);
+    main_avanza(&c);
     let antes: Vec<String> = relay_gate::cola_io::leer(&c.gestion)
         .unwrap()
         .into_iter()
@@ -692,16 +665,17 @@ fn estado(c: &Caso) -> Estado {
         .clone()
 }
 
-/// Un rojo ajeno listo para reaccionar: pedido devuelto, head firmado, entrega
-/// verde y fila roja con un fallo de otro módulo.
-fn rojo_ajeno(c: &Caso) {
+/// Un rojo listo para reencolar: pedido devuelto, head firmado, entrega
+/// verde y main por delante de la fusión roja.
+fn rojo_con_main_nuevo(c: &Caso) {
     lanzar(c);
     recibo(c);
     let f = FakeGitHub::default();
     primer_encolado(c, &f);
     rojo_merge(c, 1);
-    entrega_verde(c, &[TEST_ENTREGA]);
-    fila_roja(c, FALLO_AJENO);
+    entrega_verde(c);
+    fila_roja(c, FALLO);
+    main_avanza(c);
     cerrar_filas(c);
 }
 
@@ -710,7 +684,7 @@ fn rojo_ajeno(c: &Caso) {
 #[test]
 fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
     let reaccion_primero = caso();
-    rojo_ajeno(&reaccion_primero);
+    rojo_con_main_nuevo(&reaccion_primero);
     let uno = relay_engine::rework::reaccionar_al_rojo_con(
         &reaccion_primero.root,
         "T-1",
@@ -731,7 +705,7 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
     .unwrap();
 
     let drenador_primero = caso();
-    rojo_ajeno(&drenador_primero);
+    rojo_con_main_nuevo(&drenador_primero);
     relay_engine_entrega::merge_auto::encolar_listas(
         &drenador_primero.root,
         &GitCli,
@@ -831,8 +805,8 @@ fn la_reaccion_reencola_un_rojo_heredado_de_main() {
     let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
-    entrega_verde(&c, &[TEST_ENTREGA]);
-    fila_roja(&c, FALLO_PROPIO);
+    entrega_verde(&c);
+    fila_roja(&c, FALLO);
     // El gate clasifica el rojo como heredado cuando todo fallo ya falla en main.
     let mut filas = relay_gate::cola_io::leer(&c.gestion).unwrap();
     for fila in &mut filas {

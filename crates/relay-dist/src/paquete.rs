@@ -6,8 +6,7 @@
 //! current release downloads those.
 //!
 //! The archive is deterministic: fixed zero mtime/uid/gid and stored
-//! (uncompressed) deflate blocks inside the gzip wrapper, the same
-//! approach as [`super::stored_zip`] for the legacy `relay.pyz`. No
+//! (uncompressed) deflate blocks inside the gzip wrapper. No
 //! Rust sources, tests, `.agent-relay/` or machine data travel: the
 //! allowlist below plus the exclusions in [`es_de_paquete`] are the
 //! only way in.
@@ -36,8 +35,7 @@ pub const CONTENIDO: &[&str] = &[
     ".claude-plugin",
 ];
 
-/// Entries a package without them is not a skill: [`build::construye`]
-/// for the release refuses to ship until every one is present.
+/// Entries a package without them is not a skill: [`construye`] refuses to ship until every one is present.
 pub const REQUERIDOS: &[&str] = &["SKILL.md", "LICENSE", "adapters", "references", "templates"];
 
 /// Mode of the staged binary inside the package.

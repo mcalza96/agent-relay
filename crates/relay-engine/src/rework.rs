@@ -765,10 +765,7 @@ fn escribir_prompt(
     }
     let gestion = root.parent().unwrap_or(root);
     let (directorio, _) = relay_engine_base::lanzamiento::ubicacion(&d.project, pedido);
-    let helper = format!(
-        "{} dev_worktree",
-        crate::lanzador::real::relay_para(&d.project)
-    );
+    let helper = format!("{} dev_worktree", crate::lanzador::real::relay_para());
     let previas = relay_engine_base::lanzador::devolucion::previas(root, &d.ticket, Some(pedido));
     let vistas: Vec<Devolucion<'_>> = previas
         .iter()
@@ -843,7 +840,7 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// conflict}` o un `GateTerminado` en rojo (rojo de merge). Ronda 1–2
 /// relanza el pedido como intento nuevo y lo encola; la tercera escala. Un
 /// rojo de merge pasa primero por el dictamen único
-/// ([`relay_engine_servicio::reencolar::decidir`]): si el rojo es ajeno a la PR o de base,
+/// ([`relay_engine_servicio::reencolar::decidir`]): si la corrida no juzgó, main avanzó o el rojo es de base,
 /// el mismo head vuelve a la cola; si es del código, sigue el rework (con
 /// retoque mecánico cuando todas sus fases rojas están en `[retoque]
 /// fases`, [`reaccionar_al_rojo_con`]). Un retorno sin causa o un rojo heredado de main no entran. A
@@ -1267,27 +1264,17 @@ mod pruebas {
         relay_engine_servicio::reencolar::Hechos {
             origen_merge: true,
             aprobada: true,
-            seleccion: Some(vec!["pagos.Cobro.test_cobra".into()]),
-            fallos: vec!["otro.Modulo.test_rompe".into()],
+            entrega_verde: true,
+            fallos: vec!["pagos.Cobro.test_cobra".into()],
             autorizado: true,
             ..relay_engine_servicio::reencolar::Hechos::default()
         }
     }
 
     #[test]
-    fn un_rojo_ajeno_firmado_y_verde_reencola() {
+    fn a_red_by_tests_goes_to_the_rework() {
         use relay_engine_servicio::reencolar::{decidir, Decision};
-        assert_eq!(decidir(&base()), Decision::Reencolar);
-    }
-
-    #[test]
-    fn un_rojo_de_la_seleccion_va_al_rework() {
-        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos};
-        let h = Hechos {
-            fallos: vec!["pagos.Cobro.test_cobra".into()],
-            ..base()
-        };
-        assert_eq!(decidir(&h), Decision::Rework);
+        assert_eq!(decidir(&base()), Decision::Rework);
     }
 
     #[test]
@@ -1295,6 +1282,7 @@ mod pruebas {
         use relay_engine_servicio::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
         assert_eq!(
             decidir(&Hechos {
+                main_avanzo: true,
                 aprobada: false,
                 ..base()
             }),
@@ -1302,6 +1290,7 @@ mod pruebas {
         );
         assert_eq!(
             decidir(&Hechos {
+                main_avanzo: true,
                 rojos: TOPE_REENCOLADOS + 1,
                 ..base()
             }),
@@ -1323,7 +1312,6 @@ mod pruebas {
         assert_eq!(
             decidir(&Hechos {
                 main_avanzo: true,
-                fallos: vec!["pagos.Cobro.test_cobra".into()],
                 ..base()
             }),
             Decision::Reencolar
@@ -1353,12 +1341,12 @@ mod pruebas {
         for h in [
             Hechos {
                 sin_resultados: true,
-                seleccion: None,
+                entrega_verde: false,
                 ..base()
             },
             Hechos {
                 main_avanzo: true,
-                seleccion: None,
+                entrega_verde: false,
                 ..base()
             },
         ] {

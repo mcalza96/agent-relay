@@ -1,7 +1,5 @@
-//! Stored-method zip writer for the packaged app (RUST-92-DIST, part A).
-//!
-//! Split out of [`super::build`] so each file stays under the 400-line cap.
-//! The package is stored, not compressed, like `zipapp` without `-c`.
+//! Checksums of the release package: the SHA-256 of its sidecar and the
+//! CRC-32 of its gzip trailer.
 
 /// SHA-256 of `datos` as lowercase hex.
 #[must_use]
@@ -22,61 +20,4 @@ pub(crate) fn crc32(datos: &[u8]) -> u32 {
         }
     }
     !crc
-}
-
-/// Stored-method zip over `(name, bytes)`: headers plus central directory.
-pub fn escribir(archivos: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
-    let mut fuera = Vec::new();
-    let mut central = Vec::new();
-    for (nombre, contenido) in archivos {
-        if !nombre.is_ascii() {
-            return Err(format!("nombre no ascii en el paquete: {nombre}"));
-        }
-        let inicio = fuera.len() as u32;
-        let crc = crc32(contenido);
-        let tamano = contenido.len() as u32;
-        fuera.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        fuera.extend_from_slice(&20u16.to_le_bytes());
-        fuera.extend_from_slice(&0u16.to_le_bytes());
-        fuera.extend_from_slice(&0u16.to_le_bytes());
-        fuera.extend_from_slice(&0u16.to_le_bytes());
-        fuera.extend_from_slice(&0u16.to_le_bytes());
-        fuera.extend_from_slice(&crc.to_le_bytes());
-        fuera.extend_from_slice(&tamano.to_le_bytes());
-        fuera.extend_from_slice(&tamano.to_le_bytes());
-        fuera.extend_from_slice(&(nombre.len() as u16).to_le_bytes());
-        fuera.extend_from_slice(&0u16.to_le_bytes());
-        fuera.extend_from_slice(nombre.as_bytes());
-        fuera.extend_from_slice(contenido);
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&tamano.to_le_bytes());
-        central.extend_from_slice(&tamano.to_le_bytes());
-        central.extend_from_slice(&(nombre.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u32.to_le_bytes());
-        central.extend_from_slice(&inicio.to_le_bytes());
-        central.extend_from_slice(nombre.as_bytes());
-    }
-    let inicio_central = fuera.len() as u32;
-    let tamano_central = central.len() as u32;
-    fuera.extend_from_slice(&central);
-    fuera.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    fuera.extend_from_slice(&0u16.to_le_bytes());
-    fuera.extend_from_slice(&0u16.to_le_bytes());
-    fuera.extend_from_slice(&(archivos.len() as u16).to_le_bytes());
-    fuera.extend_from_slice(&(archivos.len() as u16).to_le_bytes());
-    fuera.extend_from_slice(&tamano_central.to_le_bytes());
-    fuera.extend_from_slice(&inicio_central.to_le_bytes());
-    fuera.extend_from_slice(&0u16.to_le_bytes());
-    Ok(fuera)
 }

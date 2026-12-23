@@ -1,8 +1,7 @@
 //! The canonical entries of a project and their check (RUST-91A-LANZADOR
 //! L3): ports `dist/install.entries` and the `check=True` half of
 //! `install`. The launcher refuses to create a worktree while any entry is
-//! stale. Paths that depend on the config (the `relay.pyz` of a binary
-//! project, the gestion folder) come from the caller.
+//! stale. The gestion folder comes from the caller.
 
 use crate::entradas::{
     entrada_vigente, entrada_vigente_loader_viejo, ruta_loader_vieja, LOADER_VIEJO,
@@ -26,9 +25,6 @@ pub fn entradas(adapters: &Path) -> BTreeMap<String, String> {
 /// What the check needs besides the project.
 pub struct Instalacion<'a> {
     pub adapters: &'a Path,
-    /// `Some(path)` in binary mode (`ruta_binario`).
-    pub pyz: Option<&'a Path>,
-    pub binario: bool,
     pub gestion: &'a Path,
 }
 
@@ -96,12 +92,6 @@ pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
     let mut errores = entradas_faltantes(&entradas(i.adapters), &|ruta: &str| {
         std::fs::read_to_string(project.join(ruta)).ok()
     });
-    if i.binario && !i.pyz.is_some_and(Path::is_file) {
-        let p = i
-            .pyz
-            .map_or_else(|| "relay.pyz".into(), |p| p.to_string_lossy().to_string());
-        errores.push(format!("{p} (falta: instala con el pyz)"));
-    }
     if project.join(".opencode/lib/gestion.js").exists() {
         errores.push(".opencode/lib/gestion.js".into());
     }

@@ -142,11 +142,9 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "sesiones"
         | "generar"
         | "dist build"
-        | "dist publish"
         | "dist update"
         | "dist install"
         | "dist"
-        | "publicar"
         | "update"
         | "build"
         | "skill_al_dia"
@@ -1265,11 +1263,9 @@ mod tests {
             "sesiones",
             "generar",
             "dist build",
-            "dist publish",
             "dist update",
             "dist install",
             "dist",
-            "publicar",
             "update",
             "build",
             "skill_al_dia",

@@ -27,7 +27,7 @@ export function pedidoEstado(project, sesion, estado, env = process.env, pid = p
   if (!env.AGENT_RELAY_AGENTE) return null;
   if (!sesion || !estado) return null;
   const argv = relayCmdPara(
-    project, env.RELAY_PY || BIN, "borde", inboxRoot(project),
+    env.RELAY_PY || BIN, "borde", inboxRoot(project),
     "--sesion", sesion, "--estado", estado,
   );
   if (pid > 1) argv.push("--pid", String(pid));

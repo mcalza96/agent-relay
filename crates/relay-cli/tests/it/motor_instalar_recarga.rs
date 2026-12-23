@@ -384,7 +384,6 @@ fn recorrido_help_no_crea_ni_cambia_archivos_en_el_home() {
         "motor",
         "panel",
         "pendientes",
-        "publicar",
         "quien",
         "skill_al_dia",
         "status",

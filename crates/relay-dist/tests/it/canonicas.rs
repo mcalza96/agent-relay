@@ -76,8 +76,6 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
             raiz,
             &canonicas::Instalacion {
                 adapters: d.path(),
-                pyz: None,
-                binario: false,
                 gestion: project.path(),
             },
         )

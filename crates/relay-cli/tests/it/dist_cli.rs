@@ -1,14 +1,10 @@
-//! `relay dist` cableado (RUST-92-DIST, part A): el binario sirve
-//! `build --seco`, niega el árbol sucio, cierra la puerta al dueño en
-//! checkouts dev (marcador válido o inconsistente) y el rollback sin
-//! anterior falla sin tocar la red.
-//!
-//! Replaces `test_dist_bin.py::DistBinPuro.test_build_desde_pyz_se_niega`
-//! (checkout detection now lives here) plus the `en_proceso` owner-gate
-//! cases of `test_publicar.py` (the dev/inconsistent rejections).
+//! `relay dist` wiring: `build` packages only around a compiled binary and
+//! refuses a dirty tree, and a rollback without a previous package fails
+//! without touching the network.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-use std::path::{Path, PathBuf};
+
+use std::path::Path;
 
 fn relay(args: &[&str], env_extra: &[(&str, &str)]) -> (i32, String, String) {
     let mut cmd = relay_core::testkit::bin::relay!();
@@ -30,99 +26,46 @@ fn relay(args: &[&str], env_extra: &[(&str, &str)]) -> (i32, String, String) {
 fn repo_fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("repo");
-    // Bug 1 (PY-REFS-RESIDUO): checkout marker.
     relay_core::testkit::repo::git::init(&repo, "Cargo.toml", "[workspace]\n").expect("repo");
-    for d in ["scripts", "scripts/cli", "adapters/a"] {
-        std::fs::create_dir_all(repo.join(d)).expect("mkdir");
-    }
-    for (ruta, contenido) in [
-        ("scripts/relay.py", "def main(argv=None):\n    return 0\n"),
-        ("scripts/cli/relay.py", "MAIN = 1\n"),
-        ("adapters/a/b.py", "B = 1\n"),
-    ] {
-        relay_core::testkit::repo::git::commit_file(&repo, ruta, contenido, "fixture")
-            .expect("repo");
-    }
     tmp
 }
 
 #[test]
-fn seco_lista_el_paquete() {
+fn build_without_a_binary_writes_nothing() {
     let tmp = repo_fixture();
-    let repo = tmp.path().join("repo").to_string_lossy().to_string();
-    let (code, out, err) = relay(&["dist", "build", "--repo", &repo, "--seco"], &[]);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("paquete: relay.pyz"), "{out}");
-    assert!(out.contains("scripts/cli/relay.py"), "{out}");
-    assert!(out.contains("adapters/a/b.py"), "{out}");
+    let repo = tmp.path().join("repo");
+    let arg = repo.to_string_lossy().to_string();
+    for extra in [None, Some("--seco")] {
+        let mut args = vec!["dist", "build", "--repo", &arg];
+        args.extend(extra);
+        let (code, out, err) = relay(&args, &[]);
+        assert_ne!(code, 0, "{out}");
+        assert!(err.contains("missing --binario"), "{err}");
+    }
+    assert!(!repo.join("dist").exists());
 }
 
 #[test]
 fn sucio_se_niega() {
     let tmp = repo_fixture();
     let repo = tmp.path().join("repo");
-    std::fs::write(repo.join("scripts").join("relay.py"), "sucio\n").expect("ensucia");
+    std::fs::write(repo.join("Cargo.toml"), "sucio\n").expect("ensucia");
     let arg = repo.to_string_lossy().to_string();
-    let (code, _, err) = relay(&["dist", "build", "--repo", &arg], &[]);
+    let (code, _, err) = relay(
+        &[
+            "dist",
+            "build",
+            "--repo",
+            &arg,
+            "--binario",
+            "relay",
+            "--plataforma",
+            "linux-x86_64",
+        ],
+        &[],
+    );
     assert_ne!(code, 0);
     assert!(err.contains("sucio"), "{err}");
-}
-
-fn arma_dev(base: &Path, marcador: Option<&str>) -> PathBuf {
-    let repo = base.join("repo");
-    std::fs::create_dir_all(&repo).expect("repo");
-    let gitdir = base.join("gitdir");
-    std::fs::create_dir_all(&gitdir).expect("gitdir");
-    std::fs::write(repo.join(".git"), format!("gitdir: {}\n", gitdir.display())).expect(".git");
-    if let Some(contenido) = marcador {
-        std::fs::write(gitdir.join("relay-dev.json"), contenido).expect("marcador");
-    }
-    repo
-}
-
-#[test]
-fn dev_rechaza_publicar_antes_de_invocar_gh() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let repo = arma_dev(tmp.path(), Some(r#"{"directory": "/otro"}"#));
-    let arg = repo.to_string_lossy().to_string();
-    let (code, _, err) = relay(
-        &["dist", "publish", "--repo", &arg, "--gh", "/no-existe-gh"],
-        &[],
-    );
-    assert_ne!(code, 0);
-    assert!(
-        err.contains("publicar-solo-dueno (dev, worktree-dev)"),
-        "{err}"
-    );
-}
-
-#[test]
-fn inconsistente_tambien_es_dev() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let repo = arma_dev(tmp.path(), Some(r#"{"directory": "no-es-este"}"#));
-    let arg = repo.to_string_lossy().to_string();
-    let (code, _, err) = relay(
-        &["dist", "publish", "--repo", &arg, "--gh", "/no-existe-gh"],
-        &[],
-    );
-    assert_ne!(code, 0, "el marcador inconsistente cierra, no abre");
-    assert!(
-        err.contains("publicar-solo-dueno (dev, worktree-dev)"),
-        "{err}"
-    );
-}
-
-#[test]
-fn no_dev_pasa_la_puerta_y_falla_en_git() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let repo = arma_dev(tmp.path(), None);
-    let arg = repo.to_string_lossy().to_string();
-    let (code, _, err) = relay(
-        &["dist", "publish", "--repo", &arg, "--gh", "/no-existe-gh"],
-        &[],
-    );
-    assert_ne!(code, 0);
-    assert!(!err.contains("publicar-solo-dueno"), "{err}");
 }
 
 #[test]
@@ -144,7 +87,10 @@ fn rollback_sin_anterior_falla() {
 #[test]
 fn sin_checkout_se_niega() {
     let arg = "/tmp/no-existe-relay-dist-ni-aqui".to_string();
-    let (code, _, err) = relay(&["dist", "build", "--repo", &arg], &[]);
+    let (code, _, err) = relay(
+        &["dist", "build", "--binario", "/bin/true", "--repo", &arg],
+        &[],
+    );
     assert_ne!(code, 0);
     assert!(err.contains("checkout"), "{err}");
 }
