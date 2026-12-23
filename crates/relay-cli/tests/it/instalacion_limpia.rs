@@ -687,3 +687,111 @@ fn readme_updating_and_troubleshooting_start_with_real_commands() {
     assert_named_commands_exist(&cmds, &base);
     assert_named_commands_exist(&comandos_relay_en_orden(updating), &base);
 }
+
+/// README-AJUSTES-RELAY: the front page is trimmed to about 1,500 words
+/// (fenced code excluded, as in the ticket's 2,500 baseline), the moved
+/// detail lives in `references/readme-detail.md`, the proof is one idea
+/// about gate runs (not changes), the diagram has a Gate -> Rework return
+/// in both colour versions, `LICENSE` is the unmodified official text
+/// with the copyright/SPDX lines carried by the README, and the
+/// Contributing section links working files (no dead `gastown.dev`).
+#[test]
+fn readme_ajustes_trim_proof_diagram_license_and_links() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let readme = readme_de_la_raiz();
+    let mut palabras = 0usize;
+    let mut en_codigo = false;
+    for linea in readme.lines() {
+        if linea.trim_start().starts_with("```") {
+            en_codigo = !en_codigo;
+            continue;
+        }
+        if !en_codigo {
+            palabras += linea.split_whitespace().count();
+        }
+    }
+    assert!(
+        palabras <= 1600,
+        "README is {palabras} words outside fenced code (ticket target: about 1,500)"
+    );
+    assert!(
+        readme.contains("About 1 in 5 gate runs stops a change before it reaches `main`"),
+        "proof is not the single gate-runs idea"
+    );
+    assert!(
+        !readme.contains("retained in the event log for 2026-12-12"),
+        "proof still joins the two cohorts"
+    );
+    assert!(
+        !readme.contains("1 in 5 changes"),
+        "gate runs are not distinct changes"
+    );
+    assert!(
+        readme.contains("## Contributing")
+            && readme.contains("[`CONTRIBUTING.md`](CONTRIBUTING.md)")
+            && readme.contains("[`SECURITY.md`](SECURITY.md)"),
+        "Contributing section does not link both files"
+    );
+    let security = raiz.join("SECURITY.md");
+    assert!(security.is_file(), "SECURITY.md missing at the root");
+    let security_txt = std::fs::read_to_string(&security).unwrap_or_default();
+    assert!(
+        security_txt.contains("Report a vulnerability"),
+        "SECURITY.md does not say how to report"
+    );
+    assert!(
+        readme.contains("Copyright (C) 2026 Marcelo Calzadilla")
+            && readme.contains("SPDX-License-Identifier: AGPL-3.0-only"),
+        "README does not carry the copyright/SPDX lines moved out of LICENSE"
+    );
+    let license = std::fs::read_to_string(raiz.join("LICENSE")).unwrap_or_default();
+    assert!(
+        license
+            .trim_start()
+            .starts_with("GNU AFFERO GENERAL PUBLIC LICENSE"),
+        "LICENSE does not start with the unmodified official text"
+    );
+    for tema in ["light", "dark"] {
+        let svg = std::fs::read_to_string(
+            raiz.join(format!("docs/architecture/delivery-workflow-{tema}.svg")),
+        )
+        .unwrap_or_default();
+        assert!(
+            svg.contains(r#"data-edge-from="gate" data-edge-to="rework""#)
+                && svg.contains(r#"data-edge-id="gate-rework""#),
+            "delivery-workflow-{tema}.svg has no Gate -> Rework arrow"
+        );
+    }
+    let flujo = std::fs::read_to_string(raiz.join("docs/architecture/delivery-workflow.json"))
+        .unwrap_or_default();
+    assert!(
+        flujo.contains(r#""id": "gate-rework", "from": "gate", "to": "rework""#),
+        "diagram source has no gate-rework edge"
+    );
+    assert!(
+        readme.contains("red gate run") && readme.contains("supervisor-decided blocking lens"),
+        "diagram alt text does not name both rework returns"
+    );
+    assert!(
+        !readme.contains("gastown.dev")
+            && readme.contains("https://github.com/gastownhall/gastown"),
+        "dead gastown.dev link not replaced by the Gas Town repository"
+    );
+    let detalle = raiz.join("references/readme-detail.md");
+    assert!(detalle.is_file(), "references/readme-detail.md missing");
+    let detalle_txt = std::fs::read_to_string(&detalle).unwrap_or_default();
+    for esperado in [
+        "How to read two numbers that earlier versions left unexplained",
+        "rollback refuses",
+        "syspolicyd",
+    ] {
+        assert!(
+            detalle_txt.contains(esperado),
+            "moved detail missing in references/readme-detail.md: {esperado}"
+        );
+    }
+    assert!(
+        readme.contains("[`references/readme-detail.md`](references/readme-detail.md#updating)"),
+        "README does not link the moved Updating detail"
+    );
+}
