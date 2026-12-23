@@ -378,3 +378,133 @@ fn mother_after_the_header_is_ignored_by_the_single_parser() {
     assert_eq!(check(g.path(), "HIJO-A"), None);
     assert_eq!(check(g.path(), "HIJO-B"), None);
 }
+
+/// Aprueba `ruta` de `g` con el SHA-256 de su contenido actual, como
+/// `relay maqueta aprobar` desde la terminal del dueño.
+fn aprobar_maqueta(g: &Path, ruta: &str) {
+    let bytes = std::fs::read(g.join(ruta)).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(g)).unwrap();
+    relay_log::maqueta::registrar_aprobacion(
+        &mut base,
+        ruta,
+        &relay_log::maqueta::sha256_hex(&bytes),
+        "2026-01-01T00:00:00Z",
+        "dueno",
+        relay_log::Origen::numerado("maqueta-aprobar"),
+    )
+    .unwrap();
+}
+
+fn gestion_maqueta(campo: &str) -> tempfile::TempDir {
+    gestion_con_tickets(
+        &[("EJ-MAQ", "—", "pending 2026-11-23")],
+        &[(
+            "EJ-MAQ",
+            &format!("# EJ-MAQ · una pantalla\n\n**Épica:** epic-x · {campo}\n\n## Qué hacer\n\nLa pantalla.\n"),
+        )],
+    )
+}
+
+#[test]
+fn maqueta_missing_unapproved_changed_and_approved_gate_the_launch() {
+    // Sin cabecera: se lanza igual que hoy, sin maqueta alguna.
+    let sin_cabecera = gestion_maqueta("");
+    assert_eq!(check(sin_cabecera.path(), "EJ-MAQ"), None);
+
+    let campo = "**Maqueta:** maquetas/ejemplo.html";
+    let g = gestion_maqueta(campo);
+    let comando = format!(
+        "relay maqueta aprobar {} maquetas/ejemplo.html",
+        g.path().display()
+    );
+    // Con cabecera y archivo ausente: no se lanza y el motivo nombra el comando.
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("no existe"), "{motivo}");
+    assert!(motivo.contains(&comando), "{motivo}");
+
+    // Archivo presente pero sin aprobar: tampoco.
+    std::fs::create_dir_all(g.path().join("maquetas")).unwrap();
+    std::fs::write(g.path().join("maquetas/ejemplo.html"), "<html>uno</html>").unwrap();
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("no está aprobada"), "{motivo}");
+    assert!(motivo.contains(&comando), "{motivo}");
+
+    // Aprobado y sin cambios: se lanza, y la ruta viaja al encargo del dev.
+    aprobar_maqueta(g.path(), "maquetas/ejemplo.html");
+    assert_eq!(check(g.path(), "EJ-MAQ"), None);
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        Some("maquetas/ejemplo.html".to_string())
+    );
+
+    // Editado tras la aprobación: no se lanza, ni con retry.
+    std::fs::write(g.path().join("maquetas/ejemplo.html"), "<html>dos</html>").unwrap();
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("cambió desde la aprobación"), "{motivo}");
+    assert!(motivo.contains(&comando), "{motivo}");
+    let motivo_retry = rechazo_de_pedido(g.path(), "EJ-MAQ", Some("EJ-MAQ"), true)
+        .unwrap()
+        .mensaje("EJ-MAQ");
+    assert!(
+        motivo_retry.contains("cambió desde la aprobación"),
+        "{motivo_retry}"
+    );
+}
+
+#[test]
+fn maqueta_header_with_a_single_backtick_is_refused() {
+    let g = gestion_maqueta("**Maqueta:** maquetas/ejemplo.html `");
+    std::fs::create_dir_all(g.path().join("maquetas")).unwrap();
+    std::fs::write(g.path().join("maquetas/ejemplo.html"), "<html>uno</html>").unwrap();
+    aprobar_maqueta(g.path(), "maquetas/ejemplo.html");
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("ilegible o vacía"), "{motivo}");
+    assert!(
+        motivo.contains("**Maqueta:** maquetas/<archivo>.html"),
+        "{motivo}"
+    );
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        None
+    );
+}
+
+#[test]
+fn maqueta_header_with_empty_value_is_refused() {
+    let g = gestion_maqueta("**Maqueta:**");
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("ilegible o vacía"), "{motivo}");
+    assert!(
+        motivo.contains("**Maqueta:** maquetas/<archivo>.html"),
+        "{motivo}"
+    );
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        None
+    );
+}
+
+#[test]
+fn maqueta_plain_route_before_a_backticked_field_reads_the_route() {
+    let g = gestion_maqueta("**Maqueta:** maquetas/ejemplo.html · **Prioridad:** `alta`");
+    std::fs::create_dir_all(g.path().join("maquetas")).unwrap();
+    std::fs::write(g.path().join("maquetas/ejemplo.html"), "<html>uno</html>").unwrap();
+    aprobar_maqueta(g.path(), "maquetas/ejemplo.html");
+    assert_eq!(check(g.path(), "EJ-MAQ"), None);
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        Some("maquetas/ejemplo.html".to_string())
+    );
+}
+
+#[test]
+fn maqueta_route_outside_maquetas_is_refused() {
+    let g = gestion_maqueta("**Maqueta:** otra/ejemplo.html");
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("fuera de maquetas/"), "{motivo}");
+    assert!(motivo.contains("otra/ejemplo.html"), "{motivo}");
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        None
+    );
+}

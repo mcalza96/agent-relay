@@ -20,6 +20,7 @@ mod fuente_unica_s9;
 mod gate;
 mod importar;
 mod mandato;
+mod maqueta;
 mod maquina_produccion;
 mod registrar_recibo;
 mod registrar_recibo_stub;

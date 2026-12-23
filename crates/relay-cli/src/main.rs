@@ -114,6 +114,8 @@ mod mandate;
 mod mapa;
 #[path = "cmd/mapa_compactacion.rs"]
 mod mapa_compactacion;
+#[path = "cmd/maqueta.rs"]
+mod maqueta;
 #[path = "cmd/maquina.rs"]
 mod maquina;
 #[path = "cmd/medir.rs"]
@@ -484,6 +486,7 @@ fn main() {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
+        "maqueta" => tiempos::salir(maqueta::run(&remaining(&matches, subcommand))),
         "borde" => tiempos::salir(borde::run(&remaining(&matches, subcommand))),
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
         "presupuesto" => tiempos::salir(presupuesto::run(&remaining(&matches, subcommand))),

@@ -609,6 +609,17 @@ impl<G: Git> Mundo for Real<'_, G> {
                     .map(|p| p.to_string_lossy().to_string())
             }
         };
+        // The approved mockup the ticket declares travels with the dev
+        // prompt by its route: `maqueta_aprobada` is the same verdict
+        // `check_launch` gates on, never a second reader.
+        let maqueta = {
+            let gestion = texto(entry, "gestion");
+            if ticket.is_empty() || gestion.is_empty() {
+                None
+            } else {
+                crate::launch_check::maqueta_aprobada(Path::new(gestion), ticket)
+            }
+        };
         let extracto = crate::lanzador::extracto::del_lanzamiento(
             (!project.is_empty()).then(|| Path::new(project)),
             &skill(),
@@ -650,6 +661,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 helper: &helper,
                 area: area.as_deref(),
                 puntos: puntos.as_deref(),
+                maqueta: maqueta.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 report_path: reporte.as_deref(),
                 report_is_filled: !vistas.is_empty(),

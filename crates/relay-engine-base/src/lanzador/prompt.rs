@@ -24,6 +24,12 @@ pub struct Contexto<'a> {
     /// (or blank) adds nothing. The dev must cover every point in the
     /// report's `## Criterios` table.
     pub puntos: Option<&'a str>,
+    /// Route relative to the gestion of the mockup the ticket declares
+    /// and the owner approved (`maquetas/<archivo>.html`), resolved by
+    /// the caller through the launch verdict; `None` (or blank) adds
+    /// nothing. The dev prompt names it so the dev builds against the
+    /// approved mockup.
+    pub maqueta: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
     /// Absolute path of the ticket report when it already exists at
@@ -187,6 +193,18 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              en la base.",
         );
     }
+    if let Some(maqueta) = c.maqueta.map(str::trim).filter(|m| !m.is_empty()) {
+        let ruta = if c.gestion.trim().is_empty() {
+            maqueta.to_string()
+        } else {
+            format!("{}/{}", c.gestion.trim_end_matches('/'), maqueta)
+        };
+        texto.push_str(&format!(
+            "\n\nMaqueta aprobada: {ruta} (la cabecera del ticket declara \
+             `**Maqueta:** {maqueta}` y el dueño la aprobó sin cambios). \
+             Úsala como referencia visual de lo que debes construir.\n"
+        ));
+    }
     if !c.devoluciones.is_empty() {
         texto.push_str("\n\n## Devolución que corriges\n");
         for d in c.devoluciones {
@@ -286,6 +304,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -319,6 +338,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -360,6 +380,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -400,6 +421,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -432,6 +454,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: Some("- 1: tabla de criterios\n- C1: el prompt lleva la lista"),
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -462,6 +485,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -490,6 +514,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -523,6 +548,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: Some("/g/epic-x/reports/T.md"),
             report_is_filled: false,
@@ -589,6 +615,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: Some("/g/epic-x/reports/T.md"),
             report_is_filled: true,
@@ -623,6 +650,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -651,6 +679,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            maqueta: None,
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
@@ -724,5 +753,39 @@ mod pruebas {
         assert_eq!(sin_seccion, con_vacia);
         assert!(!sin_seccion.contains("consulta el mapa"), "{sin_seccion}");
         assert!(!sin_seccion.contains("solo de texto"), "{sin_seccion}");
+    }
+
+    /// An approved mockup travels with the dev prompt by its route under
+    /// the gestion; without one the prompt names no mockup.
+    #[test]
+    fn the_prompt_names_the_approved_maqueta_route() {
+        let mut c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            maqueta: Some("maquetas/ejemplo.html"),
+            solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
+            mapas: None,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("Maqueta aprobada: /g/maquetas/ejemplo.html"),
+            "{texto}"
+        );
+        c.maqueta = None;
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(!texto.contains("Maqueta aprobada"), "{texto}");
     }
 }

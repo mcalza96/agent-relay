@@ -496,6 +496,28 @@ export function enforceAwayOwnerOnly(root, event) {
     "from his own terminal: `relay away on <inbox> --until HH:MM`.");
 }
 
+// MAQUETA-ANTES-DE-LANZAR: aprobar una maqueta la puede solo el dueño,
+// desde su terminal (o con `!`, que no pasa por el guard): ninguna sesión
+// de agente aprueba la maqueta contra la que va a construir, la misma
+// protección que `away on`.
+export function isMaquetaAprobar(cmd) {
+  return shellSegments(cmd.split("<<")[0]).some(palabras => {
+    const args = [...palabras];
+    while (/^\w+=/.test(args[0] || "")) args.shift();
+    const i = /^python3?$/.test(basename(args[0] || "")) ? 1 : 0;
+    return /^relay(\.py)?$/.test(basename(args[i] || "")) && args[i + 1] === "maqueta" && args[i + 2] === "aprobar";
+  });
+}
+
+export function enforceMaquetaAprobarSoloDueno(root, event) {
+  if (event.tool !== "shell" && event.tool !== "bash") return;
+  const command = event.input?.command || "";
+  if (!isMaquetaAprobar(command)) return;
+  logBloqueo(root, event.sessionID || "unknown", command, "maqueta-aprobar-solo-dueno");
+  throw new Error("bloqueado: maqueta-aprobar-solo-dueno. Only the owner approves a maqueta, " +
+    "from his own terminal: `relay maqueta aprobar <gestion> maquetas/<archivo>.html`.");
+}
+
 export function enforcePublicarSoloDueno(root, event, projectDir) {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";
@@ -883,6 +905,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceSesionRelevada(root, event, dir);
   enforcePublicarSoloDueno(root, event, dir);
   enforceAwayOwnerOnly(root, event);
+  enforceMaquetaAprobarSoloDueno(root, event);
   enforceMergearSoloPo(root, event, dir);
   enforceHarnessDev(root, event, dir);
   enforceSuiteDev(root, event, dir);

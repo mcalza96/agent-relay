@@ -812,6 +812,7 @@ fn escribir_prompt(
             helper: &helper,
             area: None,
             puntos: None,
+            maqueta: crate::launch_check::maqueta_aprobada(gestion, &d.ticket).as_deref(),
             solo_lectura: None,
             report_path: reporte.as_deref(),
             report_is_filled: true,
