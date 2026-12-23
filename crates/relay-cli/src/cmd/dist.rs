@@ -383,7 +383,7 @@ pub(crate) fn plugin_estado_check(project: &Path) -> PluginEstado {
     let Some(skill) = skill_para_plugin() else {
         return PluginEstado::SinSkill;
     };
-    if !skill.join("bin").join("relay").is_file() {
+    if !relay_core::fs::ruta_programa_instalado(&skill).is_file() {
         return PluginEstado::Omitido(format!(
             "omitido ({} no es una skill instalada: falta bin/relay)",
             skill.display()

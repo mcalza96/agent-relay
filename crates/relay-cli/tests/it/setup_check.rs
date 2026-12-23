@@ -58,7 +58,7 @@ fn servicio_double(bin: &Path, estado: &Path) {
         &format!(
             "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
              case \"$1\" in\n\
-             list) [ -f \"{estado_txt}/loaded\" ] && exit 0 || exit 1 ;;\n\
+             list) echo \"launchd job ficha: $2\"; [ -f \"{estado_txt}/loaded\" ] && exit 0 || exit 1 ;;\n\
              unload) rm -f \"{estado_txt}/loaded\"; exit 0 ;;\n\
              load) touch \"{estado_txt}/loaded\"; exit 0 ;;\n\
              esac\nexit 0\n"
@@ -77,9 +77,23 @@ fn mundo(permiso: Option<&str>) -> Mundo {
     let bin = base.join("bin");
     let estado = base.join("estado");
     let repo = base.join("app");
-    for dir in [&home, &bin, &estado, &repo] {
+    let tmpdisco = base.join("tmpdisco");
+    for dir in [&home, &bin, &estado, &repo, &tmpdisco] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
+    // Machine config with a disk floor the temp volume always clears,
+    // one heavy slot and an explicit on-disk temp dir, so the machine
+    // rows are deterministic on any host.
+    let casa = home.join(".agent-relay");
+    std::fs::create_dir_all(&casa).expect("mkdir casa");
+    std::fs::write(
+        casa.join("config.toml"),
+        format!(
+            "[topes]\ngate_disco_min_gb = 0.001\n[resources]\nheavy_slots = 1\ntmp_dir = \"{}\"\n",
+            tmpdisco.display()
+        ),
+    )
+    .expect("machine config");
     relay_core::testkit::repo::init(&repo).expect("git init");
     std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\n").expect("cargo");
     std::os::unix::fs::symlink(git_real(), bin.join("git")).expect("git symlink");
@@ -180,6 +194,19 @@ fn completar(mundo: &Mundo, con_remoto: bool) {
         &[],
     );
     assert!(o.status.success(), "setup --yes: {}", texto(&o));
+    // The motor service double installed and started the service, but
+    // no pass ever ran: leave a recent-pass mark, as a tick writes.
+    let motor_dir = mundo.home.join(".agent-relay/motor");
+    std::fs::create_dir_all(&motor_dir).expect("mkdir motor");
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("epoch")
+        .as_secs_f64();
+    std::fs::write(
+        motor_dir.join("ultimo.json"),
+        format!("{{\"ts\": {ahora}}}"),
+    )
+    .expect("ultimo.json");
     if con_remoto {
         let o = git(
             mundo,
@@ -252,7 +279,10 @@ fn check_vacio_pending_en_orden_sin_tocar_ni_registrar() {
     assert!(t.contains("[pending] git-repo:"), "{t}");
     assert!(t.contains("blocked by `config`"), "{t}");
     assert!(t.contains("[pending] po-session:"), "{t}");
-    assert_eq!(pendientes(&t).len(), 9, "{t}");
+    // The nine project rows plus the motor (never installed here).
+    assert!(t.contains("[pending] motor:"), "{t}");
+    assert!(t.contains("[ready] disk:"), "{t}");
+    assert_eq!(pendientes(&t).len(), 10, "{t}");
     assert!(
         t.trim_end().ends_with(
             "run `git init <project>` first, or clone the project and run setup inside it"
@@ -311,7 +341,9 @@ fn check_completo_todo_ready_y_json_iguala_al_texto() {
         })
         .collect();
     assert_eq!(del_json, del_texto, "{t}\n{tj}");
-    assert_eq!(del_json.len(), 12, "{tj}");
+    assert_eq!(del_json.len(), 16, "{tj}");
+    assert!(t.contains("[ready] disk:"), "{t}");
+    assert!(t.contains("[ready] motor:"), "{t}");
 }
 
 /// Gate `true` (regenerated and committed, so nothing else is stale):
