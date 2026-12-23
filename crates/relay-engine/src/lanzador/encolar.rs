@@ -417,6 +417,41 @@ pub fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> R
     Ok(())
 }
 
+/// Whether `pid` already stands final: the stored projection through
+/// [`relay_log::proyectar_recibo::estado_legacy`] and the one final-state
+/// owner ([`relay_log::consultas::es_final`]), falling back to the
+/// receipt's raw `status` for a legacy receipt with no projection.
+fn recibo_ya_final(root: &Path, pid: &str) -> bool {
+    if let Some(estado) = crate::proyeccion::recibos::estado_proyectado(root, pid) {
+        return relay_log::consultas::es_final(relay_log::proyectar_recibo::estado_legacy(&estado));
+    }
+    relay_engine_base::receipt_base::show(root, pid)
+        .and_then(|r| s(&r, "status").map(str::to_string))
+        .is_some_and(|e| relay_log::consultas::es_final(&e))
+}
+
+/// Retire a predecessor for `encolar`: if it went final between the list
+/// snapshot and the retirement — its reviewer finished in between, and
+/// the write refuses the now-terminal receipt — it counts as already
+/// retired instead of sinking a launch whose row is already published.
+/// The decision reads the projected state ([`recibo_ya_final`]), never
+/// the error text; any other failure stays an error.
+fn superseder_previo(
+    root: &Path,
+    pid: &str,
+    nuevo: &str,
+    cause: Option<&str>,
+) -> Result<(), String> {
+    match superseder(root, pid, nuevo, cause) {
+        Ok(()) => Ok(()),
+        Err(_) if recibo_ya_final(root, pid) => {
+            let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Work worth rescuing in an earlier request (C1): a receipt that already
 /// carries a commit (delivered, integrated, …), a dirty worktree, or commits
 /// of the worktree over its launch base. Pure over the entry except for the
@@ -895,10 +930,10 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         (uniq, bloqueados, supersedables, conservados)
     };
     for pid in bloqueados {
-        superseder(&root, &pid, &uniq, cause.as_deref())?;
+        superseder_previo(&root, &pid, &uniq, cause.as_deref())?;
     }
     for pid in &supersedables {
-        superseder(&root, pid, &uniq, cause.as_deref())?;
+        superseder_previo(&root, pid, &uniq, cause.as_deref())?;
     }
     if !conservados.is_empty() {
         let aviso = json!({
