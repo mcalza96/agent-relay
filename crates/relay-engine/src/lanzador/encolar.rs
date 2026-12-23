@@ -199,7 +199,23 @@ pub fn abierto_sin(
             estado: estado_de(root, e, &ids, p),
         })
         .collect();
-    pedido_abierto(&cola, &resueltos, ticket, retry)
+    if let Some(id) = pedido_abierto(&cola, &resueltos, ticket, retry) {
+        return Some(id);
+    }
+    // A parked order's receipt reads terminal while the machine still
+    // waits (`Escalated`, or `Devuelto` with its rework on the way): the
+    // stored projection decides, in the one place both launch paths ask.
+    // A retry relaunches over it as before, so it never blocks here.
+    if retry {
+        return None;
+    }
+    let mut ids: Vec<String> = cola
+        .iter()
+        .chain(resueltos.iter())
+        .map(|e| e.id.clone())
+        .collect();
+    ids.dedup();
+    crate::proyeccion::recibos::pedido_bloqueado_en_proyeccion(root, &ids)
 }
 
 /// `_review_pending`: a fresh report, or a succeeded last turn whose dev
@@ -591,6 +607,25 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             }
         }
         if let Some(a) = abierto_sin(&root, q.ticket, retry, p, q.rework) {
+            // An escalated order is the supervisor's to close, by hand:
+            // the refusal names `relay resolve` (a `--retry` launch never
+            // reaches this branch and proceeds as before).
+            if !retry
+                && matches!(
+                    crate::proyeccion::recibos::estado_proyectado(&root, &a),
+                    Some(relay_core::estado::Estado::Escalated { .. })
+                )
+            {
+                return Err(format!(
+                    "pedido escalado: el pedido {a} está Escalated y retiene el ticket {}; \
+                     resuélvelo con `relay resolve {} {a} return \"<motivo>\"` o \
+                     `relay resolve {} {a} discard \"<motivo>\"`; \
+                     para relanzar el trabajo con --retry, como hasta ahora",
+                    q.ticket,
+                    root.display(),
+                    root.display()
+                ));
+            }
             let entrada = log
                 .iter()
                 .find(|e| s(e, "id") == Some(&a))

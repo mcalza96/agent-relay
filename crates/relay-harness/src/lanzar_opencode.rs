@@ -131,6 +131,15 @@ pub struct Arranque<'a> {
 pub trait Lanzar {
     /// The argv (without the prompt) that starts the dev.
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String>;
+    /// The argv (without the prompt) of ONE minimal foreground call: it
+    /// answers once on stdout and exits, leaving no session alive. The
+    /// default is the launch argv; an adapter whose launch runs in the
+    /// background replaces it with its single-response mode, so a probe
+    /// (setup `--probar`) never mistakes a background handoff for an
+    /// answered call and never leaves a session running.
+    fn comando_minimo(&self, a: &Arranque) -> Result<Vec<String>, String> {
+        self.comando(a)
+    }
     /// The session id one stdout line carries, if any.
     fn sesion_de_linea(&self, linea: &str) -> Option<String>;
     /// The session id the argv already fixes, if any (`--session-id`):

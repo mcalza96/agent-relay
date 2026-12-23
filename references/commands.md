@@ -29,7 +29,7 @@
 - `relay generar` — generated tree (native): [proyecto]
 - `relay quien` — session mailbox (native): [cwd] [--sesion SID]
 - `relay init` — create a management directory (native, idempotent): <gestion>
-- `relay setup` — guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR]
+- `relay setup` — guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--json]
 - `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
 
 ## Internos

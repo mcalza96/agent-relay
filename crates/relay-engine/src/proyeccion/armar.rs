@@ -254,7 +254,7 @@ fn reunir<D: Diffs>(
         }
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
-        let pedido = pedido_para_ticket(&cola, &estados, ticket, &esperando);
+        let pedido = pedido_para_ticket(&root, &cola, &estados, ticket, &esperando);
         let (espera, avisar) =
             resolver_espera(&depende, &cerrados, &conocidos, &merges, &decisiones, None);
         let parte_anterior = siguiente_parte(gestion, ticket, &recibos, diffs)

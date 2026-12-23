@@ -219,8 +219,49 @@ pub(crate) fn estados_cola(
     (entradas, regs)
 }
 
+/// Stored projection state of `id` (`relay_log::proyeccion::leer`), the
+/// one reader both launch paths ask: `None` without a base or a row.
+pub(crate) fn estado_proyectado(root: &Path, id: &str) -> Option<relay_core::estado::Estado> {
+    let base = relay_engine_base::receipt_base::base(root)?;
+    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
+    relay_log::proyeccion::leer(&base, &pid)
+        .ok()?
+        .map(|p| p.estado().clone())
+}
+
+/// First of `ids` whose stored projection parks its ticket: `Escalated`
+/// (awaiting the supervisor's `resolve`) or `Devuelto` with the motor's
+/// rework already on its way. The receipt text never decides — a return
+/// lands `superseded` there while the machine still waits. This is the
+/// single place the launch paths (`encolar` and the `lanzables`
+/// projection) ask; a `Devuelto` nobody relaunches does not hold its
+/// ticket here.
+pub(crate) fn pedido_bloqueado_en_proyeccion(root: &Path, ids: &[String]) -> Option<String> {
+    let base = relay_engine_base::receipt_base::base(root)?;
+    for id in ids {
+        let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) else {
+            continue;
+        };
+        let estado = relay_log::proyeccion::leer(&base, &pid)
+            .ok()
+            .flatten()
+            .map(|p| p.estado().clone());
+        match estado {
+            Some(relay_core::estado::Estado::Escalated { .. }) => return Some(id.clone()),
+            Some(relay_core::estado::Estado::Devuelto)
+                if crate::rework::devuelto_con_rework_en_camino(root, id) =>
+            {
+                return Some(id.clone());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// First open request for a ticket over queue files then the log.
 pub(crate) fn pedido_para_ticket(
+    root: &Path,
     cola: &[relay_log::QueueEntry],
     estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
     ticket: &str,
@@ -264,7 +305,20 @@ pub(crate) fn pedido_para_ticket(
             return Some(pid);
         }
     }
-    relay_engine_base::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
+    if let Some(id) = relay_engine_base::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
+    {
+        return Some(id);
+    }
+    // The receipt of a parked order reads terminal (`superseded`), so the
+    // file-visible states above miss it: the stored projection decides.
+    let ids: Vec<String> = estados
+        .0
+        .iter()
+        .chain(estados.1.iter())
+        .filter(|e| e.ticket.as_deref() == Some(ticket) && !esperando.contains(&e.id))
+        .map(|e| e.id.clone())
+        .collect();
+    pedido_bloqueado_en_proyeccion(root, &ids)
 }
 
 /// Merged PR numbers from closed receipts.
