@@ -2191,6 +2191,210 @@ fn en_sitio_empties_the_cache_when_the_clave_cannot_be_checked() {
     assert!(!second.seeded);
 }
 
+/// GATE-TARGET-EN-SITIO (review round 1): an `en_sitio`-off run in the
+/// same slot (taken via `dependencias`) that repopulates the cache under
+/// another clave forgets the clave record, so the next `en_sitio` run
+/// with the first clave does not keep that cache as if it were its own.
+#[test]
+fn en_sitio_off_run_forgets_the_record_and_the_next_en_sitio_run_empties() {
+    let (r, g, head) = repo(
+        "",
+        &[
+            ("Cargo.lock", "lock1\n"),
+            (".gitignore", "target/\nvendor/\n"),
+        ],
+    );
+    let p = r.path().join("app");
+    std::fs::create_dir_all(p.join("vendor")).unwrap();
+    std::fs::write(p.join("vendor/v.txt"), "v\n").unwrap();
+    let record = relay_gate::tree::warm_root(&p).join("0.clave-en-sitio.txt");
+
+    let first = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && mkdir -p target/debug/deps \
+             && printf a > target/debug/deps/marker-a",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first.run.code, 0, "{}", first.run.output);
+    assert!(record.is_file(), "the en_sitio run records its clave");
+
+    std::fs::write(p.join("Cargo.lock"), "lock2\n").unwrap();
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "lock2"]).unwrap();
+    let head2 = r.git(&["rev-parse", "HEAD"]).unwrap();
+
+    let off = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["vendor"], "caches": ["target"],
+        "clave": ["Cargo.lock"], "en_sitio": false
+    })))
+    .unwrap();
+    let second = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head2,
+            "echo PWD=$(pwd) && \
+             if test ! -f target/debug/deps/marker-a; then echo a-gone; fi; \
+             mkdir -p target/debug/deps && printf b > target/debug/deps/marker-b",
+            off,
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second.run.code, 0, "{}", second.run.output);
+    assert_eq!(pwd_of(&first.run.output), pwd_of(&second.run.output));
+    assert!(second.run.output.contains("a-gone"));
+    assert!(
+        !record.exists(),
+        "the en_sitio-off run forgets the clave record"
+    );
+
+    let third = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test ! -f target/debug/deps/marker-b; then echo cache-emptied; fi; true",
+            en_sitio_state(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(third.run.code, 0, "{}", third.run.output);
+    assert_eq!(pwd_of(&first.run.output), pwd_of(&third.run.output));
+    assert!(
+        third.run.output.contains("cache-emptied"),
+        "the cache built outside en_sitio is not kept as clave A's: {}",
+        third.run.output
+    );
+    assert!(!third.seeded);
+}
+
+/// GATE-TARGET-EN-SITIO (review round 1): with `gate == false` (as in
+/// `merge_previo`) a warm slot taken via `dependencias` behaves as if
+/// `en_sitio` were off, even with `piloto` and `en_sitio` on: it clones
+/// and publishes the caches as today, and forgets the clave record.
+#[test]
+fn en_sitio_without_gate_clones_publishes_and_forgets_the_record() {
+    let (r, g, head) = repo(
+        "",
+        &[
+            ("Cargo.lock", "lock1\n"),
+            (".gitignore", "target/\nvendor/\n"),
+        ],
+    );
+    let p = r.path().join("app");
+    std::fs::create_dir_all(p.join("vendor")).unwrap();
+    std::fs::write(p.join("vendor/v.txt"), "v\n").unwrap();
+    let record = relay_gate::tree::warm_root(&p).join("0.clave-en-sitio.txt");
+    let on = State::from_config(Some(&serde_json::json!({
+        "caches": ["target"], "clave": ["Cargo.lock"]
+    })))
+    .unwrap();
+
+    // Seed the store from a plain temporary run that publishes.
+    let stored = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "mkdir -p target/debug/deps && printf stored > target/debug/deps/store-marker",
+            on.clone(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(stored.run.code, 0, "{}", stored.run.output);
+
+    let con_todo = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["vendor"], "caches": ["target"],
+        "clave": ["Cargo.lock"], "piloto": true, "en_sitio": true
+    })))
+    .unwrap();
+    let fixed = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test ! -f target/debug/deps/store-marker; then echo store-not-cloned; fi; \
+             if test -f vendor/v.txt; then echo has-vendor; fi; \
+             mkdir -p target/debug/deps && printf en-sitio > target/debug/deps/fixed-marker",
+            con_todo.clone(),
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(fixed.run.code, 0, "{}", fixed.run.output);
+    assert!(fixed.run.output.contains("store-not-cloned"));
+    assert!(fixed.run.output.contains("has-vendor"));
+    assert!(record.is_file(), "the gate en_sitio run records its clave");
+
+    let not_gate = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo PWD=$(pwd) && \
+             if test -f target/debug/deps/store-marker; then echo store-cloned; fi; \
+             if test ! -f target/debug/deps/fixed-marker; then echo fixed-gone; fi; \
+             if test -f vendor/v.txt; then echo has-vendor; fi; \
+             mkdir -p target/debug/deps && printf publicado > target/debug/deps/published-marker",
+            con_todo,
+        ),
+        &GitCli,
+        false,
+    )
+    .unwrap();
+    assert_eq!(not_gate.run.code, 0, "{}", not_gate.run.output);
+    assert_eq!(pwd_of(&fixed.run.output), pwd_of(&not_gate.run.output));
+    assert!(
+        not_gate.run.output.contains("store-cloned"),
+        "gate=false clones the caches as today: {}",
+        not_gate.run.output
+    );
+    assert!(not_gate.run.output.contains("fixed-gone"));
+    assert!(not_gate.run.output.contains("has-vendor"));
+    assert!(not_gate.seeded, "the cloned cache seeds the run");
+    assert!(
+        !record.exists(),
+        "the gate=false run forgets the clave record"
+    );
+
+    // And it published: a later plain run clones what it left.
+    let after = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "if test -f target/debug/deps/published-marker; then echo published-cloned; fi; true",
+            on,
+        ),
+        &GitCli,
+        true,
+    )
+    .unwrap();
+    assert_eq!(after.run.code, 0, "{}", after.run.output);
+    assert!(
+        after.run.output.contains("published-cloned"),
+        "gate=false publishes the caches as today: {}",
+        after.run.output
+    );
+    assert!(after.seeded);
+}
+
 /// GATE-TARGET-EN-SITIO: a busy fixed slot is never shared — the run
 /// takes another slot — and with no slot free the gate uses its
 /// temporary tree, as today.

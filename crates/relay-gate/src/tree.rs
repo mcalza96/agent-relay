@@ -481,11 +481,14 @@ fn huella_clave(tree: &Path, keys: &[String]) -> Option<String> {
 
 /// Remember the current `clave` fingerprint of `tree` for the next run
 /// of this slot, or forget it when the fingerprint cannot be checked.
-fn registrar_huella(tree: &Path, state: &State, record: Option<&Path>) {
+/// `en_sitio` is the effective flag for this run (`en_sitio && gate`):
+/// a run that does not use `en_sitio` forgets any previous record, so a
+/// later `en_sitio` run cannot read it as current.
+fn registrar_huella(tree: &Path, state: &State, record: Option<&Path>, en_sitio: bool) {
     let Some(record) = record else {
         return;
     };
-    if !state.en_sitio {
+    if !en_sitio {
         let _ = std::fs::remove_file(record);
         return;
     }
@@ -528,9 +531,19 @@ fn vaciar_caches(tree: &Path, caches: &[String]) {
 /// cleaning: only with `en_sitio` on, a `clave` fingerprint that can be
 /// checked and matches the previous run of this slot, and a size at or
 /// under the ceiling. Anything else empties them, and the current
-/// fingerprint is recorded for the next run either way.
-fn conservar_caches(tree: &Path, state: &State, record: Option<&Path>) -> bool {
-    if !state.en_sitio || state.caches.is_empty() {
+/// fingerprint is recorded for the next run either way. `en_sitio` is
+/// the effective flag for this run (`en_sitio && gate`): when it is off
+/// the record is deleted, so a cache repopulated outside `en_sitio`
+/// (cloned/published as today) is never later read as a kept cache of
+/// this slot's recorded clave.
+fn conservar_caches(tree: &Path, state: &State, record: Option<&Path>, en_sitio: bool) -> bool {
+    if !en_sitio {
+        if let Some(record) = record {
+            let _ = std::fs::remove_file(record);
+        }
+        return false;
+    }
+    if state.caches.is_empty() {
         return false;
     }
     let Some(current) = huella_clave(tree, &state.keys) else {
@@ -563,7 +576,12 @@ fn prepare(
     state: &State,
     seals: &mut BTreeMap<String, i128>,
     clave_record: Option<&Path>,
+    gate: bool,
 ) -> bool {
+    // A non-gate run never uses `en_sitio`, even when the key is on: it
+    // behaves as if the key were off (clone/publish as today, and the
+    // clave record is forgotten).
+    let en_sitio = state.en_sitio && gate;
     let registered =
         wt.is_dir() && common_dir(wt).is_some() && common_dir(wt) == common_dir(project);
     if !registered {
@@ -573,7 +591,7 @@ fn prepare(
         let path = wt.display().to_string();
         let added = git_ok(project, &["worktree", "add", "--detach", &path, tip]).is_some();
         if added {
-            registrar_huella(wt, state, clave_record);
+            registrar_huella(wt, state, clave_record, en_sitio);
         }
         return added;
     }
@@ -581,7 +599,7 @@ fn prepare(
         return false;
     }
     seals.retain(|r, s| state.dependencies.contains(r) && *s == seal(&project.join(r)));
-    let keep_caches = conservar_caches(wt, state, clave_record);
+    let keep_caches = conservar_caches(wt, state, clave_record, en_sitio);
     // NOTE (TARGET-SIN-RUTAS-AJENAS): the slot worktree keeps one stable
     // path across runs, so a kept `target/` never goes foreign — no sanitize
     // here. Only a `target/` copied to another path needs
@@ -664,7 +682,15 @@ fn take_warm(project: &Path, tip: &str, state: &State, gate: bool) -> Option<War
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        if !prepare(project, &wt, tip, state, &mut seals, Some(&clave_path)) {
+        if !prepare(
+            project,
+            &wt,
+            tip,
+            state,
+            &mut seals,
+            Some(&clave_path),
+            gate,
+        ) {
             let _ = std::fs::remove_file(&seals_path);
             let _ = std::fs::remove_file(&clave_path);
             return None;
@@ -2269,7 +2295,7 @@ pub fn run_con_corte(
         // In a fixed `en_sitio` slot the caches are already there (or
         // were emptied by `prepare`): no clone or publish for them, only
         // the dependencies may still be copied into a fresh slot.
-        let fija_en_sitio = warm.is_some() && setup.state.en_sitio;
+        let fija_en_sitio = warm.is_some() && setup.state.en_sitio && gate;
         let mut seeded = if fija_en_sitio {
             let mut deps_only = setup.state.clone();
             deps_only.caches = Vec::new();
