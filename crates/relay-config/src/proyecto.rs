@@ -176,9 +176,6 @@ pub enum Decide {
     /// Shadow decision: measured by `relay metricas`, no transition.
     #[default]
     Off,
-    /// The verdict approves or returns heads outside every `[firma]` zone;
-    /// a head in a zone stays a shadow decision.
-    FueraDeZona,
     /// Only an approval outside every `[firma]` zone and with no deleted
     /// assertions decides; returns and escalations stay shadow decisions.
     AprobarFueraDeZona,
@@ -1134,7 +1131,7 @@ pub(crate) fn fusionar(base: Tabla, nuevo: Tabla) -> Tabla {
 /// TOML text with `[project]` flattened and without its retired keys, which
 /// come back apart ([`crate::retired::RETIRED_KEYS`]); the root must be a
 /// table.
-fn tabla_con_retiradas(texto: &str, ruta: &Path) -> Result<(Tabla, Vec<&'static str>), Error> {
+fn tabla_con_retiradas(texto: &str, ruta: &Path) -> Result<(Tabla, Vec<String>), Error> {
     let valor: toml::Value = toml::from_str(texto).map_err(|e| Error::TomlRoto {
         ruta: ruta.display().to_string(),
         motivo: e.to_string(),
@@ -1468,7 +1465,7 @@ pub(crate) fn leer_archivo(camino: &Path) -> Result<Option<Tabla>, Error> {
 /// [`leer_archivo`] plus the retired keys the file declares.
 pub(crate) fn leer_archivo_con_retiradas(
     camino: &Path,
-) -> Result<Option<(Tabla, Vec<&'static str>)>, Error> {
+) -> Result<Option<(Tabla, Vec<String>)>, Error> {
     let texto = match std::fs::read_to_string(camino) {
         Ok(texto) => texto,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

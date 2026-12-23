@@ -153,7 +153,7 @@ La parte siguiente se vuelve lanzable cuando la anterior está en main y sus dep
 ### Ronda de revisión: PR, firma y candados
 
 El supervisor comprueba el recibo y el diff del SHA entregado; los candados los clasifica la
-lente inverso (`CANDADOS-POR-LENTE`) y el motor sella o escala. No corre la suite a mano
+lente inverso y los autoriza el supervisor con `--candados-ok`. No corre la suite a mano
 para verificar el PR: `registrar-pr` corre la selección de la entrega sobre el head exacto y en rojo
 no registra; `mergear` corre la completa una vez sobre el head revisado (reuso por árbol) y en rojo
 no mergea. Si hay errores que requieren cambiar código, el motor arma el rework en una nueva

@@ -509,27 +509,18 @@ fn una_espera_por_otro_motivo_no_se_reencola() {
     assert_eq!(filas[0].estado, "espera");
 }
 
-/// CANDADOS-POR-LENTE (a): the reviewers' seal is the same receipt seal
-/// `aprobar` writes, so the merge queues on it exactly like on a person's
-/// motive.
+/// The seal on the receipt is what the merge reads: it queues with the
+/// motive and names who sealed.
 #[test]
-fn el_sello_de_los_revisores_encola_el_merge() {
+fn el_sello_del_recibo_encola_el_merge() {
     let c = caso();
     firmar_directo(&c);
-    relay_engine::sello_candados::sellar(
-        &c.root,
-        7,
-        &c.head,
-        MOTIVO,
-        None,
-        Some(relay_engine::sello_candados::POR_REVISORES),
-        "revisores",
-    )
-    .unwrap();
+    relay_engine::sello_candados::sellar(&c.root, 7, &c.head, MOTIVO, None, Some("po"), "aprobar")
+        .unwrap();
     let r = relay_log::receipt_at(&c.root, "T-1").expect("recibo");
     assert_eq!(r["candados_ok"], json!(MOTIVO));
     assert_eq!(r["candados_ok_head"], json!(c.head));
-    assert_eq!(r["candados_ok_por"], json!("reviewers"));
+    assert_eq!(r["candados_ok_por"], json!("po"));
     let id = encolado(&c);
     assert_eq!(
         fila(&c, &id)
@@ -540,10 +531,9 @@ fn el_sello_de_los_revisores_encola_el_merge() {
     );
 }
 
-/// CANDADOS-POR-LENTE (d): the reviewers' seal is inherited over the same
-/// merged tree, like the signature: a clean sync with main keeps it.
+/// The seal is inherited over the same merged tree, like the signature: a clean sync with main keeps it.
 #[test]
-fn el_sello_de_los_revisores_se_hereda_por_la_misma_fusion() {
+fn el_sello_se_hereda_por_la_misma_fusion() {
     let c = caso();
     // main advances on another file and the PR brings it in cleanly.
     let base_main = c
@@ -574,16 +564,8 @@ fn el_sello_de_los_revisores_se_hereda_por_la_misma_fusion() {
                 "project": c.project, "commit": "c1"}),
     );
     // The seal names the old head; the reader inherits it over the sync.
-    relay_engine::sello_candados::sellar(
-        &c.root,
-        7,
-        &c.head,
-        MOTIVO,
-        None,
-        Some(relay_engine::sello_candados::POR_REVISORES),
-        "revisores",
-    )
-    .unwrap();
+    relay_engine::sello_candados::sellar(&c.root, 7, &c.head, MOTIVO, None, Some("po"), "aprobar")
+        .unwrap();
     assert_eq!(
         candados_ok_vigente(&c.root, 7, None, Some(&synced))
             .unwrap()

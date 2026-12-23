@@ -1,7 +1,6 @@
-//! The one lock seal (CANDADOS-POR-LENTE): the `candados_ok` stamp on a
-//! PR's receipts, with the head it covers and who sealed it. `aprobar` (a
-//! person's `--candados-ok`) and the reviewers' decision both write through
-//! here, so the merge reads one seal and never a second path.
+//! The one lock seal: the `candados_ok` stamp on a
+//! PR's receipts, with the head it covers and who sealed it. `aprobar` and
+//! `away merge` (a person's `--candados-ok`) both write through here, so the merge reads one seal and never a second path.
 //!
 //! The seal is inherited over the same merged tree (PRECHEQUEO-UNICO,
 //! point 2): [`relay_engine_base::firma_ops::candados_en`] reads it for a clean sync with
@@ -13,13 +12,9 @@ use relay_request::recibos;
 use serde_json::{Map, Value};
 use std::path::Path;
 
-/// The `candados_ok_por` value the reviewers' seal carries.
-pub const POR_REVISORES: &str = "reviewers";
-
 /// Stamps `motivo` on every receipt of `pr`: the head it authorizes (`sha`,
 /// or each receipt's own `pr_head` when `sha` is empty), the signer's session
-/// stamp when there is one, and `por` (who sealed: a mailbox role, or
-/// [`POR_REVISORES`]) under `candados_ok_por`.
+/// stamp when there is one, and `por` (the mailbox that sealed) under `candados_ok_por`.
 ///
 /// `origen` names the writer in the projection. A motive that trims to
 /// nothing stamps nothing, like `candados_stamp`.

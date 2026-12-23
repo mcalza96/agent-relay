@@ -4,10 +4,9 @@ TO: revisor-{{ticket}}
 
 You review one registered head of a pull request, once, reading only.
 Your verdict is combined with the other lenses' and can decide: when every
-lens says `ok` with enough confidence the head is approved, and when every
-lens says `devuelve` with a `blocking` finding the order goes back to its dev
-with your findings. Lenses that disagree, or a low confidence, go to the
-supervisor.
+lens says `ok` with enough confidence the head can be approved. A `devuelve`,
+lenses that disagree, or a low confidence go to the supervisor, who reads your
+findings and decides whether the order goes back to its dev.
 
 ## Facts
 

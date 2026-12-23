@@ -1,4 +1,5 @@
-//! Keys nobody reads anymore: one list ([`RETIRED_KEYS`]).
+//! Keys nobody reads anymore ([`RETIRED_KEYS`]) and values a live key no
+//! longer takes ([`RETIRED_VALUES`]).
 //!
 //! Both readers drop them from every file before parsing, so a project or a
 //! machine that still declares one keeps loading. [`retired_notice`] names
@@ -55,13 +56,34 @@ pub const RETIRED_KEYS: [&str; 43] = [
     "topes.vigia_lento_s",
 ];
 
-/// Takes the retired keys out of one file's table and returns the ones it
-/// declared.
-pub(crate) fn take(table: &mut Tabla) -> Vec<&'static str> {
-    RETIRED_KEYS
+/// `(dotted path, value)`: a key that still holds this value reads as absent,
+/// so its default applies.
+pub const RETIRED_VALUES: [(&str, &str); 1] = [("revisores.decide", "fuera_de_zona")];
+
+/// Takes the retired keys and values out of one file's table and returns the
+/// ones it declared.
+pub(crate) fn take(table: &mut Tabla) -> Vec<String> {
+    let keys = RETIRED_KEYS
         .into_iter()
         .filter(|path| remove(table, path))
-        .collect()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let values = RETIRED_VALUES
+        .into_iter()
+        .filter(|(path, value)| holds(table, path, value) && remove(table, path))
+        .map(|(path, value)| format!("{path} = \"{value}\""));
+    keys.into_iter().chain(values).collect()
+}
+
+fn holds(table: &Tabla, path: &str, value: &str) -> bool {
+    let mut levels = path.split('.');
+    levels
+        .next()
+        .and_then(|first| {
+            levels.try_fold(table.get(first)?, |inner, key| inner.as_table()?.get(key))
+        })
+        .and_then(toml::Value::as_str)
+        == Some(value)
 }
 
 fn remove(table: &mut Tabla, path: &str) -> bool {
@@ -74,7 +96,7 @@ fn remove(table: &mut Tabla, path: &str) -> bool {
     }
 }
 
-/// One line naming the retired keys the files of `project` still declare,
+/// One line naming the retired keys and values the files of `project` still declare,
 /// with the file of each; `None` when there are none. A file that does not
 /// read is skipped: its error belongs to the reader.
 #[must_use]
@@ -88,7 +110,7 @@ pub fn retired_notice(project: &Path) -> Option<String> {
         .collect();
     (!declared.is_empty()).then(|| {
         format!(
-            "[aviso] retired keys, ignored (nothing reads them; delete them): {}",
+            "[aviso] retired keys or values, ignored (nothing reads them; delete them): {}",
             declared.join("; ")
         )
     })

@@ -65,8 +65,8 @@ that says «gates intact» is a claim, not evidence. Before closing, la prefirma
 lista cada assertion que los commits del ticket quitaron de un archivo de test (un assert
 modificado cuenta, porque su línea vieja ya no está). La lente inverso clasifica cada uno:
 o queda justificado en el reporte (una reescritura que mantiene lo que el test bloquea) o va
-al humano por el OK de arriba. El sello `mergear --candados-ok` lo cierra y el resto escala
-(`CANDADOS-POR-LENTE`); sin ese sello, `mergear` no pasa.
+al humano por el OK de arriba. El supervisor lee esa clasificación y autoriza con
+`--candados-ok`; sin ese sello, `mergear` no pasa.
 
 In opencode the launcher does it on its own: when a dev it started finishes, the motor
 runs the check over the dev's commits and hands the list to the inverse lens, even if the dev already

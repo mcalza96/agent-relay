@@ -7,9 +7,8 @@
 //! `[firma]` zone (no UI) no signature is required at all: the PO gets
 //! no `[encargo]`.
 //!
-//! CANDADOS-POR-LENTE: the lock authorization is no longer asked here. The
-//! reviewers' inverse lens classifies the deleted assertions and the motor
-//! seals or escalates; only an escalation goes back to the technical role.
+//! The lock authorization is not asked here: the inverse lens classifies the
+//! deleted assertions and the signer authorizes them with `--candados-ok`.
 
 use crate::prefirma_aplicar::{aplicar, marca};
 use relay_avisos::envio::{enviar, Entorno, Envio};

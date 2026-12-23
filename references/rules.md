@@ -28,8 +28,8 @@ and 13). Each rule points at its detail reference; update the rule here only.
 
    Cases used to iterate and cases used to validate are kept separate. A test assertion is a gate:
    la prefirma de `entregar` lista cada assert que los commits del ticket quitaron; la lente inverso
-   clasifica cada uno (mantiene lo que el test bloquea o propone reemplazo) y el sello
-   `mergear --candados-ok` lo cierra o escala (`CANDADOS-POR-LENTE`); sin ese sello el merge no pasa.
+   clasifica cada uno (mantiene lo que el test bloquea o propone reemplazo) y el
+   supervisor autoriza con `mergear --candados-ok`; sin ese sello el merge no pasa.
    Read `references/gates.md`.
 5. **Prompts have an addressee and stand alone.** Every prompt starts with `TO: <agent>` and
    assumes a brand-new session, with no memory of this one.
