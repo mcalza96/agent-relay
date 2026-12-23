@@ -46,6 +46,38 @@ fn leer_tolerante_ignora_la_clave_nueva_en_mapa() {
     assert_eq!(mapa.timeout_s, 9, "el campo conocido llega intacto");
 }
 
+/// Only an explicit, readable `motor = true` turns the motor on; an
+/// absent, `false` or unreadable config counts as off, and the motivo
+/// names the file and the missing line.
+#[test]
+fn motor_encendido_exige_un_true_legible() {
+    let encendido = proyecto_con("motor = true\ngate = \"true\"\n");
+    assert!(relay_config::motor_encendido(encendido.path()));
+    let sin_clave = proyecto_con("gate = \"true\"\n");
+    assert!(!relay_config::motor_encendido(sin_clave.path()));
+    let apagado = proyecto_con("motor = false\n");
+    assert!(!relay_config::motor_encendido(apagado.path()));
+    let roto = proyecto_con("motor = [\n");
+    assert!(
+        !relay_config::motor_encendido(roto.path()),
+        "una configuración que no se puede leer cuenta como apagada"
+    );
+    let sin_config = tempfile::tempdir().expect("tempdir");
+    assert!(!relay_config::motor_encendido(sin_config.path()));
+    let motivo = relay_config::motivo_motor_apagado(sin_clave.path());
+    assert!(motivo.contains("motor = true"), "{motivo}");
+    assert!(
+        motivo.contains(
+            &sin_clave
+                .path()
+                .join(".agent-relay/proyecto.toml")
+                .display()
+                .to_string()
+        ),
+        "{motivo}"
+    );
+}
+
 /// Criterio 2: el mismo archivo en modo estricto falla nombrando la clave.
 #[test]
 fn estricto_falla_nombrando_la_clave_nueva() {

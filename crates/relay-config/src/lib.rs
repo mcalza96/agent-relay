@@ -23,9 +23,9 @@ pub mod rutas;
 pub mod topes;
 
 pub use proyecto::{
-    aviso_sin_gate_entrega, leer, leer_estricto, leer_tolerante, project_requires_transitions,
-    DevLimitsCfg, EntregaCfg, FuenteCfg, HeavyResources, MapaCfg, MapasCfg, ProyectoConfig,
-    ResourcesCfg, StrOLista, UiValor,
+    aviso_sin_gate_entrega, leer, leer_estricto, leer_tolerante, motivo_motor_apagado,
+    motor_encendido, project_requires_transitions, DevLimitsCfg, EntregaCfg, FuenteCfg,
+    HeavyResources, MapaCfg, MapasCfg, ProyectoConfig, ResourcesCfg, StrOLista, UiValor,
 };
 pub use registro::{leer_registro, registrar_proyecto, EntradaRegistro, Pausado, Registro};
 pub use retired::retired_notice;

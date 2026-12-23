@@ -1502,6 +1502,26 @@ pub fn leer_tolerante(proyecto: &Path) -> Result<ProyectoConfig, Error> {
     read_project(proyecto, true)
 }
 
+/// Whether the project's motor is on: only an explicit `motor = true`
+/// turns it on. A config that cannot be read counts as off, like an
+/// absent or `false` value — the single answer every motor reader
+/// (the motor pass, the arrival line and `relay estado`) shares.
+#[must_use]
+pub fn motor_encendido(proyecto: &Path) -> bool {
+    leer(proyecto).is_ok_and(|c| c.motor == Some(true))
+}
+
+/// Why a project with the motor off launches nothing: names the file
+/// and the line that is missing (`motor = true` in the project's
+/// `.agent-relay/proyecto.toml`).
+#[must_use]
+pub fn motivo_motor_apagado(proyecto: &Path) -> String {
+    format!(
+        "motor apagado: falta `motor = true` en {}",
+        proyecto.join(RUTA_CONFIG).display()
+    )
+}
+
 fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error> {
     let carpeta = proyecto.join(".agent-relay");
     if let Ok(entradas) = std::fs::read_dir(&carpeta) {
