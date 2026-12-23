@@ -14,9 +14,13 @@ use std::sync::Mutex;
 use crate::proyecto::{config_desde_tabla, leer_archivo, ProyectoConfig, Tabla, RUTA_LOCAL};
 use crate::Error;
 
+/// This file, as the workspace names it: the generated README lists
+/// [`LOCAL_KEYS`], so changing them changes the generator.
+pub const FUENTE: &str = file!();
+
 /// Dotted paths `local.toml` may set over `proyecto.toml`; `*` is one level
 /// and a listed table admits its entries.
-pub const LOCAL_KEYS: [&str; 10] = [
+pub const LOCAL_KEYS: [&str; 11] = [
     "roles.*.harness",
     "roles.*.modelo",
     "roles.*.superficie",
@@ -25,6 +29,7 @@ pub const LOCAL_KEYS: [&str; 10] = [
     "resources.cache.dir",
     "resources.cache.env",
     "estado.piloto",
+    "estado.en_sitio",
     "gate_entorno.CARGO_BUILD_JOBS",
     "gate_entorno.NEXTEST_TEST_THREADS",
 ];

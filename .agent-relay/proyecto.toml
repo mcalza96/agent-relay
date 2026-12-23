@@ -244,12 +244,21 @@ RUSTC_WRAPPER = "sccache"
 # GATE-TARGET-SEMBRADO pilot (owner 2026-12-21): seed each gate tree's
 # `target/` from the store keyed by Cargo.lock, so the registry units stop
 # recompiling cold in every gate. OFF by default: `piloto = false` reads
-# as no `[estado]` at all (nothing clones or publishes). The PO flips it
+# as no seeding at all (nothing clones or publishes). The PO flips it
 # to true, measures 3 gates — the row records `sembrado` per run — and
 # compares suite results too (incident #1050: a seeded target carries the
 # origin tree's absolute paths; the gate sanitizes foreign dep-info and
 # build-script state on seeding, and this project keeps its own `target/`
 # per tree, never a shared one).
+# GATE-TARGET-EN-SITIO (owner 2026-12-23): optional `en_sitio = true`
+# (boolean, false by default, settable from `local.toml`) makes a gate
+# run reuse a fixed warm slot at a stable path instead of a fresh temp
+# tree, keeping the declared `caches` there between runs until a `clave`
+# file changes or they pass 6 GB. It works even with `piloto = false`:
+# then it only enables that cache reuse, never the dependencies or any
+# copy to/from the store. `sembrado` is true only when a non-empty
+# cache was preserved in the slot. Not enabled here: this project keeps
+# `piloto = false`, and a machine turns `en_sitio` on in its `local.toml`.
 [estado]
 caches = ["target"]
 clave = ["Cargo.lock"]

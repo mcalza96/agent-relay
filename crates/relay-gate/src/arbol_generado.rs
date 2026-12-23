@@ -191,8 +191,9 @@ pub fn verificar_commit_frente_a(
 }
 
 /// Sources of the templates this binary renders, as the workspace names them.
-const GENERADOR: [&str; 3] = [
+const GENERADOR: [&str; 4] = [
     crate::arbol_fuente::FUENTE,
+    crate::arbol_fuente::FUENTE_CLAVES,
     crate::arbol_config::FUENTE,
     crate::arbol_limpieza::FUENTE,
 ];
