@@ -1970,7 +1970,7 @@ pub fn procesar(
             retirar(root, entry, "pedido terminal: la revisión se detiene");
             continue;
         }
-        let esperado = archivo_veredicto(&dir(root), pedido, &head, &texto(entry, "lente"));
+        let esperado = archivo_veredicto(&dir(root), pedido, head, texto(entry, "lente"));
         let salida = std::fs::read_to_string(&esperado).ok();
         let resultado = match salida {
             Some(texto) => recibir(root, entry, &texto, entorno, git),
