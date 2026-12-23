@@ -225,3 +225,33 @@ fn foreign_names_stay_intact() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// TMP-DE-LA-MAQUINA point 2: the sweep also scans the machine-declared
+/// `tmp_dir`, where `DevRunTmp` roots are now born: the dead pid's tree
+/// there is retired, the live pid's stays.
+#[test]
+fn orphan_in_machine_tmp_dir_is_swept_live_one_stays() {
+    let (_root, gestion, project, head) = repo();
+    let casa = crate::dev_run_tmp::CasaMaquina::nueva();
+    casa.declarar_tmp();
+    let tmp_dir = casa.tmp_dir();
+    let mut holder = live_child();
+    let dead = tmp_dir.join(format!("g-{}-{}", holder.id(), tag()));
+    let live = tmp_dir.join(format!("g-{}-{}", std::process::id(), tag()));
+    for dir in [&dead, &live] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("marca.txt"), "x").unwrap();
+    }
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+
+    run(&setup(&project, gestion.path(), &head), &CleanGit, true).unwrap();
+
+    assert!(!dead.exists(), "the dead pid's tree in tmp_dir is gone");
+    assert_eq!(
+        std::fs::read_to_string(live.join("marca.txt")).unwrap_or_default(),
+        "x",
+        "a live pid's tree in tmp_dir is never touched"
+    );
+    std::fs::remove_dir_all(&live).unwrap();
+}
