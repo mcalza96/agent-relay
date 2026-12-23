@@ -100,7 +100,7 @@ pub(crate) struct Plan {
 #[derive(Debug, Clone)]
 pub(crate) struct ReciboDoc {
     pub(crate) id: String,
-    /// Raw file text (the `huella` matches the file, so `verificar` stays quiet).
+    /// Raw file text (the `huella` matches the file).
     pub(crate) texto: String,
     pub(crate) sufijo: &'static str,
     /// File mtime as `YYYY-MM-DDTHH:MM:SSZ`, the native `ts` shape.

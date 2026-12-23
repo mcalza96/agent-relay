@@ -366,7 +366,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             _ => Err(invalida(p, e)),
         },
         Evento::CierreHistorico { estado, .. } => match (p.estado(), estado) {
-            // Cierre histórico del reconcile: una proyección que avanzó y
+            // Cierre histórico: una proyección que avanzó y
             // nunca se cerró converge al final que el recibo ya dice. Nunca
             // desde `Alta` (sin proyección no hay qué cerrar) ni desde un
             // final (un final no se reescribe), y solo hacia un final.

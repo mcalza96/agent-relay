@@ -251,11 +251,8 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// Cierre histórico del reconcile: la proyección viva converge al
-    /// final que el recibo ya dice. Solo `reconcile` lo emite (con el
-    /// recibo final como testigo y su motivo); los caminos vivos
-    /// (`one_event`, `request transition`) nunca lo construyen, así que
-    /// el supersede en cola sigue rechazado.
+    /// Historic close: a live projection converged to the final its receipt
+    /// already named. Nothing emits it any more; stored events still replay.
     CierreHistorico {
         pedido: PedidoId,
         estado: Estado,

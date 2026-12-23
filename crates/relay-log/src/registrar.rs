@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::importar::{pr_de, sha_de, texto_o};
 use crate::proyectar_recibo::{estado_legacy, fila_cruda, huella, ruta_recibo, sufijo, SUFIJOS};
-use crate::{es_reservado, importar_derivar, proyeccion, Error, Origen, TIPO_LATIDO_CHECK};
+use crate::{importar_derivar, proyeccion, Error, Origen};
 use relay_core::json::texto_opt;
 
 /// Cuerpo del evento (bajo el tag externo del enum) para leer un campo.
@@ -318,9 +318,6 @@ pub fn registrar(
     esperado: Option<&Pedido>,
 ) -> Result<Transicion, Error> {
     let origen = origen.into();
-    if es_reservado(evento.nombre()) {
-        return Err(Error::TipoReservado(evento.nombre().to_string()));
-    }
     auto_importar(base)?;
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let vigente = match proyeccion::leer(&tx, evento.pedido())? {
@@ -1154,27 +1151,4 @@ fn registrar_recibo_modo(
         crate::retencion::retener_logs(raiz, id.as_str(), status);
     }
     Ok(Value::Object(recibo))
-}
-
-/// Latido del check (M-26/M-95): entra con el tipo reservado, sin pasar por
-/// la tabla ni tocar la proyeccion. El check nunca depende de las vueltas
-/// del fondo; RUST-22 consume este evento.
-pub fn registrar_latido(
-    base: &mut Connection,
-    alcance: &str,
-    actor: &str,
-    ts: &str,
-    origen: impl Into<Origen>,
-) -> Result<i64, Error> {
-    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let origen = origen.into().resolver(&tx)?;
-    let ts = crate::ts_utc(ts);
-    tx.execute(
-        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
-         VALUES(?1, NULL, ?2, '{}', ?3, ?4, ?5)",
-        params![alcance, TIPO_LATIDO_CHECK, actor, ts, origen],
-    )?;
-    let id = tx.last_insert_rowid();
-    tx.commit()?;
-    Ok(id)
 }

@@ -1,11 +1,9 @@
 //! `relay status <sub> RAIZ ...`: board writers/readers over STATUS rows.
 //!
 //! Writes are atomic per row ([`relay_board::escribir`]) and never commit
-//! the gestion; the caller commits. `sin-retroceso` derives once with this
-//! binary, so without two code trees the verdict is `ok` over the compared
-//! tickets. `PR closed` needs the forge and stays `false` here: receipts
-//! and `origin/main` decide. The clock stamps come from `sellos`
-//! (`RELAY_AHORA` in tests, else the system clock).
+//! the gestion; the caller commits. `PR closed` needs the forge and stays
+//! `false` here: receipts and `origin/main` decide. The clock stamps come
+//! from `sellos` (`RELAY_AHORA` in tests, else the system clock).
 
 use std::path::Path;
 
@@ -16,7 +14,7 @@ pub(crate) use relay_engine::tablero::{
 
 pub(crate) fn uso() -> i32 {
     eprintln!(
-        "uso: relay status <marcar|reactivar|alta|depende|reasignar|revisar|migrar|sincronizar|sin-retroceso> RAIZ ..."
+        "uso: relay status <marcar|reactivar|alta|depende|reasignar|revisar|migrar|sincronizar> RAIZ ..."
     );
     2
 }
@@ -109,7 +107,9 @@ pub fn run(args: &[String]) -> i32 {
                 resto(2),
             )
         }
-        "sin-retroceso" => crate::status_escrituras::cmd_sin_retroceso(args),
+        // Heads opened before this check was retired still declare it in
+        // `checks_registro`, and the head's list is the one that runs.
+        "sin-retroceso" => 0,
         _ => uso(),
     }
 }

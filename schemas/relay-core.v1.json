@@ -944,7 +944,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Cierre histórico del reconcile: la proyección viva converge al\nfinal que el recibo ya dice. Solo `reconcile` lo emite (con el\nrecibo final como testigo y su motivo); los caminos vivos\n(`one_event`, `request transition`) nunca lo construyen, así que\nel supersede en cola sigue rechazado.",
+          "description": "Historic close: a live projection converged to the final its receipt\nalready named. Nothing emits it any more; stored events still replay.",
           "properties": {
             "CierreHistorico": {
               "additionalProperties": false,

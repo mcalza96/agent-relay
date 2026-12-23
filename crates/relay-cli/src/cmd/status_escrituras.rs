@@ -4,7 +4,7 @@
 //! [`relay_board`] writes, no derivation here.
 
 use crate::args::tomar;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use relay_board::{escribir, filas, mando, reunir};
@@ -589,38 +589,5 @@ pub(super) fn cmd_sincronizar(gestion: &Path) -> i32 {
     for linea in lineas {
         println!("{linea}");
     }
-    0
-}
-
-pub(super) fn cmd_sin_retroceso(args: &[String]) -> i32 {
-    // Single implementation: both trees would derive with this binary, so no
-    // cross-version drift is possible. Derive once over the gestion snapshot.
-    let pos: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
-    if pos.len() < 3 {
-        eprintln!("uso: relay status sin-retroceso PROJECT HEAD ROOT [--main REF] [--estado-ok X]");
-        return 2;
-    }
-    let root = pos[2];
-    let estado_ok = tomar(args, "--estado-ok").unwrap_or_default();
-    let gestion = if root.ends_with("inbox") {
-        PathBuf::from(root.trim_end_matches("/inbox"))
-    } else {
-        relay_config::gestion_raiz(Path::new(root))
-    };
-    let tablero = tablero_de(&gestion);
-    let tickets: BTreeSet<String> = tablero
-        .filas
-        .iter()
-        .filter_map(|(_, _, c)| c.first().cloned())
-        .map(|c| c.split_whitespace().next().unwrap_or("").to_string())
-        .filter(|t| !t.is_empty() && t != "Ticket")
-        .collect();
-    let nota = relay_board::freno::nota_revision(
-        tickets.len(),
-        &[],
-        None,
-        (!estado_ok.is_empty()).then_some(estado_ok.as_str()),
-    );
-    println!("{nota}");
     0
 }

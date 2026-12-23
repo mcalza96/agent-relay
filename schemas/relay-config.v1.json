@@ -491,7 +491,7 @@
           ]
         },
         "checks_registro": {
-          "description": "Tree checks `registrar-pr` runs over the head (frontera, freno): a red\none does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,\n`RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.",
+          "description": "Tree checks `registrar-pr` runs over the head (e.g. frontera): a red\none does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,\n`RELAY_CANDADOS_OK`.",
           "items": {
             "type": "string"
           },

@@ -24,7 +24,6 @@ pub mod escribir;
 pub mod filas;
 pub mod foco_mantener;
 pub mod focus;
-pub mod freno;
 /// Identidad de roles y topes para gate (RUST-93B4): lo que
 /// `scripts/gate/` leía de `core.roles` / `core.thresholds`.
 pub mod identidad;

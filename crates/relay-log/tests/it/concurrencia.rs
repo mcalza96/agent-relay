@@ -1,4 +1,4 @@
-//! Criterios de RUST-20: concurrencia, rechazo limpio, atomicidad y latido.
+//! Criterios de RUST-20: concurrencia, rechazo limpio y atomicidad.
 //!
 //! Todo corre sobre `tempdir`: prohibido tocar datos reales.
 #![allow(clippy::expect_used)]
@@ -8,7 +8,7 @@ use relay_core::entorno::Reloj;
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento};
 use relay_core::ids::{IntentoId, PedidoId, Sha, Ticket};
-use relay_log::{conectar, es_reservado, registrar, registrar_latido, Origen, TIPO_LATIDO_CHECK};
+use relay_log::{conectar, registrar, Origen};
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
@@ -133,28 +133,6 @@ fn corte_a_mitad_se_revierte() {
     let id = PedidoId::nuevo("p1".to_string()).expect("id");
     let pedido = relay_log::leer(&base, &id).expect("lee").expect("existe");
     assert_eq!(*pedido.estado(), Estado::Alta, "proyeccion sin tocar");
-}
-
-/// M-26/M-95: el latido tiene tipo propio, no toca la proyeccion y el fondo
-/// no puede usarlo.
-#[test]
-fn latido_reservado_fuera_del_fondo() {
-    assert!(es_reservado("check.tick"), "el latido esta reservado");
-    assert!(!es_reservado("Lanzado"), "el fondo no esta reservado");
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let ruta = tmp.path().join("eventos.db");
-    let mut base = abrir(&ruta);
-    let id = registrar_latido(&mut base, "check", "reloj", &reloj(), "latido-1")
-        .expect("el latido entra");
-    assert!(id > 0, "devuelve el id del latido");
-    assert_eq!(contar(&base, "eventos"), 1);
-    assert_eq!(contar(&base, "pedidos"), 0, "sin proyeccion del latido");
-    let tipo: String = base
-        .query_row("SELECT tipo FROM eventos WHERE id = ?1", [id], |fila| {
-            fila.get(0)
-        })
-        .expect("lee el tipo");
-    assert_eq!(tipo, TIPO_LATIDO_CHECK, "tipo propio del check");
 }
 
 /// ORIGEN-EN-LA-ESCRITURA: dos conexiones registran a la vez con el mismo

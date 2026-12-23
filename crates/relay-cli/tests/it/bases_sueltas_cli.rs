@@ -106,3 +106,21 @@ fn gestion_root_with_board_wins_over_agent_relay_gestion() {
          of the AGENT_RELAY_GESTION gestion: {stdout}"
     );
 }
+
+/// A head opened before the check was retired still declares it in its own
+/// `checks_registro`: the call must stay green or its PR cannot register.
+#[test]
+fn a_retired_registration_check_stays_green_for_open_heads() {
+    let shown = relay(&[
+        "status",
+        "sin-retroceso",
+        ".",
+        "head",
+        "inbox",
+        "--main",
+        "base",
+        "--estado-ok",
+        "",
+    ]);
+    assert_eq!(shown.status.code(), Some(0));
+}

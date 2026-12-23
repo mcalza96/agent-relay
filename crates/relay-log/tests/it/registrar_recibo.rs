@@ -1,11 +1,11 @@
-//! RUST-22: la proyección del recibo y la detección de escrituras ajenas.
+//! RUST-22: la proyección del recibo.
 
 use relay_core::ids::PedidoId;
 use relay_log::{
     conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
     recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
-    recibos_vivos_con_ruta, registrar_latido, registrar_recibo, registrar_recibo_con_quitar,
-    ruta_db, show_deliveries, show_queue, verificar, Error,
+    recibos_vivos_con_ruta, registrar_recibo, registrar_recibo_con_quitar, ruta_db,
+    show_deliveries, show_queue, Error,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -273,25 +273,9 @@ fn descarte_con_motivo_igual_a_python() {
     "###);
 }
 
-/// Un recibo escrito a mano (sin pasar por el puente) se informa como ajeno.
-#[test]
-fn verificar_informa_escritura_ajena() {
-    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "paridad-py-2");
-    let ruta = raiz.join(".lanzar").join(format!("{ID}.delivery"));
-    valor(std::fs::create_dir_all(ruta.parent().unwrap_or(&raiz)));
-    let ajeno = json!({"id": ID, "status": "delivered", "commit": "b".repeat(40), "por": "otro"});
-    valor(std::fs::write(&ruta, valor(serde_json::to_string(&ajeno))));
-    let informe = valor(verificar(&base, &raiz));
-    assert_eq!(informe.ajenas.len(), 1, "{informe:?}");
-    assert!(
-        informe.a_texto().contains("escritura ajena:"),
-        "{informe:?}"
-    );
-}
-
 /// The bridge `_ruta` still decides the stored suffix, but no file lands
-/// there any more (FUENTE-UNICA-R4): the row keeps `.delivery`, `verificar`
-/// finds nothing on disk to review, and the table answers the receipt.
+/// there any more (FUENTE-UNICA-R4): the row keeps `.delivery` and the
+/// table answers the receipt.
 #[test]
 fn respeta_la_ruta_del_puente() {
     let temporal = valor(tempdir());
@@ -326,10 +310,6 @@ fn respeta_la_ruta_del_puente() {
         Some("encolado"),
         "{recibo:?}"
     );
-    let informe = valor(verificar(&base, &raiz));
-    assert_eq!(informe.revisados, 0, "{informe:?}");
-    assert!(informe.ajenas.is_empty(), "{informe:?}");
-    assert!(informe.sin_proyeccion.is_empty(), "{informe:?}");
 }
 
 /// A manual close without PR still projects: the typed table does not block
@@ -346,32 +326,6 @@ fn cierra_sin_pr_no_bloquea_la_vista() {
         Some("closed"),
         "{recibo:?}"
     );
-    let informe = valor(verificar(&base, &raiz));
-    assert_eq!(informe.revisados, 0, "{informe:?}");
-}
-
-/// El check consume su evento propio: dos latidos dejan una marca de agua.
-#[test]
-fn check_tick_marca_el_verificado() {
-    let (_temporal, raiz, mut base) = proyecto("delivered", COMMIT, "paridad-py-3");
-    valor(registrar_latido(
-        &mut base,
-        "check",
-        "reloj",
-        "2026-12-03T00:00:01Z",
-        "tick-1",
-    ));
-    valor(registrar_latido(
-        &mut base,
-        "check",
-        "reloj",
-        "2026-12-03T00:00:02Z",
-        "tick-2",
-    ));
-    let informe = valor(verificar(&base, &raiz));
-    assert!(informe.eventos_desde_tick >= 1, "{informe:?}");
-    // No compat file since the write cut: nothing on disk to review.
-    assert!(informe.revisados == 0, "{informe:?}");
 }
 
 /// RUST-25B: `request show` lee lo proyectado por el camino real (`recibos`).

@@ -712,16 +712,6 @@ pub fn huellas_recibos(base: &Connection) -> Result<Vec<(String, String)>, Error
         .map_err(Error::Sql)
 }
 
-/// Every pedido with at least one event, ordered, so no SQL stays
-/// outside relay-log.
-pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {
-    let mut consulta = base.prepare("SELECT DISTINCT pedido FROM eventos ORDER BY pedido")?;
-    let filas = consulta.query_map([], |fila| fila.get(0))?;
-    filas
-        .collect::<Result<Vec<String>, _>>()
-        .map_err(Error::Sql)
-}
-
 /// Every gate result row, oldest first: the `datos` of each
 /// `gate.finished` event, in arrival order.
 pub fn gate_rows(base: &Connection) -> Result<Vec<Value>, Error> {

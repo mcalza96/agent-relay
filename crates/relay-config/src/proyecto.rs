@@ -782,9 +782,9 @@ pub struct ProyectoConfig {
     pub seleccion: Option<SeleccionCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
-    /// Tree checks `registrar-pr` runs over the head (frontera, freno): a red
+    /// Tree checks `registrar-pr` runs over the head (e.g. frontera): a red
     /// one does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,
-    /// `RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.
+    /// `RELAY_CANDADOS_OK`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks_registro: Vec<String>,
     #[serde(

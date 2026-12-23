@@ -122,7 +122,6 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         sha: &head,
         sin_rojo: None,
         candados_ok: None,
-        estado_ok: None,
         firma: None,
         cupo: Value::Null,
         git: &GitCli,

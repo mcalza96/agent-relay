@@ -27,7 +27,6 @@ fn contexto<'a>(head: &'a str, inbox: &'a Path) -> Contexto<'a> {
         head,
         inbox,
         candados_ok: Some("OK del dueño M-1: x"),
-        estado_ok: None,
         // Injected: no test reads the host disk (GATE-DISCO-AISLADO).
         disco: relay_gate::tree::Disco::Fija {
             libre_gb: f64::INFINITY,
@@ -47,7 +46,7 @@ fn sin_checks_declarados_registra() {
 fn los_checks_ven_el_arbol_del_head_y_el_contexto() {
     let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
     let (d, head) = proyecto(
-        r#"'grep -q "del head" marca.txt', 'test "$GATE_HEAD" = "$(git rev-parse HEAD)" && test "$GATE_BASE" = base-sha', 'test "$RELAY_CANDADOS_OK" = "OK del dueño M-1: x" && test -z "$RELAY_ESTADO_OK"'"#,
+        r#"'grep -q "del head" marca.txt', 'test "$GATE_HEAD" = "$(git rev-parse HEAD)" && test "$GATE_BASE" = base-sha', 'test "$RELAY_CANDADOS_OK" = "OK del dueño M-1: x"'"#,
     );
     let inbox = tempfile::tempdir().unwrap();
     assert_eq!(

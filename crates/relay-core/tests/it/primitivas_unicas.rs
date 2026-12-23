@@ -1279,7 +1279,6 @@ fn no_test_launches_relay_outside_testkit_bin() {
         "relay-cli/tests/it/recursos_ranuras.rs",
         "relay-cli/tests/it/registrar_preview_cli.rs",
         "relay-cli/tests/it/rendimiento_cli.rs",
-        "relay-cli/tests/it/request_reconcile_cli.rs",
         "relay-cli/tests/it/request_transition_cli.rs",
         "relay-cli/tests/it/ruta_no_es_buzon.rs",
         "relay-cli/tests/it/scan_cli.rs",

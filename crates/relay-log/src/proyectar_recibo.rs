@@ -3,8 +3,7 @@
 //! `relay-log` is the single writer of the `recibos` table. No compat
 //! files are written under `inbox/.lanzar/` in normal operation; the
 //! stored row, with its `huella`, is the projection. The importer still
-//! backfills legacy files, and `verificar` compares any legacy file a
-//! foreign writer left against the row fingerprint. Receipt writes go
+//! backfills legacy files. Receipt writes go
 //! through `registrar_recibo`: typed events plus this row, one transaction.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +15,7 @@ use relay_core::ids::PedidoId;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
-use crate::{Error, TIPO_LATIDO_CHECK};
+use crate::Error;
 
 /// File suffix of a delivered receipt (the live stage of the queue).
 pub const DELIVERY_SUFFIX: &str = ".delivery";
@@ -811,117 +810,4 @@ fn id_de(ruta: &Path, datos: &Value) -> String {
 fn leer_json(ruta: &Path) -> Option<Value> {
     let texto = fs::read_to_string(ruta).ok()?;
     serde_json::from_str(&texto).ok()
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Informe {
-    pub revisados: usize,
-    pub ajenas: Vec<String>,
-    pub sin_proyeccion: Vec<String>,
-    pub eventos_desde_tick: usize,
-}
-
-impl Informe {
-    /// Texto para la CLI: una línea por escritura ajena.
-    #[must_use]
-    pub fn a_texto(&self) -> String {
-        let mut texto = format!(
-            "verificar: {} recibos esperados, {} escrituras ajenas, {} sin proyección, \
-             {} eventos desde el último check.tick\n",
-            self.revisados,
-            self.ajenas.len(),
-            self.sin_proyeccion.len(),
-            self.eventos_desde_tick
-        );
-        for ruta in &self.ajenas {
-            texto.push_str(&format!("escritura ajena: {ruta}\n"));
-        }
-        for ruta in &self.sin_proyeccion {
-            texto.push_str(&format!("sin proyección: {ruta}\n"));
-        }
-        texto
-    }
-}
-
-/// Cuenta los eventos a partir del último `check.tick`: el check consume su
-/// propio evento en vez de depender de las vueltas del fondo (M-26/M-95).
-fn eventos_desde_tick(base: &Connection) -> Result<usize, Error> {
-    let ultimo: Option<i64> = base
-        .query_row(
-            "SELECT id FROM eventos WHERE tipo = ?1 ORDER BY id DESC LIMIT 1",
-            [TIPO_LATIDO_CHECK],
-            |fila| fila.get(0),
-        )
-        .optional()?;
-    let total: i64 = match ultimo {
-        Some(desde) => base.query_row(
-            "SELECT COUNT(*) FROM eventos WHERE id >= ?1",
-            [desde],
-            |fila| fila.get(0),
-        )?,
-        None => 0,
-    };
-    Ok(usize::try_from(total).unwrap_or(0))
-}
-
-/// Compara los archivos de la cola con la huella que dejó la proyección.
-pub fn verificar(base: &Connection, raiz: &Path) -> Result<Informe, Error> {
-    let mut consulta = base.prepare("SELECT id, huella, sufijo FROM recibos")?;
-    let filas = consulta.query_map([], |fila| {
-        Ok((
-            fila.get::<_, String>(0)?,
-            fila.get::<_, String>(1)?,
-            fila.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut esperados: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for fila in filas {
-        let (id, huella, sufijo) = fila?;
-        esperados.insert(id, (huella, sufijo));
-    }
-
-    let mut informe = Informe {
-        eventos_desde_tick: eventos_desde_tick(base)?,
-        ..Informe::default()
-    };
-    for (id, (huella_esperada, sufijo)) in &esperados {
-        let ruta = ruta_recibo(raiz, id, sufijo);
-        if let Ok(contenido) = fs::read(&ruta) {
-            informe.revisados += 1;
-            if huella(&contenido) != *huella_esperada {
-                informe.ajenas.push(ruta.display().to_string());
-            }
-        }
-    }
-
-    let lanzar = raiz.join(".lanzar");
-    let entradas = match fs::read_dir(&lanzar) {
-        Ok(entradas) => entradas,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(informe),
-        Err(e) => {
-            return Err(Error::Io {
-                ruta: lanzar.display().to_string(),
-                motivo: e.to_string(),
-            })
-        }
-    };
-    for entrada in entradas {
-        let entrada = match entrada {
-            Ok(entrada) => entrada,
-            Err(_) => continue,
-        };
-        let nombre = entrada.file_name().to_string_lossy().to_string();
-        let extension = SUFIJOS.iter().find(|sufijo| nombre.ends_with(**sufijo));
-        let Some(extension) = extension else {
-            continue;
-        };
-        let id = nombre.strip_suffix(*extension).unwrap_or(nombre.as_str());
-        if esperados.contains_key(id) {
-            continue;
-        }
-        informe
-            .sin_proyeccion
-            .push(entrada.path().display().to_string());
-    }
-    Ok(informe)
 }
