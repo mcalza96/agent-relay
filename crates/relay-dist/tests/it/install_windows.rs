@@ -222,7 +222,7 @@ fn install_docs_and_release_publish_the_windows_line() {
     let readme = std::fs::read_to_string(repo_root().join("README.md")).expect("README");
     assert!(readme.contains(PS1_URL), "README shows the windows line");
     assert!(
-        readme.contains("Windows on `x86_64` is experimental"),
+        readme.contains("Windows on x86_64 (experimental)"),
         "README marks windows experimental"
     );
     assert!(

@@ -1,14 +1,14 @@
 # Agent Relay
 
+**Verified software delivery by agents that do not trust each other.**
+
+**Proof, as of 2026-12-23:** of the gate runs retained in the event log for 2026-12-12–23, 159 of 893 delivery-stage runs (18%) and 142 of 682 merge-stage runs (21%) ended red before touching `main`, and `main`'s history holds 3 revert commits — see [Current results](#current-results).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/delivery-workflow-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/architecture/delivery-workflow-light.svg">
   <img alt="Delivery flow from ticket to main: ticket, dev, gate, lenses, signature, merge queue and main. The motor records Approved itself for some PRs and the supervisor signs the others. A dashed return through rework back to the dev marks the rework the motor arms after the supervisor reads a blocking lens finding and decides." src="docs/architecture/delivery-workflow-light.svg">
 </picture>
-
-**Verified software delivery by agents that do not trust each other.**
-
-**Proof, as of 2026-12-23:** of the gate runs retained in the event log for 2026-12-12–23, 159 of 893 delivery-stage runs (18%) and 142 of 682 merge-stage runs (21%) ended red before touching `main`, and `main`'s history holds 3 revert commits — see [Current results](#current-results).
 
 Agent Relay runs a software team of AI agents on one repository — a supervisor, one-shot devs, reviewer lenses and a motor — with a human owner who keeps product and architecture decisions. It is not a prompt library: it is a state machine, a gate and a set of guards that make the agents' work checkable and keep `main` green while many work in parallel. It is not [AgentWorkforce/relay](https://github.com/AgentWorkforce/relay) (consulted 2026-12-23), whose core is letting agents message each other across machines: this project verifies one repository's delivery into `main`, on one machine.
 
@@ -25,7 +25,7 @@ Each failure below has **exactly one owning mechanism** in the code; a second me
 | P1 | An agent claims work it did not do, or tests it did not run | Literal evidence + the gate runs on the exact delivered tree |
 | P2 | An agent makes a test pass by weakening it | Removed-assertion locks (`candados`) and the known-failure ratchet |
 | P3 | Agents overwrite each other in a shared checkout | One worktree per request; the guard blocks shared-tree mutations |
-| P9 | Parallel merges break `main` | One merge queue; the full suite runs once on the fused tree that is pushed |
+| P9 | Parallel merges break `main` | One merge queue; every merge passes the gate on the fused tree that is pushed, with the full suite or the selection the change can affect |
 | P12 | Agents decide what belongs to the human | Roles, signatures on exact SHAs, owner-only windows (`away`) |
 
 ## Roles
@@ -65,7 +65,7 @@ From an empty machine to your first integrated ticket, in four steps.
 
 ### 1. Requirements
 
-`relay setup --check` (in step 3, after installing) names every requirement — macOS or Linux on `x86_64` (Windows on `x86_64` is experimental; see step 2), `git` in a repository, `gh` installed and logged in, and a supported harness on your `PATH` (see `adapters/`) — and the fix for each missing one; it never installs programs for you. Before installing, note that the macOS and Linux installer uses `curl`, `tar` and `sha256sum` or `shasum`, and on Windows Git for Windows is required.
+`relay setup --check` (in step 3, after installing) names every requirement — macOS (Apple Silicon or Intel), Linux on x86_64, Windows on x86_64 (experimental), `git` in a repository, `gh` installed and logged in, and a supported harness on your `PATH` (see `adapters/`) — and the fix for each missing one; it never installs programs for you. Before installing, note that the macOS and Linux installer uses `curl`, `tar` and `sha256sum` or `shasum`, and on Windows Git for Windows is required.
 
 ### 2. Install `relay`
 
@@ -157,7 +157,7 @@ How to read two numbers that earlier versions left unexplained:
 - **Merged PRs are not merge commits.** `main` holds 3,602 merge commits, but only 1,653 are `Merge pull request #…` commits; the other 1,949 merge dev branches into each other (syncing a branch with `main`, merging a topic branch into a working line) and entered the history when the working line merged. Squash merges add merged PRs with no merge commit at all, which is why 2,153 merged PRs exceed 1,653 PR merge commits.
 - **Rates now share one denominator.** The previous snapshot quoted 510 finished merge runs next to a 512 denominator from a different cohort, with no surviving definition of the difference. The rates above divide red runs by the finished runs of the same stage in the same retained window, so numerator and denominator always match.
 
-The refusal rates are the point: a fifth of what agents deliver, and of what would reach `main`, is stopped by a check instead of by a reviewer's attention. Every delivery is checked on its exact tree, and every merge runs the suite on the fused tree that reaches `main`.
+The refusal rates are the point: about a fifth of the gate runs ended red before touching `main`, stopped by a check instead of by a reviewer's attention. Every delivery is checked on its exact tree. Every merge passes the gate on the fused tree that reaches `main`; the gate runs the full suite or the selection the change can affect — in the retained log, 114 merges ended ok-incremental (only the tests the change can affect) and 12 ended cache.
 
 ## When not to use it
 
@@ -165,7 +165,7 @@ The refusal rates are the point: a fifth of what agents deliver, and of what wou
 - Agents must coordinate across machines or repositories, or keep persistent worker identities in a large fleet: Gas Town's or AgentWorkforce's problem.
 - You need to author the process as code and dispatch it from Slack, a GitHub comment or a web console: Archon's.
 - The project has no automated checks to give the gate: without a runnable suite the gate can verify evidence discipline, but not correctness.
-- You are on Windows beyond `x86_64`, or need a cloud fleet: Windows support here is experimental, and the slot budget is machine-wide, on one machine.
+- You are outside the supported platforms — macOS (Apple Silicon or Intel), Linux on x86_64, Windows on x86_64 (experimental) — or you need a cloud fleet: Windows support here is experimental, and the slot budget is machine-wide, on one machine.
 
 | Tool | What it is | Where it is better than this |
 |---|---|---|
@@ -177,7 +177,7 @@ Sources consulted 2026-12-23: [Gas Town overview](https://gastown.dev/docs/overv
 
 ## Limits, documents and license
 
-Limits: one machine and one repository per installation (the machine-wide slot budget is P10 in [`references/problems.md`](references/problems.md)); macOS/Linux on `x86_64`, Windows on `x86_64` experimental; a project gate the agents may not edit — gate templates for Go, Python and Vitest are in `templates/gate/`.
+Limits: one machine per installation — one installation serves several projects on the same machine, with one motor and a common slot budget (the machine-wide slot budget is P10 in [`references/problems.md`](references/problems.md)); macOS (Apple Silicon or Intel), Linux on x86_64, Windows on x86_64 (experimental); a project gate the agents may not edit — gate templates for Go, Python and Vitest are in `templates/gate/`.
 
 Documents: [`SKILL.md`](SKILL.md) is what each role reads first; procedures for agents live in [`references/`](references/) (evidence, gates, focus, inbox, preview, and the [model](references/model.md) and [problems](references/problems.md) tables); the contract is [`docs/MAQUINA.md`](docs/MAQUINA.md); tickets start from [`templates/TICKET.md`](templates/TICKET.md).
 
