@@ -165,29 +165,32 @@ fn a_refused_tree_is_red() {
     assert!(matches!(gate, Puerta::Rojo(_)), "{gate:?}");
 }
 
-/// Two PRs over one green `main`, judged by the real merge gate, in a batch
+/// PRs over one green `main`, judged by the real merge gate, in a batch
 /// or alone.
-struct TwoPrs {
+struct Prs {
     repo: Repo,
     gestion: tempfile::TempDir,
     main: String,
-    heads: [String; 2],
+    heads: Vec<String>,
 }
 
-impl TwoPrs {
-    /// PR 1 adds a file; PR 2 writes `second`.
-    fn new(second: (&str, &str)) -> Self {
+impl Prs {
+    /// PR `i + 1` writes `files[i]`.
+    fn new(files: &[(&str, &str)]) -> Self {
         let Case {
             mut repo,
             gestion,
             base: main,
             ..
         } = case(GREEN, &[]);
-        let heads = [("one.txt", "1\n"), second].map(|(path, text)| {
-            repo.git(&["checkout", "-q", "--detach", &main]).unwrap();
-            repo.write(path, text).unwrap();
-            repo.commit(path).unwrap().trim().to_string()
-        });
+        let heads = files
+            .iter()
+            .map(|(path, text)| {
+                repo.git(&["checkout", "-q", "--detach", &main]).unwrap();
+                repo.write(path, text).unwrap();
+                repo.commit(path).unwrap().trim().to_string()
+            })
+            .collect();
         repo.git(&["checkout", "-q", "--detach", &main]).unwrap();
         Self {
             repo,
@@ -216,15 +219,17 @@ impl TwoPrs {
         line.unwrap().split('\t').next().unwrap().to_string()
     }
 
-    fn batch(&self) -> Result<relay_engine_merge::merge_lote::SalidaLote, String> {
+    /// The batch of these PRs, from the main of now.
+    fn batch(&self, numeros: &[u64]) -> Result<relay_engine_merge::merge_lote::SalidaLote, String> {
         let vista = VistaPr::default();
-        let miembros: Vec<Miembro> = [("G-1", 1), ("G-2", 2)]
-            .into_iter()
-            .zip(&self.heads)
-            .map(|((fila, numero), head)| Miembro {
+        let filas: Vec<String> = numeros.iter().map(|n| format!("G-{n}")).collect();
+        let miembros: Vec<Miembro> = numeros
+            .iter()
+            .zip(&filas)
+            .map(|(&numero, fila)| Miembro {
                 fila,
                 numero,
-                head,
+                head: &self.heads[numero as usize - 1],
                 vista: &vista,
             })
             .collect();
@@ -232,7 +237,7 @@ impl TwoPrs {
             &GitCli,
             self.repo.app(),
             self.gestion.path(),
-            self.main.clone(),
+            self.remote_main(),
             &miembros,
             self,
         )
@@ -252,7 +257,7 @@ impl TwoPrs {
     }
 }
 
-impl MundoLote for TwoPrs {
+impl MundoLote for Prs {
     fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
         let lote = Lote {
             origen: origen.to_string(),
@@ -269,7 +274,7 @@ impl MundoLote for TwoPrs {
     fn publicar(&self, _: &str, _: serde_json::Value) {}
 }
 
-struct Alone<'a>(&'a TwoPrs, u64);
+struct Alone<'a>(&'a Prs, u64);
 
 impl Mundo for Alone<'_> {
     fn puerta(&self, fusion: &str, base: &str, _: Option<&str>) -> Puerta {
@@ -288,8 +293,8 @@ impl Mundo for Alone<'_> {
 /// PR then proves alone, the green one enters and the red one is returned.
 #[test]
 fn a_batch_with_a_failing_test_leaves_each_pr_to_the_single_path() {
-    let prs = TwoPrs::new(("gate.sh", RED));
-    let batch = prs.batch();
+    let prs = Prs::new(&[("one.txt", "1\n"), ("gate.sh", RED)]);
+    let batch = prs.batch(&[1, 2]);
     assert!(batch.is_err(), "{batch:?}");
     assert_eq!(prs.remote_main(), prs.main);
     let Fin::Empujado(green) = prs.alone(1) else {
@@ -299,4 +304,91 @@ fn a_batch_with_a_failing_test_leaves_each_pr_to_the_single_path() {
     let red = prs.alone(2);
     assert!(matches!(red, Fin::Rojo(_)), "{red:?}");
     assert_eq!(prs.remote_main(), green);
+}
+
+/// `[estado]` is no gate key, so the batch admits this PR; the gate refuses
+/// its tree before any test.
+const REFUSED: (&str, &str) = (
+    ".agent-relay/proyecto.toml",
+    "gate = \"sh gate.sh\"\njunit = \"r/a.xml\"\n[estado]\npiloto = \"x\"\n",
+);
+
+/// A tree refused before any test charges nobody in a batch either: the
+/// green PR enters alone and the refused one is returned with its motive.
+#[test]
+fn a_batch_with_a_refused_tree_leaves_each_pr_to_the_single_path() {
+    let prs = Prs::new(&[("one.txt", "1\n"), REFUSED]);
+    let admitted = relay_gate::delivery::rechazo_candado_pr(
+        &GitCli,
+        prs.repo.app(),
+        &prs.main,
+        &prs.heads[1],
+        None,
+    );
+    assert!(matches!(admitted, Ok(None)), "{admitted:?}");
+    let batch = prs.batch(&[1, 2]);
+    assert!(
+        batch.as_ref().is_err_and(|e| e.contains("estado.piloto")),
+        "{batch:?}"
+    );
+    assert_eq!(prs.remote_main(), prs.main);
+    let Fin::Empujado(green) = prs.alone(1) else {
+        panic!("the green PR enters")
+    };
+    assert_eq!(prs.remote_main(), green);
+    let refused = prs.alone(2);
+    assert!(
+        matches!(&refused, Fin::Rojo(d) if d.contains("estado.piloto")),
+        "{refused:?}"
+    );
+    assert_eq!(prs.remote_main(), green);
+}
+
+/// A failed batch never repeats: its leader closes on its own in the same
+/// turn, so the next batch is one row shorter and the queue drains in as many
+/// turns as rows.
+#[test]
+fn a_refused_batch_drains_one_row_per_turn() {
+    use relay_gate::cola::{self, Entrada};
+    let prs = Prs::new(&[("one.txt", "1\n"), REFUSED, ("three.txt", "3\n")]);
+    let mut rows: Vec<Entrada> = (1..=3_u64)
+        .map(|n| {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("G-{n}"), "seq": n, "proyecto": "/p", "tipo": "merge",
+                "head": prs.heads[n as usize - 1], "pr": n, "estado": "encolado",
+                "encolado_ts": n as f64,
+            }))
+            .unwrap()
+        })
+        .collect();
+    let mut batches = Vec::new();
+    let mut turns = 0;
+    loop {
+        let order = cola::orden_por_defecto(&rows);
+        let Some(i) = cola::reclamar(&mut rows, &order, 1, 0, 10.0) else {
+            break;
+        };
+        turns += 1;
+        assert!(turns <= 3, "a row took a second turn: {rows:?}");
+        let (leader, pr) = (rows[i].id.clone(), rows[i].pr.unwrap());
+        let mates = cola::lote_candidatos(&rows, &leader, &|_| true, 4);
+        if mates.len() > 1 {
+            let numeros: Vec<u64> = rows
+                .iter()
+                .filter(|p| mates.contains(&p.id))
+                .filter_map(|p| p.pr)
+                .collect();
+            assert!(prs.batch(&numeros).is_err());
+            batches.push(numeros);
+        }
+        let (state, detail) = match prs.alone(pr) {
+            Fin::Empujado(f) => ("ok", f),
+            Fin::Rojo(d) => ("rojo", d),
+            other => panic!("{other:?}"),
+        };
+        cola::terminar(&mut rows, &leader, state, Some(detail), 10.0).unwrap();
+    }
+    assert_eq!(batches, vec![vec![1, 2, 3], vec![2, 3]]);
+    let states: Vec<&str> = rows.iter().map(|p| p.estado.as_str()).collect();
+    assert_eq!(states, ["ok", "rojo", "ok"]);
 }
