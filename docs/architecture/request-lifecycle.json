@@ -1,0 +1,248 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Request lifecycle",
+    "subtitle": "States and retries from docs/MAQUINA.md (motor transitions only)",
+    "output": "request-lifecycle.html",
+    "animation": "none",
+    "feedback_links": false,
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "mainPath": [
+    "alta",
+    "encolado",
+    "trabajando",
+    "entregado",
+    "en_revision",
+    "pr_abierta"
+  ],
+  "states": [
+    {
+      "id": "alta",
+      "type": "start",
+      "label": "Alta"
+    },
+    {
+      "id": "encolado",
+      "type": "active",
+      "label": "Encolado"
+    },
+    {
+      "id": "trabajando",
+      "type": "active",
+      "label": "Trabajando"
+    },
+    {
+      "id": "entregado",
+      "type": "active",
+      "label": "Entregado"
+    },
+    {
+      "id": "en_revision",
+      "type": "decision",
+      "label": "EnRevision"
+    },
+    {
+      "id": "pr_abierta",
+      "type": "active",
+      "label": "PrAbierta"
+    },
+    {
+      "id": "approved",
+      "type": "waiting",
+      "label": "Approved"
+    },
+    {
+      "id": "en_cola_merge",
+      "type": "waiting",
+      "label": "EnColaMerge"
+    },
+    {
+      "id": "mergeado",
+      "type": "success",
+      "label": "Mergeado"
+    },
+    {
+      "id": "cerrado",
+      "type": "success",
+      "label": "Cerrado"
+    },
+    {
+      "id": "detenido",
+      "type": "neutral",
+      "label": "Detenido",
+      "sublabel": "stopped"
+    },
+    {
+      "id": "caido",
+      "type": "failure",
+      "label": "Caido",
+      "sublabel": "session fell",
+      "tag": "retry"
+    },
+    {
+      "id": "devuelto",
+      "type": "failure",
+      "label": "Devuelto",
+      "sublabel": "returned for rework",
+      "tag": "retry"
+    },
+    {
+      "id": "escalated",
+      "type": "decision",
+      "label": "Escalated",
+      "sublabel": "PO decides",
+      "tag": "round 3"
+    },
+    {
+      "id": "descartado",
+      "type": "neutral",
+      "label": "Descartado",
+      "sublabel": "terminal"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "alta-encolado",
+      "from": "alta",
+      "to": "encolado"
+    },
+    {
+      "id": "encolado-trabajando",
+      "from": "encolado",
+      "to": "trabajando"
+    },
+    {
+      "id": "trabajando-entregado",
+      "from": "trabajando",
+      "to": "entregado"
+    },
+    {
+      "id": "entregado-en_revision",
+      "from": "entregado",
+      "to": "en_revision"
+    },
+    {
+      "id": "en_revision-pr",
+      "from": "en_revision",
+      "to": "pr_abierta"
+    },
+    {
+      "id": "pr-approved",
+      "from": "pr_abierta",
+      "to": "approved",
+      "label": "Approved"
+    },
+    {
+      "id": "approved-cola",
+      "from": "approved",
+      "to": "en_cola_merge",
+      "label": "EncoladaMerge"
+    },
+    {
+      "id": "cola-mergeado",
+      "from": "en_cola_merge",
+      "to": "mergeado",
+      "label": "Mergeada"
+    },
+    {
+      "id": "mergeado-cerrado",
+      "from": "mergeado",
+      "to": "cerrado",
+      "label": "Cerrado"
+    },
+    {
+      "id": "detenido-branch",
+      "from": "encolado",
+      "to": "detenido",
+      "label": "Detenido",
+      "variant": "dashed"
+    },
+    {
+      "id": "caido-branch",
+      "from": "trabajando",
+      "to": "caido",
+      "label": "Caido",
+      "variant": "security"
+    },
+    {
+      "id": "devuelto-branch",
+      "from": "pr_abierta",
+      "to": "devuelto",
+      "label": "Devuelto",
+      "variant": "security"
+    },
+    {
+      "id": "cola-devuelto",
+      "from": "en_cola_merge",
+      "to": "devuelto",
+      "label": "gate red",
+      "variant": "dashed"
+    },
+    {
+      "id": "devuelto-retry",
+      "from": "devuelto",
+      "to": "encolado",
+      "label": "Reintentado",
+      "variant": "dashed"
+    },
+    {
+      "id": "devuelto-escalated",
+      "from": "devuelto",
+      "to": "escalated",
+      "label": "Escalated",
+      "variant": "security"
+    },
+    {
+      "id": "caido-escalated",
+      "from": "caido",
+      "to": "escalated",
+      "label": "Escalated",
+      "variant": "dashed"
+    },
+    {
+      "id": "escalated-approved",
+      "from": "escalated",
+      "to": "approved",
+      "label": "approve",
+      "variant": "emphasis"
+    },
+    {
+      "id": "descartado-branch",
+      "from": "alta",
+      "to": "descartado",
+      "label": "Descartado",
+      "variant": "dashed"
+    },
+    {
+      "id": "escalated-descartado",
+      "from": "escalated",
+      "to": "descartado",
+      "label": "discard",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Retries",
+      "items": [
+        "Reintentado arms a new attempt in Encolado from Detenido, Caido or Devuelto; the request keeps its id",
+        "Round 3 escalates instead of relaunching: the supervisor approves, returns or discards from Escalated"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Returns",
+      "items": [
+        "Devuelto comes from Entregado, EnRevision, PrAbierta, Approved or EnColaMerge (red merge gate)",
+        "Descartado is reachable from every non-terminal state",
+        "Approved is recorded by the motor itself only for some PRs (both deciding lenses approve, outside every signature zone, no deleted assertions); the supervisor signs the others"
+      ]
+    }
+  ]
+}

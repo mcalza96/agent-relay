@@ -1,6 +1,10 @@
 # Agent Relay
 
-![Agent Relay architecture: command, transition, event log, motor and effects](docs/architecture/architecture.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/delivery-workflow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/architecture/delivery-workflow-light.svg">
+  <img alt="Delivery flow from ticket to main: ticket, dev, gate, lenses, signature, merge queue and main. The motor records Approved itself for some PRs and the supervisor signs the others. A dashed return from the lenses through rework back to the dev marks rejection." src="docs/architecture/delivery-workflow-light.svg">
+</picture>
 
 **Verified software delivery by agents that do not trust each other.**
 
@@ -47,7 +51,11 @@ signs and resolves exceptions. The owner decides; the supervisor recommends with
 
 ## The model
 
-![Request flow: ticket, launch, delivery, PR, lenses, signature, merge queue, main, close](docs/architecture/request-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/request-lifecycle-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/architecture/request-lifecycle-light.svg">
+  <img alt="Request lifecycle states from docs/MAQUINA.md: Alta, Encolado, Trabajando, Entregado, EnRevision, PrAbierta, Approved, EnColaMerge, Mergeado and Cerrado, with Detenido, Caido, Devuelto, Escalated and Descartado. Reintentado arms a new attempt in Encolado; round 3 escalates to Escalated, from where the request can be approved or discarded." src="docs/architecture/request-lifecycle-light.svg">
+</picture>
 
 ```text
 command ──asks──▶ transition (relay-core, pure) ──▶ event (relay-log, one writer)
@@ -69,9 +77,10 @@ command ──asks──▶ transition (relay-core, pure) ──▶ event (relay
   one-shot dev with the evidence. The request keeps its id; round 3 escalates instead of
   relaunching.
 
-Open the interactive versions: [`architecture.html`](docs/architecture/architecture.html),
-[`request-flow.html`](docs/architecture/request-flow.html) and the explainer
-[`explainer.html`](docs/architecture/explainer.html).
+Reference diagrams: the [architecture SVG](docs/architecture/architecture.svg) and the
+request lifecycle above, generated from the
+[delivery workflow JSON](docs/architecture/delivery-workflow.json) and
+[request lifecycle JSON](docs/architecture/request-lifecycle.json) sources.
 
 ## Invariants the code must keep
 
