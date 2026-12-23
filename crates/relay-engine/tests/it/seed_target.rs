@@ -127,6 +127,26 @@ fn opt_out_skips_seeding_silently() {
 }
 
 #[test]
+fn local_opt_out_skips_seeding_silently() {
+    let _guard = SEED_LOCK.lock().unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let project = project_with_target(d.path(), "seed content");
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        "[resources]\nbuild_dirs = [\"target\"]\nseed_build_dirs = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join(".agent-relay/local.toml"),
+        "[resources]\nseed_build_dirs = false\n",
+    )
+    .unwrap();
+    let wt = worktree_under(d.path());
+    assert_eq!(relay_engine::seed::seed_build_dirs(&project, &wt), None);
+    assert!(!wt.join("target").exists());
+}
+
+#[test]
 fn dev_writes_never_touch_the_seed() {
     let _guard = SEED_LOCK.lock().unwrap();
     let d = tempfile::tempdir().unwrap();

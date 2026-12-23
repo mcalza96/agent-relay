@@ -75,6 +75,72 @@ fn local_toml_can_set_estado_en_sitio_over_the_versioned_file() {
 }
 
 #[test]
+fn local_toml_can_set_resources_seed_build_dirs_over_the_versioned_file() {
+    let versioned_seeded =
+        format!("{VERSIONED}[resources]\nbuild_dirs = [\"target\"]\nseed_build_dirs = true\n");
+    let tmp = project(&versioned_seeded, "[resources]\nseed_build_dirs = false\n");
+    let c = leer_estricto(tmp.path()).expect("seed_build_dirs is a listed local key");
+    let resources = c.resources.expect("resources");
+    assert_eq!(resources.seed_build_dirs, Some(false));
+    assert!(!resources.seed_enabled());
+    assert_eq!(resources.build_dirs, ["target"]);
+
+    let clean = project(&versioned_seeded, "");
+    let c = leer_estricto(clean.path()).expect("reads");
+    let resources = c.resources.expect("resources");
+    assert_eq!(resources.seed_build_dirs, Some(true));
+    assert!(resources.seed_enabled());
+
+    // Only in local.toml: a config read from a commit takes it via con_local.
+    let versioned_unseeded = format!("{VERSIONED}[resources]\nbuild_dirs = [\"target\"]\n");
+    let tmp = project(
+        &versioned_unseeded,
+        "[resources]\nseed_build_dirs = false\n",
+    );
+    let commit = desde_texto(&versioned_unseeded, Path::new("rev")).expect("reads");
+    assert_eq!(
+        commit
+            .resources
+            .as_ref()
+            .expect("resources")
+            .seed_build_dirs,
+        None
+    );
+    let c = con_local(&commit, tmp.path()).expect("the listed key applies");
+    let resources = c.resources.expect("resources");
+    assert_eq!(resources.seed_build_dirs, Some(false));
+    assert!(!resources.seed_enabled());
+}
+
+#[test]
+fn a_non_boolean_local_seed_build_dirs_is_rejected_naming_the_key() {
+    let versioned =
+        format!("{VERSIONED}[resources]\nbuild_dirs = [\"target\"]\nseed_build_dirs = true\n");
+    let tmp = project(&versioned, "[resources]\nseed_build_dirs = \"false\"\n");
+    let error = leer_estricto(tmp.path())
+        .expect_err("a string is not a boolean")
+        .to_string();
+    assert!(error.contains("seed_build_dirs"), "{error}");
+}
+
+#[test]
+fn another_resources_key_in_local_toml_is_still_refused() {
+    let versioned =
+        format!("{VERSIONED}[resources]\nbuild_dirs = [\"target\"]\nseed_build_dirs = true\n");
+    let tmp = project(&versioned, "[resources]\nbuild_dirs = []\n");
+    let error = leer_estricto(tmp.path()).expect_err("build_dirs stays versioned");
+    let error = error.to_string();
+    assert!(
+        error.contains("cannot set resources.build_dirs "),
+        "{error}"
+    );
+    let c = leer(tmp.path()).expect("the tolerant reader goes on");
+    let resources = c.resources.expect("resources");
+    assert_eq!(resources.build_dirs, ["target"], "nothing changes");
+    assert_eq!(resources.seed_build_dirs, Some(true));
+}
+
+#[test]
 fn a_key_that_decides_a_merge_is_refused_or_ignored() {
     let clean = project(VERSIONED, "");
     let expected = leer(clean.path()).expect("reads").a_json().unwrap();
