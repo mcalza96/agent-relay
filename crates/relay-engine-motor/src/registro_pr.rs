@@ -12,7 +12,7 @@ use relay_core::json::texto;
 use relay_core::GitHub;
 use relay_engine::merge_previo::previa_fusion;
 use relay_engine_base::lanzamiento::entrada;
-use relay_engine_servicio::checks_registro::{self, Contexto, PrevioVerde};
+use relay_engine_servicio::checks_registro::{self, Contexto, Huerfano, PrevioVerde};
 use relay_engine_servicio::registro_git::traer_revision;
 use relay_engine_servicio::registro_preview::{commit, observar};
 use relay_git::arbol::Git;
@@ -137,8 +137,12 @@ fn unica(r: &mut Registro<'_>, entry: &Value, recibos: &[(String, Value)]) -> Re
 /// ticket report (`## Diff contra main`), next to the delivered SHA it
 /// stamps there: both together name the tree it measured, and a
 /// fail-open line (`Diff no revisado: …`) names a run that produced no
-/// result. No report, another SHA, a missing or fail-open section, or a
-/// tree with no declared checks answers `None` — and the checks run.
+/// result. The section starts with `DIFF vs <sha>`: that base must be
+/// the work base recomputed here over this tree, and the body must
+/// carry the orphan block `entregar` appended past the cut
+/// (`mapa::huerfanos_del_cuerpo`). No report, another SHA, a missing,
+/// fail-open or other-base section, a missing orphan datum, or a tree
+/// with no declared checks answers `None` — and the checks run.
 /// (`checks_registro::exigir` still proves tree, base and list itself.)
 fn previo_de_entrega(
     r: &Registro<'_>,
@@ -163,16 +167,36 @@ fn previo_de_entrega(
     if cuerpo.is_empty() || cuerpo.starts_with(relay_engine_lanzador::mapa::DIFF_SIN_REVISAR) {
         return None;
     }
+    let base_seccion = cuerpo
+        .lines()
+        .next()?
+        .trim_start()
+        .strip_prefix("DIFF vs ")?
+        .split_whitespace()
+        .next()?;
+    if base_seccion.len() < 7 || !base_seccion.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let base = relay_git::base_de_trabajo(r.git, project, main, head)?;
+    if base != base_seccion && !base.starts_with(base_seccion) {
+        return None;
+    }
+    let marcas = relay_engine_lanzador::mapa::huerfanos_del_cuerpo(cuerpo)?;
     let checks = checks_registro::declarados(project, r.git, head);
     if checks.is_empty() {
         return None;
     }
-    let base = relay_git::base_de_trabajo(r.git, project, main, head)?;
     Some(PrevioVerde {
         arbol: head.to_string(),
         base,
         checks,
         verde: true,
+        huerfanos: Some(
+            marcas
+                .into_iter()
+                .map(|(nombre, archivo)| Huerfano { nombre, archivo })
+                .collect(),
+        ),
     })
 }
 

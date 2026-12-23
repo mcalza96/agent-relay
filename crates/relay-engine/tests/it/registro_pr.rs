@@ -7,6 +7,7 @@ use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine_base::lanzamiento::ubicacion;
 use relay_engine_motor::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
+use relay_engine_servicio::checks_registro::CHECK_DIFF_CONOCIDO;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -512,28 +513,65 @@ fn reporte_con_diff(c: &Caso, cuerpo: &str) {
     );
 }
 
+/// Runs `registrar` with a fake `mcview` first on `PATH`: touching
+/// `marca` is how the test tells the exact known check ran (its
+/// `|| true` swallows every failure, leaving no other trace).
+fn correr_con_mcview_falso(
+    c: &Caso,
+    marca: &Path,
+    gh: &mut dyn relay_core::GitHub,
+) -> Result<Value, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let marca_sh = marca.display().to_string().replace('\\', "/");
+    let sh = format!("#!/bin/sh\ntouch \"{marca_sh}\"\necho '{{\"huerfanos_nuevos\":[]}}'\n");
+    let cmd = format!(
+        "@echo off\r\necho. > \"{}\"\r\necho {{\"huerfanos_nuevos\":[]}}\r\n",
+        marca.display()
+    );
+    relay_core::testkit::bin::write_double(dir.path(), "mcview", &sh, &cmd);
+    #[cfg(windows)]
+    {
+        std::fs::write(dir.path().join("mcview"), &sh).unwrap();
+        relay_core::fs::make_executable(&dir.path().join("mcview")).unwrap();
+    }
+    let viejo = std::env::var_os("PATH");
+    std::env::set_var(
+        "PATH",
+        relay_core::testkit::bin::path_prepending(dir.path()),
+    );
+    let resultado = correr(c, &c.head, gh);
+    match viejo {
+        Some(valor) => std::env::set_var("PATH", valor),
+        None => std::env::remove_var("PATH"),
+    }
+    resultado
+}
+
 /// Points 2-3: with the delivery's diff over this same tree in the
-/// report, the mcview check does not run again; absent, fail-open, or
-/// another tree's report lets it run.
+/// report — `DIFF vs <base>` matching the recomputed work base and the
+/// orphan block present — the mcview check does not run again, and
+/// the preserved marks are its warning datum; absent, fail-open,
+/// another tree's, another base's, or no orphan datum lets it run.
 #[test]
 fn previo_de_entrega_evita_repetir_el_diff_mcview() {
     let marca = |c: &Caso| c.root.join("corrio-check");
-    let check = |c: &Caso| {
-        format!(
-            "'mcview --json --diff \"$GATE_BASE\" || true; touch \"{}\"'",
-            marca(c).display().to_string().replace('\\', "/")
-        )
+    let con_check_exacta = |c: &mut Caso| {
+        con_checks(c, &format!("'{CHECK_DIFF_CONOCIDO}'"));
+    };
+    let bloque = "HUERFANOS-REGISTRO: 1\n- sintetico (crates/ficticio/src/modulo.rs)";
+    // The work base the section must name: registrar recomputes it
+    // against `origin/main`, which in this fixture is not local `main`.
+    let base_del_diff = |c: &Caso| {
+        relay_core::testkit::repo::git::run(&c.project, &["merge-base", "origin/main", &c.head])
     };
 
-    // Mismo árbol, entrega verde en el reporte: no corre, registra igual.
+    // Mismo árbol, base de la sección correcta y marca preservada:
+    // no corre, registra igual.
     let mut c = caso();
-    {
-        let chk = check(&c);
-        con_checks(&mut c, &chk);
-    }
-    reporte_con_diff(&c, "símbolos nuevos: ninguno");
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, &format!("DIFF vs {}\n{bloque}", base_del_diff(&c)));
     let mut gh = forja(&c.head);
-    let r = correr(&c, &c.head, &mut gh);
+    let r = correr_con_mcview_falso(&c, &marca(&c), &mut gh);
     assert!(r.is_ok(), "{r:?}");
     assert_eq!(
         r.unwrap().get("pr").and_then(Value::as_u64),
@@ -544,41 +582,66 @@ fn previo_de_entrega_evita_repetir_el_diff_mcview() {
 
     // Reporte ausente: corre.
     let mut c = caso();
-    {
-        let chk = check(&c);
-        con_checks(&mut c, &chk);
-    }
+    con_check_exacta(&mut c);
     con_reporte(&c, "MOTOR-X", None);
     let mut gh = forja(&c.head);
-    assert!(correr(&c, &c.head, &mut gh).is_ok());
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
     assert!(marca(&c).exists(), "sin resultado: el control corre");
 
     // Sección fail-open (resultado rojo/ilegible): corre.
     let mut c = caso();
-    {
-        let chk = check(&c);
-        con_checks(&mut c, &chk);
-    }
+    con_check_exacta(&mut c);
     reporte_con_diff(&c, "Diff no revisado: motivo=vacio");
     let mut gh = forja(&c.head);
-    assert!(correr(&c, &c.head, &mut gh).is_ok());
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
     assert!(marca(&c).exists(), "diff no revisado: el control corre");
 
     // Reporte de otro árbol: corre.
     let mut c = caso();
-    {
-        let chk = check(&c);
-        con_checks(&mut c, &chk);
-    }
+    con_check_exacta(&mut c);
     con_reporte(
         &c,
         "MOTOR-X",
         Some(&format!(
-            "# MOTOR-X\n\n**SHA entregado:** `{}`\n\n## Diff contra main\n\ncuerpo\n",
-            &c.main[..12]
+            "# MOTOR-X\n\n**SHA entregado:** `{}`\n\n## Diff contra main\n\nDIFF vs {}\n{bloque}\n",
+            &c.main[..12],
+            c.main
         )),
     );
     let mut gh = forja(&c.head);
-    assert!(correr(&c, &c.head, &mut gh).is_ok());
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
     assert!(marca(&c).exists(), "otro árbol: el control corre");
+
+    // Sin el dato de huérfanos en la sección: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(
+        &c,
+        &format!("DIFF vs {}\ncuerpo sin el bloque", base_del_diff(&c)),
+    );
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(
+        marca(&c).exists(),
+        "sin el dato de huérfanos: el control corre"
+    );
+
+    // La sección nombra otra base que la recalculada: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, &format!("DIFF vs {}\nHUERFANOS-REGISTRO: 0", c.head));
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(
+        marca(&c).exists(),
+        "base de la sección distinta: el control corre"
+    );
+
+    // Sin la línea DIFF vs inicial: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, "HUERFANOS-REGISTRO: 0");
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(marca(&c).exists(), "sin línea DIFF vs: el control corre");
 }

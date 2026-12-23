@@ -572,7 +572,7 @@ fn el_diff_de_mcview_llega_al_reporte() -> Result<(), String> {
     let reporte = m.reporte();
     assert!(reporte.contains("## Diff contra main"), "{reporte}");
     assert!(
-        reporte.contains(&format!("DIFF-STUB --diff {}", m.base_sha)),
+        reporte.contains(&format!("DIFF-STUB --json --diff {}", m.base_sha)),
         "el diff llega al reporte con la base de entrega:\n{reporte}"
     );
     assert!(
