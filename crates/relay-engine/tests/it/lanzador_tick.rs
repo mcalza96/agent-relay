@@ -239,11 +239,9 @@ fn a_full_review_round_does_not_hold_the_next_dev() {
 fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
     Fila {
         ticket: ticket.into(),
-        pm: Some("PM-rust".into()),
         motivo: motivo.map(str::to_string),
         avisar: None,
         cumplidas: Vec::new(),
-        alertas: Vec::new(),
         espera_ajena: false,
     }
 }

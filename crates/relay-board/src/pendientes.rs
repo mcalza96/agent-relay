@@ -10,14 +10,6 @@
 
 use std::collections::HashMap;
 
-/// Una fila lanzable del PM (`launchable.lanzables`, ya filtrada por `pm`).
-pub struct FilaLanzable {
-    pub ticket: String,
-    pub pm: String,
-    pub motivo: Option<String>,
-    pub epic: String,
-}
-
 /// Texto de los ítems de oportunidades, igual para aviso y proyección.
 pub fn lineas_oportunidades(
     items: &[(String, String)],
@@ -33,28 +25,17 @@ pub fn lineas_oportunidades(
         .collect()
 }
 
-/// Filas no cerradas con su motivo, entregas abiertas y no leídos (`_pm`).
+/// Entregas abiertas y no leídos (`_pm`).
 ///
 /// `abiertas` trae `(pid, status, ticket)` ya filtradas por buzón;
 /// `noleidos` trae `(id, from, text)` de los mensajes sin leer.
 pub fn seccion_pm(
     buzon: &str,
-    mias: &[FilaLanzable],
     abiertas: &[(String, String, String)],
     noleidos: &[(String, String, String)],
 ) -> Vec<String> {
-    let mut lineas = vec![format!("{buzon}:")];
-    if mias.is_empty() {
-        lineas.push("filas: ninguna sin cerrar".to_string());
-    }
-    for fila in mias {
-        let motivo = fila
-            .motivo
-            .as_deref()
-            .filter(|m| !m.is_empty())
-            .unwrap_or("lanzable");
-        lineas.push(format!("fila: {}: {motivo}", fila.ticket));
-    }
+    // A launchable row has no holder, so no mailbox lists one.
+    let mut lineas = vec![format!("{buzon}:"), "filas: ninguna sin cerrar".to_string()];
     if abiertas.is_empty() {
         lineas.push("entregas: ninguna abierta".to_string());
     }
@@ -227,7 +208,7 @@ mod pruebas {
     #[test]
     fn pm_vacio() {
         assert_eq!(
-            seccion_pm("PM-x", &[], &[], &[]),
+            seccion_pm("PM-x", &[], &[]),
             vec![
                 "PM-x:",
                 "filas: ninguna sin cerrar",

@@ -8,29 +8,16 @@ use relay_board::{focus, pendientes as p};
 use super::pendientes::{orden_drop, Abierta, Lanz};
 
 pub(crate) fn seccion_pm(
-    gestion: &Path,
     buzon: &str,
-    lanz: &[Lanz],
     abiertas: &[(Abierta, String)],
     noleidos: &[(String, String, String)],
 ) -> Vec<String> {
-    let mias: Vec<p::FilaLanzable> = lanz
-        .iter()
-        .filter(|f| f.pm == buzon)
-        .map(|f| p::FilaLanzable {
-            ticket: f.ticket.clone(),
-            pm: f.pm.clone(),
-            motivo: f.motivo.clone(),
-            epic: f.epic.clone(),
-        })
-        .collect();
     let abs: Vec<(String, String, String)> = abiertas
         .iter()
         .filter(|(_, pm)| pm == buzon)
         .map(|(a, _)| (a.pid.clone(), a.status.clone(), a.ticket.clone()))
         .collect();
-    let _ = gestion;
-    p::seccion_pm(buzon, &mias, &abs, noleidos)
+    p::seccion_pm(buzon, &abs, noleidos)
 }
 
 #[allow(clippy::too_many_arguments)]

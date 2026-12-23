@@ -1,6 +1,6 @@
 //! The checks of `relay inbox lanzar` before the queue lock (ports the
-//! validation half of `launch_queue.lanzar`): names, prompt, harness, the
-//! mailbox of the project and the freeze.
+//! validation half of `launch_queue.lanzar`): names, prompt, harness and
+//! the mailbox of the project.
 
 use crate::lanzador::encolar::{real, Pedido};
 use std::path::{Path, PathBuf};
@@ -100,8 +100,4 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
         return Err("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón".into());
     }
     Ok((prompt, project))
-}
-
-pub(crate) fn congelado(_project: &Path, _ticket: &str) -> Result<(), String> {
-    Ok(())
 }

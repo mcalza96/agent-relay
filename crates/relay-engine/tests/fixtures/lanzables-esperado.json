@@ -1,29 +1,23 @@
 [
  {
-  "alertas": [],
   "avisar": null,
   "cumplidas": [],
   "linea": "linea-0",
   "motivo": "dependencia abierta: T-UNO",
-  "pm": "PM-linea-0",
   "ticket": "T-DOS"
  },
  {
-  "alertas": [],
   "avisar": "",
   "cumplidas": [],
   "linea": "linea-1",
   "motivo": null,
-  "pm": "PM-linea-1",
   "ticket": "T-TRES"
  },
  {
-  "alertas": [],
   "avisar": "",
   "cumplidas": [],
   "linea": "linea-0",
   "motivo": null,
-  "pm": "PM-linea-0",
   "ticket": "T-UNO"
  }
 ]

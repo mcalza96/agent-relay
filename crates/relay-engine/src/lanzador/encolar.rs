@@ -3,7 +3,7 @@
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
 
-use crate::lanzador::encolar_reglas::{congelado, validar};
+use crate::lanzador::encolar_reglas::validar;
 use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
 use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::vida::{estado, Observado};
@@ -632,7 +632,6 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         {
             return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del supervisor permite --retry", q.ticket));
         }
-        congelado(&project, q.ticket)?;
         let sello = format!(
             "{}-{}",
             sello_compacto_de(&ahora_local()),
