@@ -179,7 +179,7 @@ pub fn abierto_sin(
     // ticket: they never make it look "already open" (nor block a retry).
     let cola: Vec<EntradaCola> = cola_de(root, ticket, sufijos)
         .iter()
-        .filter(|(_, v)| !crate::revisores::es_entrada(v))
+        .filter(|(_, v)| !crate::revisores::es_revision(v))
         .filter(|(r, v)| Some(id_de(r, v).as_str()) != excluir)
         .map(|(r, v)| EntradaCola {
             id: id_de(r, v),
@@ -189,7 +189,7 @@ pub fn abierto_sin(
         .collect();
     let resueltos: Vec<EntradaCola> = log
         .iter()
-        .filter(|e| s(e, "ticket") == Some(ticket) && !crate::revisores::es_entrada(e))
+        .filter(|e| s(e, "ticket") == Some(ticket) && !crate::revisores::es_revision(e))
         .filter(|e| s(e, "id") != excluir)
         .map(|e| EntradaCola {
             id: s(e, "id").unwrap_or("").into(),
@@ -587,7 +587,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             // (`efectos_motor::sesion_viva`, COMPROMISO-DEV-VIVO); nada de
             // lector nuevo. Ocurre antes de reservar el pedido nuevo y de
             // superseder nada, así que el rechazo no encola ni descarta.
-            for e in log.iter().filter(|e| s(e, "ticket") == Some(q.ticket)) {
+            // A reviewer's session writes no code, so it holds no retry back.
+            for e in log
+                .iter()
+                .filter(|e| s(e, "ticket") == Some(q.ticket) && !crate::revisores::es_revision(e))
+            {
                 let pid = s(e, "id").unwrap_or("");
                 if pid.is_empty()
                     || Some(pid) == q.rework

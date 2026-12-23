@@ -552,24 +552,17 @@ fn refuses_the_gestion_as_the_application_repo() {
     assert!(cola(&m.root, ".json").is_empty());
 }
 
-/// RETRY-CON-DEV-VIVO: `lanzar --retry` refuses while the original's
-/// session is alive (same `sesion_viva` the motor uses for
-/// `sin-dev-vivo`), naming `descartar --detener`. Nothing is enqueued and
-/// the original is not discarded.
-#[test]
-fn retry_refuses_under_a_live_dev_without_discarding() {
-    let m = mundo();
-    let p = m.prompt.to_str().unwrap();
-    let viejo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
-    // The original dev launched with a live session. `sin-lector` is not
+/// Records `id` as a launched request of T-1 whose session is alive.
+fn launched_alive(m: &Mundo, id: &str) {
+    // The request launched with a live session. `sin-lector` is not
     // consultable, so the fail-closed liveness counts it as alive — the
     // same answer the motor's `sin-dev-vivo` gives without a live harness.
     // Seeded through the importer, like a launched predecessor.
-    let doc = json!({"id": viejo, "ticket": "T-1", "pm": "PM-x",
-        "project": m.project, "branch": format!("dev/{viejo}"),
+    let doc = json!({"id": id, "ticket": "T-1", "pm": "PM-x",
+        "project": m.project, "branch": format!("dev/{id}"),
         "base": "0".repeat(40), "session": "ses_viva_1",
         "harness": "sin-lector", "status": "lanzado"});
-    let pid = relay_core::ids::PedidoId::nuevo(&viejo).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
     let mut base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
     relay_log::importar_recibo(
         &mut base,
@@ -586,15 +579,38 @@ fn retry_refuses_under_a_live_dev_without_discarding() {
         m.root.join(".lanzar/log"),
         format!(
             "{}\n",
-            json!({"id": viejo, "ticket": "T-1", "session": "ses_viva_1"})
+            json!({"id": id, "ticket": "T-1", "session": "ses_viva_1"})
         ),
     )
     .unwrap();
+}
+
+/// RETRY-CON-DEV-VIVO: `lanzar --retry` refuses while the original's
+/// session is alive (same `sesion_viva` the motor uses for
+/// `sin-dev-vivo`), naming `descartar --detener`. Nothing is enqueued and
+/// the original is not discarded.
+#[test]
+fn retry_refuses_under_a_live_dev_without_discarding() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let viejo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
+    launched_alive(&m, &viejo);
     let err = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap_err();
     assert!(err.contains("tiene su dev vivo"), "{err}");
     assert!(err.contains("descartar --detener"), "{err}");
     assert_eq!(cola(&m.root, ".json"), vec![format!("{viejo}.json")]);
     assert_eq!(fila(&m.root, &viejo)["status"], json!("lanzado"));
+}
+
+/// A reviewer still reading the returned head is not the dev: the retry of
+/// the order it reviews goes to the queue.
+#[test]
+fn a_live_reviewer_does_not_hold_the_retry_back() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    launched_alive(&m, "REV-T-1--20261223--08ccc969baa4--inverso");
+    let nuevo = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap();
+    assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
 }
 
 /// Writes the board with the one row of `ticket`.
