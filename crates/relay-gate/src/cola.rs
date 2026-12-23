@@ -418,8 +418,6 @@ pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Err
 }
 
 fn nueva_fila(seq: u64, nuevo: &Nuevo) -> Entrada {
-    let mut resto = nuevo.extra.clone();
-    resto.remove("root");
     let mut fila = Entrada {
         id: format!("G-{seq}"),
         seq,
@@ -447,7 +445,6 @@ fn nueva_fila(seq: u64, nuevo: &Nuevo) -> Entrada {
             fila.resto.insert(k, v);
         }
     }
-    let _ = resto;
     fila
 }
 

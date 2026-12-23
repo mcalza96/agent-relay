@@ -778,22 +778,6 @@ pub fn from_tool(command: &str, tree: &Path, tool: &Path) -> String {
     out
 }
 
-/// Profile the parallel runner folds into its `[paralelo] junit unido:` line.
-#[must_use]
-pub fn profile(output: &str) -> Option<Value> {
-    const MARK: &str = " perfil=";
-    output.lines().find_map(|line| {
-        if !line.starts_with("[paralelo] junit unido:") {
-            return None;
-        }
-        let (_, data) = line.rsplit_once(MARK)?;
-        let value: Value = serde_json::from_str(data).ok()?;
-        (value.get("workers").is_some_and(Value::is_object)
-            && value.get("modulos").is_some_and(Value::is_object))
-        .then_some(value)
-    })
-}
-
 /// Warnings of a read JUnit (never a verdict).
 #[must_use]
 pub fn junit_warnings(summary: &Summary, failures_max: f64, test_max_s: f64) -> Vec<String> {
@@ -958,7 +942,6 @@ pub fn row(head: &RowHead, result: &str, duration_s: u64) -> Map<String, Value> 
         "tree": head.tree,
         "etapa": "entrega",
         "base": head.base,
-        "modulos": [],
         "comando": head.command,
         "gate_base": head.gate_base,
         "espera_s": (head.wait_s * 100.0).round() / 100.0,
@@ -1613,13 +1596,13 @@ fn tested_word(count: usize) -> String {
     }
 }
 
-/// Count, JUnit, failures, warnings and parallel profile of a finished run.
+/// Count, JUnit, failures and warnings of a finished run.
 fn fill(
     row: &mut Map<String, Value>,
-    ran: (&PhasesRun, Option<&Summary>, Option<Vec<String>>, &[String]),
+    ran: (Option<&Summary>, Option<Vec<String>>, &[String]),
     failures: Value,
 ) {
-    let (run, summary, names, warnings) = ran;
+    let (summary, names, warnings) = ran;
     row.insert(
         "tests".to_string(),
         serde_json::to_value(crate::resumen::count(summary)).unwrap_or(Value::Null),
@@ -1635,10 +1618,6 @@ fn fill(
         }
     }
     row.insert("avisos".to_string(), json!(warnings));
-    if let Some(profile) = profile(&run.output) {
-        row.insert("workers".to_string(), profile["workers"].clone());
-        row.insert("modulos".to_string(), profile["modulos"].clone());
-    }
 }
 
 /// Run the delivery gate of `req.head` in a clean temporary worktree.
@@ -1703,7 +1682,6 @@ pub fn deliver(
         let mut row = row(&head, "ok", 0);
         for key in [
             "base",
-            "modulos",
             "comando",
             "espera_s",
             "duracion_s",
@@ -1880,7 +1858,7 @@ pub fn deliver(
     }
     fill(
         &mut row,
-        (&run, summary.as_ref(), settled.names.clone(), &warnings),
+        (summary.as_ref(), settled.names.clone(), &warnings),
         json!(settled.names.clone().unwrap_or_default()),
     );
     if let Some(motive) = settled.motive.as_deref() {
@@ -2599,7 +2577,7 @@ pub fn full(
     );
     fill(
         &mut row,
-        (&run, summary.as_ref(), settled.names.clone(), &warnings),
+        (summary.as_ref(), settled.names.clone(), &warnings),
         json!(settled.names.clone().unwrap_or_default()),
     );
     if let Some(motive) = settled.motive.as_deref() {

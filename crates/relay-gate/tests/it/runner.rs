@@ -29,7 +29,6 @@ fn entorno_solo_permitido() {
     entorno.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
     entorno.insert("HOME".to_string(), "/hogar".to_string());
     entorno.insert("SECRETO".to_string(), "no-debe-salir".to_string());
-    entorno.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
     entorno.insert("PYTHONPATH".to_string(), "/otro".to_string());
     let corrida = runner::correr(
         &["sh".to_string(), "-c".to_string(), "env".to_string()],
@@ -49,7 +48,6 @@ fn entorno_solo_permitido() {
         .salida
         .contains(&format!("TMPDIR={}", tmp.display())));
     assert!(!corrida.salida.contains("SECRETO"));
-    assert!(!corrida.salida.contains("GATE_COLA_TURNO_HIJO"));
     assert!(!corrida.salida.contains("PYTHONPATH"));
 }
 

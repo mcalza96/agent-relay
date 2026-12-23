@@ -147,42 +147,13 @@ pub fn fallos_en(filas: &[FilaJuez], arbol: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Outcome of [`clasificar`]: the row state plus whether to notify once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Clasificacion {
-    /// `rojo` stays, or turns into `rojo-base`.
-    pub base_roja: bool,
-    /// Notify the owner once per main sha.
-    pub avisar_dueno: bool,
-}
-
-/// `rojo` turns into `rojo-base` when every PR failure already fails on
-/// main: the PR waits for the fix, no bounce, one notice per main sha.
+/// `rojo` turns into `rojo-base` (`true`) when every PR failure already
+/// fails on main: the PR waits for the fix, no bounce.
 #[must_use]
-pub fn clasificar(estado: &str, fila: Option<&FilaJuez>, fallos_main: &[String]) -> Clasificacion {
-    let cierra = Clasificacion {
-        base_roja: false,
-        avisar_dueno: false,
-    };
-    if estado != "rojo" {
-        return cierra;
-    }
-    let fila = match fila {
-        Some(f) => f,
-        None => return cierra,
-    };
-    if fallos_main.is_empty() {
-        return cierra;
-    }
-    let propios: Vec<&str> = fila.fallos.iter().map(String::as_str).collect();
-    if propios.iter().all(|f| fallos_main.iter().any(|m| m == f)) {
-        Clasificacion {
-            base_roja: true,
-            avisar_dueno: true,
-        }
-    } else {
-        cierra
-    }
+pub fn clasificar(estado: &str, fila: Option<&FilaJuez>, fallos_main: &[String]) -> bool {
+    estado == "rojo"
+        && !fallos_main.is_empty()
+        && fila.is_some_and(|f| f.fallos.iter().all(|p| fallos_main.contains(p)))
 }
 
 /// Time notices as they go into the gate event row.
@@ -401,17 +372,17 @@ mod pruebas {
     fn clasificar_base_roja_solo_si_todo_falla_en_main() {
         let fila = roja("t1", "b", &["r"]);
         let cierra = clasificar("rojo", Some(&fila), &["r".to_string()]);
-        assert!(cierra.base_roja && cierra.avisar_dueno);
+        assert!(cierra);
         let abre = clasificar("rojo", Some(&fila), &["r".to_string(), "otro".to_string()]);
-        assert!(abre.base_roja);
+        assert!(abre);
         let propia = clasificar(
             "rojo",
             Some(&roja("t1", "b", &["r", "mio"])),
             &["r".to_string()],
         );
-        assert!(!propia.base_roja);
-        assert!(!clasificar("ok", Some(&fila), &["r".to_string()]).base_roja);
-        assert!(!clasificar("rojo", None, &["r".to_string()]).base_roja);
+        assert!(!propia);
+        assert!(!clasificar("ok", Some(&fila), &["r".to_string()]));
+        assert!(!clasificar("rojo", None, &["r".to_string()]));
     }
 
     fn libro(filas: &[(&str, &str, &[&str])]) -> Vec<Value> {

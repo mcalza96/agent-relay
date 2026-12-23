@@ -247,7 +247,6 @@ fn fila_merge(f: &Fila, extra: &[(&str, Value)], ahora: &str) -> Nuevo {
         ("encolado", json!(ahora)),
         ("gate_base", Value::Null),
         ("root", json!(f.root)),
-        ("db_path", json!("")),
         ("head", json!(f.head)),
         ("origen", f.origen.clone()),
     ] {
