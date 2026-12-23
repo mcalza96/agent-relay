@@ -25,23 +25,13 @@ pub fn entradas(adapters: &Path) -> BTreeMap<String, String> {
 /// Every file the launcher demands committed in `main` before it can
 /// take a ticket: the keys of [`entradas`]. This is the single shared
 /// list — `validar_consumidor`/`validar_auto_hospedada` below decide
-/// from it, and `relay setup --check`'s `config-committed` row guards
-/// exactly these paths (plus the config and generated tree setup
-/// itself writes), so the row can never demand less than the launcher.
+/// from [`entradas`], whose keys are exactly this list, and `relay
+/// setup --check`'s `config-committed` row guards exactly these
+/// paths (plus the config and generated tree setup itself writes),
+/// so the row can never demand less than the launcher.
 #[must_use]
 pub fn archivos_exigidos(adapters: &Path) -> Vec<String> {
     entradas(adapters).keys().cloned().collect()
-}
-
-/// The demanded entries as a path→content map, built from
-/// [`archivos_exigidos`] so the launcher's committed-base check and
-/// every other reader share the one list.
-fn mapa_exigido(adapters: &Path) -> BTreeMap<String, String> {
-    let mapa = entradas(adapters);
-    archivos_exigidos(adapters)
-        .into_iter()
-        .filter_map(|rel| mapa.get(&rel).map(|contenido| (rel, contenido.clone())))
-        .collect()
 }
 
 /// What the check needs besides the project.
@@ -157,7 +147,7 @@ fn commiteada(rel: &str) -> String {
 
 /// `_validar_base_consumidor`: every canonical entry committed in `main`.
 pub fn validar_consumidor(project: &Path, main: &str, adapters: &Path) -> Result<(), String> {
-    let mapa = mapa_exigido(adapters);
+    let mapa = entradas(adapters);
     if let Some(rel) =
         entradas_faltantes(&mapa, &|ruta: &str| en_commit(project, main, ruta)).first()
     {
@@ -176,7 +166,7 @@ pub fn validar_auto_hospedada(
     adapters: &Path,
     skill: &Path,
 ) -> Result<(), String> {
-    let mapa = mapa_exigido(adapters);
+    let mapa = entradas(adapters);
     if let Some(rel) =
         entradas_faltantes(&mapa, &|ruta: &str| en_commit(project, base, ruta)).first()
     {

@@ -688,6 +688,143 @@ fn check_config_committed_cubre_las_entradas_que_exige_el_lanzador() {
     assert!(t.contains("git push origin main"), "{t}");
 }
 
+/// The fix command named for `id` in a `--check` run: the text
+/// between the first pair of backticks on its pending line.
+fn arreglo_de(t: &str, id: &str) -> String {
+    let linea = t
+        .lines()
+        .find(|l| l.contains(&format!("[pending] {id}:")))
+        .unwrap_or_else(|| panic!("pending row {id}:\n{t}"));
+    linea
+        .split('`')
+        .nth(1)
+        .unwrap_or_else(|| panic!("backticked fix on {id} row:\n{linea}"))
+        .to_string()
+}
+
+/// Runs a fix command literally, as the human it names would: the
+/// shell in the project repo (its local identity and the world's
+/// `insteadOf` origin rewrite are the repo's own config).
+fn ejecutar_arreglo(mundo: &Mundo, arreglo: &str) {
+    let o = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(arreglo)
+        .current_dir(&mundo.repo)
+        .output()
+        .expect("sh runs");
+    assert!(o.status.success(), "arreglo `{arreglo}`: {}", texto(&o));
+}
+
+fn check_config_committed(mundo: &Mundo) -> Output {
+    relay(
+        mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    )
+}
+
+/// Ronda 1 (origin/main): when everything pending is committed and
+/// only the push is missing, the `config-committed` fix is the push
+/// alone — and running it literally against the local remote leaves
+/// the row ready (the old add/commit/push chain died at commit,
+/// with nothing to commit, before ever pushing).
+#[test]
+fn check_config_committed_solo_push_ejecutar_el_arreglo_lo_deja_ready() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    std::fs::write(&ruta, format!("{config}\n# commiteada sin subir\n")).expect("escribe");
+    let o = git(&mundo, &["add", ".agent-relay/proyecto.toml"]);
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "nota sin subir",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+
+    let o = check_config_committed(&mundo);
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert_eq!(pendientes(&t).len(), 1, "{t}");
+    let arreglo = arreglo_de(&t, "config-committed");
+    assert_eq!(arreglo, "git push origin main", "{t}");
+
+    ejecutar_arreglo(&mundo, &arreglo);
+
+    let o = check_config_committed(&mundo);
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("[ready] config-committed:"), "{t}");
+}
+
+/// Ronda 1 (uncommitted): with changes still uncommitted the fix
+/// keeps the full add/commit/push chain — and running it literally
+/// against the local remote leaves the row ready.
+#[test]
+fn check_config_committed_sin_commitear_ejecutar_el_arreglo_lo_deja_ready() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    std::fs::write(&ruta, format!("{config}\n# sin commitear\n")).expect("escribe");
+
+    let o = check_config_committed(&mundo);
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert_eq!(pendientes(&t).len(), 1, "{t}");
+    assert!(
+        t.contains(".agent-relay/proyecto.toml (has uncommitted changes)"),
+        "{t}"
+    );
+    let arreglo = arreglo_de(&t, "config-committed");
+    assert!(arreglo.contains("git add "), "{arreglo}");
+    assert!(arreglo.contains("git commit -m "), "{arreglo}");
+    assert!(arreglo.ends_with("git push origin main"), "{arreglo}");
+
+    ejecutar_arreglo(&mundo, &arreglo);
+
+    let o = check_config_committed(&mundo);
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("[ready] config-committed:"), "{t}");
+}
+
+/// Ronda 1 (sin systemd): without a user systemd session the motor
+/// row is still ready when the motor actually ran recently (the
+/// foreground loop) and the project has `motor = true` — the state
+/// its own fix tells the human to produce, so following the fix can
+/// reach ready on such a machine.
+#[cfg(target_os = "linux")]
+#[test]
+fn check_motor_sin_systemd_con_pasada_reciente_y_motor_true_queda_ready() {
+    let mundo = mundo_con(Some("WRITE"), true);
+    completar(&mundo, true);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    let fila_motor = t
+        .lines()
+        .find(|l| l.contains(" motor:"))
+        .expect("motor row");
+    assert!(fila_motor.contains("[ready] motor:"), "{t}");
+    assert!(fila_motor.contains("foreground"), "{t}");
+    assert!(fila_motor.contains("last pass"), "{t}");
+}
+
 /// SETUP-LISTA-COMPLETA 3: with a `systemctl` double and no user
 /// session, the `motor` row says there is no user systemd (in those
 /// words) and its fix names the foreground loop instead of repeating

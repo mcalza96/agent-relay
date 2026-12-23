@@ -755,14 +755,6 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
     }
 }
 
-/// The `motor` row: service installed, running and with a recent
-/// pass, and the project itself switched on (`motor = true` in its
-/// `proyecto.toml`; without it the motor never attends the project,
-/// however healthy the service is). A failing service is reported
-/// first, with the exact command that fixes it (`relay motor
-/// instalar`, the same command `relay setup` runs); only a healthy
-/// service can fall to the project's missing switch, named with the
-/// file and the line.
 /// The way out on a machine with no systemd user session: the motor
 /// loop itself, in the foreground in a terminal that stays open
 /// (tmux/nohup), attends the registered projects while it runs —
@@ -782,9 +774,35 @@ fn arreglo_motor_sin_sesion(casa: &Path, opciones: &Opciones) -> String {
     }
 }
 
+/// The `motor` row: service installed, running and with a recent
+/// pass, and the project itself switched on (`motor = true` in its
+/// `proyecto.toml`; without it the motor never attends the project,
+/// however healthy the service is). A failing service is reported
+/// first, with the exact command that fixes it (`relay motor
+/// instalar`, the same command `relay setup` runs); only a healthy
+/// service can fall to the project's missing switch, named with the
+/// file and the line. With no systemd user session there is no
+/// service to be healthy: a recent pass (the same threshold as the
+/// normal row) with `motor = true` counts as ready — the foreground
+/// loop in [`arreglo_motor_sin_sesion`] is the motor on such a
+/// machine — and anything else stays pending naming that lack.
 fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path) -> FilaCheck {
     let motor = &m.motor;
     if m.sin_systemd_usuario {
+        if motor_proyecto == Some(true) {
+            if let Some(ts) = motor.ultimo_paso_epoch {
+                if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S {
+                    let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
+                    return fila_ready(
+                        "motor",
+                        format!(
+                            "motor loop running in the foreground (no user systemd \
+                             session on this machine); last pass {edad_min} min ago"
+                        ),
+                    );
+                }
+            }
+        }
         return fila(
             "motor",
             EstadoCheck::Pending,
@@ -1180,17 +1198,28 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
              demands are tracked, in HEAD and clean and in origin/main"
                 .to_string(),
         ),
-        CommitConfig::Faltan(faltan) => fila(
-            "config-committed",
-            EstadoCheck::Pending,
-            format!("not committed cleanly: {}", faltan.join(", ")),
-            format!(
-                "in {proyecto}: `git add {} && git commit -m \"relay setup: commit \
-                 project config\" && git push origin main`",
-                lectura.archivos_versionados.join(" ")
-            ),
-            "agent",
-        ),
+        CommitConfig::Faltan(faltan) => {
+            // The fix must work as written: when everything pending is
+            // already committed and only the push is missing, an
+            // add/commit prefix fails with nothing to commit and the
+            // push never runs — so then the fix is the push alone.
+            let arreglo = if faltan.iter().all(|f| f.ends_with("(not in origin/main)")) {
+                format!("in {proyecto}: `git push origin main`")
+            } else {
+                format!(
+                    "in {proyecto}: `git add {} && git commit -m \"relay setup: commit \
+                     project config\" && git push origin main`",
+                    lectura.archivos_versionados.join(" ")
+                )
+            };
+            fila(
+                "config-committed",
+                EstadoCheck::Pending,
+                format!("not committed cleanly: {}", faltan.join(", ")),
+                arreglo,
+                "agent",
+            )
+        }
         CommitConfig::ErrorGit(error) => fila(
             "config-committed",
             EstadoCheck::Warning,
@@ -3732,6 +3761,9 @@ mod pruebas {
         lectura.maquina.sin_systemd_usuario = true;
         lectura.maquina.motor.instalado = false;
         lectura.maquina.motor.encendido = false;
+        // No pass recorded yet: the foreground loop the fix names
+        // has not run, so the row stays pending.
+        lectura.maquina.motor.ultimo_paso_epoch = None;
         lectura.maquina.arreglo_motor_sin_systemd =
             "run the motor loop in the foreground in a terminal that stays open \
              (for example under tmux or nohup): `relay motor`"
@@ -3747,6 +3779,23 @@ mod pruebas {
         assert!(!fila.arreglo.contains("instalar"), "{fila:?}");
         assert!(fila.arreglo.contains("`relay motor`"), "{fila:?}");
         assert_eq!(codigo_check(&filas), 1);
+
+        // Ronda 1: with a recent pass (the fixture's, 60 s ago —
+        // inside the normal row's threshold) and `motor = true` in
+        // the project, the same no-systemd machine is ready: the
+        // foreground loop is running, service or not.
+        let mut con_pasada = lectura_check_completa(dir.path());
+        con_pasada.maquina.sin_systemd_usuario = true;
+        con_pasada.maquina.motor.instalado = false;
+        con_pasada.maquina.motor.encendido = false;
+        let filas = filas_check(&con_pasada);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+        assert!(
+            fila.observado.contains("foreground") && fila.observado.contains("last pass"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
     }
 
     /// SETUP-ENCIENDE-MOTOR point 2: with a healthy service the
