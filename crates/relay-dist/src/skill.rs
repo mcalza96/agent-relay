@@ -60,8 +60,6 @@ pub enum Causa {
     OtraRama(String),
     /// Local and remote histories diverged.
     Divergencia,
-    /// The advance itself failed (merge, compile or publish detail).
-    NoAvanza(String),
 }
 
 impl Causa {
@@ -72,7 +70,6 @@ impl Causa {
             Causa::CambiosLocales => "cambios locales".to_string(),
             Causa::OtraRama(rama) => format!("otra rama {rama}"),
             Causa::Divergencia => "divergencia".to_string(),
-            Causa::NoAvanza(detalle) => format!("no se pudo avanzar: {detalle}"),
         }
     }
 

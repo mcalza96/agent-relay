@@ -84,7 +84,7 @@ pub enum Error {
     /// La tabla rechazo el evento: la transaccion se revierte sin filas.
     #[error("el evento fue rechazado: {0}")]
     Rechazo(#[from] relay_core::transicion::Rechazo),
-    /// La proyeccion cambio desde la foto `--esperado` (igual que Python).
+    /// La proyeccion cambio desde la foto `--expected`.
     #[error("el recibo cambió durante la transición; reintenta")]
     ReciboCambiado,
     /// Sin proyeccion y sin genesis: el primer evento debe ser `Lanzado`.

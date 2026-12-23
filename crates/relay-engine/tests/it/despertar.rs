@@ -11,7 +11,7 @@
 use relay_core::tiempo::{iso_segundos, parsear_estampa};
 use relay_engine_base::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_engine_servicio::despertar::{
-    bucle, cola_log, decidir_ronda, es_agrupable, estampa, etiqueta_de, ids_anunciados, leer_log,
+    bucle, cola_log, decidir_ronda, es_agrupable, estampa, ids_anunciados, leer_log,
     pendientes_vencidos, registrar, retomar_vencidos, ultimo_despertar, Directiva, NoLeido, Puerta,
     Ronda,
 };
@@ -74,9 +74,6 @@ fn un_aviso_a_buzon_dormido_produce_exactamente_un_despertar() {
             registrar_decision: &mut registrar_linea,
             dejar_pendiente: None,
             mensaje_sin_sesion: &sin_sesion,
-            observar_ronda: None,
-            avisar_sin_sesion: None,
-            tras_entregar: None,
         };
         let linea = bucle(
             root,
@@ -235,9 +232,6 @@ fn ronda_ocupada_termina_sin_entregar() {
         registrar_decision: &mut registrar_linea,
         dejar_pendiente: None,
         mensaje_sin_sesion: &sin_sesion,
-        observar_ronda: None,
-        avisar_sin_sesion: None,
-        tras_entregar: None,
     };
     let linea = bucle(
         root,
@@ -274,9 +268,6 @@ fn bucle_con_anunciados_congelados_choca_con_el_tope() {
         registrar_decision: &mut registrar_linea,
         dejar_pendiente: None,
         mensaje_sin_sesion: &sin_sesion,
-        observar_ronda: None,
-        avisar_sin_sesion: None,
-        tras_entregar: None,
     };
     let linea = bucle(
         root,
@@ -295,8 +286,8 @@ fn bucle_con_anunciados_congelados_choca_con_el_tope() {
 // Labels, stamps and the log tail.
 #[test]
 fn etiquetas_y_estampas() {
-    assert_eq!(etiqueta_de("[Aviso] hola"), "aviso");
-    assert_eq!(etiqueta_de("sin etiqueta"), "");
+    assert!(es_agrupable("[Aviso] hola"));
+    assert!(!es_agrupable("sin etiqueta"));
     assert!(es_agrupable("[oportunidades] x"));
     assert!(!es_agrupable("[bloqueo] x"));
     let sello = estampa(1_764_000_000.0, -10_800);
@@ -542,9 +533,6 @@ fn corre_caso(
             registrar_decision: &mut registrar_linea,
             dejar_pendiente: None,
             mensaje_sin_sesion: &sin_sesion,
-            observar_ronda: None,
-            avisar_sin_sesion: None,
-            tras_entregar: None,
         };
         let mut no_leidos = || {
             caso.get("mensajes")
@@ -719,9 +707,6 @@ fn pasada(
         registrar_decision: &mut registrar_linea,
         dejar_pendiente: Some(&mut dejar),
         mensaje_sin_sesion: &sin_sesion,
-        observar_ronda: None,
-        avisar_sin_sesion: None,
-        tras_entregar: None,
     };
     bucle(
         root,

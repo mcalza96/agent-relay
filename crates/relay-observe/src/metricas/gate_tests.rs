@@ -440,7 +440,7 @@ enum Ancestria {
 /// whose exit 1 with empty detail means "not a commit here" while any
 /// other failure carries a message. A tree fallback never asks: rows
 /// without a commit behave as before. The one place this rule lives,
-/// shared by [`vigente`] and [`MemoriaToques::vigente`].
+/// read by [`MemoriaToques::vigente`].
 fn resolver_ancestria(
     git: &dyn relay_git::Git,
     repo: &Path,
@@ -466,31 +466,6 @@ fn resolver_ancestria(
                 }
                 Err(_) => Ancestria::Desconocida,
             }
-        }
-    }
-}
-
-/// Whether a failure of `prueba` at `rev` is current: `rev` is the tested
-/// commit when `es_commit` (else the tree fallback) and counts when it is
-/// the touch itself or descends from it ([`relay_git::ancestro`]). A test
-/// that no longer exists and a tested commit absent from the repo do not
-/// count; an unknown touch or unanswered ancestry counts: fail-open,
-/// never hide on a git doubt.
-pub fn vigente(
-    git: &dyn relay_git::Git,
-    repo: &Path,
-    prueba: &str,
-    rev: &str,
-    es_commit: bool,
-) -> bool {
-    match resolver_toque(git, repo, prueba) {
-        ToqueResolucion::NoExiste => false,
-        ToqueResolucion::Desconocido => true,
-        ToqueResolucion::Encontrado(toque) => {
-            matches!(
-                resolver_ancestria(git, repo, &toque, rev, es_commit),
-                Ancestria::Vigente | Ancestria::Desconocida
-            )
         }
     }
 }

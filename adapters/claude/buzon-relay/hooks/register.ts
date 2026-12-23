@@ -20,7 +20,6 @@ let tokenAgente: string | undefined
 
 type Revisar = (ruta: string) => Promise<void>
 let revisar: Revisar | null = null
-let raizInbox: string | null = null
 let rutaBuzon: string | null = null
 // BUZON-RERESUELVE: the mailbox is asked again on every idle edge. A session
 // whose role changed after it started (re-registered under another mailbox)
@@ -135,7 +134,6 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     revisar = null
     borde = null
-    raizInbox = null
     rutaBuzon = null
     reresolver = null
     if (!e.isInteractive) return next(e)  // una sesión -p ya la despierta el driver
@@ -153,7 +151,6 @@ export const register: Register = on => {
       $.ui.status(q ? 'buzón: sin buzón resuelto' : 'buzón: relay quien falló')
       return next(e)
     }
-    raizInbox = q.inbox
     let rutaInicial = `${q.inbox}/${q.buzon}.md`
     rutaBuzon = rutaInicial
     // Línea base: sin correo nuevo no se lanza ningún proceso.
@@ -171,7 +168,6 @@ export const register: Register = on => {
       buzon = nuevo.buzon
       rutaInicial = ruta
       rutaBuzon = ruta
-      raizInbox = nuevo.inbox
       ultimoMtime = 0  // the new mailbox's unread mail is read at once
       $.ui.status(`buzón: ahora ${buzon}`)
     }

@@ -97,18 +97,28 @@ pub fn dir(root: &Path) -> PathBuf {
 }
 
 /// Whether the lens of request `pedido` already wrote its verdict
-/// (VIGIA-IGNORA-AUXILIARES): its output file exists and parses as a
-/// verdict by the one reader ([`leer_veredicto`]). A retry reads the same
-/// output path as its first attempt. A request that is not a review
-/// never has a lens verdict, whatever files sit in the directory.
+/// (VIGIA-IGNORA-AUXILIARES), by the one reader ([`veredicto_de`]). The id
+/// carries a prefix of the head; the full SHA, which may name the file, is
+/// in the queue entry. A retry reads the same output path as its first
+/// attempt. A request that is not a review never has a lens verdict,
+/// whatever files sit in the directory.
 #[must_use]
 pub fn veredicto_escrito(root: &Path, pedido: &str) -> bool {
     let base = pedido.strip_suffix(REINTENTO).unwrap_or(pedido);
-    if !es_id_revision(base) {
+    let Some((ronda, lente)) = base
+        .strip_prefix(PREFIJO)
+        .and_then(|resto| resto.rsplit_once("--"))
+    else {
         return false;
-    }
-    std::fs::read_to_string(dir(root).join(format!("{base}.json")))
-        .is_ok_and(|texto| leer_veredicto(&texto).is_ok())
+    };
+    let Some((revisado, corto)) = ronda.rsplit_once("--") else {
+        return false;
+    };
+    let entrada = entradas(root)
+        .into_iter()
+        .find(|e| texto(&e.data, "id") == pedido);
+    let head = entrada.as_ref().map_or(corto, |e| texto(&e.data, "head"));
+    veredicto_de(&dir(root), revisado, head, lente).is_ok()
 }
 
 /// Everything one review round needs, resolved by the caller.
@@ -916,8 +926,9 @@ fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &s
 /// `REV-<pedido>--<head12>--<lente>.json`, or, when that file does not
 /// exist, the same name with the full SHA of `head` (a lens sometimes
 /// writes the full SHA it was given in the prompt instead of the 12-char
-/// prefix of the path). The one path rule for both readers of a verdict
-/// file: [`veredicto_de`] and the round's reception in [`procesar`].
+/// prefix of the path). The one path rule for whoever reads or removes a
+/// verdict file: [`veredicto_de`], the round's reception in [`procesar`] and
+/// [`reintentar`].
 fn archivo_veredicto(dir: &Path, pedido: &str, head: &str, lente: &str) -> PathBuf {
     let esperado = dir.join(format!("{}.json", id(pedido, head, lente)));
     if esperado.exists() {
@@ -1309,7 +1320,8 @@ fn cerrar_ronda(
 }
 
 /// Enqueues the one retry of `lente` over `entry`'s head: same prompt and
-/// output path (a stale output is removed first), its own queue id. Never
+/// output path (a stale output is removed first, under either name), its own
+/// queue id. Never
 /// a second retry: an entry with that id, in any stage, already is it.
 fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
     let pedido = texto(entry, "revisado");
@@ -1322,6 +1334,8 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
     let dir = dir(root);
     let salida = dir.join(format!("{base_id}.json"));
     let _ = std::fs::remove_file(&salida);
+    // With the expected name gone, the rule yields the full-SHA one.
+    let _ = std::fs::remove_file(archivo_veredicto(&dir, pedido, head, lente));
     let cuando = relay_engine_base::consumidor::ahora_iso();
     let mut m = Map::new();
     for k in [
@@ -2905,6 +2919,26 @@ mod pruebas {
         );
     }
 
+    // RESTOS-FINALES: a verdict under the full SHA of the head in the queue
+    // entry counts as written; the one of another head does not.
+    #[test]
+    fn un_veredicto_con_el_sha_completo_cuenta_como_escrito() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let pedido = id("P-1", &h, LENTE_INVERSO);
+        reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        escribir_veredicto_sha_completo(&c, &head('b'), LENTE_INVERSO, &head('b'));
+        assert!(!veredicto_escrito(&c.root, &pedido));
+        escribir_veredicto_sha_completo(&c, &h, LENTE_INVERSO, &h);
+        assert!(veredicto_escrito(&c.root, &pedido));
+    }
+
     // VEREDICTO-SHA-COMPLETO (2): `veredicto_de` reads the full-SHA file of
     // this head and never the one of another head.
     #[test]
@@ -3742,7 +3776,10 @@ mod pruebas {
             "ticket": "T-1", "pm": "PM-1", "project": c.project.to_string_lossy(),
         });
         let salida = dir(&c.root).join(format!("{}.json", id("P-1", &h, LENTE_COMPORTAMIENTO)));
-        std::fs::write(&salida, "no es json").unwrap();
+        let completo = dir(&c.root).join(format!("{PREFIJO}P-1--{h}--{LENTE_COMPORTAMIENTO}.json"));
+        for ruta in [&salida, &completo] {
+            std::fs::write(ruta, "no es json").unwrap();
+        }
         recibir(&c.root, &entry, "no es json", &entorno(), &git).unwrap();
         let rid = format!("{}{REINTENTO}", id("P-1", &h, LENTE_COMPORTAMIENTO));
         let reintentos: Vec<_> = cola(&c)
@@ -3760,6 +3797,7 @@ mod pruebas {
             )
         );
         assert!(!salida.exists(), "the stale output is removed");
+        assert!(!completo.exists(), "also under the full SHA");
         assert!(
             eventos(&c, "RoundDecided").is_empty(),
             "the round is not complete"
