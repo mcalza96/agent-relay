@@ -58,6 +58,121 @@ fn windows_runs_on_every_event_and_macos_only_in_the_daily_suite() {
             .any(|l| l.contains("cargo nextest run --workspace --profile ci")),
         "el job corre la suite de nextest sobre el workspace: {suite:?}"
     );
+    // CI-WINDOWS-EN-PARTES: the unpartitioned job now runs only the daily,
+    // manual and release-tag events; PRs and main pushes run the three
+    // partitioned jobs (covered by the test below).
+    assert!(
+        suite.iter().any(|l| {
+            l.trim_start().starts_with("if:")
+                && l.contains("github.event_name == 'schedule'")
+                && l.contains("github.event_name == 'workflow_dispatch'")
+                && l.contains("github.ref_type == 'tag'")
+        }),
+        "el job sin particionar solo corre en diaria, manual y tags: {suite:?}"
+    );
+}
+
+/// CI-WINDOWS-EN-PARTES: on PRs and main pushes the Windows selection runs
+/// split in three `windows-latest` jobs (`--partition count:n/3`), each
+/// building the whole workspace, behind a final job named exactly
+/// `suite (windows-latest)` (the name `[merge_ci]` requires). The final
+/// job depends on all three parts, runs with `always()` and is green only
+/// when every part succeeded; an empty selection skips the test step in
+/// each part, so the parts (and the final check) stay green. Each part
+/// uploads its JUnit report under a distinct name.
+#[test]
+fn windows_pr_and_main_suite_is_split_in_three_partitions_behind_the_final_check() {
+    let texto = ci();
+    // nextest format is count:M/N: M is the part, N the total. The
+    // declared partitions cover the total exactly: 1/3, 2/3 and 3/3.
+    let mut partes: Vec<(u32, u32)> = Vec::new();
+    for resto in texto.split("--partition count:").skip(1) {
+        let parte: String = resto.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let total: String = resto
+            .split_once('/')
+            .map(|(_, resto)| resto.chars().take_while(|c| c.is_ascii_digit()).collect())
+            .unwrap_or_default();
+        let parte: u32 = parte.parse().expect("número de la partición");
+        let total: u32 = total.parse().expect("total de la partición");
+        assert!(
+            parte >= 1 && parte <= total,
+            "la parte {parte} no supera el total {total}"
+        );
+        partes.push((parte, total));
+    }
+    partes.sort_unstable();
+    assert_eq!(
+        partes,
+        vec![(1, 3), (2, 3), (3, 3)],
+        "las tres particiones cubren el total declarado"
+    );
+    let mut junit = Vec::new();
+    for n in 1..=3 {
+        let bloque = job(&texto, &format!("suite-windows-{n}"));
+        assert!(!bloque.is_empty(), "existe el trabajo suite-windows-{n}");
+        for esperado in [
+            "windows-latest".to_string(),
+            "cargo nextest run --workspace --profile ci --no-run".to_string(),
+            "scripts/ci-seleccion.sh".to_string(),
+            format!("--partition count:{n}/3"),
+            "steps.sel.outputs.args != ''".to_string(),
+            format!("junit-rust-windows-part-{n}"),
+        ] {
+            assert!(
+                bloque.iter().any(|l| l.contains(&esperado)),
+                "la parte {n} contiene {esperado}: {bloque:?}"
+            );
+        }
+        assert!(
+            bloque.iter().any(|l| {
+                l.trim_start().starts_with("if:")
+                    && l.contains("github.event_name == 'pull_request'")
+                    && l.contains("github.ref_type == 'branch'")
+            }),
+            "la parte {n} solo corre en PRs y pushes a main: {bloque:?}"
+        );
+        junit.push(
+            bloque
+                .iter()
+                .find(|l| l.contains("junit-rust-windows-part-"))
+                .expect("nombre del reporte JUnit de la parte")
+                .trim()
+                .to_string(),
+        );
+    }
+    junit.sort_unstable();
+    junit.dedup();
+    assert_eq!(junit.len(), 3, "cada parte sube su JUnit con nombre propio");
+    let final_check = job(&texto, "suite-windows");
+    let final_texto = final_check.join("\n");
+    assert!(
+        final_check
+            .iter()
+            .any(|l| l.trim() == "name: suite (windows-latest)"),
+        "el chequeo final se llama como exige [merge_ci]: {final_check:?}"
+    );
+    assert!(
+        final_check
+            .iter()
+            .any(|l| { l.trim_start().starts_with("if:") && l.contains("always()") }),
+        "el chequeo final corre siempre: {final_check:?}"
+    );
+    for n in 1..=3 {
+        assert!(
+            final_texto.contains(&format!("suite-windows-{n}"))
+                && final_texto.contains(&format!("needs.suite-windows-{n}.result")),
+            "el chequeo final depende de y revisa la parte {n}: {final_texto}"
+        );
+    }
+    assert_eq!(
+        final_texto.matches("== \"success\"").count(),
+        3,
+        "solo las tres partes en success dejan el chequeo final en verde: {final_texto}"
+    );
+    assert!(
+        final_texto.contains("exit 1"),
+        "una parte fallida, cancelada u omitida deja el chequeo final en rojo: {final_texto}"
+    );
 }
 
 fn release() -> String {

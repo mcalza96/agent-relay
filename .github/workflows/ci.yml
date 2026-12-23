@@ -24,8 +24,14 @@ jobs:
   # WIN-CI-BLOQUEANTE: Windows is a mandatory check (no
   # `continue-on-error`). macOS runs only in the daily full suite: hosted
   # macOS runners queue for long, and no local gate covers macOS.
+  # CI-WINDOWS-EN-PARTES: this unpartitioned job keeps the daily, manual
+  # and release-tag runs (the complete suite); PRs and main pushes run the
+  # partitioned jobs below. On those events this job is skipped, and its
+  # name changes so the skipped leg cannot be read as the required
+  # `suite (windows-latest)` check before the parts finish.
   suite:
-    name: suite (${{ matrix.os }})
+    name: "${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) && format('suite full ({0})', matrix.os) || format('suite ({0})', matrix.os) }}"
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -79,3 +85,162 @@ jobs:
           name: junit-rust-${{ matrix.os }}
           path: reports/junit-rust.xml
           if-no-files-found: warn
+  # CI-WINDOWS-EN-PARTES: on PRs and main pushes each part builds the whole
+  # workspace (a compile error still fails every part) and runs its third
+  # of the same selection. An empty selection (docs-only diff) runs no
+  # tests here, so every part succeeds on the build alone.
+  suite-windows-1:
+    name: suite windows part 1
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install cargo-nextest 0.9.152
+        uses: taiki-e/install-action@v2.91.2
+        with:
+          tool: nextest@0.9.152
+      - name: build
+        run: cargo nextest run --workspace --profile ci --no-run
+      - name: selection
+        id: sel
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == "pull_request" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PR_BASE" HEAD)"
+          elif [[ "$EVENT" == "push" && "$REF_TYPE" == "branch" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PUSH_BEFORE" HEAD)"
+          else
+            sel="--workspace"
+          fi
+          echo "selection: ${sel:-<none, build only>}"
+          echo "args=$sel" >> "$GITHUB_OUTPUT"
+      - name: suite
+        if: steps.sel.outputs.args != ''
+        shell: bash
+        run: cargo nextest run --profile ci ${{ steps.sel.outputs.args }} --partition count:1/3
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-rust-windows-part-1
+          path: reports/junit-rust.xml
+          if-no-files-found: warn
+  suite-windows-2:
+    name: suite windows part 2
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install cargo-nextest 0.9.152
+        uses: taiki-e/install-action@v2.91.2
+        with:
+          tool: nextest@0.9.152
+      - name: build
+        run: cargo nextest run --workspace --profile ci --no-run
+      - name: selection
+        id: sel
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == "pull_request" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PR_BASE" HEAD)"
+          elif [[ "$EVENT" == "push" && "$REF_TYPE" == "branch" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PUSH_BEFORE" HEAD)"
+          else
+            sel="--workspace"
+          fi
+          echo "selection: ${sel:-<none, build only>}"
+          echo "args=$sel" >> "$GITHUB_OUTPUT"
+      - name: suite
+        if: steps.sel.outputs.args != ''
+        shell: bash
+        run: cargo nextest run --profile ci ${{ steps.sel.outputs.args }} --partition count:2/3
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-rust-windows-part-2
+          path: reports/junit-rust.xml
+          if-no-files-found: warn
+  suite-windows-3:
+    name: suite windows part 3
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install cargo-nextest 0.9.152
+        uses: taiki-e/install-action@v2.91.2
+        with:
+          tool: nextest@0.9.152
+      - name: build
+        run: cargo nextest run --workspace --profile ci --no-run
+      - name: selection
+        id: sel
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == "pull_request" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PR_BASE" HEAD)"
+          elif [[ "$EVENT" == "push" && "$REF_TYPE" == "branch" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PUSH_BEFORE" HEAD)"
+          else
+            sel="--workspace"
+          fi
+          echo "selection: ${sel:-<none, build only>}"
+          echo "args=$sel" >> "$GITHUB_OUTPUT"
+      - name: suite
+        if: steps.sel.outputs.args != ''
+        shell: bash
+        run: cargo nextest run --profile ci ${{ steps.sel.outputs.args }} --partition count:3/3
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-rust-windows-part-3
+          path: reports/junit-rust.xml
+          if-no-files-found: warn
+  # CI-WINDOWS-EN-PARTES: `[merge_ci]` requires this exact check name. It
+  # runs even when a part failed (always) and is green only when all three
+  # parts succeeded; a failed, cancelled or skipped part turns it red.
+  suite-windows:
+    name: suite (windows-latest)
+    if: "${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) }}"
+    needs: [suite-windows-1, suite-windows-2, suite-windows-3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: check the three parts succeeded
+        shell: bash
+        env:
+          PART1: ${{ needs.suite-windows-1.result }}
+          PART2: ${{ needs.suite-windows-2.result }}
+          PART3: ${{ needs.suite-windows-3.result }}
+        run: |
+          if [[ "$PART1" == "success" && "$PART2" == "success" && "$PART3" == "success" ]]; then
+            echo "windows parts 1, 2 and 3 succeeded"
+          else
+            echo "a windows part did not succeed (1=$PART1, 2=$PART2, 3=$PART3)"
+            exit 1
+          fi
