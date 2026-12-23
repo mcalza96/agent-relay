@@ -11,6 +11,17 @@ use relay_engine_base::proyeccion::rutas::realpath;
 
 /// Quota decision from file-visible counts (one cap for every project).
 pub(crate) fn cupo_de(entrada: &crate::proyeccion::armar::Entrada, root: &Path) -> Cupo {
+    cupo_de_con(entrada, root, None)
+}
+
+/// [`cupo_de`] reusing the read of `root`'s gestion when the caller
+/// already made one (`relay estado`): the other registered gestiones
+/// still read their own sources, this one does not re-read them.
+pub(crate) fn cupo_de_con(
+    entrada: &crate::proyeccion::armar::Entrada,
+    root: &Path,
+    lecturas: Option<&relay_engine_base::vida_lecturas::Lecturas>,
+) -> Cupo {
     let gestion = entrada.gestion;
     let casa = entrada.casa;
     let real = realpath(gestion);
@@ -35,7 +46,13 @@ pub(crate) fn cupo_de(entrada: &crate::proyeccion::armar::Entrada, root: &Path) 
         };
         let puerto = crate::recursos::puerto_real(&raiz);
         let viva = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(Some(&puerto), e);
-        crate::lanzador::vivos::vivos_en(&raiz, &viva, Some(Tipo::Dev)).len() as u64
+        match (g == real).then_some(lecturas).flatten() {
+            Some(leido) => {
+                crate::lanzador::vivos::vivos_en_con(&raiz, leido, &viva, Some(Tipo::Dev)).len()
+                    as u64
+            }
+            None => crate::lanzador::vivos::vivos_en(&raiz, &viva, Some(Tipo::Dev)).len() as u64,
+        }
     };
     let total: u64 = gestiones.iter().map(|g| cuenta(g)).sum();
     let (puede, motivo) = relay_engine_base::cupo::hay_cupo(

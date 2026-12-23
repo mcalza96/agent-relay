@@ -35,8 +35,38 @@ pub fn vivos_en(
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     tipo: Option<Tipo>,
 ) -> Vec<Value> {
+    vivos_en_lecturas(root, None, corriendo, tipo)
+}
+
+/// [`vivos_en`] over a read the caller already made (`relay estado`
+/// reads the queue, the gate and the receipts once for the whole run
+/// and hands them to every section): the same count, without re-reading
+/// those sources per section.
+pub fn vivos_en_con(
+    root: &Path,
+    leido: &Lecturas,
+    corriendo: &dyn Fn(&Value) -> Option<bool>,
+    tipo: Option<Tipo>,
+) -> Vec<Value> {
+    vivos_en_lecturas(root, Some(leido), corriendo, tipo)
+}
+
+fn vivos_en_lecturas(
+    root: &Path,
+    lecturas: Option<&Lecturas>,
+    corriendo: &dyn Fn(&Value) -> Option<bool>,
+    tipo: Option<Tipo>,
+) -> Vec<Value> {
+    let propias;
+    let leido: &Lecturas = match lecturas {
+        Some(l) => l,
+        None => {
+            propias = Lecturas::leer(root);
+            &propias
+        }
+    };
     let log = relay_log::launches_at(root);
-    let mut vivos = con_vida(root, &log, corriendo, true, tipo);
+    let mut vivos = con_vida_con(root, &log, leido, corriendo, true, tipo);
     let ids: Vec<&str> = log
         .iter()
         .filter_map(|e| e.get("id").and_then(Value::as_str))
@@ -52,10 +82,11 @@ pub fn vivos_en(
     // Claims not logged yet, served from the table queue: a fileless claim
     // row counts like its file did, in the old walk's name order.
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
-    for entrada in relay_log::show_queue(base.as_ref(), root) {
-        if entrada.suffix != ".json.claim" {
-            continue;
-        }
+    for entrada in leido
+        .cola_entradas()
+        .iter()
+        .filter(|e| e.suffix == ".json.claim")
+    {
         let pid = entrada
             .name
             .strip_suffix(&entrada.suffix)
@@ -65,10 +96,17 @@ pub fn vivos_en(
             && tipo.is_none_or(|t| tipo_de(&entrada.data) == t)
             && reclamo_vigente(&entrada.data)
         {
-            vivos.push(entrada.data);
+            vivos.push(entrada.data.clone());
         }
     }
-    vivos.extend(solo_base(root, base.as_ref(), &conocidos, corriendo, tipo));
+    vivos.extend(solo_base(
+        root,
+        base.as_ref(),
+        leido,
+        &conocidos,
+        corriendo,
+        tipo,
+    ));
     vivos
 }
 
@@ -79,6 +117,7 @@ pub fn vivos_en(
 fn solo_base(
     root: &Path,
     base: Option<&rusqlite::Connection>,
+    leido: &Lecturas,
     conocidos: &BTreeSet<String>,
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     tipo: Option<Tipo>,
@@ -107,7 +146,7 @@ fn solo_base(
         .iter()
         .filter_map(|id| recibos.get(id).cloned().flatten())
         .collect();
-    con_vida(root, &solo, corriendo, true, tipo)
+    con_vida_con(root, &solo, leido, corriendo, true, tipo)
 }
 
 /// Whether a claim not logged yet may still become a dev: its launcher is
@@ -134,11 +173,30 @@ pub fn con_vida(
     cupo: bool,
     tipo: Option<Tipo>,
 ) -> Vec<Value> {
-    let hechos = procesados(root);
     let leido = Lecturas::leer(root);
+    con_vida_con(root, log, &leido, corriendo, cupo, tipo)
+}
+
+/// [`con_vida`] over a read the caller already made: the queue, gate and
+/// signatures come from `leido`, and when it carries the receipts
+/// enumeration (`leer_con_recibos`) the receipt of an entry comes from
+/// there too instead of a per-entry lookup.
+pub fn con_vida_con(
+    root: &Path,
+    log: &[Value],
+    leido: &Lecturas,
+    corriendo: &dyn Fn(&Value) -> Option<bool>,
+    cupo: bool,
+    tipo: Option<Tipo>,
+) -> Vec<Value> {
+    let hechos = procesados(root);
     // One connection for the whole log: opening the base per receipt
     // dominated the motor pass (MOTOR-UNA-CONEXION).
-    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let base = if leido.tiene_recibos() {
+        None
+    } else {
+        relay_log::connect_if_present(&relay_log::ruta_db(root))
+    };
     log.iter()
         .filter(|e| tipo.is_none_or(|t| tipo_de(e) == t))
         .filter(|e| {
@@ -146,10 +204,17 @@ pub fn con_vida(
             let (pid, ticket) = (campo("id"), campo("ticket"));
             // FUENTE-UNICA-R4: through the shared reader (never creates the
             // base): no DB file yet answers from the legacy files, a base
-            // answers from the table only.
-            let recibo = pid.and_then(|p| relay_log::receipt_at_en(base.as_ref(), root, p));
+            // answers from the table only. A read that already carries
+            // the enumeration answers from it (the same `receipts_at`).
+            let recibo_propio;
+            let recibo: Option<&Value> = if leido.tiene_recibos() {
+                pid.and_then(|p| leido.recibo_de(p))
+            } else {
+                recibo_propio = pid.and_then(|p| relay_log::receipt_at_en(base.as_ref(), root, p));
+                recibo_propio.as_ref()
+            };
             let o = Observado {
-                recibo: recibo.as_ref(),
+                recibo,
                 en_cola: &|| leido.en_cola(pid, ticket),
                 lanzado: &|| true,
                 en_gate: &|| leido.en_gate(pid, ticket),
@@ -204,9 +269,11 @@ pub fn corriendo(
 /// The launches holding a quota slot whose life nobody could verify, with
 /// the reason (ESTADO-POR-HOOKS): `(request id, reason)`. They still count
 /// (fail-closed); `relay estado` shows them so the unknown is visible.
+/// Answered over a read the caller already made (the run's one read).
 #[must_use]
 pub fn no_verificables(
     root: &Path,
+    leido: &Lecturas,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<(String, &'static str)> {
     let razon = |e: &Value| match crate::reacciones::viveza_de(
@@ -218,7 +285,8 @@ pub fn no_verificables(
         crate::reacciones::Viveza::NoConsultable(r) => Some(r.as_str()),
         _ => None,
     };
-    vivos_en(root, &|e| corriendo(puerto, e), None)
+    let vivos = vivos_en_con(root, leido, &|e| corriendo(puerto, e), None);
+    vivos
         .iter()
         .filter_map(|e| {
             let id = e.get("id").and_then(Value::as_str)?;

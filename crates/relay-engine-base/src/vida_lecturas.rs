@@ -2,7 +2,7 @@
 //! (RUST-91A-LANZADOR L2c): ports `store._en_cola`, `_en_gate`, `_firmado`
 //! and `launch_queue.devs_procesados`. The receipt comes from `relay-log`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::Value;
@@ -18,34 +18,108 @@ const SUFIJOS_COLA: [&str; 4] = [".json", ".json.claim", ".json.blocked", ".json
 /// approvals: with ~500 entries a launcher tick parsed `gate-cola.jsonl`
 /// about a thousand times and held a core for a minute (2026-12-09).
 pub struct Lecturas {
-    cola: Vec<(String, Value)>,
+    cola: Vec<relay_log::QueueEntry>,
+    /// Queue state by request id (the `id` field or the base name): the
+    /// first suffix of [`SUFIJOS_COLA`] holding the key wins, exactly as
+    /// the per-suffix scan answered.
+    cola_por_id: HashMap<String, Estado>,
+    /// Queue state by `ticket` field, same suffix priority.
+    cola_por_ticket: HashMap<String, Estado>,
     gate: Vec<relay_gate::cola::Entrada>,
+    /// Live `entrega` rows by `request_id` ([`en_gate`] with an id).
+    gate_por_request: HashSet<String>,
+    /// Live `entrega` rows by ticket ([`en_gate`] without an id).
+    gate_por_ticket: HashSet<String>,
     firmas: Vec<Value>,
+    /// Every receipt by id (`receipts_at`): only [`Lecturas::leer_con_recibos`]
+    /// fills it; the plain [`Lecturas::leer`] leaves it empty so the
+    /// launcher tick never pays the enumeration.
+    recibos: BTreeMap<String, Value>,
+    con_recibos: bool,
 }
 
 impl Lecturas {
     /// Reads the queue of `root` and the gate queue and approvals of its gestion.
     #[must_use]
     pub fn leer(root: &Path) -> Self {
+        Self::construir(root, BTreeMap::new(), false)
+    }
+
+    /// [`Lecturas::leer`] plus the one receipts enumeration of `root`:
+    /// a read-only pass that answers for many requests (`relay estado`)
+    /// reads receipts here once and hands the map to its sections
+    /// instead of enumerating them per section.
+    #[must_use]
+    pub fn leer_con_recibos(root: &Path) -> Self {
+        let gestion = root.parent().unwrap_or(root);
+        crate::proyeccion::conteo::anotar("recibos", gestion);
+        let recibos = relay_log::receipts_at(root);
+        Self::construir(root, recibos, true)
+    }
+
+    fn construir(root: &Path, recibos: BTreeMap<String, Value>, con_recibos: bool) -> Self {
         let gestion = root.parent().unwrap_or(root);
         crate::proyeccion::conteo::anotar("gate", gestion);
+        let cola = cola_leida(root);
+        let (cola_por_id, cola_por_ticket) = indice_cola(&cola);
+        let gate = relay_gate::cola_io::leer(gestion).unwrap_or_default();
+        let (gate_por_request, gate_por_ticket) = indice_gate(&gate);
         Self {
-            cola: cola_leida(root),
-            gate: relay_gate::cola_io::leer(gestion).unwrap_or_default(),
+            cola,
+            cola_por_id,
+            cola_por_ticket,
+            gate,
+            gate_por_request,
+            gate_por_ticket,
             firmas: firmas(gestion),
+            recibos,
+            con_recibos,
         }
     }
 
-    /// [`en_cola`] over this read.
+    /// The queue entries read, in `show_queue` order.
     #[must_use]
-    pub fn en_cola(&self, pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
-        en_cola_de(&self.cola, pid, ticket)
+    pub fn cola_entradas(&self) -> &[relay_log::QueueEntry] {
+        &self.cola
     }
 
-    /// [`en_gate`] over this read.
+    /// The gate queue rows read.
+    #[must_use]
+    pub fn gate_filas(&self) -> &[relay_gate::cola::Entrada] {
+        &self.gate
+    }
+
+    /// Every receipt by id, when read with [`Lecturas::leer_con_recibos`]
+    /// (empty otherwise).
+    #[must_use]
+    pub fn recibos_por_id(&self) -> &BTreeMap<String, Value> {
+        &self.recibos
+    }
+
+    /// Whether this read carries the receipts enumeration.
+    #[must_use]
+    pub fn tiene_recibos(&self) -> bool {
+        self.con_recibos
+    }
+
+    /// The receipt of `pid` in this read, when it carries receipts.
+    #[must_use]
+    pub fn recibo_de(&self, pid: &str) -> Option<&Value> {
+        self.recibos.get(pid)
+    }
+
+    /// [`en_cola`] over this read: an index lookup, never a scan (with
+    /// thousands of queue files and thousands of requests the scan cost
+    /// grew with requests × rows).
+    #[must_use]
+    pub fn en_cola(&self, pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
+        en_cola_en(&self.cola_por_id, &self.cola_por_ticket, pid, ticket)
+    }
+
+    /// [`en_gate`] over this read: an index lookup, never a scan.
     #[must_use]
     pub fn en_gate(&self, pid: Option<&str>, ticket: Option<&str>) -> bool {
-        en_gate_de(&self.gate, pid, ticket)
+        en_gate_en(&self.gate_por_request, &self.gate_por_ticket, pid, ticket)
     }
 
     /// [`firmado`] over this read.
@@ -61,71 +135,107 @@ impl Lecturas {
 /// (`relay_log::show_queue`) supplies table queue rows and live queue
 /// files alike — `consultas::vivos` alone cannot answer a ticket-only
 /// queue lookup, because a queued request has no `.delivery` row yet.
-/// `en_cola_de` keeps its suffix priority and matching untouched.
-fn cola_leida(root: &Path) -> Vec<(String, Value)> {
+fn cola_leida(root: &Path) -> Vec<relay_log::QueueEntry> {
     crate::proyeccion::conteo::anotar("cola", root.parent().unwrap_or(root));
     let base = crate::receipt_base::base(root);
     relay_log::show_queue(base.as_ref(), root)
-        .into_iter()
-        .map(|entry| (entry.name, entry.data))
-        .collect()
 }
 
-fn en_cola_de(cola: &[(String, Value)], pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
+/// Index of the queue by id field, by base name and by ticket field.
+/// Suffixes are walked in [`SUFIJOS_COLA`] priority order and the first
+/// suffix holding a key wins (`or_insert`), so a lookup answers exactly
+/// what the old per-suffix scan did — the scan consulted the `id` field
+/// or the base name for an id query and the `ticket` field for a
+/// ticket-only query, in that priority.
+fn indice_cola(
+    cola: &[relay_log::QueueEntry],
+) -> (HashMap<String, Estado>, HashMap<String, Estado>) {
+    let mut por_id: HashMap<String, Estado> = HashMap::new();
+    let mut por_ticket: HashMap<String, Estado> = HashMap::new();
     for sufijo in SUFIJOS_COLA {
         let estado = match sufijo {
             ".json.discarded" => Estado::Descartado,
             ".json.blocked" => Estado::Bloqueado,
             _ => Estado::Encolado,
         };
-        for (nombre, datos) in cola.iter().filter(|(n, _)| n.ends_with(sufijo)) {
-            let base = nombre.split(".json").next().unwrap_or("");
-            let campo = |k: &str| datos.get(k).and_then(Value::as_str);
-            let es = match pid {
-                Some(p) => campo("id") == Some(p) || base == p,
-                None => ticket.is_some() && campo("ticket") == ticket,
-            };
-            if es {
-                return Some(estado);
+        for entrada in cola.iter().filter(|e| e.name.ends_with(sufijo)) {
+            let base = entrada.name.split(".json").next().unwrap_or("");
+            if let Some(id) = entrada.data.get("id").and_then(Value::as_str) {
+                por_id.entry(id.to_string()).or_insert(estado);
+            }
+            por_id.entry(base.to_string()).or_insert(estado);
+            if let Some(ticket) = entrada.data.get("ticket").and_then(Value::as_str) {
+                por_ticket.entry(ticket.to_string()).or_insert(estado);
             }
         }
     }
-    None
+    (por_id, por_ticket)
+}
+
+fn en_cola_en(
+    por_id: &HashMap<String, Estado>,
+    por_ticket: &HashMap<String, Estado>,
+    pid: Option<&str>,
+    ticket: Option<&str>,
+) -> Option<Estado> {
+    match pid {
+        Some(p) => por_id.get(p).copied(),
+        None => ticket.and_then(|t| por_ticket.get(t).copied()),
+    }
 }
 
 /// The queue suffix state of `pid` (or of `ticket` without an id).
+/// Reads the queue fresh on every call: callers that ask under a lock
+/// (launch, delivery) must never be served a snapshot from before it.
 #[must_use]
 pub fn en_cola(root: &Path, pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
-    en_cola_de(&cola_leida(root), pid, ticket)
+    let cola = cola_leida(root);
+    let (por_id, por_ticket) = indice_cola(&cola);
+    en_cola_en(&por_id, &por_ticket, pid, ticket)
 }
 
-fn en_gate_de(
-    filas: &[relay_gate::cola::Entrada],
+/// Live rows of the gate queue indexed by `request_id` and by ticket.
+fn indice_gate(filas: &[relay_gate::cola::Entrada]) -> (HashSet<String>, HashSet<String>) {
+    let mut por_request: HashSet<String> = HashSet::new();
+    let mut por_ticket: HashSet<String> = HashSet::new();
+    for f in filas
+        .iter()
+        .filter(|f| f.tipo == "entrega" && relay_gate::cola::VIVOS.contains(&f.estado.as_str()))
+    {
+        if let Some(pedido) = f.resto.get("request_id").and_then(Value::as_str) {
+            por_request.insert(pedido.to_string());
+        }
+        if let Some(ticket) = f.ticket.as_deref() {
+            por_ticket.insert(ticket.to_string());
+        }
+    }
+    (por_request, por_ticket)
+}
+
+fn en_gate_en(
+    por_request: &HashSet<String>,
+    por_ticket: &HashSet<String>,
     pid: Option<&str>,
     ticket: Option<&str>,
 ) -> bool {
-    if pid.is_none() && ticket.is_none() {
-        return false;
+    match pid {
+        Some(p) => por_request.contains(p),
+        None => ticket.is_some_and(|t| por_ticket.contains(t)),
     }
-    filas.iter().any(|f| {
-        let pedido = f.resto.get("request_id").and_then(Value::as_str);
-        f.tipo == "entrega"
-            && relay_gate::cola::VIVOS.contains(&f.estado.as_str())
-            && match pid {
-                Some(p) => pedido == Some(p),
-                None => f.ticket.as_deref() == ticket,
-            }
-    })
 }
 
 /// A live `entrega` of `pid` (or `ticket`) waits in the gate queue of `gestion`.
+/// Reads the gate queue fresh on every call (see [`en_cola`]).
 #[must_use]
 pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool {
     if pid.is_none() && ticket.is_none() {
         return false;
     }
     crate::proyeccion::conteo::anotar("gate", gestion);
-    relay_gate::cola_io::leer(gestion).is_ok_and(|filas| en_gate_de(&filas, pid, ticket))
+    relay_gate::cola_io::leer(gestion).is_ok_and(|filas| {
+        let (por_request, por_ticket) = indice_gate(&filas);
+        en_gate_en(&por_request, &por_ticket, pid, ticket)
+    })
 }
 
 /// Sessions the reap already processed (FUENTE-UNICA-S7: the `aviso_dev`

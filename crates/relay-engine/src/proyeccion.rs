@@ -12,7 +12,7 @@ pub mod tickets;
 
 pub use armar::vista;
 pub use armar::{
-    entregas_abiertas, lanzables, leer, rechazados, Dependencias, Entrada, EntregaAbierta,
-    RechazoVisible,
+    entregas_abiertas, entregas_abiertas_con, lanzables, lanzables_con, leer, leer_con, rechazados,
+    rechazados_con, Dependencias, Entrada, EntregaAbierta, RechazoVisible,
 };
 pub use diffs::{CacheDiffs, CliDiffs, Diffs, Pasada};

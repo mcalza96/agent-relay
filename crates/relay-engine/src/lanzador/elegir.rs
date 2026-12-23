@@ -73,13 +73,25 @@ impl Candidato {
 /// still launches, and a legacy file without a row still answers.
 pub fn cola_pendiente(root: &Path) -> Vec<Candidato> {
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
-    let mut out: Vec<Candidato> = relay_log::show_queue(base.as_ref(), root)
-        .into_iter()
+    let entradas = relay_log::show_queue(base.as_ref(), root);
+    cola_pendiente_de(&entradas)
+}
+
+/// [`cola_pendiente`] over queue entries already read (a `Lecturas` of
+/// the run): the same pending queue, without re-reading it.
+#[must_use]
+pub fn cola_pendiente_con(entradas: &[relay_log::QueueEntry]) -> Vec<Candidato> {
+    cola_pendiente_de(entradas)
+}
+
+fn cola_pendiente_de(entradas: &[relay_log::QueueEntry]) -> Vec<Candidato> {
+    let mut out: Vec<Candidato> = entradas
+        .iter()
         .filter(|e| e.suffix == ".json")
         .map(|e| Candidato {
-            ruta: e.path,
-            datos: e.data,
-            ts: e.ts,
+            ruta: e.path.clone(),
+            datos: e.data.clone(),
+            ts: e.ts.clone(),
         })
         .collect();
     out.sort_by(|a, b| {
