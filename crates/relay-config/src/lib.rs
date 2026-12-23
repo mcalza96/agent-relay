@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cache_arbol;
+pub mod local;
 pub mod pesado;
 pub mod proyecto;
 pub mod registro;
@@ -57,6 +58,12 @@ pub enum Error {
         rol: String,
         motivo: String,
     },
+    /// A `local.toml` key only the versioned file may decide.
+    #[error("{ruta}: local.toml cannot set {claves} (allowed: {})", local::LOCAL_KEYS.join(", "))]
+    ClaveLocal { ruta: String, claves: String },
+    /// A machine-only table in the versioned file.
+    #[error("{ruta}: [{tabla}] belongs in .agent-relay/local.toml")]
+    TablaLocal { ruta: String, tabla: String },
     /// Registro ilegible.
     #[error("{ruta}: registro inválido ({motivo})")]
     Registro { ruta: String, motivo: String },

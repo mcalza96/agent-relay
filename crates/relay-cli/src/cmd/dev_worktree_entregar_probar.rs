@@ -61,8 +61,11 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
         delivery::config_del_arbol(&git, &project, sha).map_err(|e| e.to_string())?;
     let base = texto(entry, "base");
     let mut extra = delivery::gate_env(&git, &project, sha, Some(base).filter(|b| !b.is_empty()));
-    let (cache, _avisos_cache) = relay_config::proyecto::cache_env(&config);
-    extra.extend(cache);
+    extra.extend(
+        delivery::maquina(&project, &config)
+            .map_err(|e| e.to_string())?
+            .env,
+    );
     let (pasos, amplia) = relay_gate::seleccion::expandir_entrega(
         pasos_de_seleccion(&config),
         &config,

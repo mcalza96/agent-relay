@@ -835,7 +835,7 @@ fn target_efectivo(repo: Option<&Path>) -> Option<PathBuf> {
 /// relay-config; `None` cuando el proyecto no lo declara.
 fn cache_de_recursos(repo: Option<&Path>) -> Option<PathBuf> {
     let config = proyecto::leer(repo?).ok()?;
-    let dir = config.resources?.cache?.dir;
+    let dir = config.resources?.cache?.dir?;
     Some(PathBuf::from(proyecto::expand_home(&dir)))
 }
 

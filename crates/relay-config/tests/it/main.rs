@@ -9,6 +9,7 @@ mod dev_limits;
 mod entorno_dev;
 mod esquema;
 mod lectura;
+mod local_keys;
 mod mapa_mcview_activo;
 mod modelo_dev;
 mod paridad;
