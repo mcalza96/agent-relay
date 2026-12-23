@@ -4919,48 +4919,15 @@ mod pruebas {
         );
     }
 
-    /// SETUP-OFRECE-SUBIR fixture: a repo on `main` with a local bare
-    /// `origin` and one seed commit already pushed, plus local identity.
-    fn repo_para_subida() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let base = dir.path();
-        let repo = base.join("app");
-        let bare = base.join("origin.git");
-        std::fs::create_dir_all(&repo).expect("repo dir");
-        let init = |args: &[&str]| {
-            let salida = std::process::Command::new("git")
-                .args(args)
-                .output()
-                .expect("git");
-            assert!(
-                salida.status.success(),
-                "git {:?}: {}",
-                args,
-                String::from_utf8_lossy(&salida.stderr)
-            );
-        };
-        init(&["init", "-q", "-b", "main", repo.to_str().unwrap()]);
-        init(&[
-            "-C",
-            repo.to_str().unwrap(),
-            "config",
-            "user.email",
-            "setup@example.invalid",
-        ]);
-        init(&[
-            "-C",
-            repo.to_str().unwrap(),
-            "config",
-            "user.name",
-            "Setup Test",
-        ]);
-        init(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
-        git_ok(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
-        std::fs::write(repo.join("semilla.txt"), "semilla\n").expect("semilla");
-        git_ok(&repo, &["add", "--", "semilla.txt"]);
-        git_ok(&repo, &["commit", "-q", "-m", "semilla"]);
-        git_ok(&repo, &["push", "-q", "origin", "main"]);
-        (dir, repo, bare)
+    /// SETUP-OFRECE-SUBIR fixture: a testkit repo on `main` with a
+    /// local bare `origin` and one seed commit already pushed, plus
+    /// local identity (the shared `testkit::repo` primitive, never a
+    /// repo built by hand here).
+    fn repo_para_subida() -> (relay_core::testkit::repo::Repo, PathBuf, PathBuf) {
+        let fixture = relay_core::testkit::repo::Repo::new().expect("testkit repo");
+        let repo = fixture.app().to_path_buf();
+        let bare = fixture.origin().to_path_buf();
+        (fixture, repo, bare)
     }
 
     fn git_ok(dir: &Path, args: &[&str]) -> String {
