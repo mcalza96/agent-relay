@@ -586,7 +586,7 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
     );
     // Point 5: requirements are one sentence deferring to the command —
     // no bullet list repeating what `relay setup --check` already names.
-    let requisitos = seccion_entre(&qs, "### 1. Requirements", "### 2. Install");
+    let requisitos = seccion_entre(qs, "### 1. Requirements", "### 2. Install");
     assert!(
         !requisitos.lines().any(|l| l.trim_start().starts_with("- ")),
         "requirements still a bullet list:\n{requisitos}"
