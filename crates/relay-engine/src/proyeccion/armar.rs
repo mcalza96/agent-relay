@@ -238,13 +238,11 @@ fn reunir<D: Diffs>(
         if !relay_log::consultas::es_sin_entrega(
             datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
         ) {
-            for t in [de_campo, de_prefijo.as_deref()] {
-                if let Some(t) = t {
-                    entregas_ids_por_ticket
-                        .entry(t.to_string())
-                        .or_default()
-                        .insert(pid.clone());
-                }
+            for t in [de_campo, de_prefijo.as_deref()].into_iter().flatten() {
+                entregas_ids_por_ticket
+                    .entry(t.to_string())
+                    .or_default()
+                    .insert(pid.clone());
             }
         }
     }

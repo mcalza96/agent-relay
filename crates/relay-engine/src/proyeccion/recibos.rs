@@ -253,7 +253,7 @@ pub(crate) fn pedido_bloqueado_con_base(
         let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) else {
             continue;
         };
-        let estado = relay_log::proyeccion::leer(&base, &pid)
+        let estado = relay_log::proyeccion::leer(base, &pid)
             .ok()
             .flatten()
             .map(|p| p.estado().clone());
