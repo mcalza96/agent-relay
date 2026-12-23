@@ -3,7 +3,7 @@
 //! Ports the declared path of `scripts/gate/runner.py::_gate_incremental`
 //! (GATE-DELIVER-NATIVE). Pure over caller-owned values except [`run_phases`],
 //! which spawns through [`crate::runner::correr`]. Git, config and files stay
-//! with the caller (`relay gate deliver`).
+//! with the caller (`dev_worktree entregar`, the merge queue).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -1820,7 +1820,6 @@ pub fn deliver(
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
         extra,
-        overlay: None,
         state,
         timeout_s: config.topes.gate_tope_s,
         test_max_s: config.topes.pt_test_max_s,
@@ -2243,7 +2242,6 @@ pub fn inherit_red_phase(
             tip: base.to_string(),
             phases: vec![phase.clone()],
             junit: Vec::new(),
-            overlay: None,
             clean_junit: false,
             ..setup.clone()
         },
@@ -2275,7 +2273,6 @@ pub fn inherit_red_phase(
         &crate::tree::Setup {
             phases: rest.to_vec(),
             junit: Vec::new(),
-            overlay: None,
             clean_junit: false,
             ..setup.clone()
         },
@@ -2522,7 +2519,6 @@ pub fn full(
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
         extra,
-        overlay: None,
         state: maquina.state,
         timeout_s: config.topes.gate_tope_s,
         test_max_s: config.topes.pt_test_max_s,

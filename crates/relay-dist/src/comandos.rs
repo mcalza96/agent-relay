@@ -83,7 +83,7 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "dev_worktree", uso: "native actions plus the native help", grupo: Grupo::Diario },
     Comando { nombre: "estado", uso: "board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]", grupo: Grupo::Diario },
     Comando { nombre: "focus", uso: "focus (native)", grupo: Grupo::Diario },
-    Comando { nombre: "gate", uso: "native gate: deliver|tree-run|full|inherited", grupo: Grupo::Interno },
+    Comando { nombre: "gate", uso: "native gate: tests-avisar", grupo: Grupo::Interno },
     Comando { nombre: "gate_cola", uso: "merge queue (native): paso|ejecutar", grupo: Grupo::Interno },
     Comando { nombre: "lanzar", uso: "launcher (native)", grupo: Grupo::Interno },
     Comando { nombre: "lectura", uso: "bounded-read verdict (native): decidir", grupo: Grupo::Interno },

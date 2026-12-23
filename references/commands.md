@@ -53,7 +53,7 @@ Los comandos internos los corre el motor, un hook o el lanzador: nadie los corre
 - `relay borde` — inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]
 - `relay despertar` — wake core (native)
 - `relay despliegue` — deploy (native)
-- `relay gate` — native gate: deliver|tree-run|full|inherited
+- `relay gate` — native gate: tests-avisar
 - `relay gate_cola` — merge queue (native): paso|ejecutar
 - `relay lanzar` — launcher (native)
 - `relay lectura` — bounded-read verdict (native): decidir

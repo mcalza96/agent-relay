@@ -1795,7 +1795,6 @@ fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCh
         junit: cfg.junit.clone(),
         known_failures: cfg.fallos_conocidos.clone(),
         extra: preparado.extra,
-        overlay: None,
         state: relay_gate::tree::State::default(),
         timeout_s: cfg.topes.gate_tope_s,
         test_max_s: cfg.topes.pt_test_max_s,

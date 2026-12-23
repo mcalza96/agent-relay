@@ -215,7 +215,6 @@ fn setup(root: &Path, gestion: &Path, tip: &str, phase: &str, state: State) -> S
         junit: vec![],
         known_failures: None,
         extra: BTreeMap::new(),
-        overlay: None,
         state,
         timeout_s: 60.0,
         test_max_s: 10.0,
