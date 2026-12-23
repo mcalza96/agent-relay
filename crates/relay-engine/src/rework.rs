@@ -1428,7 +1428,9 @@ mod pruebas {
                 autorizado: false,
                 ..base()
             }),
-            Decision::Nada("solo el PM del pedido o el PO reaccionan a este rojo".into())
+            Decision::Nada(
+                "solo el dueño del pedido o el supervisor reaccionan a este rojo".into()
+            )
         );
     }
 }

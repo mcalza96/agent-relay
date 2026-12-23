@@ -28,9 +28,8 @@ Un commit sin esa línea no se acepta: se puede corregir con
 ## Flujo de pull requests
 
 Las PRs siguen el flujo del proyecto: trabajo en un worktree propio, un commit
-por encargo con su reporte y evidencia, gates en verde y verificación del PM.
-El PM abre la PR, el PO la presenta al dueño y ejecuta el merge una vez
-verificado el cierre.
+por encargo con su reporte y evidencia, gates en verde y revisión. El motor abre
+la PR y la integra cuando tiene la firma sobre el head registrado.
 
 ## Requisitos de máquina
 

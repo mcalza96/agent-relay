@@ -209,7 +209,7 @@ fn mapa_del_alta(gestion: &Path, titulo: &str) {
 
 pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     let Some(ticket) = args.first().cloned() else {
-        eprintln!("uso: relay status alta RAIZ TICKET --titulo T --pm PM [--depende|--deps D]");
+        eprintln!("uso: relay status alta RAIZ TICKET --titulo T --pm BUZON [--depende|--deps D]");
         return 2;
     };
     let titulo = tomar(args, "--titulo").unwrap_or_default();

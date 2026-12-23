@@ -86,7 +86,9 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
     assert!(r.is_none(), "a returned PR emits no notice");
     let pm = std::fs::read_to_string(root.join("PM-x.md")).unwrap();
     assert!(
-        pm.contains("[bloqueo] prefirma: la PR #7 vuelve al PM; merge-tree: conflicto en a.txt"),
+        pm.contains(
+            "[bloqueo] prefirma: la PR #7 vuelve al supervisor; merge-tree: conflicto en a.txt"
+        ),
         "{pm}"
     );
     assert!(!root.join("PO.md").exists());
@@ -270,7 +272,9 @@ fn una_devolucion_abre_obligacion_con_objeto_que_solo_cierra_el_hecho() {
     assert!(r.is_none(), "a returned PR emits no notice");
     let pm = std::fs::read_to_string(root.join("PM-x.md")).unwrap();
     assert!(
-        pm.contains("[bloqueo] prefirma: la PR #7 vuelve al PM; merge-tree: conflicto en a.txt"),
+        pm.contains(
+            "[bloqueo] prefirma: la PR #7 vuelve al supervisor; merge-tree: conflicto en a.txt"
+        ),
         "{pm}"
     );
 

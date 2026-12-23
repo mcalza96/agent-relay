@@ -63,8 +63,7 @@ modelo = "gpt-6-luna"
 [roles.dueno]
 acciones = ["sin-rojo", "candados-ok"]
 
-# APPROVALS-TO-PM: a PR whose diff touches none of these zones merges with
-# the PM's `revisar ok` plus a green gate, without `aprobar:tecnica`.
+# Zones where only the supervisor or the owner signs.
 [firma]
 zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]

@@ -547,7 +547,10 @@ fn el_reencolado_exige_al_pm_o_al_po() {
     assert!(relay_engine_servicio::reencolar::dictamen(&criterio(Some(ACTOR))).is_ok());
     let e = relay_engine_servicio::reencolar::dictamen(&criterio(Some("dev-ajeno")))
         .expect_err("un tercero no reencola");
-    assert!(e.contains("solo el PM del pedido o el PO"), "{e}");
+    assert!(
+        e.contains("solo el dueño del pedido o el supervisor"),
+        "{e}"
+    );
 }
 
 /// Un rojo sin resultados (JUnit ausente: la corrida no juzgó ningún test)

@@ -1,14 +1,5 @@
 //! `relay dev_worktree entregar <root> --pedido ID --commit SHA [--regate MOTIVO] [--revisar] [--probar] [--completo]`
-//! (RUST-ENTREGAR-NATIVO): native port of `worktree/delivery.py::deliver`
-//! (+ `completar`). Every check runs in-process through relay-engine/gate/request; nothing shells to Python.
-//!
-//! Intentional deviations from the Python step (also listed in the ticket
-//! report): the AST frontera reconcile (`_conciliar_frontera`) has no native
-//! counterpart (`gate/boundary.py` stays Python until RUST-94), so the
-//! `inherited` receipt annotation is always empty and a new AST violation is
-//! caught one step later, at `registrar-pr` (`checks_registro` still runs
-//! `pr_boundary`). Usage errors answer in the native `uso:` style; the exit
-//! code stays 2 with the same «No retires manualmente» trailer.
+//! runs every delivery check in-process through relay-engine/gate/request.
 
 #![forbid(unsafe_code)]
 
@@ -247,7 +238,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            // REWORK-BASE-MAIN: a refused delivery pages its PM (rule,
+            // REWORK-BASE-MAIN: a refused delivery tells the supervisor (rule,
             // pedido, commit, expected base) instead of ending silent.
             // `--revisar`/`--probar` are the dev iterating, not a delivery,
             // so they stay quiet.

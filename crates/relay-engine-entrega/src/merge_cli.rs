@@ -36,7 +36,7 @@ fn resolver(m: &Mergear) -> Result<String, String> {
     let hallados = recibos::pedidos_de_pr(m.root, pr);
     if hallados.is_empty() {
         return Err(format!(
-            "PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM"
+            "PR #{pr} sin pedido: no hay retoque propio; crea el pedido"
         ));
     }
     match hallados.as_slice() {

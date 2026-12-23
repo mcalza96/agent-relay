@@ -1,4 +1,4 @@
-//! PRESUPUESTO-TOKENS (part A): tokens per dev intento and per PM per day.
+//! PRESUPUESTO-TOKENS (part A): tokens per dev intento and per mailbox per day.
 //!
 //! Read-only. The totals are summed on read from the harness store through
 //! the same `LectorTokens` the deployment measures use; nothing is written.
@@ -226,7 +226,7 @@ impl Informe {
                 num(percentil(&vals, 0.95))
             );
         }
-        s += "por PM y día (entrada / caché / salida)\n";
+        s += "por buzón y día (entrada / caché / salida)\n";
         if self.pm_dias.is_empty() {
             s += &format!("  {SIN}\n");
         }

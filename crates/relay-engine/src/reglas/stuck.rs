@@ -15,9 +15,9 @@ use crate::reglas::Mundo;
 ///
 /// `encolado` with no queue file behind it and `en_gate` with no live gate
 /// row and no green verdict become `descartado` with reason
-/// `atascado: <state> <timeout>` and one notice to the PM. A `lanzado`
+/// `atascado: <state> <timeout>` and one notice to the supervisor. A `lanzado`
 /// with a dead dev moves to `Caido` by event (status `sin_entrega`) after
-/// the short dead-dev grace instead of 6 h: with work on disk the PM gets
+/// the short dead-dev grace instead of 6 h: with work on disk the supervisor gets
 /// one `[encargo]` naming the rescued path and nothing is discarded
 /// (DEV-MUERTO-PRONTO, DEV-INTERRUMPIDO-CAIDO), with a clean tree the
 /// normal sweep notice goes out. The row keeps deriving from receipts, so
@@ -160,7 +160,7 @@ impl Regla for Stuck<'_> {
         let pm = pm_de(entry, datos, ctx.po).to_string();
         // DEV-INTERRUMPIDO-CAIDO: a dead `lanzado` past the grace moves to
         // `Caido` by event (status `sin_entrega`), never to a discard. With
-        // work on disk the PM gets one `[encargo]` naming the rescued path
+        // work on disk the supervisor gets one `[encargo]` naming the rescued path
         // and the mark silences later sweeps; with a clean tree the plain
         // `Caido` notice goes out. Both keep the worktree and branch; only
         // `target/` is freed, as in the manual discard.
@@ -382,7 +382,7 @@ impl Regla for Stuck<'_> {
             &pm,
             &ticket,
             Some("stuck"),
-            &crate::stuck::notice(&ticket, &id, &estado, &motivo),
+            &crate::stuck::notice(&ticket, &id, &estado, &motivo, ctx.inbox),
         );
         Ok(())
     }

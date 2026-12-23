@@ -13,8 +13,8 @@ Say which files the dev must read first, and which ones it must **not** read (hi
 - `path/to/test_file.py`: only the class `<TestX>`.
 - **New:** `path/to/test_new.py`.
 - The scope list is a hint, not a closed list: touch whatever the task needs. Name every path
-  the ticket did not ask for under `## Decisiones fuera del ticket`, with one line saying why; the PM compares
-  the diff with that section (step 5). Scope is judged by the criteria, not by the list.
+  the ticket did not ask for under `## Decisiones fuera del ticket`, with one line saying why; the supervisor
+  compares the diff with that section (step 5). Scope is judged by the criteria, not by the list.
 
 ## Tasks
 
@@ -31,7 +31,7 @@ Say which files the dev must read first, and which ones it must **not** read (hi
 
 ### T3 · Information only (don't change)
 
-- A question the PM needs answered. Answer it with a file and a line, or with «not found».
+- A question the supervisor needs answered. Answer it with a file and a line, or with «not found».
 
 ## Parts and STOP
 

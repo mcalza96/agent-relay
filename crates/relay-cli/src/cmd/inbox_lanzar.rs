@@ -169,10 +169,10 @@ pub fn run(args: &[String]) -> i32 {
     else {
         return crate::salida::uso(&relay_log::launch_usage());
     };
-    // A lane is a grouping, not an owner: --pm survives one stage as an
-    // accepted no-op and ROLES-SIN-PREFIJO-PM deletes it.
+    // A lane is a grouping, not an owner: --pm is accepted and
+    // ignored.
     if flags.contains_key("--pm") {
-        eprintln!("relay: --pm es obsoleto y se ignora (se borra en ROLES-SIN-PREFIJO-PM)");
+        eprintln!("relay: --pm es obsoleto y se ignora");
     }
     // A retry relaunches with a closed cause from the review list
     // (RETRY-CAUSA-REVISION): without `--causa` the previous request's

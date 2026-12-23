@@ -1,4 +1,4 @@
-// Un solo punto de resolución para JS (par de gestion.py).
+// Un solo punto de resolución para JS.
 // Lee AGENT_RELAY_GESTION / GESTION del entorno y la config del proyecto (gestion = "gestion").
 // Por defecto es la raíz del repo. Uso: raizGestion(repo) -> /abs/path
 import { readFileSync, existsSync } from "node:fs";

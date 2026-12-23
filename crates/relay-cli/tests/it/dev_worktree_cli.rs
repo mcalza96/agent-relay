@@ -153,7 +153,10 @@ fn mergear_is_native_and_refuses_without_request_or_owner_decision() {
     assert!(err.contains("indica --pedido o --pr"), "{err}");
     let (code, _, err) = relay(&["dev_worktree", "mergear", r, "--pr", "7"]);
     assert_eq!(code, 2, "{err}");
-    assert!(err.contains("crea el pedido con un PM"), "{err}");
+    assert!(
+        err.contains("sin pedido: no hay retoque propio; crea el pedido"),
+        "{err}"
+    );
     assert!(!err.contains("python"), "{err}");
 
     let cfg = root.join(".agent-relay");

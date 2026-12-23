@@ -1,7 +1,5 @@
-//! RUST-60: the launch checks of `dev_worktree` `prepare`, ported from
-//! `worktree/delivery.py` (`_exigir_fila_lanzable`,
-//! `_exigir_predecesores_cerrados`). Messages keep the Python wording: PMs
-//! read them in the launch notice.
+//! The launch checks of `dev_worktree` `prepare`. The supervisor reads their
+//! messages in the launch notice.
 
 #![forbid(unsafe_code)]
 

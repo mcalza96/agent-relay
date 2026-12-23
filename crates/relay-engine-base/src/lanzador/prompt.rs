@@ -153,7 +153,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
             ));
         }
         texto.push_str(
-            "\nSi al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] a tu PM.\n",
+            "\nSi al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] al supervisor.\n",
         );
     }
     let (id, dir, base) = (c.id, c.directorio, c.base);
@@ -187,22 +187,22 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     let accion_solo_lectura = match &reporte_existente {
         Some(f) => {
             let capital = format!("{}{}", f[..1].to_uppercase(), &f[1..]);
-            format!("{capital} y avísale a tu PM con su ruta")
+            format!("{capital} y avísale al supervisor con su ruta")
         }
-        None => "Escribe el reporte en gestión y avísale a tu PM con su ruta".to_string(),
+        None => "Escribe el reporte en gestión y avísale al supervisor con su ruta".to_string(),
     };
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
             "\n\nTicket de solo lectura ({id}): lee en {dir}, base {base}. \
              No hagas commit, push, PR, merge ni preview, y no edites el código. {accion_solo_lectura}; \
-             el PM lo verifica y cierra con:\n{cerrar}\n\
+             él lo verifica y cierra con:\n{cerrar}\n\
              Los stashes se comparten entre worktrees: no los uses.\n"
         )),
         None => texto.push_str(&format!(
             "\n\nEntrega aislada obligatoria ({id}): trabaja en {dir} sobre {rama}, base {base}. \
              El checkout principal es compartido. Haz commit de los archivos de tu ticket, {accion}:\n{entrega}\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
-             del reporte y el PO lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
+             del reporte y el supervisor lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
              Los stashes se comparten entre worktrees: no los uses.\n\
              Agrupa tu trabajo por turnos: lecturas, búsquedas y ediciones independientes van juntas en un mismo \
              turno, con llamadas en paralelo donde el harness lo permita.\n\

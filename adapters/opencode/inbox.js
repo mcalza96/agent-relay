@@ -1,4 +1,4 @@
-// opencode (v2) plugin: idle PM turns get their open commitments injected,
+// opencode (v2) plugin: idle mailbox turns get their open commitments injected,
 // and finished turns are measured. Install: `relay install` creates an
 // entrypoint; this implementation stays in the skill.
 //
@@ -93,7 +93,7 @@ function measure(root, sessionID, event, extra = "") {
     appendFileSync(join(root, TURN_END_LOG), linea, "utf8");
   } catch {}
 }
-// TURN-END-OPENCODE (owner 2026-12-09): an idle PM whose closing message
+// TURN-END-OPENCODE (owner 2026-12-09): an idle mailbox session whose closing message
 // promises work with nothing running keeps the turn. The core decides
 // (`relay turn-end` reads stdin JSON, no transcript_path); on
 // `decision: block` the reason is injected as a synthetic message, which the
@@ -220,7 +220,7 @@ return {
         // turn event; the core probes the harness store for the
         // compaction, runs `[mapa] compactacion` over the worktree diff,
         // records the delivery and prints the section (nothing when
-        // owed nothing). PM sessions get theirs through the wake anchor.
+        // owed nothing). Mailbox sessions get theirs through the wake anchor.
         // Fail-silent: a failed consulta never blocks the turn.
         const sesion = await api.session.get({ sessionID: req.sessionID }).catch(() => null);
         if (sesion?.parentID) {

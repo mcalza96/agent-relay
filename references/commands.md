@@ -9,7 +9,7 @@
 - `relay panel` — panel: live global view (native)
 - `relay medir` — mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]
 - `relay rendimiento` — read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]
-- `relay presupuesto` — tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]
+- `relay presupuesto` — tokens per dev intento and per mailbox per day (read-only): <gestion> [--dias N] [--json]
 - `relay metricas` — honest metrics of a management (native): <gestion> [--dias N] [--json]
 - `relay check_report` — report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]
 - `relay dist` — distribution (native): build|update|install

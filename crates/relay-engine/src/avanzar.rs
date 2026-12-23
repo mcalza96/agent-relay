@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! RUST-65 C: the motor pass over open receipts (port of `worktree/engine.py`).
+//! RUST-65 C: the motor pass over open receipts.
 //!
 //! Each open receipt of a project with `motor = true` gets the first rule that
 //! applies, in order (`integrar`, `registrar`, `resume`). The shared machinery
@@ -35,7 +35,7 @@ pub enum Falla {
         de: Value,
         motivo: String,
     },
-    /// A rejection: the PM must act.
+    /// A rejection: the supervisor must act.
     Error(String),
 }
 
@@ -209,7 +209,7 @@ pub fn seguimiento(
     let head = exc.get("commit").and_then(Value::as_str).unwrap_or("");
     let ticket = ticket_de(entry, datos, id).to_string();
     let texto = format!(
-        "[encargo] {ticket}: {id} sin acción del PM tras recordatorio ({regla}, commit {head}): {motivo}"
+        "[encargo] {ticket}: {id} sin acción tras recordatorio ({regla}, commit {head}): {motivo}"
     );
     let po = ctx.po.to_string();
     ctx.efectos
@@ -298,7 +298,7 @@ pub fn aplazar(
 pub const TOPE_LANZAMIENTO_S: f64 = 900.0;
 
 /// C3: `launching` claims without a session past `tope_s` are discarded with
-/// reason `launch failed`, one notice to their PM each. Returns the
+/// reason `launch failed`, one notice each. Returns the
 /// discarded ids. The decision is [`crate::reacciones::lanzamiento_vencido`];
 /// this only moves the queue stages and notifies.
 ///

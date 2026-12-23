@@ -25,7 +25,7 @@ decisions. This skill is tool-agnostic: any coding agent.
 - `relay panel` — panel: live global view (native)
 - `relay medir` — mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]
 - `relay rendimiento` — read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]
-- `relay presupuesto` — tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]
+- `relay presupuesto` — tokens per dev intento and per mailbox per day (read-only): <gestion> [--dias N] [--json]
 - `relay metricas` — honest metrics of a management (native): <gestion> [--dias N] [--json]
 - `relay check_report` — report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]
 - `relay dist` — distribution (native): build|update|install
@@ -135,7 +135,7 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | My PR merged by hand: close it out | `relay dev_worktree cerrar <inbox> --pedido <ID> --integrado <SHA> --sincronizar` | verifies idle session, integrated delivery and a green gate on the current SHA before removing worktree and branch |
 | A delivered pedido conflicts with main | `relay dev_worktree reubicar <inbox> --pedido <ID>` | merges `origin/main` in the pedido's own worktree; resolve there, `git add`, then repeat with `--continuar` (or `--abortar`). A clean merge needs none of this: the merge row integrates it |
 | Did the new skill get installed? | `relay skill_al_dia <buzon>` | the installed-skill freshness verdict for that mailbox; after an away merge, `relay skill_al_dia <buzon> --forzar` installs it without waiting for the next merge |
-| A session is idle and must hear about something | `relay wake <inbox> <buzon>` | manual wake: delivers the mailbox's pending notice and confirms the session turns busy (`--pm` targets the PM) |
+| A session is idle and must hear about something | `relay wake <inbox> <buzon>` | manual wake: delivers the mailbox's pending notice and confirms the session turns busy (`--pm` lists or changes the registered sessions) |
 | Post-merge reds since a date | `relay medir rojos-post-merge <gestion> --desde <FECHA>` | the post-merge red metrics of the management since that date (`--hasta`, `--json` available) |
 | Mailbox load since a date | `relay medir buzon <gestion> --rol <rol> --desde <FECHA>` | unread and pending counts for that rol's mailbox (`--buzon <B>` instead of `--rol`) |
 | Gate state in one line | `relay panel` | the live global view, including each gate's finished row over its exact commit |

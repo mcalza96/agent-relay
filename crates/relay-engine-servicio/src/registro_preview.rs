@@ -184,7 +184,7 @@ pub fn registrar_sin_preview(
     }
     let entry = lanzamiento::entrada(root, id, git)?;
     if previo.get("pr").is_none() {
-        return Err("el PM debe registrar-pr antes del preview".to_string());
+        return Err("falta registrar-pr antes del preview".to_string());
     }
     let numero = pr
         .or_else(|| previo.get("pr").and_then(Value::as_u64))
@@ -192,7 +192,7 @@ pub fn registrar_sin_preview(
     let mut datos = observar(&entry, &previo, numero, git, forja)?;
     let visto = datos.get("pr_head").cloned().unwrap_or(Value::Null);
     if previo.get("pr_head").is_some_and(|h| h != &visto) {
-        return Err("el head del PR cambió; el PM debe registrar-pr tras revisarlo".to_string());
+        return Err("el head del PR cambió; repite registrar-pr tras revisarlo".to_string());
     }
     datos.insert("preview".into(), Value::Null);
     datos.insert("preview_current".into(), json!(false));
