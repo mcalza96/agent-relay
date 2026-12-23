@@ -90,6 +90,14 @@ impl Stuck<'_> {
             }
             _ => {}
         }
+        // DEV-CAIDO-SE-REANUDA: the watcher's once-per-session cut mark
+        // (`relay_engine_base::lanzador::tick::sesion_reanudada`, the
+        // owner of `.reanudados`) — spent resume or refused, a dead
+        // marked session goes `Caido` in this same pass.
+        let sesion = texto_lleno(datos, "session")
+            .or_else(|| texto_lleno(entry, "session"))
+            .unwrap_or("");
+        let ya_reanudada = relay_engine_base::lanzador::tick::sesion_reanudada(&self.inbox, sesion);
         let decision = crate::stuck::decide(
             &crate::stuck::Input {
                 state: estado,
@@ -104,6 +112,7 @@ impl Stuck<'_> {
                 // VIGIA-SIN-FALSO-CAIDO: signs of life are probed below,
                 // only when the sweep would otherwise take the receipt.
                 recent_activity: false,
+                sesion_ya_reanudada: ya_reanudada,
                 started: Some(inicio),
                 attempt_cap_s: self.mundo.borrow().tope_intento_s(
                     texto_lleno(entry, "project")
@@ -121,7 +130,12 @@ impl Stuck<'_> {
         // long attempt that keeps committing is real progress. The probe
         // runs here, once per would-be sweep — never as a per-tick walk
         // over every dev.
-        if nombre == "lanzado" && self.mundo.borrow().recent_activity(entry, datos) {
+        // A spent cut resume (DEV-CAIDO-SE-REANUDA) skips this veto too:
+        // the cut's own recent writes are not a live dev.
+        if nombre == "lanzado"
+            && !(ya_reanudada && !vivo)
+            && self.mundo.borrow().recent_activity(entry, datos)
+        {
             None
         } else {
             Some((nombre.to_string(), decision))

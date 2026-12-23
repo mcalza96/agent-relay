@@ -387,3 +387,4 @@ status_md = { dueno = "relay_board::filas", marcas = ["\"STATUS.md\""] }
 gh_pulls = { dueno = "relay_git::github::pulls", marcas = ["pulls"] }
 delivery_json = { dueno = "relay_log::proyectar_recibo", marcas = ["\".delivery\""] }
 eventos_db = { dueno = "relay_log::esquema", marcas = ["\"eventos.db\""] }
+reanudados = { dueno = "relay_engine_base::lanzador::tick", marcas = ["\".reanudados\""] }

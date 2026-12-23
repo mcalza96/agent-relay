@@ -20,6 +20,9 @@
 // to `Caido` by event (status [`CAIDO_STATUS`]) instead of a discard: one
 // with work on disk is never discarded and the supervisor gets one `[encargo]`
 // naming the rescued path, a clean tree follows the normal sweep notice.
+// Exception (DEV-CAIDO-SE-REANUDA): a dead `lanzado` whose session already
+// spent its one watcher resume ([`Input::sesion_ya_reanudada`]) goes to
+// `Caido` at once, skipping both the grace and the recent-activity wait.
 #![forbid(unsafe_code)]
 
 use std::path::Path;
@@ -323,6 +326,12 @@ pub struct Input<'a> {
     /// dev showing these is working with a stale session record, never a
     /// dead dev: the sweep keeps its receipt however old.
     pub recent_activity: bool,
+    /// Whether this session already spent its one cut resume in the
+    /// watcher (DEV-CAIDO-SE-REANUDA: the `.reanudados` mark), the resume
+    /// refused or the resumed session ended again. Only gates a dead
+    /// `lanzado`: such a session goes `Caido` at once, with no grace and
+    /// no recent-activity wait, because its one resume is spent.
+    pub sesion_ya_reanudada: bool,
     /// Hard cap of one attempt (`[topes] intento_tope_s`, only gates a live
     /// `lanzado`): past it without recent signs of life the attempt fails
     /// instead of holding its slot forever (DEV-VIDA-INTENTO point 4).
@@ -361,6 +370,16 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     // would only misname it and send a second, wrong notice.
     if name == "lanzado" && (entregado_a_cola || input.gate_verdict == Some(GateVerdict::Red)) {
         return None;
+    }
+    // DEV-CAIDO-SE-REANUDA: a `lanzado` whose session already spent its
+    // one watcher resume (refused, or resumed and ended again without
+    // delivering) is a fallen dev now, in this same pass: neither the
+    // dead-dev grace nor recent worktree writes — the cut itself wrote
+    // those — keep it. The existing `Caido` path and its automatic retry
+    // take it from here. A resumed session that is alive again is not
+    // this case: it falls to the live branch below.
+    if name == "lanzado" && input.sesion_ya_reanudada && !input.session_alive {
+        return reason_for(name);
     }
     // VIGIA-SIN-FALSO-CAIDO: a `lanzado` showing recent signs of life is a
     // dev with a stale harness session, not a dead one. The watcher's cut

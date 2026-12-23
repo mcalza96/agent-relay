@@ -482,15 +482,59 @@ impl Vigia {
     /// cannot carry their output (the harness owns it), so it resumes the
     /// same session once, naming every command: the session lives again to
     /// receive the results and deliver. A command already resumed, by this
-    /// watcher or an earlier one, never repeats. Without background work
-    /// nothing changes: the request ends as before.
+    /// watcher or an earlier one, never repeats.
+    ///
+    /// Without background work (DEV-CAIDO-SE-REANUDA): a process that ended
+    /// while the pedido still waits on the dev is a cut turn, not a finish
+    /// — the CLI is already dead, so resuming the same session through the
+    /// shared service never puts two processes on it. It resumes once per
+    /// session, under the same `.reanudados` mark, telling the dev its
+    /// work stays in the worktree. The mark is written whether the harness
+    /// took the resume or refused it: a refused or second cut never
+    /// resumes again, and the sweep reads the mark to land `Caido` at once
+    /// instead of waiting out recent worktree activity. A pedido that no
+    /// longer waits (delivered, closed, stopped on purpose) never resumes.
     pub fn tras_fin(&mut self, o: &mut impl Ojos, vigilado: u32) {
-        let pendientes: Vec<Fondo> = o
-            .fondo(vigilado)
-            .into_iter()
+        let fondo = o.fondo(vigilado);
+        let pendientes: Vec<Fondo> = fondo
+            .iter()
             .filter(|fondo| !o.ya_reanudado(&fondo.clave))
+            .cloned()
             .collect();
         if pendientes.is_empty() {
+            // Background work that was already resumed never resumes a
+            // second time, not even as a cut turn.
+            if !fondo.is_empty() {
+                return;
+            }
+            if o.pedido_cerrado() {
+                return;
+            }
+            let clave = if self.sid.is_empty() {
+                format!("corte-pid:{vigilado}")
+            } else {
+                relay_engine_base::lanzador::tick::clave_corte(&self.sid)
+            };
+            if o.ya_reanudado(&clave) {
+                return;
+            }
+            let texto = "[reanudar] Tu turno se cortó: el proceso terminó \
+                 sin entregar y sin trabajo en segundo plano vivo. Tu \
+                 trabajo sigue en el worktree; retómalo y continúa hasta \
+                 entregar con dev_worktree entregar, o escribe [bloqueo] \
+                 al supervisor si falta algo.";
+            if o.reanudar(texto) {
+                o.marcar_reanudado(&clave);
+                o.registrar(0, "reanudado", "turno cortado sin trabajo en segundo plano");
+            } else {
+                o.marcar_reanudado(&clave);
+                o.registrar(
+                    0,
+                    "reanudado-rechazado",
+                    "turno cortado sin trabajo en segundo plano; \
+                     el harness no pudo reanudar la sesión",
+                );
+            }
             return;
         }
         let comandos: Vec<&str> = pendientes

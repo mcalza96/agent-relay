@@ -9,6 +9,33 @@ use crate::cupo::Tipo;
 
 /// Log of every tick, inside the launch queue.
 pub const TICK_LOG: &str = "tick.log";
+/// Sessions already resumed once by the watcher after their process
+/// ended (DEV-CAIDO-SE-REANUDA): one `clave_corte` per line, inside the
+/// launch queue. The sweep reads it through [`sesion_reanudada`] so a
+/// marked session that is dead again goes `Caido` at once.
+pub const REANUDADOS: &str = ".reanudados";
+
+/// The once-per-session mark of a cut turn: `corte:<sesion>`. The same
+/// `.reanudados` file carries the watcher's per-command marks
+/// (`pid:inicio`); this namespace never collides with them.
+#[must_use]
+pub fn clave_corte(sesion: &str) -> String {
+    format!("corte:{sesion}")
+}
+
+/// Whether the watcher already spent the one cut resume of `sesion`
+/// (resumed, or refused): the mark is written either way, so a second
+/// end of that session never resumes again. An empty session, a missing
+/// file or an unreadable line reads as never resumed.
+#[must_use]
+pub fn sesion_reanudada(root: &Path, sesion: &str) -> bool {
+    if sesion.is_empty() {
+        return false;
+    }
+    let clave = clave_corte(sesion);
+    std::fs::read_to_string(qdir(root).join(REANUDADOS))
+        .is_ok_and(|texto| texto.lines().any(|linea| linea.trim() == clave))
+}
 /// The tick lock file inside [`qdir`] (one tick at a time).
 pub const TICK_LOCK: &str = "lanzar.lock";
 /// Signature of the last «quota full» note. It lives on disk, not in memory.

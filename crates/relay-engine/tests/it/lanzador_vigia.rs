@@ -202,6 +202,7 @@ fn cli_vigilado(mata: bool) -> (Rc<Cell<bool>>, ProcesoFalso) {
 fn output_never_notices() {
     let mut o = Falso {
         escribe_hasta: i64::MAX,
+        pedido_ya_cerrado: true,
         ..Falso::default()
     };
     let mut p = dormido(600_000);
@@ -223,6 +224,7 @@ fn silence_is_logged_once_per_stretch_and_never_notified() {
     let mut o = Falso {
         escribe_hasta: 700_000,
         reanuda_en: 1_400_000,
+        pedido_ya_cerrado: true,
         ..Falso::default()
     };
     let mut p = dormido(2_600_000);
@@ -253,6 +255,7 @@ fn a_long_tool_is_reported_once() {
         reloj: 40 * 60_000,
         escribe_hasta: 0,
         tool: Some(("bash".into(), 0)),
+        pedido_ya_cerrado: true,
         ..Falso::default()
     };
     let mut p = dormido(o.reloj + 600_000);
@@ -386,10 +389,15 @@ fn a_shell_and_its_child_resume_once_with_all_commands() {
     assert_eq!(o.registro, vec!["reanudado 0", "reanudado 0"]);
 }
 
-/// Without background work the request ends as before: no resume, no line.
+/// Without background work and with the pedido no longer waiting
+/// (delivered, closed or stopped on purpose) the request ends as
+/// before: no resume, no line (DEV-CAIDO-SE-REANUDA point 1).
 #[test]
 fn a_turn_without_background_ends_as_before() {
-    let mut o = Falso::default();
+    let mut o = Falso {
+        pedido_ya_cerrado: true,
+        ..Falso::default()
+    };
     let mut p = dormido(1_000);
     sincronizar(&o, &mut p);
     Vigia::nuevo("ses_g", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
@@ -399,6 +407,89 @@ fn a_turn_without_background_ends_as_before() {
     );
     assert!(o.reanudado.is_empty());
     assert!(o.registro.is_empty());
+}
+
+/// DEV-CAIDO-SE-REANUDA point 1: a process that ends with no background
+/// work while the pedido still waits is a cut turn, not a finish: the
+/// same session resumes once (the CLI is already dead, so no second
+/// process attends it), the message names the cut, the worktree and
+/// delivering, and the once-per-session mark keeps a second watcher
+/// from resuming again.
+#[test]
+fn a_cut_turn_without_background_resumes_the_session_once() {
+    let mut o = Falso::default();
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_corte", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.reanudado.len(), 1, "{:?}", o.reanudado);
+    assert!(
+        o.reanudado[0].contains("se cortó")
+            && o.reanudado[0].contains("worktree")
+            && o.reanudado[0].contains("entregar"),
+        "{}",
+        o.reanudado[0]
+    );
+    assert_eq!(o.vivo_al_reanudar.len(), 1, "una sola reanudación");
+    assert!(
+        o.reanudados.contains("corte:ses_corte"),
+        "{:?}",
+        o.reanudados
+    );
+    assert_eq!(o.registro, vec!["reanudado 0"]);
+    // A second watcher over the same cut session: the mark holds it to once.
+    let mut p2 = dormido(1_000);
+    sincronizar(&o, &mut p2);
+    Vigia::nuevo("ses_corte", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p2,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.reanudado.len(), 1);
+    assert_eq!(o.vivo_al_reanudar.len(), 1);
+}
+
+/// DEV-CAIDO-SE-REANUDA points 2-3: a harness-refused cut resume is
+/// marked anyway — it is the session's one resume, spent — so no later
+/// watcher retries it; the sweep reads the mark and lands `Caido` in
+/// that same pass (see `stuck`).
+#[test]
+fn a_refused_cut_resume_marks_the_session_and_never_retries() {
+    let mut o = Falso {
+        rehusar: true,
+        ..Falso::default()
+    };
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_rechazo", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert!(o.reanudado.is_empty());
+    assert_eq!(
+        o.vivo_al_reanudar.len(),
+        1,
+        "un solo intento: {:?}",
+        o.vivo_al_reanudar
+    );
+    assert!(
+        o.reanudados.contains("corte:ses_rechazo"),
+        "{:?}",
+        o.reanudados
+    );
+    assert_eq!(o.registro, vec!["reanudado-rechazado 0"]);
+    let mut p2 = dormido(1_000);
+    sincronizar(&o, &mut p2);
+    Vigia::nuevo("ses_rechazo", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p2,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.vivo_al_reanudar.len(), 1, "sin reintento tras el rechazo");
 }
 
 /// A refused resume is not marked: the next watcher tries again.
