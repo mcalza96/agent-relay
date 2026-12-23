@@ -898,7 +898,7 @@ pub const DIFF_MAX_CHARS: usize = 4000;
 pub const SECCION_DIFF: &str = "## Diff contra main";
 
 /// Prefix of the fail-open line when the delivery diff is omitted.
-const DIFF_SIN_REVISAR: &str = "Diff no revisado:";
+pub const DIFF_SIN_REVISAR: &str = "Diff no revisado:";
 
 /// What one delivery-diff run measured.
 #[derive(Debug, Clone, PartialEq, Eq)]

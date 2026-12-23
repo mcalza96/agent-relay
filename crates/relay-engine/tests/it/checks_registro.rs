@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::git::run as git;
-use relay_engine_servicio::checks_registro::{exigir, huerfanos_de, Contexto, AVISO_MARCA};
+use relay_engine_servicio::checks_registro::{
+    exigir, huerfanos_de, Contexto, PrevioVerde, AVISO_MARCA,
+};
 use relay_git::arbol::GitCli;
 use std::path::Path;
 
@@ -32,7 +34,106 @@ fn contexto<'a>(head: &'a str, inbox: &'a Path) -> Contexto<'a> {
             libre_gb: f64::INFINITY,
             min_gb: 0.0,
         },
+        previo: None,
     }
+}
+
+/// The mcview-shaped check the reuse recognizes: fail-open diff whose
+/// run leaves `marca` behind, so a test can tell whether it ran at all.
+fn check_con_marca(marca: &Path) -> String {
+    // No comillas simples: el fragmento viaja entre comillas simples del toml.
+    format!(
+        "mcview --json --diff \"$GATE_BASE\" || true; touch {}",
+        marca.display()
+    )
+}
+
+fn previo_para(head: &str, check: &str, base: &str) -> PrevioVerde {
+    PrevioVerde {
+        arbol: head.to_string(),
+        base: base.to_string(),
+        checks: vec![check.to_string()],
+        verde: true,
+    }
+}
+
+#[test]
+fn previo_verde_del_mismo_arbol_no_repites_el_control() {
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
+    let inbox = tempfile::tempdir().unwrap();
+    let marca = inbox.path().join("corrio");
+    let check = check_con_marca(&marca);
+    let (d, head) = proyecto(&format!("'{check}'"));
+    let mut c = contexto(&head, inbox.path());
+    c.base = &head;
+    c.previo = Some(previo_para(&head, &check, &head));
+    assert_eq!(exigir(d.path(), &GitCli, &c), Ok(()));
+    assert!(!marca.exists(), "el control no vuelve a correr");
+}
+
+#[test]
+fn previo_de_otro_arbol_corre_el_control() {
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
+    let inbox = tempfile::tempdir().unwrap();
+    let marca = inbox.path().join("corrio");
+    let check = check_con_marca(&marca);
+    let (d, head) = proyecto(&format!("'{check}'"));
+    let mut c = contexto(&head, inbox.path());
+    c.base = &head;
+    let mut p = previo_para(&head, &check, &head);
+    p.arbol = "otro-arbol".to_string();
+    c.previo = Some(p);
+    assert_eq!(exigir(d.path(), &GitCli, &c), Ok(()));
+    assert!(marca.exists(), "árbol distinto: el control corre");
+}
+
+#[test]
+fn previo_con_otra_configuracion_corre_el_control() {
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
+    let inbox = tempfile::tempdir().unwrap();
+    let marca = inbox.path().join("corrio");
+    let check = check_con_marca(&marca);
+    let (d, head) = proyecto(&format!("'{check}'"));
+    let mut c = contexto(&head, inbox.path());
+    c.base = &head;
+    let mut p = previo_para(&head, &check, &head);
+    p.checks = Vec::new();
+    c.previo = Some(p);
+    assert_eq!(exigir(d.path(), &GitCli, &c), Ok(()));
+    assert!(marca.exists(), "configuración distinta: el control corre");
+}
+
+#[test]
+fn previo_con_otra_base_corre_el_control() {
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
+    let inbox = tempfile::tempdir().unwrap();
+    let marca = inbox.path().join("corrio");
+    let check = check_con_marca(&marca);
+    let (d, head) = proyecto(&format!("'{check}'"));
+    let mut c = contexto(&head, inbox.path());
+    c.base = &head;
+    let mut p = previo_para(&head, &check, &head);
+    p.base = "otra-base".to_string();
+    c.previo = Some(p);
+    assert_eq!(exigir(d.path(), &GitCli, &c), Ok(()));
+    assert!(marca.exists(), "base distinta: el control corre");
+}
+
+#[test]
+fn previo_rojo_corre_el_control_y_sigue_bloqueando() {
+    let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot();
+    let inbox = tempfile::tempdir().unwrap();
+    let marca = inbox.path().join("corrio");
+    let check = format!("{}; exit 1", check_con_marca(&marca));
+    let (d, head) = proyecto(&format!("'{check}'"));
+    let mut c = contexto(&head, inbox.path());
+    c.base = &head;
+    let mut p = previo_para(&head, &check, &head);
+    p.verde = false;
+    c.previo = Some(p);
+    let e = exigir(d.path(), &GitCli, &c).unwrap_err();
+    assert!(marca.exists(), "resultado rojo: el control corre");
+    assert!(e.contains("en rojo"), "{e}");
 }
 
 #[test]

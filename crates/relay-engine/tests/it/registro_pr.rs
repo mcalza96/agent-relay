@@ -416,3 +416,169 @@ fn a_retry_reusing_the_pr_registers_without_a_manual_push() {
         "la rama de la PR quedó en el commit registrado, sin push a mano"
     );
 }
+
+/// Forge double that counts every `api` route it is asked for.
+struct ForjaContadora {
+    base: FakeGitHub,
+    rutas: std::cell::RefCell<Vec<String>>,
+}
+
+impl relay_core::GitHub for ForjaContadora {
+    fn repo_visto(&self, repo: &str) -> Result<String, String> {
+        self.base.repo_visto(repo)
+    }
+    fn nombre_forja(&self, repo: &str) -> Result<String, String> {
+        self.base.nombre_forja(repo)
+    }
+    fn api(&self, repo: &str, ruta: &str) -> Result<String, String> {
+        self.rutas.borrow_mut().push(ruta.to_string());
+        self.base.api(repo, ruta)
+    }
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String> {
+        self.base.pr_view(repo, number)
+    }
+    fn crear_pr(
+        &mut self,
+        repo: &str,
+        base: &str,
+        head: &str,
+        titulo: &str,
+        cuerpo: &str,
+    ) -> Result<u64, String> {
+        self.base.crear_pr(repo, base, head, titulo, cuerpo)
+    }
+    fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
+        self.base.cerrar_pr(repo, numero, comentario)
+    }
+    fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String> {
+        self.base.comentar(repo, numero, texto)
+    }
+}
+
+/// Point 4: the registration photo reads `pulls/7` once; the only other
+/// read is the kept re-read after the tree checks (the head may have
+/// moved meanwhile), for exactly two reads in a clean registration.
+#[test]
+fn registration_reads_the_pr_twice_only_for_the_final_reread() {
+    let c = caso();
+    let mut gh = ForjaContadora {
+        base: forja(&c.head),
+        rutas: std::cell::RefCell::new(Vec::new()),
+    };
+    let r = correr(&c, &c.head, &mut gh);
+    assert!(r.is_ok(), "{r:?}");
+    let rutas = gh.rutas.borrow();
+    let lecturas = rutas
+        .iter()
+        .filter(|ruta| *ruta == "repos/o/app/pulls/7")
+        .count();
+    assert_eq!(lecturas, 2, "lecturas de pulls/7: {rutas:?}");
+    assert!(
+        rutas
+            .iter()
+            .any(|ruta| ruta == "repos/o/app/pulls?state=open&base=main&per_page=100"),
+        "el listado de abiertas sigue una vez: {rutas:?}"
+    );
+}
+
+/// Declares `checks` in the fixture's head (committed on the PR branch,
+/// receipt moved to the new head), like `con_commit_maquina`.
+fn con_checks(c: &mut Caso, checks: &str) {
+    let git = relay_core::testkit::repo::git::run;
+    git(&c.project, &["checkout", "-q", "dev/T-1"]);
+    let ruta = c.project.join(".agent-relay/proyecto.toml");
+    let texto = std::fs::read_to_string(&ruta).unwrap();
+    std::fs::write(&ruta, format!("{texto}checks_registro = [{checks}]\n")).unwrap();
+    git(&c.project, &["commit", "-qam", "checks"]);
+    c.head = git(&c.project, &["rev-parse", "HEAD"]);
+    git(&c.project, &["checkout", "-q", "main"]);
+    let rec = c.root.join(".lanzar/T-1.delivery");
+    let mut v: Value = serde_json::from_str(std::fs::read_to_string(&rec).unwrap().trim()).unwrap();
+    v["commit"] = json!(c.head);
+    std::fs::write(&rec, format!("{v}\n")).unwrap();
+}
+
+/// The ticket report `entregar` would leave: delivered SHA line plus
+/// the mcview diff section (body or fail-open line).
+fn reporte_con_diff(c: &Caso, cuerpo: &str) {
+    con_reporte(
+        c,
+        "MOTOR-X",
+        Some(&format!(
+            "# MOTOR-X\n\n**SHA entregado:** `{}`\n\n## Diff contra main\n\n{}\n\n## Criterios\n\n",
+            &c.head[..12],
+            cuerpo
+        )),
+    );
+}
+
+/// Points 2-3: with the delivery's diff over this same tree in the
+/// report, the mcview check does not run again; absent, fail-open, or
+/// another tree's report lets it run.
+#[test]
+fn previo_de_entrega_evita_repetir_el_diff_mcview() {
+    let marca = |c: &Caso| c.root.join("corrio-check");
+    let check = |c: &Caso| {
+        format!(
+            "'mcview --json --diff \"$GATE_BASE\" || true; touch {}'",
+            marca(c).display()
+        )
+    };
+
+    // Mismo árbol, entrega verde en el reporte: no corre, registra igual.
+    let mut c = caso();
+    {
+        let chk = check(&c);
+        con_checks(&mut c, &chk);
+    }
+    reporte_con_diff(&c, "símbolos nuevos: ninguno");
+    let mut gh = forja(&c.head);
+    let r = correr(&c, &c.head, &mut gh);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        r.unwrap().get("pr").and_then(Value::as_u64),
+        Some(7),
+        "el registro queda igual"
+    );
+    assert!(!marca(&c).exists(), "el diff no vuelve a correr");
+
+    // Reporte ausente: corre.
+    let mut c = caso();
+    {
+        let chk = check(&c);
+        con_checks(&mut c, &chk);
+    }
+    con_reporte(&c, "MOTOR-X", None);
+    let mut gh = forja(&c.head);
+    assert!(correr(&c, &c.head, &mut gh).is_ok());
+    assert!(marca(&c).exists(), "sin resultado: el control corre");
+
+    // Sección fail-open (resultado rojo/ilegible): corre.
+    let mut c = caso();
+    {
+        let chk = check(&c);
+        con_checks(&mut c, &chk);
+    }
+    reporte_con_diff(&c, "Diff no revisado: motivo=vacio");
+    let mut gh = forja(&c.head);
+    assert!(correr(&c, &c.head, &mut gh).is_ok());
+    assert!(marca(&c).exists(), "diff no revisado: el control corre");
+
+    // Reporte de otro árbol: corre.
+    let mut c = caso();
+    {
+        let chk = check(&c);
+        con_checks(&mut c, &chk);
+    }
+    con_reporte(
+        &c,
+        "MOTOR-X",
+        Some(&format!(
+            "# MOTOR-X\n\n**SHA entregado:** `{}`\n\n## Diff contra main\n\ncuerpo\n",
+            &c.main[..12]
+        )),
+    );
+    let mut gh = forja(&c.head);
+    assert!(correr(&c, &c.head, &mut gh).is_ok());
+    assert!(marca(&c).exists(), "otro árbol: el control corre");
+}
