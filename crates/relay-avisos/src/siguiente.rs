@@ -1,14 +1,13 @@
 //! The next action of a commitment, from facts (COMPROMISO C4).
 //!
 //! One pure function, [`siguiente`], replaces the per-producer texts and
-//! closing rules of `terminados`, `pr_quieta` and the merge
+//! closing rules of `pr_quieta` and the merge
 //! alarms: each producer only ensures the object's commitment and merges
 //! its fact into [`Hechos`]; the commitments pass (and `turn_end`) renders
 //! the action [`siguiente`] derives. Rows carry the merged facts as JSON in
 //! `compromiso.hechos`, so the pass needs no producer state.
 //!
-//! Priority is fixed: a dev-idle push first (the dev rung sets it), then an
-//! alarm's own text, then a finished dev with no delivery, then a quiet PR,
+//! Priority is fixed: an alarm's own text first, then a quiet PR,
 //! and finally the generic debt of the object (a ticket still owed, a PR still
 //! open, or a plain question).
 
@@ -22,15 +21,10 @@ use crate::ruteo::es_sistema;
 /// whenever another producer ensures the same commitment.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Hechos {
-    /// A dev session ended without delivering its ticket.
-    pub finished_dev: Option<FinishedDev>,
     /// An open PR has been quiet past its window with this next step.
     pub quiet_pr: Option<QuietPr>,
     /// A merge alarm already worded its notice; the action is that text.
     pub alarm: Option<String>,
-    /// Set only by the pass for the dev rung (push `done` of `of`); never
-    /// stored by producers.
-    pub dev_idle_push: Option<DevIdlePush>,
     /// The ticket's live pedido carries `retenido` with this motive: the
     /// explicit wait the drain pass syncs from the receipts projection
     /// (COMPROMISO-RETENIDO). While present the commitment neither reminds
@@ -55,26 +49,6 @@ pub struct Hechos {
     pub espera_gate: Option<String>,
 }
 
-/// A dev that ended without delivering: the evidence the launcher read,
-/// already classified (the sentence is assembled here, in one place).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct FinishedDev {
-    /// Ticket (or request) name the notice opens with.
-    pub name: String,
-    /// «terminó sin entregar», «terminó con trabajo sin `entregar`», …
-    pub phrase: String,
-    /// «sin commits (causa)» or «commits abc1234 …».
-    pub evidence: String,
-    /// Harness session id.
-    pub session: String,
-    /// A reported board row exists for the ticket.
-    pub reported: bool,
-    /// Last session message, as read by the evidence reader.
-    pub last_message: String,
-    /// Hanging-job note (« Job … sin cierre …»), empty when none.
-    pub hanging_note: String,
-}
-
 /// One quiet-PR step: which PR, on which head, waiting on whom.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QuietPr {
@@ -90,32 +64,19 @@ pub struct QuietPr {
     pub quiet_minutes: f64,
 }
 
-/// The dev rung asking for push number `done` of `of` (pass-computed).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DevIdlePush {
-    pub done: i64,
-    pub of: u64,
-}
-
 impl Hechos {
     /// Whether no producer fact is present.
     #[must_use]
     pub fn vacio(&self) -> bool {
-        self.finished_dev.is_none()
-            && self.quiet_pr.is_none()
+        self.quiet_pr.is_none()
             && self.alarm.is_none()
-            && self.dev_idle_push.is_none()
             && self.retenido.is_none()
             && self.waiting_po.is_none()
             && self.espera_gate.is_none()
     }
 
     /// Merge another producer's facts: each present field wins.
-    /// `dev_idle_push` is pass state and is never merged into storage.
     pub fn merge(&mut self, other: &Hechos) {
-        if other.finished_dev.is_some() {
-            self.finished_dev.clone_from(&other.finished_dev);
-        }
         if other.quiet_pr.is_some() {
             self.quiet_pr.clone_from(&other.quiet_pr);
         }
@@ -636,16 +597,12 @@ pub enum Accion {
     /// The ticket waits on an explicit decision: its live pedido carries
     /// `retenido`. The commitment stays open but pushes nothing.
     Retenido { ticket: String, motivo: String },
-    /// Dev rung: push the idle dev (its `done`-th of `of` pushes).
-    DevIdlePush { ticket: String, done: i64, of: u64 },
     /// A merge alarm already worded the next step.
     Alarm(String),
     /// The object waits on the PO (signature, merge, or the holder's open
     /// `[bloqueo]` to the PO): the commitment stays in `compromiso mios`
     /// but pushes nothing to its holder.
     WaitingPo { detalle: String },
-    /// A dev ended without delivering: verify and close or send back.
-    DevFinished { finished: FinishedDev },
     /// A quiet PR: register, sign or merge, per its step.
     QuietPr(QuietPr),
     /// The ticket's delivered pedido waits in the gate queue (`gate`):
@@ -676,13 +633,6 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
             motivo: motivo.clone(),
         };
     }
-    if let Some(push) = &hechos.dev_idle_push {
-        return Accion::DevIdlePush {
-            ticket: ticket_de(objeto),
-            done: push.done,
-            of: push.of,
-        };
-    }
     if let Some(alarm) = &hechos.alarm {
         return Accion::Alarm(alarm.clone());
     }
@@ -695,11 +645,6 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
         return Accion::WaitingGate {
             ticket: ticket_de(objeto),
             gate: gate.clone(),
-        };
-    }
-    if let Some(finished) = &hechos.finished_dev {
-        return Accion::DevFinished {
-            finished: finished.clone(),
         };
     }
     if let Some(quiet) = &hechos.quiet_pr {
@@ -787,12 +732,6 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
                 quieto = e.quieto_desde(),
             )
         }
-        Accion::DevIdlePush { ticket, done, of } => format!(
-            "[encargo] Tu turno terminó sin entregar {ticket}. Si el trabajo está listo, \
-             entrégalo ahora con `dev_worktree entregar` como dice tu prompt. Si algo \
-             te traba, escríbelo en el reporte y entrega lo que tengas. \
-             Reanudación {done} de {of}."
-        ),
         Accion::Alarm(alarm) => alarm.clone(),
         Accion::WaitingPo { detalle } => format!(
             "[encargo] {objeto}: espera al PO ({detalle}); el compromiso sigue \
@@ -800,17 +739,6 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
              cuando el objeto avanza. (--objeto {objeto})",
             objeto = e.objeto.as_deref().unwrap_or(&e.id),
             para = e.para,
-        ),
-        Accion::DevFinished { finished } => format!(
-            "[encargo] {name} {phrase}: {evidence} | session {session} | reported: {reported} \
-             | último mensaje: {last}. Verifica y cierra o devuelve.{hanging}",
-            name = finished.name,
-            phrase = finished.phrase,
-            evidence = finished.evidence,
-            session = finished.session,
-            reported = if finished.reported { "sí" } else { "no" },
-            last = finished.last_message,
-            hanging = finished.hanging_note,
         ),
         Accion::QuietPr(q) => {
             let corto = q.head.get(..12).unwrap_or(&q.head);

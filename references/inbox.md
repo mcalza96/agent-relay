@@ -266,24 +266,15 @@ Never pause by stopping the sweep (`launchctl bootout`): `guard.js` blocks it. W
 sessions failed to wake and were never reported, and the owner had to notice it by hand an hour
 later.
 
-The sweep deletes what already served its purpose (`opencode session delete`): the one-shot
-dev that `reap_finished` already processed (in `.aviso-dev`, idle, with a parent or launched by
-`relay inbox lanzar`) and the session replaced by a newer one of the same mailbox (idle, with no
-unprocessed children, and current in no other mailbox). Each deletion is a line in `.wakes.log`;
-The motor does it natively; there is no dry-run entry point.
-
 ## The supervisor never waits on its dev
 
-The supervisor launches a dev and goes on with other work. It does not poll. Every minute the
-motor checks: for each dev session in `inbox/.lanzar/log` that finished in the last 30 minutes
-and did not run `relay inbox send --to <su buzón>`, the session that owns the pedido gets one
-`[encargo]` from `lanzador`: «<ticket> terminó y entregó sin avisarte» (a commit, a `reported`
-row, or the expected report) or «terminó sin entregar», with the commits and the session id. That
-wakes it. A dev that did write to its mailbox gets no second message. Commits are read from the
-output of `git commit` only, and «wrote to its mailbox» means a shell call that ran
-`relay inbox send --to <buzón>`, not a file that mentions it.
+The supervisor launches a dev and goes on with other work. It does not poll. Each launched dev has
+a watcher: when its turn closes without a delivery and it stays silent, the watcher resumes the
+session, and if that does not work it sends one `[bloqueo]` naming the pedido and the dev's last
+text. The commitments pass writes nothing to the dev: after `n_dev` terms (`[compromiso]`) idle
+and undelivered, the ticket's commitment moves to the supervisor, who hears about it a term later.
 
-Para nuevos devs aislados, el aviso exige un recibo `.delivery` válido con commit del encargo:
+Una entrega exige un recibo `.delivery` válido con commit del encargo:
 ni una fila reported ni enviar un mensaje sustituyen esa entrega. El supervisor recibe el
 directorio, pedido y SHA para verificar. El PO presenta localhost, hace merge y retira
 preview/worktree con `relay dev_worktree cerrar` (ver `pr-preview.md`). El barrido

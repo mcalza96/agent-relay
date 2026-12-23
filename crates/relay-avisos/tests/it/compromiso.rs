@@ -779,16 +779,6 @@ fn the_pass_closes_a_green_gate_test_commitment_without_a_message() {
     );
 }
 
-#[test]
-fn the_pass_lines_name_the_mailbox_to_wake() {
-    use relay_avisos::terminados;
-    assert_eq!(
-        terminados::avisado("PM-x ses_1 dev T-1: aviso lanzador"),
-        Some("PM-x")
-    );
-    assert_eq!(terminados::avisado("PM-x ses_1 dev T-1: otra cosa"), None);
-}
-
 /// Executor with `n_arriba = 1`: the first counted push already climbs.
 struct ArribaUnaVez;
 

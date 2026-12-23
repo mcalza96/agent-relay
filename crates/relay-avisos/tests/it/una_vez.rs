@@ -388,7 +388,7 @@ proptest! {
     // shares one migrated store and writes without fsync, and vacuous
     // sequences are rejected before any pass; the passes that remain are
     // dominated by product sweeps outside this criterion (mailbox bounce,
-    // commitments, finished devs), which this ticket describes but does
+    // commitments), which this ticket describes but does
     // not change. Reducing the accepted cases was the last lever left,
     // and 32 still measured over the 5 s target on the dev machine.
     #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]

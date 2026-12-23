@@ -1331,3 +1331,46 @@ fn un_rojo_heredado_de_main_no_relanza() {
     );
     assert!(cola(&c).is_empty(), "{:?}", cola(&c));
 }
+
+/// AVISO-DESCARTE-FALSO: a returned predecessor whose rework is on its way
+/// reads `superseded` on its receipt but is not discarded for the order that
+/// waits on it. A return nobody relaunches is.
+#[test]
+fn a_returned_predecessor_with_its_rework_on_the_way_is_not_discarded() {
+    use relay_engine::launch_check::{rechazo_de_pedido, Rechazo};
+    let discarded = |cause: Option<ReturnCause>| {
+        let c = caso();
+        std::fs::write(
+            c.gestion.join("epic-x/STATUS.md"),
+            "| Ticket | PM | Depende | Estado | Nota | Archivo | Actualizado |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T | PM-x | — | pending | — | — | — |\n\
+             | D | PM-x | depende: T | pending | — | — | — |\n",
+        )
+        .unwrap();
+        en_cola_de_merge(&c);
+        revisado(&c, "inverso", 2, 2);
+        devuelto(&c, cause, &motivo_revision());
+        assert_eq!(estado(&c), "Devuelto");
+        // The receipt text a return leaves (`revisar_aplicar`).
+        relay_log::conectar(&relay_log::ruta_db(&c.root))
+            .unwrap()
+            .execute(
+                "UPDATE recibos SET datos = json_set(datos, '$.status', 'superseded')",
+                [],
+            )
+            .unwrap();
+        match rechazo_de_pedido(&c.gestion, "D--1", Some("D"), false) {
+            Some(Rechazo::Abiertos {
+                abiertas,
+                descartadas,
+            }) => {
+                assert_eq!(abiertas, ["T"], "D keeps waiting on T");
+                descartadas
+            }
+            otro => panic!("D waits on T: {otro:?}"),
+        }
+    };
+    assert!(discarded(Some(ReturnCause::Review)).is_empty());
+    assert_eq!(discarded(None), ["T"]);
+}

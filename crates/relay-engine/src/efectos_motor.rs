@@ -99,10 +99,6 @@ fn otra_viva_de_la_pr(raiz: &Path, pedido: &str, pr: u64, proyecto: &str) -> boo
 }
 
 impl Ejecutor for EfectosMotor<'_> {
-    /// The one liveness owner (VIVEZA-RESTO): see [`sesion_viva`].
-    fn dev_vivo(&self, registro: &Value) -> bool {
-        sesion_viva(self.raiz, registro)
-    }
     fn buzon_de_rol(&self, rol: &str) -> Option<String> {
         relay_config::buzon_de_rol_en(self.raiz, rol)
     }
@@ -490,7 +486,7 @@ fn pm_de_filas(
 /// COMPROMISO C3: whether the holder `buzon` is gone. A `dev-` holder is
 /// gone when no live launch record stands behind it and no queued request
 /// waits for its ticket; a dev whose session sits idle on a launched,
-/// undelivered request is the dev rung's push, not a disappearance. Any
+/// undelivered request is the dev rung's wait, not a disappearance. Any
 /// other mailbox exists only as a role mailbox (from the project
 /// registry) or a registered PM session; without a PM registry no PM
 /// mailbox can be told from a ghost, so PM mailboxes pass (the same
@@ -521,8 +517,8 @@ fn titular_con(raiz: &Path, buzon: &str, l: &Lecturas<'_>) -> Titular {
 /// A live (not processed, not terminal) launch record of `ticket` whose
 /// receipt still says launched, whose session the harness sees idle and
 /// whose dev no longer lives ([`sesion_viva`]): an idle session with its
-/// recorded process still running is working (a background command), not
-/// waiting for the dev rung's push (VIVEZA-INACTIVA-NO-ES-MUERTA).
+/// recorded process still running is working (a background command), so the
+/// dev rung does not count it (VIVEZA-INACTIVA-NO-ES-MUERTA).
 fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     use crate::destinatario::es_terminal;
     use crate::destinatario_envio::estado_recibo;
@@ -763,7 +759,7 @@ mod tests {
     /// DEV-VIDA-INTENTO, caso medido (M-19873/M-6973): a reviewer's session
     /// registered beside the pedido is neither the dev's life nor its death.
     /// Before the fix the idle reviewer read as an idle, undelivered dev (a
-    /// false `IdleSinEntrega` push) and the busy one kept the ticket alive.
+    /// false `IdleSinEntrega`) and the busy one kept the ticket alive.
     #[test]
     fn un_revisor_junto_al_pedido_no_cuenta_como_vida_ni_muerte_del_dev() {
         use relay_avisos::compromiso::{Situacion, Titular};

@@ -3,49 +3,19 @@
 //! the pass pushes that single action.
 #![allow(clippy::expect_used)]
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::evidencia::{Sesiones, Turno};
-use relay_avisos::siguiente::{
-    hechos_de, huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr,
-};
-use relay_avisos::terminados::{pasar_terminados, Buzones};
+use relay_avisos::siguiente::{hechos_de, huella, siguiente, texto, Accion, Hechos, QuietPr};
 use relay_core::epoch_of;
-use relay_harness::sesion::Estado;
 use relay_notify::mailbox::Mailbox;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
 
-fn finished() -> FinishedDev {
-    FinishedDev {
-        name: "B".to_string(),
-        phrase: "terminó sin entregar".to_string(),
-        evidence: "sin commits (sesión muerta sin commits observables)".to_string(),
-        session: "ses_1".to_string(),
-        reported: false,
-        last_message: "sin mensaje".to_string(),
-        hanging_note: String::new(),
-    }
-}
-
 #[test]
 fn siguiente_maps_each_fact_to_its_action() {
     let ticket = Some("ticket:B");
-    assert_eq!(
-        siguiente(
-            ticket,
-            &Hechos {
-                finished_dev: Some(finished()),
-                ..Hechos::default()
-            }
-        ),
-        Accion::DevFinished {
-            finished: finished()
-        }
-    );
     assert_eq!(
         siguiente(
             Some("pr:5@h2"),
@@ -81,9 +51,8 @@ fn siguiente_maps_each_fact_to_its_action() {
 }
 
 #[test]
-fn siguiente_priority_is_alarm_then_finished_dev_then_quiet_pr() {
+fn siguiente_priority_is_alarm_then_quiet_pr() {
     let hechos = Hechos {
-        finished_dev: Some(finished()),
         quiet_pr: Some(QuietPr {
             pr: 5,
             head: "h2".to_string(),
@@ -100,30 +69,14 @@ fn siguiente_priority_is_alarm_then_finished_dev_then_quiet_pr() {
         Accion::Alarm("[bloqueo] #5 merge rojo".to_string()),
         "the alarm's own text wins"
     );
-    let solo_dev = Hechos {
+    let quiet = Hechos {
         alarm: None,
         ..hechos
     };
-    assert!(
-        matches!(
-            siguiente(Some("ticket:B"), &solo_dev),
-            Accion::DevFinished { .. }
-        ),
-        "the finished dev beats the quiet PR"
-    );
-    let con_dev_idle = Hechos {
-        dev_idle_push: Some(DevIdlePush { done: 1, of: 2 }),
-        ..solo_dev
-    };
-    assert_eq!(
-        siguiente(Some("ticket:B"), &con_dev_idle),
-        Accion::DevIdlePush {
-            ticket: "B".to_string(),
-            done: 1,
-            of: 2,
-        },
-        "the dev rung's own push wins on a dev holder"
-    );
+    assert!(matches!(
+        siguiente(Some("ticket:B"), &quiet),
+        Accion::QuietPr(_)
+    ));
 }
 
 #[test]
@@ -152,21 +105,6 @@ fn texto_renders_the_action_the_producers_used_to_word() {
     assert!(quieta.contains("--objeto pr:5"), "{quieta}");
     assert!(quieta.contains("gate en rojo"), "{quieta}");
     assert!(quieta.contains("5 min"), "{quieta}");
-
-    let dev = texto(
-        &siguiente(
-            Some("ticket:B"),
-            &Hechos {
-                dev_idle_push: Some(DevIdlePush { done: 1, of: 2 }),
-                ..Hechos::default()
-            },
-        ),
-        &fila,
-        "inbox",
-        "claude",
-    );
-    assert!(dev.contains("Tu turno terminó sin entregar B"), "{dev}");
-    assert!(dev.contains("Reanudación 1 de 2"), "{dev}");
 }
 
 #[test]
@@ -199,10 +137,11 @@ fn waiting_gate_is_a_quiet_wait() {
     assert_eq!(base.espera_gate.as_deref(), Some("G-3926"));
 }
 
-/// Rows stored with the retired `stuck` fact are still read: every other
-/// fact is kept and the action follows from them.
+/// Rows stored with retired facts (`stuck`, `finished_dev`,
+/// `dev_idle_push`) are still read: every other fact is kept and the
+/// action follows from them.
 #[test]
-fn an_old_row_with_stuck_is_read_with_its_other_facts() {
+fn an_old_row_with_retired_facts_is_read_with_its_other_facts() {
     let row = |hechos: &str| {
         let mut fila =
             relay_avisos::siguiente::fila_sintetica("PM-x", "lanzables", CUANDO, Some("ticket:B"));
@@ -221,7 +160,7 @@ fn an_old_row_with_stuck_is_read_with_its_other_facts() {
         ));
         assert_eq!(alone, Hechos::default(), "{stuck}");
         let with_more = row(&format!(
-            r#"{{"stuck":{stuck},"alarm":"[bloqueo] #5","espera_gate":"G-1"}}"#
+            r#"{{"stuck":{stuck},"finished_dev":{{"name":"B"}},"alarm":"[bloqueo] #5","espera_gate":"G-1"}}"#
         ));
         assert_eq!(with_more.alarm.as_deref(), Some("[bloqueo] #5"), "{stuck}");
         assert_eq!(with_more.espera_gate.as_deref(), Some("G-1"), "{stuck}");
@@ -272,27 +211,6 @@ impl Ejecutor for Tecnica {
         f64::INFINITY
     }
     fn despertar(&self, _: &str) {}
-}
-
-#[derive(Default)]
-struct SesionesFalsas {
-    estados: HashMap<String, Estado>,
-}
-
-impl Sesiones for SesionesFalsas {
-    fn estado(&self, sesion: &str) -> Option<Estado> {
-        self.estados.get(sesion).copied()
-    }
-    fn turno(&self, sesion: &str) -> Turno {
-        let _ = sesion;
-        Turno::default()
-    }
-    fn commits(&self, _sesion: &str) -> Vec<String> {
-        Vec::new()
-    }
-    fn trabajo(&self, _sesion: &str) -> Option<(String, i64)> {
-        None
-    }
 }
 
 fn textos(inbox: &Path, buzon: &str) -> Vec<String> {
@@ -983,11 +901,11 @@ fn gate_row_other_ticket_does_not_silence() {
     assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
 }
 
-/// Criterion 2: the same ticket with an alarm and a finished dev produces ONE
+/// Criterion 2: the same ticket with an alarm and a quiet PR produces ONE
 /// commitment (held by the PM) whose merged facts drive one `siguiente`
 /// action — never two compromiso.
 #[test]
-fn alarm_and_finished_dev_ensure_one_commitment_with_one_action() {
+fn alarm_and_quiet_pr_ensure_one_commitment_with_one_action() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
@@ -1013,22 +931,31 @@ fn alarm_and_finished_dev_ensure_one_commitment_with_one_action() {
     )
     .expect("alarm commitment");
 
-    // Producer 2 (terminados): the dev of B ended without delivering.
-    std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
-    std::fs::write(
-        inbox.join(".lanzar").join("log"),
-        "{\"session\":\"ses_1\",\"pm\":\"PM-x\",\"ticket\":\"B\",\"id\":\"B--PM-x--1\"}\n",
+    // Producer 2: a quiet PR of the same ticket.
+    let quiet = relay_avisos::compromiso::asegurar_compromiso(
+        &base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder: "PM-x",
+            message_id: "B--PM-x--2",
+            sender: "motor",
+            when: CUANDO,
+            object: "ticket:B",
+            origin: "pr-quieta",
+            facts: &Hechos {
+                quiet_pr: Some(QuietPr {
+                    pr: 5,
+                    head: "h2".to_string(),
+                    ticket: "B".to_string(),
+                    request_id: "B--PM-x--1".to_string(),
+                    step: "gate-rojo".to_string(),
+                    quiet_minutes: 5.0,
+                }),
+                ..Hechos::default()
+            },
+        },
     )
-    .expect("launch log");
-    let mut sesiones = SesionesFalsas::default();
-    sesiones.estados.insert("ses_1".to_string(), Estado::Muerta);
-    let ahora_ms = t0 * 1000;
-    let mut buzones = Buzones {
-        base: &base,
-        raiz: inbox,
-    };
-    let avisos = pasar_terminados(&base, inbox, ahora_ms, &sesiones, &|_| false, &mut buzones);
-    assert_eq!(avisos.len(), 1, "{avisos:?}");
+    .expect("quiet PR commitment");
+    assert!(!quiet.is_new, "the commitment already stood");
 
     // One commitment; both facts merged on the row.
     let rows = relay_log::compromiso::abiertos(&base).expect("rows");
@@ -1041,7 +968,7 @@ fn alarm_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert_eq!(rows[0].objeto.as_deref(), Some("ticket:B"));
     let hechos = rows[0].hechos.clone().expect("merged facts");
     assert!(hechos.contains("merge rojo"), "{hechos}");
-    assert!(hechos.contains("finished_dev"), "{hechos}");
+    assert!(hechos.contains("gate-rojo"), "{hechos}");
     assert_eq!(
         textos(inbox, "PM-x").len(),
         0,
@@ -1054,7 +981,7 @@ fn alarm_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert_eq!(pm.len(), 1, "{pm:?}");
     assert!(pm[0].contains("B: merge rojo"), "{}", pm[0]);
     assert!(
-        !pm[0].contains("terminó sin entregar"),
+        !pm[0].contains("quieta sin hecho nuevo"),
         "one action per push, not one per producer: {}",
         pm[0]
     );

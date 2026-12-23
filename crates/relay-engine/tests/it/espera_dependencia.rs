@@ -318,3 +318,32 @@ fn a_delivery_after_a_discarded_attempt_is_not_a_discard() {
         "the latest attempt is a delivery, not a discard"
     );
 }
+
+/// AVISO-DESCARTE-FALSO: a duplicate order of A is discarded while its other
+/// order still runs: nothing to decide. Once that one is discarded too, one
+/// decision goes out, once.
+#[test]
+fn a_discarded_duplicate_asks_only_when_no_other_order_is_open() {
+    let m = mundo();
+    let id = encolar_b(&m);
+    let abierto = "A--PM-x--20261220000000-1";
+    std::fs::write(
+        m.root.join(".lanzar/log"),
+        format!(
+            "{}\n",
+            serde_json::json!({"id": abierto, "ticket": "A", "pm": "PM-x", "session": "ses-1"})
+        ),
+    )
+    .unwrap();
+    recibo_con(&m.root, abierto, "A", "lanzado");
+    recibo_con(&m.root, "A--PM-x--20261220010000-2", "A", "discarded");
+    assert!(decidir(&m, &id), "A still runs: B waits");
+    assert!(
+        mensajes(&m.root, "PO").is_empty(),
+        "the other order of A is open"
+    );
+    recibo_con(&m.root, abierto, "A", "discarded");
+    assert!(decidir(&m, &id), "no order of A is left: B stays queued");
+    assert!(decidir(&m, &id));
+    assert_eq!(mensajes(&m.root, "PO").len(), 1, "one decision, once");
+}

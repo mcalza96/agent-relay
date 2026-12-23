@@ -177,6 +177,8 @@ mod skill_al_dia;
 mod status;
 #[path = "cmd/status_escrituras.rs"]
 mod status_escrituras;
+#[path = "cmd/texto_usuario.rs"]
+mod texto_usuario;
 mod tiempos;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;

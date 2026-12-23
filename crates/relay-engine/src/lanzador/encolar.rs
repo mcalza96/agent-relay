@@ -790,7 +790,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         let _ = std::fs::remove_file(qd.join(format!("{uniq}.json.blocked")));
     }
     // COMPROMISO C3: launching a dev opens its `ticket:` commitment, held
-    // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
+    // by the dev mailbox and asked by the PM. The ladder's dev rung times
     // it while it sits idle; a second launch for the same ticket dedups
     // on the open row.
     abrir_compromiso_dev(&root, q.ticket, q.sender.unwrap_or("lanzador"), &uniq);

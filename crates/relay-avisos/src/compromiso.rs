@@ -20,8 +20,8 @@ use crate::ruteo::{es_sistema, etiqueta};
 /// Term before the reminder; the escalations come at two and four terms.
 pub use relay_log::compromiso::PLAZO_SECS;
 
-/// Pushes the dev rung sends before the dev's commitment closes and the
-/// PM's takes over (COMPROMISO C3).
+/// Terms the dev rung finds its dev idle before the dev's commitment closes
+/// and the supervisor's takes over (COMPROMISO C3).
 pub const N_DEV: u64 = 2;
 
 /// Identical fingerprint pushes with no progress before the pass climbs
@@ -29,14 +29,14 @@ pub const N_DEV: u64 = 2;
 pub const N_ARRIBA: u64 = 3;
 
 /// Ladder terms of a project (`[compromiso]` in `proyecto.toml`, COMPROMISO
-/// C3/C4): the quiet term between pushes, how many times the dev rung
-/// pushes, and how many identical pushes climb one rung. Absent table,
+/// C3/C4): the quiet term between pushes, how many idle terms the
+/// dev rung waits, and how many identical pushes climb one rung. Absent table,
 /// today's values rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Compromiso {
     /// Seconds of quiet between two pushes of the same rung.
     pub plazo_secs: i64,
-    /// Pushes the dev rung allows itself before escalating to the PM.
+    /// Idle terms the dev rung waits before handing over to the supervisor.
     pub n_dev: u64,
     /// Same-fingerprint pushes that climb one rung instead of repeating.
     pub n_arriba: u64,
@@ -103,7 +103,7 @@ pub enum Titular {
     /// Reachable: busy, queued, or a role/PM mailbox that exists.
     Existe,
     /// A dev holder whose session sits idle without delivering: the dev
-    /// rung pushes it («terminaste sin entregar»).
+    /// rung counts its terms and then hands over to the supervisor.
     IdleSinEntrega,
     /// Nobody there: the dev ended for good, or the mailbox belongs to no
     /// role and no registered PM.

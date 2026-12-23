@@ -1,10 +1,10 @@
-//! COMPROMISO C3: the dev resume is the dev rung of the commitments
-//! ladder. An idle dev holder gets up to `n_dev` pushes («tu turno terminó
-//! sin entregar»); past that its commitment closes «titular terminado»
-//! and the PM's commitment on the same ticket takes the progress and the
+//! COMPROMISO C3: the dev rung of the commitments ladder. The watcher
+//! resumes an idle dev; the rung writes nothing to it and counts `n_dev`
+//! idle terms, then closes its commitment «titular terminado» and the
+//! supervisor's commitment on the same ticket takes the progress and the
 //! push. A holder nobody can reach (finished dev, mailbox of no role and
 //! no registered PM) closes the same way, without ever reaching the
-//! owner, and the ticket stays owed by its PM.
+//! owner, and the ticket stays owed.
 #![allow(clippy::expect_used)]
 
 use std::cell::RefCell;
@@ -76,16 +76,17 @@ fn cierre_de(base: &rusqlite::Connection, para: &str, id: &str) -> Option<String
 }
 
 #[test]
-fn an_idle_dev_gets_n_dev_pushes_then_the_pm_takes_over() {
+fn an_idle_dev_is_never_written_to_and_the_supervisor_takes_over_once() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
-    let mundo = Mundo::con_titular("dev-T", Titular::IdleSinEntrega);
+    let mut mundo = Mundo::con_titular("dev-T", Titular::Existe);
+    mundo.pm = Some("claude".to_string());
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     relay_log::compromiso::abrir(
         &base,
         "dev-T",
-        "T--PM-x--1",
-        "PM-x",
+        "T--1",
+        "lanzador",
         ABIERTA,
         Some("ticket:T"),
         relay_log::compromiso::PLAZO_SECS,
@@ -94,75 +95,45 @@ fn an_idle_dev_gets_n_dev_pushes_then_the_pm_takes_over() {
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let pasa = |t: i64| pasar(&base, inbox, t, &mundo, &|_: &str| false).expect("pass");
 
-    pasa(t0 + PLAZO_SECS - 60);
-    assert!(textos(inbox, "dev-T").is_empty(), "pushed inside the term");
+    // Hours of work in the background count nothing towards the handover.
+    pasa(t0 + 9 * PLAZO_SECS);
+    mundo
+        .titulares
+        .borrow_mut()
+        .insert("dev-T".to_string(), Titular::IdleSinEntrega);
+    let idle = t0 + 10 * PLAZO_SECS;
+    for t in [idle, idle + 60, idle + PLAZO_SECS] {
+        pasa(t);
+        assert_eq!(cierre_de(&base, "dev-T", "T--1"), None, "handed over early");
+    }
 
-    pasa(t0 + PLAZO_SECS);
-    let dev = textos(inbox, "dev-T");
-    assert_eq!(dev.len(), 1, "{dev:?}");
-    assert!(
-        dev[0].contains("Tu turno terminó sin entregar T"),
-        "{}",
-        dev[0]
-    );
-    assert!(dev[0].contains("Reanudación 1 de 2"), "{}", dev[0]);
-    assert!(textos(inbox, "PM-x").is_empty(), "the PM hears nothing yet");
-
-    pasa(t0 + PLAZO_SECS + 60);
+    pasa(idle + 2 * PLAZO_SECS);
     assert_eq!(
-        textos(inbox, "dev-T").len(),
-        1,
-        "the push restarts the clock"
-    );
-
-    pasa(t0 + 2 * PLAZO_SECS);
-    let dev = textos(inbox, "dev-T");
-    assert_eq!(dev.len(), 2, "{dev:?}");
-    assert!(dev[1].contains("Reanudación 2 de 2"), "{}", dev[1]);
-    assert!(textos(inbox, "PM-x").is_empty(), "the PM hears nothing yet");
-    assert!(textos(inbox, "claude").is_empty(), "escalated in vain");
-
-    pasa(t0 + 3 * PLAZO_SECS);
-    assert_eq!(
-        cierre_de(&base, "dev-T", "T--PM-x--1").as_deref(),
+        cierre_de(&base, "dev-T", "T--1").as_deref(),
         Some("titular terminado"),
-        "past n_dev the dev commitment closes"
+        "past n_dev idle terms the dev commitment closes"
     );
-    assert_eq!(textos(inbox, "dev-T").len(), 2, "no third push");
     assert!(
-        relay_log::compromiso::abierta_en(&base, "PM-x", "ticket:T")
-            .expect("pm row")
+        relay_log::compromiso::abierta_en(&base, "claude", "ticket:T")
+            .expect("supervisor row")
             .is_some(),
-        "the ticket stays owed by its PM"
-    );
-    assert!(
-        textos(inbox, "PM-x").is_empty(),
-        "the PM push comes a term after the progress"
-    );
-
-    pasa(t0 + 4 * PLAZO_SECS);
-    let pm = textos(inbox, "PM-x");
-    assert_eq!(pm.len(), 1, "one PM push: {pm:?}");
-    assert!(
-        pm[0].contains("el ticket T sigue sin integrarse"),
-        "{}",
-        pm[0]
-    );
-    assert!(
-        pm[0].contains("Lánzalo, recórtalo") && pm[0].contains("dropped"),
-        "{}",
-        pm[0]
+        "the supervisor owes the ticket"
     );
     assert!(
         textos(inbox, "claude").is_empty(),
-        "the owner was told at the PM's first term"
+        "the push comes a term after the handover"
     );
+
+    pasa(idle + 3 * PLAZO_SECS);
+    pasa(idle + 3 * PLAZO_SECS + 60);
+    let supervisor = textos(inbox, "claude");
+    assert_eq!(supervisor.len(), 1, "one handover: {supervisor:?}");
     assert!(
-        relay_log::compromiso::abierta_en(&base, "PM-x", "ticket:T")
-            .expect("pm row")
-            .is_some(),
-        "the PM commitment closed at its push"
+        supervisor[0].contains("el ticket T sigue sin integrarse"),
+        "{}",
+        supervisor[0]
     );
+    assert!(textos(inbox, "dev-T").is_empty(), "wrote to the dev");
 }
 
 #[test]

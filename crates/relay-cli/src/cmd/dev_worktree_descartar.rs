@@ -755,10 +755,6 @@ mod pruebas {
                 include_str!("../../../relay-harness/src/sesion.rs"),
             ),
             (
-                "crates/relay-avisos/src/limpieza.rs",
-                include_str!("../../../relay-avisos/src/limpieza.rs"),
-            ),
-            (
                 "crates/relay-dist/src/firma.rs",
                 include_str!("../../../relay-dist/src/firma.rs"),
             ),
