@@ -1,7 +1,7 @@
 # Plan attack: blind adversarial review before execution
 
 A plan written by one agent carries that agent's blind spots into every card. The cheapest time
-to find a design defect is before any card is assigned: a defect found in the plan costs an edit.
+to find a design defect is before any ticket is launched: a defect found in the plan costs an edit.
 Found after execution, it costs redoing phases.
 
 ## When to run it (and when not)
@@ -19,7 +19,7 @@ their noise distracts. When in doubt, run a single front (logic).
 
 ## Process
 
-1. **Plan v1** is written, and its cards are created **unassigned**. The author does not mark the
+1. **Plan v1** is written, and its tickets are written but **not launched**. The author does not mark the
    plan «approved»: the attackers read the file, and the author does not approve its own plan.
 2. **Four blind attackers in parallel**, one front each, each with a bounded portion of the plan.
    They get the plan file, the real use context (who uses the result, what happens if it is
@@ -37,7 +37,7 @@ their noise distracts. When in doubt, run a single front (logic).
    attacker is not told the sections are fixes. Fixes to a single measurement need only the
    author's own re-check against the source. Cap: **two rounds**; anything still open is declared
    in the plan, not attacked in a loop.
-6. **Human approval**, then cards are assigned.
+6. **Human approval**, then the tickets are launched.
 
 When the plan produces a source of truth, add a final attack card on the finished set as well.
 

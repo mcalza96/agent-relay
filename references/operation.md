@@ -67,16 +67,12 @@ nuevo en el reporte (que `entregar` exige citar) y ejecuta
 `relay dev_worktree entregar <inbox> --pedido <id> --commit <sha>` desde el worktree. Los rechazos
 por el código del dev los maneja el motor como rework.
 
-## Two ways to run the board
+## How the board runs
 
-- **Board mode**: a kanban tool spawns devs from cards. Read `references/board-mode.md`. The most
-  important rule is that **assigning a card is starting it**.
-- **File mode**: tickets are `.md` files, the board is `STATUS.md`, and each dev session starts
-  from a `TO:` prompt. The human launches it, or the supervisor queues it for the runtime's
-  launcher (`relay inbox lanzar`, opencode adapter: at most 10 devs per machine). Read
-  `references/file-mode.md`. Use it when tests and evaluation sets matter more than automation.
-
-Both modes share everything below.
+Tickets are `.md` files, the board is `STATUS.md`, and each dev session starts from a `TO:` prompt.
+The human launches it, or the supervisor queues it for the runtime's launcher
+(`relay inbox lanzar`, opencode adapter: at most 10 devs per machine). Read
+`references/file-mode.md`.
 
 ## Project config: what goes where
 
@@ -222,7 +218,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | Path | What it holds |
 |---|---|
 | `references/file-mode.md` | `STATUS.md`, tickets, lanes, claims |
-| `references/board-mode.md` | Running with a kanban tool that spawns agents |
 | `references/evidence.md` | Report format and the supervisor's verification procedure |
 | `references/gates.md` | Changing gates without overfitting, hidden sets, evaluators |
 | `references/commands.md` | Lista generada de todos los comandos de `relay`, con su grupo (uso diario e internos) |
@@ -250,7 +245,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `relay wake` | Wakes an idle session on new mail, by hand (`relay wake <inbox> <buzón>`) or with `--pm`; the motor otherwise |
 | `relay lanzar` | The launcher: starts queued dev sessions with `opencode run`, up to 10 per machine, and tells the supervisor when one fails |
 | `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12), and subagents posing as a mailbox role or as a dev |
-| `references/hermes-kanban/` | Board mode with Hermes kanban |
 
 ## Historia
 
