@@ -10,7 +10,7 @@ use std::path::Path;
 
 use proptest::prelude::*;
 use relay_engine::avanzar::{
-    pasar, pm_de, vence_seguimiento, Contexto, Efectos, Falla, Proyecto, Regla, FINAL,
+    pasar, pm_de, vence_seguimiento, Contexto, Efectos, Falla, Proyecto, Regla,
 };
 use serde_json::{json, Value};
 
@@ -136,7 +136,7 @@ proptest! {
             }
             let d = &efe.recibo;
             let estado = d.get("status").and_then(Value::as_str).unwrap_or("");
-            prop_assert!(!FINAL.contains(&estado));
+            prop_assert!(!relay_log::consultas::es_final(estado));
             // Owner: the PM of the request, the PO as fallback.
             prop_assert!(!pm_de(&entry, d, "claude").is_empty());
             if let Some(e) = d.get("espera").filter(|e| !e.is_null()) {

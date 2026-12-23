@@ -81,9 +81,11 @@ pub(crate) fn derivacion<D: Diffs>(
     Derivacion::Abierta
 }
 
-/// Receipt states without delivery: never an `entrega`.
-pub(crate) fn es_sin_entrega(estado: &str) -> bool {
-    matches!(estado, "descartado" | "superseded" | "dropped")
+/// Final receipt states without delivery, in any spelling: never an
+/// `entrega`.
+#[must_use]
+pub fn es_sin_entrega(estado: &str) -> bool {
+    relay_log::consultas::es_final(estado) && relay_log::consultas::normalizar(estado) != "closed"
 }
 
 /// `en_main`: closed receipt, or its commit merged into the repo main.

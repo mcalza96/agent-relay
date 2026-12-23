@@ -208,19 +208,14 @@ pub fn borrar_rama_si_libre(
         .map_err(|e| e.to_string())
 }
 
-/// Receipts that no longer hold anything, for [`pedidos_vivos`].
-const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
-
 /// Requests whose receipts still hold a branch (`branch_guard._motivo_pedido_vivo`):
-/// every receipt but the terminal ones. The one gather every retire path
-/// consults before deleting a branch.
+/// every receipt but those that ended without a delivery. The one gather
+/// every retire path consults before deleting a branch.
 pub fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
     let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
     relay_log::receipts_with_path_at(root)
         .into_iter()
-        .filter(|(_, _, d)| {
-            !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
-        })
+        .filter(|(_, _, d)| !relay_engine::proyeccion::tickets::es_sin_entrega(texto(d, "status")))
         .map(|(pid, _, d)| PedidoVivo {
             pid,
             branch: campo(&d, "branch"),

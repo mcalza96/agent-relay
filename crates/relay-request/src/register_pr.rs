@@ -11,8 +11,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A live launch with no receipt yet counts as alive (`SIN_ENTREGA` + `None`).
-const SIN_ENTREGA: [&str; 3] = ["discarded", "superseded", "dropped"];
 /// Statuses whose PR is retired for good: a returned round (`superseded`)
 /// keeps the ticket's PR; these never do.
 const RETIRED: [&str; 3] = ["discarded", "dropped", "closed"];
@@ -308,11 +306,9 @@ pub fn exigir_unica(
             )));
         }
         if let Some(pedido) = ajena.pedido.clone() {
-            if ajena
-                .estado
-                .as_deref()
-                .is_some_and(|e| SIN_ENTREGA.contains(&relay_log::consultas::normalizar(e)))
-            {
+            if ajena.estado.as_deref().is_some_and(|e| {
+                relay_log::consultas::es_final(e) && relay_log::consultas::normalizar(e) != "closed"
+            }) {
                 cierres.push(DecisionAjenas::Supersede {
                     pr: ajena.numero,
                     pedido,

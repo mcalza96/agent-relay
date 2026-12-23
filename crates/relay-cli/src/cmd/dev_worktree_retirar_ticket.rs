@@ -18,7 +18,6 @@ pub fn uso() -> String {
 
 /// Not a delivery yet: retired with the ticket. Any other non-final state stays.
 const SIN_ENTREGAR: [&str; 4] = ["encolado", "lanzado", "blocked", "sin_entrega"];
-const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 
 /// Retires every undelivered request of `ticket` with a closed `cause`; idempotent.
 pub fn retirar_ticket(
@@ -49,7 +48,7 @@ pub fn retirar_ticket(
             continue;
         }
         match estado(id) {
-            Some(s) if FINAL.contains(&relay_log::consultas::normalizar(s.as_str())) => {}
+            Some(s) if relay_log::consultas::es_final(&s) => {}
             Some(s) if !SIN_ENTREGAR.contains(&relay_log::consultas::normalizar(s.as_str())) => {
                 conservados.push(id.into())
             }
@@ -91,12 +90,7 @@ fn recibo_terminal_de(root: &Path, dir: &Path) -> Option<(String, Value)> {
             texto(d, "directory") == dir.to_string_lossy()
                 || (pid == nombre && texto(d, "directory").is_empty())
         })
-        .filter(|(_, _, d)| {
-            matches!(
-                relay_log::consultas::normalizar(texto(d, "status")),
-                "closed" | "discarded" | "superseded" | "dropped"
-            )
-        })
+        .filter(|(_, _, d)| relay_log::consultas::es_final(texto(d, "status")))
         .map(|(pid, _, d)| (pid, d))
 }
 

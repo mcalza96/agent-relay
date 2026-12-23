@@ -628,10 +628,7 @@ impl Mundo for MundoReal<'_> {
             celda
                 .split_whitespace()
                 .next()
-                .filter(|w| {
-                    ["discarded", "superseded", "dropped"]
-                        .contains(&relay_log::consultas::normalizar(w))
-                })
+                .filter(|w| relay_engine::proyeccion::tickets::es_sin_entrega(w))
                 .map(str::to_string)
         })
     }

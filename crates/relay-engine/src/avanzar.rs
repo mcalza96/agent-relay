@@ -23,8 +23,6 @@ pub const TOPE_TRANSITORIO: u64 = 3;
 pub const REVISION_MERGE_S: f64 = 600.0;
 /// Notice marks cleared with the exception.
 pub const MARCAS_AVISO: [&str; 3] = ["avisado_ts", "recordado_ts", "escalado_ts"];
-/// Final receipt states: the motor never touches them.
-pub const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 /// Receipt mark of the no-project notice: present once the PO was told.
 pub const MARCA_SIN_PROJECT: &str = "sin_project";
 
@@ -527,8 +525,7 @@ pub fn pasar(
             }
             continue;
         };
-        if texto_lleno(&datos, "status")
-            .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
+        if texto_lleno(&datos, "status").is_some_and(relay_log::consultas::es_final)
             || datos
                 .get("retenido")
                 .is_some_and(|r| r.as_bool().unwrap_or(true))
