@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-12-CONFIG.md\")"
----
-id=RUST-12-CONFIG clase=mejora depende=RUST-10-CORE-TIPOS
-es_bug=false

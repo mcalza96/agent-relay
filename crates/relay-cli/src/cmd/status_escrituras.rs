@@ -261,11 +261,11 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
         return 2;
     }
     // Dependencies declared in the ticket body (`**Depends on:**` /
-    // `**Deps:**` / `**Depende de:**`, read by the one ticket parser):
+    // `**Deps:**` / `**Depende de:**`, read by the one ticket reader):
     // without an argument they fill the column, with a different
     // argument the alta is refused naming both lists.
     let texto_ticket = std::fs::read_to_string(&candidatas[0]).unwrap_or_default();
-    let del_cuerpo = match relay_rules::ticket::Ticket::deps_declaradas(&texto_ticket) {
+    let del_cuerpo = match relay_rules::ticket::deps_declaradas(&texto_ticket) {
         None => None,
         Some(declaradas) => match mando::deps_de_argumento(&ticket, &declaradas.join(",")) {
             Ok(ids) => Some(ids),

@@ -65,21 +65,11 @@ pub fn ui(pr: u64, declarado: &str, recibos: &[Value]) -> Option<bool> {
     }
 }
 
-/// `request.candados` as a direct call: the live `candados_ok`
-/// authorization — the explicit one, or the one registered over the
-/// head. Fail closed: an old receipt without the head never inherits.
-pub fn candados(
-    pr: u64,
-    explicito: Option<&str>,
-    head: Option<&str>,
-    recibos: &[Value],
-) -> Option<String> {
-    candados_en(pr, explicito, head, recibos, &|_| false)
-}
-
-/// [`candados`] with the signature's inheritance rule: a seal fixed on
-/// another head covers `head` when `misma` says the merged tree is the same
-/// (a clean sync with main keeps the authorization, like the signature).
+/// The live `candados_ok` authorization: the explicit one, or the one
+/// registered over the head. A seal fixed on another head covers `head` when
+/// `misma` says the merged tree is the same (a clean sync with main keeps
+/// the authorization, like the signature). Fail closed: an old receipt
+/// without the head never inherits.
 pub fn candados_en(
     pr: u64,
     explicito: Option<&str>,

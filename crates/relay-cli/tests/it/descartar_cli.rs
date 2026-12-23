@@ -200,7 +200,7 @@ fn an_encolado_stub_without_a_worktree_is_discarded() {
     drop(base);
     let puerto = SinHarness;
     assert_eq!(
-        relay_engine::lanzador::encolar::abierto(&m.root, "TK-1", false, &puerto),
+        relay_engine::lanzador::encolar::abierto_sin(&m.root, "TK-1", false, &puerto, None),
         Some(ID.to_string()),
         "el pedido encolado retiene el ticket"
     );
@@ -217,7 +217,7 @@ fn an_encolado_stub_without_a_worktree_is_discarded() {
         Some("discarded")
     );
     assert_eq!(
-        relay_engine::lanzador::encolar::abierto(&m.root, "TK-1", false, &puerto),
+        relay_engine::lanzador::encolar::abierto_sin(&m.root, "TK-1", false, &puerto, None),
         None,
         "tras el descarte el ticket se puede lanzar de nuevo"
     );

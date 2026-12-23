@@ -2180,10 +2180,8 @@ dependencies = [
 name = "relay-rules"
 version = "0.3.0"
 dependencies = [
- "insta",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "toml",
 ]
 

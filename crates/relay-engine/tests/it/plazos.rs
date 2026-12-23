@@ -190,10 +190,8 @@ fn paridad_aviso() {
         firmas: Vec<String>,
         reporte: &'a str,
         decisiones: Option<&'a str>,
-        atrasada: Option<&'a str>,
         token: &'a str,
         alcance: &'a str,
-        mirar: Option<&'a str>,
     }
     let comun: HashMap<&str, Caso> = HashMap::from([
         (
@@ -202,10 +200,8 @@ fn paridad_aviso() {
                 firmas: vec!["PM-uno".to_string()],
                 reporte: "/r/rep.txt",
                 decisiones: None,
-                atrasada: None,
                 token: "tok",
                 alcance: "alc",
-                mirar: None,
             },
         ),
         (
@@ -214,22 +210,8 @@ fn paridad_aviso() {
                 firmas: vec!["PM-uno".to_string(), "PM-dos".to_string()],
                 reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
                 decisiones: Some("cambia el alcance del pedido sin pasar por el ticket"),
-                atrasada: Some("atrasada 3 dias"),
                 token: "tok",
                 alcance: "alcance-largo",
-                mirar: None,
-            },
-        ),
-        (
-            "mirar",
-            Caso {
-                firmas: vec!["PM-uno".to_string()],
-                reporte: "/r/rep.txt",
-                decisiones: Some("fuera de ticket"),
-                atrasada: None,
-                token: "tok",
-                alcance: "alc",
-                mirar: Some("la decision X"),
             },
         ),
         (
@@ -244,15 +226,13 @@ fn paridad_aviso() {
                 decisiones: Some(
                     "cambia el alcance del pedido sin pasar por el ticket y mueve la fecha",
                 ),
-                atrasada: Some("atrasada 12 dias"),
                 token: "tok",
                 alcance: "alcance-muy-largo-que-se-recorta-primero",
-                mirar: None,
             },
         ),
     ]);
     let filas: Vec<Value> = f["filas"].as_array().expect("filas").clone();
-    for caso in ["corto", "largo", "mirar", "sin_fila", "recorte"] {
+    for caso in ["corto", "largo", "sin_fila", "recorte"] {
         let (entrada, datos) = base(caso);
         let clave = if caso == "sin_fila" { "corto" } else { caso };
         let c = &comun[clave];
@@ -263,8 +243,6 @@ fn paridad_aviso() {
             alcance: c.alcance,
             reporte: Some(c.reporte),
             decisiones: c.decisiones,
-            atrasada: c.atrasada,
-            mirar: c.mirar,
             filas: &filas,
             margen: 0,
             token: c.token,
@@ -368,7 +346,7 @@ fn autoexec_solo_ante_binario_nuevo() {
 }
 
 #[test]
-fn aviso_mirar_sin_preview() {
+fn aviso_sin_preview() {
     // Shape contract (no fixture: the sweep path is machine-local).
     let entrada = json!({"ticket": "T", "id": "T--d", "pm": "P", "project": "proj"});
     let datos = json!({"pr_repo": "o/r", "pr": 1, "pr_head": "h"});
@@ -380,14 +358,11 @@ fn aviso_mirar_sin_preview() {
         alcance: "a",
         reporte: Some("/r"),
         decisiones: None,
-        atrasada: None,
-        mirar: Some("m"),
         filas: &[],
         margen: 0,
         token: "t",
     });
-    // PREVIEW-FUERA: the notice names what to look at, never a preview command.
-    assert!(texto.contains("Qué mirar con sesión: m"), "{texto}");
+    // PREVIEW-FUERA: the notice never carries a preview command.
     assert!(!texto.contains("Preview:"), "{texto}");
     assert!(texto.ends_with(" t"), "{texto}");
 }

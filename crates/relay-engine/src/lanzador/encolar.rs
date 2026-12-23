@@ -3,7 +3,7 @@
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
 
-use crate::lanzador::encolar_reglas::{congelado, validar};
+use crate::lanzador::encolar_reglas::validar;
 use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
 use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::vida::{estado, Observado};
@@ -157,14 +157,10 @@ fn id_de(ruta: &Path, v: &Value) -> String {
     )
 }
 
-/// `pedido_abierto` over the gathered entries.
-pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option<String> {
-    abierto_sin(root, ticket, retry, p, None)
-}
-
-/// [`abierto`] ignoring `excluir`: a rework relaunches the very order its
-/// queue entry is for, so that order never blocks itself.
-fn abierto_sin(
+/// `pedido_abierto` over the gathered entries, ignoring `excluir`: a rework
+/// relaunches the very order its queue entry is for, so that order never
+/// blocks itself.
+pub fn abierto_sin(
     root: &Path,
     ticket: &str,
     retry: bool,
@@ -338,7 +334,7 @@ pub fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> R
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
     let puerto = crate::recursos::puerto_real(root);
-    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli, Some(&puerto));
+    crate::recursos::on_terminal(root, pid, &relay_git::arbol::GitCli, Some(&puerto));
     Ok(())
 }
 
@@ -632,7 +628,6 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         {
             return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del supervisor permite --retry", q.ticket));
         }
-        congelado(&project, q.ticket)?;
         let sello = format!(
             "{}-{}",
             sello_compacto_de(&ahora_local()),

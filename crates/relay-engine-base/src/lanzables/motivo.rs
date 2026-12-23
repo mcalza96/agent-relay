@@ -17,8 +17,6 @@ pub enum Motivo {
     DependenciaDeclarada { abiertas: Vec<String> },
     /// A pending `espera:` condition (or an invalid one).
     Espera { detalle: String },
-    /// A freeze decision covers one of its files.
-    Congelado { texto: String },
     /// The ticket is a seed (`estado: semilla`): detail it first.
     Semilla { ticket: String },
     /// A non-first sibling with an empty `Depende` cell.
@@ -27,8 +25,6 @@ pub enum Motivo {
         n: usize,
         madre: String,
     },
-    /// The machine quota is full.
-    SinCupo { texto: String },
 }
 
 impl Motivo {
@@ -51,14 +47,12 @@ impl Motivo {
                 )
             }
             Motivo::Espera { detalle } => detalle.clone(),
-            Motivo::Congelado { texto } => texto.clone(),
             Motivo::Semilla { ticket } => format!(
                 "{ticket} es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
             ),
             Motivo::HijoSinOrden { ticket, n, madre } => format!(
                 "{ticket} es hijo {n} de {madre}: declara Depende (al menos el hermano anterior)"
             ),
-            Motivo::SinCupo { texto } => texto.clone(),
         }
     }
 }
@@ -89,9 +83,6 @@ mod pruebas {
             Motivo::Espera {
                 detalle: "espera: T-4".to_string(),
             },
-            Motivo::Congelado {
-                texto: "congelado por D-9".to_string(),
-            },
             Motivo::Semilla {
                 ticket: "T-5".to_string(),
             },
@@ -99,9 +90,6 @@ mod pruebas {
                 ticket: "T-6".to_string(),
                 n: 2,
                 madre: "T-0".to_string(),
-            },
-            Motivo::SinCupo {
-                texto: "sin cupo".to_string(),
             },
         ];
         for motivo in motivos {

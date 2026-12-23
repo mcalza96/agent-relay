@@ -235,7 +235,7 @@ pub fn head_de(p: &Entrada) -> Option<&str> {
 /// engine and the gate refuse with the same words.
 pub const DECISIONES: &str = "Decisiones fuera del ticket";
 
-/// Placeholders `delivery_check::plantilla` writes that the dev must replace
+/// Placeholders `delivery_check::crear_reporte_si_falta` writes that the dev must replace
 /// (REPORTE-SIN-PLANTILLA): one `(section, marker)` pair per section with
 /// filler. Single source: the template builds from this and
 /// [`report_problems`] refuses any marker that is still in the report, one
@@ -418,8 +418,6 @@ pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Err
 }
 
 fn nueva_fila(seq: u64, nuevo: &Nuevo) -> Entrada {
-    let mut resto = nuevo.extra.clone();
-    resto.remove("root");
     let mut fila = Entrada {
         id: format!("G-{seq}"),
         seq,
@@ -447,7 +445,6 @@ fn nueva_fila(seq: u64, nuevo: &Nuevo) -> Entrada {
             fila.resto.insert(k, v);
         }
     }
-    let _ = resto;
     fila
 }
 

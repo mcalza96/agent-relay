@@ -24,9 +24,8 @@
       }
     }
   ],
-  "largo": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno+PM-dos alcance-largo ver reporte /r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt https://github.com/org/repo/pull/42 decisiones: cambia el alcance del pedido sin pasar por el ticket atrasada 3 dias tok",
-  "mirar": "PR listo para revisión: PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno alc ver reporte /r/rep.txt https://github.com/org/repo/pull/42 Decisiones fuera del ticket: fuera de ticket Qué mirar con sesión: la decision X tok",
-  "recorte": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno+PM-dos+PM-tres ver reporte /r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt https://github.com/org/repo/pull/42 decisiones: cambia el alcance del pedido sin pasar por el ticket y mueve la fecha atrasada 12 dias tok",
+  "largo": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno+PM-dos alcance-largo ver reporte /r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt https://github.com/org/repo/pull/42 decisiones: cambia el alcance del pedido sin pasar por el ticket tok",
+  "recorte": "PR #42 aaaaaaaaaaaa T1--x PM PM-uno gate rojo 100/3/1 firma PM-uno+PM-dos+PM-tres ver reporte /r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt https://github.com/org/repo/pull/42 decisiones: cambia el alcance del pedido sin pasar por el ticket y mueve la fecha tok",
   "sin_fila": "PR #9 bbbbbbbbbbbb T1--x PM PM-uno gate sin fila firma PM-uno alc ver reporte /r/rep.txt https://github.com/org/repo/pull/9 tok",
   "tope": 300
 }

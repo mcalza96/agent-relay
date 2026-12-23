@@ -1,8 +1,8 @@
 //! Devs that died without reporting (RUST-91A-LANZADOR): ports
-//! `launch._reap_failed`. The harness answers whether a session's last turn
-//! failed or was interrupted ([`relay_harness::trait_harness::Harness::sesion_fallida`]); this
-//! module reads the launch log, dedups by session in `.failed` and returns
-//! who to reap. The caller projects `sin_entrega` and sends the notice.
+//! `launch._reap_failed`. The caller's probe answers whether a session's last
+//! turn failed or was interrupted; this module reads the launch log, dedups
+//! by session in `.failed` and returns who to reap. The caller projects
+//! `sin_entrega` and sends the notice.
 
 use std::collections::BTreeSet;
 use std::path::Path;

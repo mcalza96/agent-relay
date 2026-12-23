@@ -8,7 +8,7 @@
 use relay_core::entorno::Reloj as _;
 use relay_core::json::texto;
 use relay_engine::delivery::{self};
-use relay_engine::recursos::{on_delivered, on_superseded};
+use relay_engine::recursos::{on_delivered, on_terminal};
 use relay_engine_base::lanzamiento::entrada;
 use relay_engine_entrega::merge_encolar::{clase_del_pedido, encolar_entrega};
 use relay_gate::{delivery as puerta, evidencia};
@@ -780,7 +780,7 @@ pub(crate) fn marcar_superado_previo(
         },
         "relay-cli",
     )?;
-    let _ = on_superseded(
+    let _ = on_terminal(
         root,
         previo,
         git,

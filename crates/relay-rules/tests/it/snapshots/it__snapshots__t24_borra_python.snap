@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-24-BORRA-PYTHON.md\")"
----
-id=RUST-24-BORRA-PYTHON clase=bug depende=-
-es_bug=true

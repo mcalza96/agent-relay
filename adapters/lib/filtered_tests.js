@@ -4,7 +4,7 @@
 // not cover, and whether a red also fails on main or is a known flaky.
 //
 // The shared pre-tool hook rewrites the command before the harness runs it,
-// which keeps the rule identical in every harness (opencode, claude, codex all
+// which keeps the rule identical in every harness (opencode, claude, grok all
 // call `aplicarReglasCompartidas`). The runner is the project's (`[tests]
 // runner` in `.agent-relay/proyecto.toml`), never a language baked here: this
 // module only splits the shell and redirects output. Reading the log, the

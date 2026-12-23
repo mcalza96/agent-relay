@@ -84,5 +84,5 @@ fn las_no_archivadas_traen_solo_lo_no_archivado() {
 fn otro_harness_no_se_juzga() {
     assert!(tienda::propia(""));
     assert!(tienda::propia("opencode"));
-    assert!(!tienda::propia("codex"));
+    assert!(!tienda::propia("grok"));
 }

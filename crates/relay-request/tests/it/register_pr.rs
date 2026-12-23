@@ -9,7 +9,7 @@ use relay_core::testkit::github::FakeGitHub;
 use relay_git::{es_repositorio, identidad};
 use relay_request::identidad::identidad_contradice;
 use relay_request::register_pr::validacion::{
-    head_de_pr, require_report_transitions, validar_registro, Observada,
+    head_de_pr, require_report_transitions, validar_registro,
 };
 use relay_request::register_pr::{
     es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, Ajena, DecisionAjenas,
@@ -55,15 +55,6 @@ fn pulls(numero: u64, rama: &str, cabeza: &str) -> PullLista {
         cabeza: cabeza.to_string(),
     }
 }
-fn observada(numero: u64, cabeza: &str) -> Observada {
-    Observada {
-        numero,
-        repo: "owner/app".to_string(),
-        rama: "dev/r1".to_string(),
-        head: cabeza.to_string(),
-    }
-}
-
 // RETRY-PR-UNICA C5+C2: el retry reusa la PR aunque el recibo no traiga
 // `ticket`; una PR abierta cuenta igual para `rama_de_pr`.
 #[test]
@@ -233,28 +224,18 @@ const S7: Option<u64> = Some(7);
 const FF: Option<bool> = Some(false);
 const TT: Option<bool> = Some(true);
 
-#[allow(clippy::too_many_arguments)]
 fn v(
     repo: Option<&str>,
-    rama: Option<&str>,
-    dado: Option<&str>,
-    resuelto: Option<&str>,
     pr_dato: Option<u64>,
     vieja: Option<bool>,
     mismo: Option<bool>,
     contiene: Option<bool>,
 ) -> Result<Option<u64>, String> {
-    vm(
-        repo, rama, dado, resuelto, pr_dato, vieja, mismo, contiene, false,
-    )
+    vm(repo, pr_dato, vieja, mismo, contiene, false)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn vm(
     repo: Option<&str>,
-    rama: Option<&str>,
-    dado: Option<&str>,
-    resuelto: Option<&str>,
     pr_dato: Option<u64>,
     vieja: Option<bool>,
     mismo: Option<bool>,
@@ -265,13 +246,9 @@ fn vm(
         "delivered",
         pr_dato,
         9,
-        rama,
-        dado,
-        resuelto,
         false,
         repo,
-        &observada(9, HEAD1),
-        None,
+        "owner/app",
         vieja,
         mismo,
         contiene,
@@ -282,7 +259,7 @@ fn vm(
 // UNA-PR-POR-PEDIDO-RETRY: segunda PR con otro número se rechaza.
 #[test]
 fn segunda_pr_con_otro_numero_se_rechaza() {
-    let Err(err) = v(None, None, None, None, S7, FF, FF, TT) else {
+    let Err(err) = v(None, S7, FF, FF, TT) else {
         panic!("segunda PR se rechaza");
     };
     assert_eq!(
@@ -294,29 +271,26 @@ fn segunda_pr_con_otro_numero_se_rechaza() {
 // RELEVO-PR-SIN-DESCARTE: el mismo head identifica al relevo y exime de cerrar.
 #[test]
 fn relevo_con_mismo_head_conserva_la_pr() {
-    assert_eq!(v(None, None, None, None, S7, FF, TT, TT), Ok(Some(7)));
+    assert_eq!(v(None, S7, FF, TT, TT), Ok(Some(7)));
 }
 
 // PR vieja cerrada sin mergear: se reemplaza.
 #[test]
 fn vieja_cerrada_sin_mergear_se_reemplaza() {
-    assert_eq!(v(None, None, None, None, S7, TT, FF, TT), Ok(Some(7)));
+    assert_eq!(v(None, S7, TT, FF, TT), Ok(Some(7)));
 }
 
 // CERRAR-MERGEADA-REBASADA: una PR ya mergeada integró su head juzgado
 // como padre del merge; el head rebasado no debe contener la entrega.
 #[test]
 fn mergeada_con_head_rebasado_no_exige_linaje() {
-    assert_eq!(
-        vm(None, None, None, None, None, None, None, FF, true),
-        Ok(None)
-    );
+    assert_eq!(vm(None, None, None, None, FF, true), Ok(None));
 }
 
 // CERRAR-MERGEADA-REBASADA: una PR abierta sigue exigiendo linaje.
 #[test]
 fn abierta_sin_contener_la_entrega_se_rechaza() {
-    let Err(err) = vm(None, None, None, None, None, None, None, FF, false) else {
+    let Err(err) = vm(None, None, None, None, FF, false) else {
         panic!("abierta sin contener se rechaza");
     };
     assert!(
@@ -328,7 +302,7 @@ fn abierta_sin_contener_la_entrega_se_rechaza() {
 // Otro repositorio registrado: no se sobrescribe.
 #[test]
 fn repositorio_distinto_no_se_sobrescribe() {
-    let Err(err) = v(Some("otra/app"), None, None, None, None, None, None, TT) else {
+    let Err(err) = v(Some("otra/app"), None, None, None, TT) else {
         panic!("repo distinto se rechaza");
     };
     assert_eq!(
@@ -337,23 +311,10 @@ fn repositorio_distinto_no_se_sobrescribe() {
     );
 }
 
-// La rama indicada no corresponde al PR real.
-#[test]
-fn rama_distinta_se_rechaza() {
-    let Err(err) = v(None, Some("dev/otra"), None, None, None, None, None, TT) else {
-        panic!("rama distinta se rechaza");
-    };
-    assert_eq!(err, "la rama indicada no corresponde al PR real");
-}
-
 // El SHA revisado no corresponde al head real: motivo reintentable.
 #[test]
 fn sha_revisado_distinto_es_reintentable() {
     let motivo = "el SHA revisado no corresponde al head real del PR";
-    let Err(err) = v(None, None, Some(HEAD2), Some(HEAD2), None, None, None, TT) else {
-        panic!("sha distinto se rechaza");
-    };
-    assert_eq!(err, motivo);
     assert!(es_reintentable("registrar", motivo));
     assert!(es_reintentable("registrar", &format!("{motivo} (extra)")));
     assert!(!es_reintentable("otra", motivo));

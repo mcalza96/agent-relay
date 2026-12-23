@@ -5,8 +5,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::delivery_check::{
-    changed, completar_reporte, crear_reporte_si_falta, criterios, no_gestion_copies, plantilla,
-    plantilla_en_lanzamiento, puntos_del_ticket, report_cites, rules, Delivery,
+    changed, completar_reporte, crear_reporte_si_falta, criterios, no_gestion_copies,
+    puntos_del_ticket, report_cites, rules, Delivery,
 };
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
@@ -27,6 +27,15 @@ fn gestion(report: Option<&str>) -> tempfile::TempDir {
         write("reports/T-1.md", text);
     }
     dir
+}
+
+/// The report the product creates for a ticket without points.
+fn creado(corto: Option<&str>, archivos: &[String]) -> String {
+    let g = gestion(None);
+    let ruta = crear_reporte_si_falta(g.path(), "T-1", corto, archivos)
+        .expect("crea el reporte")
+        .expect("no existía");
+    std::fs::read_to_string(ruta).expect("lee el reporte")
 }
 
 fn delivery(gestion: &Path) -> Delivery<'_> {
@@ -83,7 +92,7 @@ fn plantilla_recien_creada_da_un_problema_por_seccion() {
         "crates/a/src/lib.rs".to_string(),
         "docs/MAQUINA.md".to_string(),
     ];
-    let fresca = relay_engine::delivery_check::plantilla("T-1", corto, &archivos);
+    let fresca = creado(Some(corto), &archivos);
     assert!(fresca.contains(corto), "{fresca}");
     // BUROCRACIA-DEV: the evidence is generated from the diff, not asked.
     assert!(fresca.contains("`crates/a/src/lib.rs`"), "{fresca}");
@@ -140,7 +149,7 @@ fn launch_pending_report_is_completed_in_place_not_appended() {
     let ruta = dir.path().join("T-1.md");
     let corto = "abcdef12";
     let archivos = paths(&["src/a.rs", "src/b.rs"]);
-    std::fs::write(&ruta, plantilla_en_lanzamiento("T-1")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&ruta, creado(None, &[])).unwrap_or_else(|e| panic!("{e}"));
     completar_reporte(&ruta, corto, &archivos);
     let completo = std::fs::read_to_string(&ruta).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
@@ -169,7 +178,7 @@ fn launch_pending_report_is_completed_in_place_not_appended() {
     // an empty diff list, plus the duplicate line the old append added.
     let legado = format!(
         "{}\n**SHA entregado:** `{corto}`\n",
-        plantilla("T-1", "99999999", &[])
+        creado(Some("99999999"), &[])
     );
     std::fs::write(&ruta, legado).unwrap_or_else(|e| panic!("{e}"));
     completar_reporte(&ruta, corto, &archivos);
@@ -589,7 +598,7 @@ fn sin_archivos_de_la_maquina_no_se_exige_transiciones() {
 
     let dir = tempfile::tempdir().unwrap();
     let ruta = dir.path().join("T-1.md");
-    std::fs::write(&ruta, plantilla_en_lanzamiento("T-1")).unwrap();
+    std::fs::write(&ruta, creado(None, &[])).unwrap();
     completar_reporte(&ruta, "abcdef12", &paths(&["src/foo.rs"]));
     let completado = std::fs::read_to_string(&ruta).unwrap();
     assert!(!completado.contains("## Transiciones"), "{completado}");
@@ -633,7 +642,7 @@ fn con_archivos_de_la_maquina_si_se_exige_transiciones() {
 
     let dir = tempfile::tempdir().unwrap();
     let ruta = dir.path().join("T-1.md");
-    std::fs::write(&ruta, plantilla_en_lanzamiento("T-1")).unwrap();
+    std::fs::write(&ruta, creado(None, &[])).unwrap();
     completar_reporte(&ruta, "abcdef12", &paths(&["docs/MAQUINA.md"]));
     let completado = std::fs::read_to_string(&ruta).unwrap();
     assert!(completado.contains("## Transiciones"), "{completado}");

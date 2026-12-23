@@ -1,65 +1,21 @@
-//! The one parser: a process ticket (`Ticket::parsear`).
+//! The one reader of ticket fields: the dependencies a ticket declares.
 //!
-//! Ports the ticket reads scattered over `pr_boundary._es_epic_rust` and
-//! `pr_boundary._clase_bug` into a single typed value. Input is the raw
-//! markdown; I/O (reading the file, STATUS rows) stays caller-side.
+//! Input is the raw markdown; I/O (reading the file, STATUS rows) stays
+//! caller-side.
 
-use crate::Error;
-use serde::{Deserialize, Serialize};
-
-/// A parsed process ticket: what the rules need, nothing else.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ticket {
-    /// First `# ID` heading token (`RUST-43-REGLAS`), when present.
-    pub id: Option<String>,
-    /// `clase:` value (`mejora`, `bug`, ...), both `clase:` and `**clase:**`.
-    pub clase: Option<String>,
-    /// `Depende de:` ticket ids, comma separated.
-    pub depende_de: Vec<String>,
-}
-
-impl Ticket {
-    /// Parse the ticket markdown. Never fails closed on prose: unknown
-    /// sections are ignored; only malformed structure errors.
-    pub fn parsear(texto: &str) -> Result<Self, Error> {
-        let mut ticket = Self {
-            id: None,
-            clase: None,
-            depende_de: Self::deps_declaradas(texto).unwrap_or_default(),
-        };
-        for linea in texto.lines() {
-            let recortada = linea.trim();
-            if ticket.id.is_none() && recortada.starts_with("# ") {
-                let resto = recortada[2..].trim();
-                let id = resto.split([' ', '·', ':']).next().unwrap_or("").trim();
-                if !id.is_empty() {
-                    ticket.id = Some(id.to_string());
-                }
-                continue;
-            }
-            if ticket.clase.is_none() {
-                if let Some(valor) = campo_en(linea, "clase") {
-                    ticket.clase = Some(valor);
-                }
+/// Dependencies declared in the body (`**Depende de:**`,
+/// `**Depends on:**` or `**Deps:**`), first declaration wins.
+/// `Some(vec![])` is an explicit «none» (`—`); `None` is no line.
+#[must_use]
+pub fn deps_declaradas(texto: &str) -> Option<Vec<String>> {
+    for linea in texto.lines() {
+        for nombre in ["depende de", "depends on", "deps"] {
+            if let Some(valor) = campo_en(linea, nombre) {
+                return Some(depende_lista(&valor));
             }
         }
-        Ok(ticket)
     }
-
-    /// Dependencies declared in the body (`**Depende de:**`,
-    /// `**Depends on:**` or `**Deps:**`), first declaration wins.
-    /// `Some(vec![])` is an explicit «none» (`—`); `None` is no line.
-    #[must_use]
-    pub fn deps_declaradas(texto: &str) -> Option<Vec<String>> {
-        for linea in texto.lines() {
-            for nombre in ["depende de", "depends on", "deps"] {
-                if let Some(valor) = campo_en(linea, nombre) {
-                    return Some(depende_lista(&valor));
-                }
-            }
-        }
-        None
-    }
+    None
 }
 
 /// `nombre: valor` on the line or on one of its `·`-separated segments
@@ -92,6 +48,7 @@ fn depende_lista(valor: &str) -> Vec<String> {
         .filter(|parte| !parte.is_empty())
         .collect()
 }
+
 fn campo(linea: &str, nombre: &str) -> Option<String> {
     let recortada = linea.trim();
     let sin_marcas = recortada.trim_start_matches('*').trim_start();
@@ -108,23 +65,11 @@ fn campo(linea: &str, nombre: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod pruebas {
     use super::*;
 
     #[test]
-    fn parsea_clase_simple_y_depende() {
-        let ticket = Ticket::parsear(
-            "# RUST-20-LOG · registro\n\nclase: mejora\n\n**Depende de:** RUST-10, RUST-11\n",
-        )
-        .expect("parsea");
-        assert_eq!(ticket.id.as_deref(), Some("RUST-20-LOG"));
-        assert_eq!(ticket.clase.as_deref(), Some("mejora"));
-        assert_eq!(ticket.depende_de, vec!["RUST-10", "RUST-11"]);
-    }
-
-    #[test]
-    fn deps_declaradas_acepta_depends_on_y_deps() {
+    fn deps_declaradas_reads_every_header_shape() {
         for (texto, esperado) in [
             (
                 "# T-1\n\n**Depends on:** RUST-10, RUST-11\n",
@@ -135,24 +80,26 @@ mod pruebas {
                 "**Depends on:** RUST-10 en main, RUST-11\n",
                 vec!["RUST-10", "RUST-11"],
             ),
+            (
+                "# RUST-20-LOG · registro\n\nclase: mejora\n\n**Depende de:** RUST-10, RUST-11\n",
+                vec!["RUST-10", "RUST-11"],
+            ),
+            // Real headers: every field packed on one line.
+            (
+                "**Épica:** epic-rust · **Fase:** F2 · **PM:** lo asigna el PO · \
+                 **Depende de:** RUST-11-CORE-TABLA, RUST-12-CONFIG\n",
+                vec!["RUST-11-CORE-TABLA", "RUST-12-CONFIG"],
+            ),
+            (
+                "**Épica:** epic-rust · **Fase:** F4 · **PM:** lo asigna el PO · \
+                 **Depende de:** — (RUST-40 dropped, M-251; este ticket absorbe su libro)\n",
+                vec![],
+            ),
+            ("# T-1\n\n**Depends on:** —\n", vec![]),
         ] {
             let esperado: Vec<String> = esperado.iter().map(|s| s.to_string()).collect();
-            assert_eq!(Ticket::deps_declaradas(texto), Some(esperado));
-            assert_eq!(
-                Ticket::parsear(texto).expect("parsea").depende_de,
-                Ticket::deps_declaradas(texto).expect("declara")
-            );
+            assert_eq!(deps_declaradas(texto), Some(esperado), "{texto}");
         }
-        assert_eq!(
-            Ticket::deps_declaradas("# T-1\n\n**Depends on:** —\n"),
-            Some(vec![])
-        );
-        assert_eq!(Ticket::deps_declaradas("# T-1\n\nsin línea\n"), None);
-    }
-
-    #[test]
-    fn parsea_clase_con_asteriscos() {
-        let ticket = Ticket::parsear("# T-1 · x\n\n**clase:** bug\n").expect("parsea");
-        assert_eq!(ticket.clase.as_deref(), Some("bug"));
+        assert_eq!(deps_declaradas("# T-1\n\nsin línea\n"), None);
     }
 }

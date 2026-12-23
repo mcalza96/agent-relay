@@ -3,7 +3,6 @@
 //! from `eventos.db` and decides here, so the drainer, `mergear` and the
 //! sweep answer the same.
 
-use crate::estado::EscalationClass;
 use crate::evento::ApprovalSource;
 
 /// The reason a missing (or insufficient) approval waits.
@@ -24,8 +23,6 @@ pub enum Precheck {
     /// Nothing refused it.
     #[default]
     Passed,
-    /// It waits for the signature.
-    Waits(String),
     /// A lock rule refused (deleted assertions, gate keys): the
     /// `candados_ok` seal is the one authorization that lifts it.
     RefusesCandados(String),
@@ -68,8 +65,6 @@ pub enum Decision {
     Wait(String),
     /// Refused: the request goes back with the reason.
     Return(String),
-    /// Needs a human: the gate or the verdicts did not converge.
-    Escalate(EscalationClass),
 }
 
 /// The one merge decision: the approval rule first (an `Approved` in force;
@@ -91,7 +86,6 @@ pub fn merge_decision(facts: &MergeFacts) -> Decision {
     }
     match &facts.precheck {
         Precheck::Passed => {}
-        Precheck::Waits(m) => return Decision::Wait(m.clone()),
         // The seal is the one lock authorization: it lifts a lock refusal
         // and nothing else (CANDADOS-UNA-VEZ).
         Precheck::RefusesCandados(_) if facts.candados == Candados::Sellado => {}

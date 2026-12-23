@@ -1,24 +1,9 @@
-//! One CLI harness for the claude, codex and grok adapters (RUST-91C-CLAUDE-CODEX).
+//! One CLI harness for the claude and grok adapters.
 //!
-//! Ports the launch paths of `adapters/claude/{harness,wake}.py`,
-//! `adapters/codex/{harness,wake}.py` and the grok CLI shape of the ticket:
-//! a single [`CliHarness`] parametrized by binary and flags, with one
-//! instance per adapter ([`CliHarness::claude`], [`CliHarness::codex`] and
-//! [`CliHarness::grok`]). The hooks stay in JS; only argv shapes port.
-//!
-//! The two Python harnesses share nothing but their wake entry point, and
-//! the launch argv is where they differ (claude `--bg` with a guard hook vs
-//! codex `exec` with sandbox flags). Everything harness-specific arrives
-//! injected: the binary, the hook path and the agent lookup on construction,
-//! the session registry through [`CliHarness::nucleo_mut`]. No `std::env`,
-//! no clock, no processes here: spawning lives in [`crate::arrancar`].
-//!
-//! Intentional diffs against the Python (see the ticket report):
-//! - codex launch drops `-C <dir>`: the launcher already runs the CLI with
-//!   its working directory on the project, so the flag repeats the cwd.
-//! - `cuota_agotada` answers yes or no; the resume time the Python computed
-//!   from the message stays with the engine (`CUOTA_REANUDAR_MIN`).
-//! - waking and reading the store live with the launcher, not the adapter.
+//! A single [`CliHarness`] parametrized by binary and flags, with one
+//! instance per adapter ([`CliHarness::claude`] and [`CliHarness::grok`]):
+//! the launch argv, the session id the CLI prints and how its dev stops.
+//! The hooks stay in JS; spawning the dev lives in [`crate::arrancar`].
 
 #![forbid(unsafe_code)]
 
@@ -28,36 +13,21 @@ use serde_json::{json, Value};
 
 use relay_core::proceso::{Detencion, Fuente};
 
-use crate::ficticio::Ficticio;
 use crate::lanzar_opencode::{Arranque, Lanzar};
-use crate::trait_harness::Harness;
 
 /// Which CLI this harness drives: flags and session-id shapes differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sabor {
+enum Sabor {
     /// `claude --bg` with the shared guard as a `PreToolUse` hook.
     Claude,
-    /// `codex exec` with the sandbox bypass flags.
-    Codex,
     /// `grok -p` headless with the shared guard in grok's hooks directory.
     Grok,
 }
-
-/// Default codex model (`MODELO_POR_DEFECTO`).
-pub const MODELO_CODEX: &str = "gpt-6-luna";
 
 /// Auto-compact window of a claude dev session (TURNOS-AGRUPADOS): the
 /// conversation compacts automatically at this size (the least the
 /// `--autocompact` flag accepts), so a dev session stays usable around 100k.
 pub const AUTOCOMPACT_CLAUDE: &str = "100k";
-
-/// Token threshold of automatic history compaction of a codex dev session
-/// (TURNOS-AGRUPADOS): codex takes the lower of this and 90 % of the window,
-/// so it only ever brings compaction earlier, around 100k.
-pub const LIMITE_AUTOCOMPACT_CODEX: u32 = 100_000;
-
-/// Sandbox flags shared by codex launch and wake (`_sandbox_flags`).
-pub const SANDBOX_CODEX: &[&str] = &["--dangerously-bypass-approvals-and-sandbox"];
 
 /// Tools the claude guard hook watches (`_MATCHER`).
 pub const MATCHER_CLAUDE: &str = "Edit|Write|MultiEdit|Bash";
@@ -70,16 +40,11 @@ pub const MATCHER_GROK: &str = "Bash|Read|Edit|Write";
 /// the only gate (deny rules and hooks still apply, 22-permissions-and-safety).
 pub const PERMISO_GROK: &str = "bypassPermissions";
 
-/// Resolves a short agent id to its full session id.
-pub type BuscarAgente = Box<dyn Fn(&str) -> Option<String>>;
-
 /// One parametrized CLI harness: binary plus flags, one instance per adapter.
 pub struct CliHarness {
     sabor: Sabor,
     binario: String,
-    hook_js: Option<PathBuf>,
-    agente: Option<BuscarAgente>,
-    sesiones: Ficticio,
+    hook_js: PathBuf,
     /// The dev process the receipt recorded (`dev: {pid, inicio}`), when it
     /// has one: what a harness without a session interrupt can stop.
     proceso: Option<(u32, u64)>,
@@ -89,29 +54,13 @@ pub struct CliHarness {
 }
 
 impl CliHarness {
-    /// The claude instance: `hook.js` of the installed skill plus the
-    /// `claude agents --json` lookup for `claude logs <short id>` lines.
-    pub fn claude(binario: &str, hook_js: PathBuf, agente: BuscarAgente) -> Self {
+    /// The claude instance: `claude --bg` with `hook.js` of the installed
+    /// skill in its settings.
+    pub fn claude(binario: &str, hook_js: PathBuf) -> Self {
         Self {
             sabor: Sabor::Claude,
             binario: binario.to_string(),
-            hook_js: Some(hook_js),
-            agente: Some(agente),
-            sesiones: Ficticio::nuevo(),
-            proceso: None,
-            hooks_grok: None,
-        }
-    }
-
-    /// The codex instance: no hook (guard is `no-soporta`, M-1825) and no
-    /// agent lookup (`thread.started` lines carry the thread id).
-    pub fn codex(binario: &str) -> Self {
-        Self {
-            sabor: Sabor::Codex,
-            binario: binario.to_string(),
-            hook_js: None,
-            agente: None,
-            sesiones: Ficticio::nuevo(),
+            hook_js,
             proceso: None,
             hooks_grok: None,
         }
@@ -123,9 +72,7 @@ impl CliHarness {
         Self {
             sabor: Sabor::Grok,
             binario: binario.to_string(),
-            hook_js: Some(hook_js),
-            agente: None,
-            sesiones: Ficticio::nuevo(),
+            hook_js,
             proceso: None,
             hooks_grok: None,
         }
@@ -147,23 +94,60 @@ impl CliHarness {
         self
     }
 
-    /// Which CLI this instance drives.
-    #[must_use]
-    pub fn sabor(&self) -> Sabor {
-        self.sabor
-    }
-
-    /// The injected session registry backing the [`Harness`] contract:
-    /// tests preload the contract fixture here, production wires the store.
-    pub fn nucleo_mut(&mut self) -> &mut Ficticio {
-        &mut self.sesiones
-    }
-
-    /// The `node` command running the adapter hook entry on stdin payload.
-    fn hook(&self) -> String {
-        match self.sabor {
-            Sabor::Grok => hook_grok(self.hook_js.as_deref().unwrap_or(Path::new(""))),
-            _ => hook_claude(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+    /// Claude stops with `claude stop <short id>`: the short id is the first
+    /// eight characters of the session id the receipt keeps. The stop is a
+    /// request, not proof: `claude agents --json` must no longer list the
+    /// session. Grok exposes no session interrupt: it stops the dev process
+    /// the receipt recorded, when it has one.
+    pub fn detener(&self, sesion: &str) -> Detencion {
+        if self.sabor != Sabor::Claude {
+            return match self.proceso {
+                Some((pid, inicio)) => relay_core::proceso::terminar_identidad(pid, inicio),
+                None => Detencion::SinPrueba(
+                    "este harness no expone una señal de parada y el recibo no trae el pid \
+                     del dev; verifica el proceso a mano y descarta el pedido sin --detener"
+                        .to_string(),
+                ),
+            };
+        }
+        let corto: String = sesion.chars().take(8).collect();
+        if corto.is_empty() {
+            return Detencion::SinPrueba("sin sesion que detener".to_string());
+        }
+        let out = match std::process::Command::new(&self.binario)
+            .args(["stop", &corto])
+            .stdin(std::process::Stdio::null())
+            .output()
+        {
+            Ok(out) => out,
+            Err(e) => {
+                return Detencion::SinPrueba(format!("{} stop {corto}: {e}", self.binario));
+            }
+        };
+        if !out.status.success() {
+            return Detencion::SinPrueba(format!(
+                "{} stop {corto}: {}",
+                self.binario,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        // Short and full ids: either one still listed means it runs.
+        let sigue = |a: &Value| {
+            ["id", "sessionId"]
+                .iter()
+                .filter_map(|clave| a.get(*clave)?.as_str())
+                .any(|id| id == sesion || id.starts_with(&corto))
+        };
+        match agentes(&self.binario) {
+            Some(lista) if lista.iter().any(sigue) => Detencion::SinPrueba(format!(
+                "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
+                self.binario
+            )),
+            Some(_) => Detencion::Probada(Fuente::Ausente),
+            None => Detencion::SinPrueba(format!(
+                "no se pudo verificar la ausencia de {corto}: `{} agents --json` no respondió",
+                self.binario
+            )),
         }
     }
 }
@@ -220,21 +204,10 @@ pub fn sesion_json(linea: &str) -> Option<String> {
         })
 }
 
-/// The thread id of a `thread.started` rollout line (`codex::_session_id`).
-#[must_use]
-pub fn sesion_hilo(linea: &str) -> Option<String> {
-    let evento: Value = serde_json::from_str(linea).ok()?;
-    (evento.get("type")?.as_str()? == "thread.started")
-        .then(|| evento.get("thread_id")?.as_str())
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 /// The session id of a claude stdout line: JSON first, then
-/// `claude logs <short id>` resolved through `agente`.
+/// `claude logs <short id>` resolved to the full session id through `agente`.
 #[must_use]
-pub fn sesion_claude(linea: &str, agente: &BuscarAgente) -> Option<String> {
+pub fn sesion_claude(linea: &str, agente: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     sesion_json(linea).or_else(|| {
         let corto = linea
             .split("claude logs ")
@@ -301,25 +274,6 @@ pub fn comando_claude(
     if let Some(m) = modelo.filter(|m| !m.is_empty()) {
         cmd.extend(["--model".to_string(), m.to_string()]);
     }
-    cmd
-}
-
-/// The argv (without the prompt) starting the codex dev on `modelo`.
-pub fn comando_codex(binario: &str, modelo: Option<&str>) -> Vec<String> {
-    let mut cmd = [
-        binario,
-        "exec",
-        "--json",
-        "-m",
-        modelo.filter(|m| !m.is_empty()).unwrap_or(MODELO_CODEX),
-    ]
-    .map(str::to_string)
-    .to_vec();
-    cmd.extend(SANDBOX_CODEX.iter().map(|f| (*f).to_string()));
-    cmd.extend([
-        "-c".to_string(),
-        format!("model_auto_compact_token_limit={LIMITE_AUTOCOMPACT_CODEX}"),
-    ]);
     cmd
 }
 
@@ -440,17 +394,16 @@ impl Lanzar for CliHarness {
                 a.titulo,
                 a.buzon,
                 a.modelo,
-                &self.hook(),
-                &hook_claude_reporte(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+                &hook_claude(&self.hook_js),
+                &hook_claude_reporte(&self.hook_js),
             )),
-            Sabor::Codex => Ok(comando_codex(&self.binario, a.modelo)),
             Sabor::Grok => {
                 let dir = self
                     .hooks_grok
                     .clone()
                     .or_else(dir_hooks_grok)
                     .ok_or("sin HOME para el guard de grok")?;
-                instalar_guard_grok(&dir, &self.hook())?;
+                instalar_guard_grok(&dir, &hook_grok(&self.hook_js))?;
                 Ok(comando_grok(
                     &self.binario,
                     &uuid_sesion(),
@@ -464,11 +417,13 @@ impl Lanzar for CliHarness {
 
     fn sesion_de_linea(&self, linea: &str) -> Option<String> {
         match self.sabor {
-            Sabor::Claude => self
-                .agente
-                .as_ref()
-                .and_then(|agente| sesion_claude(linea, agente)),
-            Sabor::Codex => sesion_hilo(linea),
+            Sabor::Claude => sesion_claude(linea, &|corto| {
+                agentes(&self.binario)?.iter().find_map(|a| {
+                    (a.get("id")?.as_str()? == corto)
+                        .then(|| a.get("sessionId")?.as_str().map(str::to_string))
+                        .flatten()
+                })
+            }),
             Sabor::Grok => sesion_json(linea),
         }
     }
@@ -484,12 +439,10 @@ impl Lanzar for CliHarness {
             .map(|par| par[1].clone())
     }
 
-    /// codex and grok name their quota in the output (`usage limit`; grok:
-    /// «You've hit your usage limit», GROK-ENSAYO); claude has no quota probe
-    /// in the Python harness, so it never reports one.
+    /// grok names its quota in the output («You've hit your usage limit»,
+    /// GROK-ENSAYO); claude has no quota probe, so it never reports one.
     fn cuota_agotada(&self, salida: &str) -> bool {
-        matches!(self.sabor, Sabor::Codex | Sabor::Grok)
-            && salida.to_lowercase().contains("usage limit")
+        self.sabor == Sabor::Grok && salida.to_lowercase().contains("usage limit")
     }
 
     /// Why no usable session came out (LANZAMIENTO-SIN-DEV): each CLI names
@@ -498,107 +451,19 @@ impl Lanzar for CliHarness {
     fn causa(&self, falla: &crate::arrancar::SinSesion) -> relay_core::evento::CausaCaida {
         let marcas: &[&str] = match self.sabor {
             Sabor::Claude => &["daemon", "api error: 5"],
-            Sabor::Codex => &["stream error", "502"],
             Sabor::Grok => &["model_not_found", "503"],
         };
         crate::arrancar::causa_de_lanzamiento(falla, marcas)
     }
 }
 
-impl Harness for CliHarness {
-    fn encontrar_sesion(&self, buzon: &str) -> Option<String> {
-        self.sesiones.encontrar_sesion(buzon)
-    }
-
-    fn ocupada(&self, sesion: &str) -> bool {
-        self.sesiones.ocupada(sesion)
-    }
-
-    fn despertable(&self, sesion: &str) -> bool {
-        self.sesiones.despertable(sesion)
-    }
-
-    fn entregar(&mut self, sesion: &str, aviso: &str) -> bool {
-        self.sesiones.entregar(sesion, aviso)
-    }
-
-    fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {
-        self.sesiones.compacto_desde(sesion, ts)
-    }
-
-    fn sesion_fallida(&self, sesion: &str) -> Option<String> {
-        self.sesiones.sesion_fallida(sesion)
-    }
-
-    /// Claude stops with `claude stop <short id>`: the short id is the first
-    /// eight characters of the session id the receipt keeps. The stop is a
-    /// request, not proof: `claude agents --json` must no longer list the
-    /// session. Codex and grok expose no session interrupt: they stop the dev
-    /// process the receipt recorded, when it has one.
-    fn detener(&self, sesion: &str) -> Detencion {
-        if self.sabor != Sabor::Claude {
-            return match self.proceso {
-                Some((pid, inicio)) => relay_core::proceso::terminar_identidad(pid, inicio),
-                None => Detencion::SinPrueba(
-                    "este harness no expone una señal de parada y el recibo no trae el pid \
-                     del dev; verifica el proceso a mano y descarta el pedido sin --detener"
-                        .to_string(),
-                ),
-            };
-        }
-        let corto: String = sesion.chars().take(8).collect();
-        if corto.is_empty() {
-            return Detencion::SinPrueba("sin sesion que detener".to_string());
-        }
-        let out = match std::process::Command::new(&self.binario)
-            .args(["stop", &corto])
-            .stdin(std::process::Stdio::null())
-            .output()
-        {
-            Ok(out) => out,
-            Err(e) => {
-                return Detencion::SinPrueba(format!("{} stop {corto}: {e}", self.binario));
-            }
-        };
-        if !out.status.success() {
-            return Detencion::SinPrueba(format!(
-                "{} stop {corto}: {}",
-                self.binario,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        match agentes(&self.binario) {
-            Some(ids) if ids.iter().any(|id| id == sesion || id.starts_with(&corto)) => {
-                Detencion::SinPrueba(format!(
-                    "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
-                    self.binario
-                ))
-            }
-            Some(_) => Detencion::Probada(Fuente::Ausente),
-            None => Detencion::SinPrueba(format!(
-                "no se pudo verificar la ausencia de {corto}: `{} agents --json` no respondió",
-                self.binario
-            )),
-        }
-    }
-}
-
-/// Short and full session ids `claude agents --json` reports; `None` when
-/// the binary cannot be run or its answer is not the expected list.
-fn agentes(binario: &str) -> Option<Vec<String>> {
+/// The agents `claude agents --json` lists; `None` when the binary cannot be
+/// run or its answer is not the expected list.
+fn agentes(binario: &str) -> Option<Vec<Value>> {
     let out = std::process::Command::new(binario)
         .args(["agents", "--json"])
         .stdin(std::process::Stdio::null())
         .output()
         .ok()?;
-    let lista: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let mut ids = Vec::new();
-    for agente in lista.as_array()? {
-        for clave in ["id", "sessionId"] {
-            if let Some(id) = agente.get(clave).and_then(Value::as_str) {
-                ids.push(id.to_string());
-            }
-        }
-    }
-    Some(ids)
+    serde_json::from_slice(&out.stdout).ok()
 }

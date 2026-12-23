@@ -181,10 +181,8 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             firmas: &pedidas[..],
             reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
             decisiones: dec.as_deref(),
-            atrasada: None,
             token: &token,
             alcance: &alcance,
-            mirar: None,
             filas: &filas,
             margen,
         });
@@ -239,8 +237,6 @@ pub struct LineaAviso<'a> {
     pub alcance: &'a str,
     pub reporte: Option<&'a str>,
     pub decisiones: Option<&'a str>,
-    pub atrasada: Option<&'a str>,
-    pub mirar: Option<&'a str>,
     pub filas: &'a [Value],
     pub margen: usize,
     pub token: &'a str,
@@ -295,32 +291,13 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     } else {
         reporte.to_string()
     };
-    let mirar = a.mirar.unwrap_or("");
     let decisiones = a.decisiones;
     let token = a.token;
     partes.push(alcance.to_string());
     partes.push(format!("ver reporte {reporte_largo}"));
     partes.push(url.clone());
     if let Some(dec) = decisiones {
-        partes.push(format!(
-            "{}: {dec}",
-            if mirar.is_empty() {
-                "decisiones"
-            } else {
-                "Decisiones fuera del ticket"
-            }
-        ));
-    }
-    if let Some(atr) = a.atrasada {
-        if !atr.is_empty() {
-            partes.push(atr.to_string());
-        }
-    }
-    if !mirar.is_empty() {
-        partes.insert(0, "PR listo para revisión:".to_string());
-        partes.push(format!("Qué mirar con sesión: {mirar}"));
-        partes.push(token.to_string());
-        return partes.join(" ");
+        partes.push(format!("decisiones: {dec}"));
     }
     partes.push(token.to_string());
     let mut cuerpo = partes.join(" ");

@@ -206,7 +206,7 @@ const PID: &str = "T-1--PM-x--20261201000000-1";
 
 /// `Encolado` that never launched: a launch record without session or
 /// receipt (M-2933). A queued entry with a receipt is the open request
-/// `abierto` protects, so this is the reachable shape of the state.
+/// `abierto_sin` protects, so this is the reachable shape of the state.
 #[test]
 fn retry_sobre_encolado_nunca_lanzado() {
     let m = mundo();
@@ -284,9 +284,8 @@ fn retry_sobre_pr_abierta() {
 }
 
 /// ENTREGA-LIBERA-TARGET: a `--retry` relaunch over a delivered predecessor
-/// frees its declared `target/` in the same effect (`on_superseded` is the
-/// terminal effect, so the worktree retirement itself stays covered by the
-/// `on_terminal` guards).
+/// frees its declared `target/` in the same effect (`on_terminal`,
+/// whose guards already cover the worktree retirement itself).
 #[test]
 fn retry_sobre_entregado_libera_target() {
     let m = mundo();

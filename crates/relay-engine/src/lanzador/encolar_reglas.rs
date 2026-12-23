@@ -1,6 +1,6 @@
 //! The checks of `relay inbox lanzar` before the queue lock (ports the
-//! validation half of `launch_queue.lanzar`): names, prompt, harness, the
-//! mailbox of the project and the freeze.
+//! validation half of `launch_queue.lanzar`): names, prompt, harness and
+//! the mailbox of the project.
 
 use crate::lanzador::encolar::{real, Pedido};
 use std::path::{Path, PathBuf};
@@ -44,7 +44,14 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     if let Some(h) = q.harness {
         let adapters = crate::lanzador::comprobar::skill().join("adapters");
         if !relay_dist::entradas::adapter_mark(&adapters.join(h)).is_file() || h.contains('/') {
-            return Err(format!("harness invalido '{h}': usa el nombre de un adapter registrado o nada para el del servicio"));
+            let disponibles: Vec<String> = relay_engine_base::firmante::harnesses(&adapters)
+                .into_iter()
+                .map(|a| a.nombre)
+                .collect();
+            return Err(format!(
+                "harness invalido '{h}': available: {}; omit --harness to use the project's",
+                disponibles.join(", ")
+            ));
         }
     }
     let root = real(q.root);
@@ -100,8 +107,4 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
         return Err("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón".into());
     }
     Ok((prompt, project))
-}
-
-pub(crate) fn congelado(_project: &Path, _ticket: &str) -> Result<(), String> {
-    Ok(())
 }

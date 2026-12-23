@@ -124,7 +124,6 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         candados_ok: None,
         estado_ok: None,
         firma: None,
-        tool: Path::new("/no/existe"),
         cupo: Value::Null,
         git: &GitCli,
         forja: &mut gh,
@@ -300,9 +299,7 @@ fn prefirma_records_on_a_base_only_receipt() {
 /// Item 5: `revisar ok` judges over the commit of a base-only receipt.
 #[test]
 fn revisar_ok_reads_the_commit_from_a_base_row() {
-    use relay_core::testkit::github::FakeGitHub;
     use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
-    use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
@@ -346,13 +343,11 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
         motivo: "",
         causa: "",
         por: "PM-x",
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
-    assert_eq!(hecho.fila["commit"], json!(commit), "{}", hecho.fila);
-    assert_eq!(hecho.fila["veredicto"], json!("ok"));
+    assert_eq!(hecho["commit"], json!(commit), "{}", hecho);
+    assert_eq!(hecho["veredicto"], json!("ok"));
 }
 
 /// Item 6 (merge readers): the missing preview and the live lock
@@ -638,9 +633,7 @@ fn plan_readers_read_base_rows() {
 /// (the `leftover_lines` half died with the bridge module in PUENTE).
 #[test]
 fn reconciliar_reads_base_rows() {
-    use relay_engine_motor::reconciliar::{
-        pasar_con_memoria, Efecto, Ejecutor, MemoriaFallos, Vista,
-    };
+    use relay_engine_motor::reconciliar::{pasar_en, Efecto, Ejecutor, MemoriaFallos, Vista};
     #[derive(Default)]
     struct Doble {
         en_main: BTreeSet<String>,
@@ -698,12 +691,13 @@ fn reconciliar_reads_base_rows() {
         en_main: [sha.clone()].into_iter().collect(),
     };
     let mut ejecutor = Registro::default();
-    let _ = pasar_con_memoria(
+    let _ = pasar_en(
         &root,
         &doble,
         &mut ejecutor,
         1_765_000_000.0,
         &mut MemoriaFallos::nuevo(),
+        None,
     );
     assert_eq!(
         ejecutor.aplicados,
@@ -756,7 +750,7 @@ fn launch_check_reads_base_rows() {
 #[test]
 fn recursos_reads_base_rows() {
     use relay_engine::lanzador::encolar::Puerto;
-    use relay_engine::recursos::on_superseded;
+    use relay_engine::recursos::on_terminal;
     use relay_git::arbol::FalsoGit;
     struct Ocupada;
     impl Puerto for Ocupada {
@@ -810,7 +804,7 @@ fn recursos_reads_base_rows() {
     let git = FalsoGit::default()
         .con("rev-parse --show-toplevel", Ok(top.as_str()))
         .con("worktree list --porcelain", Ok(porcelain.as_str()));
-    let out = on_superseded(&root, id, &git, Some(&Ocupada));
+    let out = on_terminal(&root, id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(!dir.join("target").exists(), "build output goes: {out}");
     assert!(dir.join("kept.rs").is_file());

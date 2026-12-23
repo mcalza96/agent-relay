@@ -704,8 +704,9 @@ mod tests {
 
     /// SESION-DETENER-AL-CERRAR: the receipt's harness, not a literal in the
     /// engine, picks how the session stops. A claude receipt runs
-    /// `claude stop <short id>` (a PATH double records it); a codex receipt
-    /// with no recorded pid says the real exit.
+    /// `claude stop <short id>` (a PATH double records it); a grok receipt
+    /// with no recorded pid says the real exit; a stored receipt of a harness
+    /// no longer shipped is still read and named, never guessed.
     // The double is a `#!/bin/sh` script (WIN-CI-BLOQUEANTE); Windows has no
     // `sh`. The engine's stop path is covered on Windows by relay-core.
     #[cfg(unix)]
@@ -736,11 +737,13 @@ mod tests {
             std::fs::write(ruta, format!("{{\"harness\":\"{harness}\"}}")).unwrap();
         };
         recibo("P-claude", "claude");
+        recibo("P-grok", "grok");
         recibo("P-codex", "codex");
         let path = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{path}", bin.display()));
         let motor = EfectosMotor::new(&inbox);
         let claude_res = motor.detener_sesion("P-claude", "c8563b52-cb63-4878");
+        let grok_res = motor.detener_sesion("P-grok", "sesion-1");
         let codex_res = motor.detener_sesion("P-codex", "thread-1");
         std::env::set_var("PATH", path);
         assert_eq!(claude_res, Ok(()));
@@ -748,7 +751,12 @@ mod tests {
             std::fs::read_to_string(&log).unwrap().trim(),
             "stop c8563b52"
         );
-        assert!(codex_res.unwrap_err().contains("a mano"));
+        assert!(grok_res.unwrap_err().contains("a mano"));
+        let retirado = codex_res.unwrap_err();
+        assert!(
+            retirado.contains("el harness codex no soporta interrumpir"),
+            "{retirado}"
+        );
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 

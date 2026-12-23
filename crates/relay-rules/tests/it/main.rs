@@ -6,5 +6,3 @@
 
 mod ci_windows_bloqueante;
 mod paridad;
-mod snapshots;
-mod ticket_alta;

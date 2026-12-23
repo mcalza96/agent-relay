@@ -30,54 +30,6 @@ pub fn is_terminal(status: &str) -> bool {
     relay_log::consultas::es_final(status)
 }
 
-/// What a transition frees for one request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Outcome {
-    /// The dev's processes are gone; the worktree stays.
-    FreeProcesses,
-    /// The declared build output is gone; tracked files stay.
-    FreeBuildDirs,
-    /// Worktree, branch, temp dirs and processes are gone.
-    FreeAll,
-    /// Worktree, temp dirs and processes are gone; the branch stays because
-    /// it carries unpushed, unintegrated commits.
-    FreeWorktree,
-    /// Nothing is removed; the receipt carries the reason.
-    Keep(String),
-}
-
-/// The effect of one transition over liveness evidence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Transition {
-    /// `delivered` once the session is idle.
-    Delivered,
-    /// A PR was registered for the head.
-    PrRegistered,
-    /// `integrated`, `superseded`, `descartado` or `closed`.
-    Terminal,
-}
-
-/// Pure decision: what `transition` frees given the evidence.
-///
-/// A live session always keeps; an unpushed, unintegrated commit keeps the
-/// branch of a terminal request, never its worktree. The worktree stays on
-/// `delivered` by design.
-#[must_use]
-pub fn plan(transition: Transition, session_alive: bool, unpushed_unintegrated: bool) -> Outcome {
-    match transition {
-        Transition::Delivered if session_alive => {
-            Outcome::Keep("live session in the worktree".to_string())
-        }
-        Transition::Delivered => Outcome::FreeProcesses,
-        Transition::PrRegistered => Outcome::FreeBuildDirs,
-        Transition::Terminal if session_alive => {
-            Outcome::Keep("live session in the worktree".to_string())
-        }
-        Transition::Terminal if unpushed_unintegrated => Outcome::FreeWorktree,
-        Transition::Terminal => Outcome::FreeAll,
-    }
-}
-
 /// Declared build output of the project, or nothing without `[resources]`
 /// (criterion 6: only worktree/branch/processes are handled then).
 #[must_use]
@@ -1237,17 +1189,6 @@ pub fn retirar_de_transicion(
     }
 }
 
-/// The `superseded` name callers already use (`entregar`, the launcher
-/// supersede): the same terminal effect, now for every final state.
-pub fn on_superseded(
-    root: &Path,
-    id: &str,
-    git: &dyn Git,
-    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-) -> Value {
-    on_terminal(root, id, git, puerto)
-}
-
 /// One worktree the sweep sees.
 pub struct Candidate {
     /// Worktree directory.
@@ -1914,12 +1855,10 @@ pub fn tmp_orphan_h(casa: Option<&Path>) -> f64 {
 }
 
 /// Temp names the flow owns and the orphan sweep never touches: the gate's
-/// `g-<pid>-*` trees (its own sweep retires the dead ones), `agent-relay-*`
-/// flow files and the gate python scratch dirs.
+/// `g-<pid>-*` trees (its own sweep retires the dead ones) and the
+/// `agent-relay-*` flow files.
 fn is_flow_owned_tmp(name: &str) -> bool {
-    name.starts_with("g-")
-        || name.starts_with("agent-relay-")
-        || name.starts_with("relay-py-unittest-")
+    name.starts_with("g-") || name.starts_with("agent-relay-")
 }
 
 /// Whether `dir` is a build dir: it, or one of its direct children, holds

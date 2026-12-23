@@ -20,7 +20,7 @@ const PERMITIDOS: &[(&str, usize)] = &[
     ("relay-engine/lanzador/vivos.rs", 5),
     ("relay-engine/recursos.rs", 2),
     ("relay-engine/revisores.rs", 4),
-    ("relay-engine/sesion_dev.rs", 5),
+    ("relay-engine/sesion_dev.rs", 4),
 ];
 
 const CRATES: &[&str] = &[

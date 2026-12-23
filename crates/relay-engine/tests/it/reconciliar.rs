@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use relay_engine_motor::reconciliar::{
-    decidir, pasar_con_memoria, Efecto, Ejecutor, MemoriaFallos, SalidaPaso, Vista,
-    MAX_FALLOS_RECORDADOS, REGLA,
+    decidir, pasar_en, Efecto, Ejecutor, MemoriaFallos, SalidaPaso, Vista, MAX_FALLOS_RECORDADOS,
+    REGLA,
 };
 use serde_json::{json, Value};
 
@@ -223,12 +223,13 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
         lineas: salidas,
         avisos,
         ..
-    } = pasar_con_memoria(
+    } = pasar_en(
         inbox,
         &doble(),
         &mut ejecutor,
         AHORA,
         &mut MemoriaFallos::nuevo(),
+        None,
     );
     assert_eq!(salidas.len(), 1);
     assert_eq!(avisos.len(), 1);
@@ -243,12 +244,13 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
         json!({"regla": REGLA, "motivo": "worktree con cambios", "commit": "c".repeat(40)});
     con_excepcion["avisado_ts"] = json!(AHORA);
     escribir(inbox, &id, &con_excepcion);
-    let SalidaPaso { avisos, .. } = pasar_con_memoria(
+    let SalidaPaso { avisos, .. } = pasar_en(
         inbox,
         &doble(),
         &mut ejecutor,
         AHORA,
         &mut MemoriaFallos::nuevo(),
+        None,
     );
     assert!(avisos.is_empty());
 }
@@ -263,12 +265,13 @@ fn exito_no_anota_ni_avisa() {
         lineas: salidas,
         avisos,
         ..
-    } = pasar_con_memoria(
+    } = pasar_en(
         tmp.path(),
         &doble(),
         &mut ejecutor,
         AHORA,
         &mut MemoriaFallos::nuevo(),
+        None,
     );
     assert_eq!(
         ejecutor.aplicados,
@@ -713,12 +716,13 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
         lineas: salidas,
         avisos,
         ..
-    } = pasar_con_memoria(
+    } = pasar_en(
         inbox,
         &vista,
         &mut ejecutor,
         AHORA,
         &mut MemoriaFallos::nuevo(),
+        None,
     );
     assert_eq!(salidas.len(), 1);
     assert_eq!(
@@ -993,13 +997,13 @@ fn a_photo_collision_writes_nothing_notifies_nobody_and_the_next_pass_closes() {
         cuando: "2026-12-19T00:00:00Z".into(),
         candado_ms: 0,
     };
-    let primera = pasar_con_memoria(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria);
+    let primera = pasar_en(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria, None);
     assert_eq!(primera.fallidos, 1);
     assert!(primera.avisos.is_empty(), "{:?}", primera.avisos);
     let guardado = relay_log::receipt_at(&inbox, PEDIDO).unwrap();
     assert_eq!(guardado["verified"], json!(SHA), "{guardado}");
     assert!(guardado.get("excepcion").is_none(), "{guardado}");
-    let segunda = pasar_con_memoria(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria);
+    let segunda = pasar_en(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria, None);
     assert_eq!((segunda.ok, segunda.fallidos), (1, 0));
     assert!(segunda.avisos.is_empty());
     assert_eq!(runner.corridas, 2);

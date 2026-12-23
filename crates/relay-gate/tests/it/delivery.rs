@@ -3,8 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_gate::delivery::{
-    from_tool, iso_utc, junit_warnings, log_stem, phases, profile, quick_phases, row, run_phases,
-    RowHead,
+    from_tool, iso_utc, junit_warnings, log_stem, phases, quick_phases, row, run_phases, RowHead,
 };
 use relay_gate::junit::{Slow, Summary};
 use serde_json::json;
@@ -533,15 +532,6 @@ fn a_script_the_tree_lacks_comes_from_the_tool() {
         .to_string();
     assert!(out.contains(&expected), "{out}");
     assert!(out.ends_with("sh own/x.sh"), "{out}");
-}
-
-#[test]
-fn the_parallel_profile_travels_only_when_well_formed() {
-    let good =
-        "x\n[paralelo] junit unido: 3 perfil={\"workers\":{\"0\":1},\"modulos\":{\"m\":2}}\n";
-    assert_eq!(profile(good).unwrap()["modulos"]["m"], 2);
-    assert!(profile("[paralelo] junit unido: perfil={\"workers\":1}").is_none());
-    assert!(profile("nothing").is_none());
 }
 
 fn summary(tests: usize, fallos: usize) -> Summary {

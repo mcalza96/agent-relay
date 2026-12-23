@@ -60,6 +60,16 @@ pub fn adapters(dir: &Path) -> Vec<Adapter> {
         .collect()
 }
 
+/// The harnesses of `dir` a dev can launch on: an adapter declaring no
+/// executable (a fixture double) supports no real launch.
+#[must_use]
+pub fn harnesses(dir: &Path) -> Vec<Adapter> {
+    adapters(dir)
+        .into_iter()
+        .filter(|a| !a.ejecutables.is_empty())
+        .collect()
+}
+
 /// What identity reads from the machine: doubles answer it in tests.
 pub trait Sistema {
     fn var(&self, nombre: &str) -> Option<String>;
