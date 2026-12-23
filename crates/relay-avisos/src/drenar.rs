@@ -128,14 +128,6 @@ pub trait Ejecutor {
     fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
         Ok(())
     }
-    /// Whether the dev of one launch record still lives. The engine owns
-    /// the answer (`reacciones::viveza_de`: an idle session whose recorded
-    /// process still runs lives); this crate must not depend on it
-    /// (VIVEZA-RESTO). The default is fail-closed: an executor that cannot
-    /// tell keeps the dev alive, so no finished-dev notice goes out.
-    fn dev_vivo(&self, _registro: &serde_json::Value) -> bool {
-        true
-    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -157,7 +149,7 @@ pub trait Ejecutor {
         crate::compromiso::Situacion::Espera
     }
     /// Ladder terms of the project (`[compromiso]`, COMPROMISO C3).
-    /// Default: today's values (30 min, 2 dev pushes).
+    /// Default: today's values (30 min, 2 idle dev terms).
     fn compromiso(&self) -> crate::compromiso::Compromiso {
         crate::compromiso::Compromiso::default()
     }
@@ -579,9 +571,9 @@ fn escalar(
     Ok(())
 }
 
-/// Drain the outbox, run the commitments ladder and the finished-dev and
-/// disk notices (see the module docs), with the engine's [`Ejecutor`] for
-/// registry roles and GitHub statuses. `terminado` tells whether a `dev-`
+/// Drain the outbox, run the commitments ladder and the disk notice (see
+/// the module docs), with the engine's [`Ejecutor`] for registry roles and
+/// GitHub statuses. `terminado` tells whether a `dev-`
 /// requester is gone (nobody can answer it): the caller owns that predicate
 /// (`relay-avisos` must not depend on the engine that owns the launch log),
 /// so a question from a finished dev closes instead of reminding forever.
@@ -612,12 +604,6 @@ pub fn pasar(
         None,
         &mut reporte,
     )?;
-    for linea in crate::terminados::pasar_si_toca(base, raiz, ahora, &|r| ejecutor.dev_vivo(r)) {
-        if let Some(pm) = crate::terminados::avisado(&linea) {
-            reporte.despertar.insert(pm.to_string());
-        }
-        reporte.lineas.push(linea);
-    }
     let dia = cuando.get(..10).unwrap_or(&cuando);
     let libre = ejecutor.libre_gb(raiz);
     // The measuring (`du` over the home, worktrees, caches and temp) runs
@@ -645,7 +631,7 @@ pub fn pasar(
 /// Scoped commitments ladder (VENCIMIENTO-ACOTADO): the commitments of
 /// `tickets` only — due rows at `ahora` through the same ladder as
 /// [`pasar`], plus a wait sync of their open rows so the expected event
-/// lands here. No board sweep, motives, finished devs or disk: those stay
+/// lands here. No board sweep, motives or disk: those stay
 /// with the periodic full pass.
 pub fn pasar_acotado(
     base: &Connection,
@@ -675,7 +661,7 @@ pub fn pasar_acotado(
 
 /// Only the outbox delivery of [`pasar`] (MOTOR-SIN-PASADA T1): the
 /// event-scoped pass hands out the notices a transition just queued and
-/// leaves the time-driven ladder (commitments, finished devs, disk) to
+/// leaves the time-driven ladder (commitments, disk) to
 /// the periodic pass. Wakes nobody: the caller does, once per pass.
 pub fn entregar_avisos(
     base: &Connection,
@@ -1149,17 +1135,19 @@ fn pasar_compromisos(
                     continue;
                 }
                 // A live attempt holds the holder's clock — except the dev
-                // rung: a launched-but-idle dev is exactly what it pushes.
+                // rung: a launched-but-idle dev is exactly what it times.
                 Situacion::Fuera if !(es_dev && titular == Titular::IdleSinEntrega) => {
                     continue;
                 }
                 Situacion::Fuera | Situacion::Espera => {}
             }
             if es_dev {
-                // The dev rung of the ladder (COMPROMISO C3): push the idle
-                // dev up to `n_dev` times, one term apart; past that the
-                // dev's commitment closes and the PM's takes the progress
-                // and the push. A busy or merely queued dev waits here.
+                // The dev rung of the ladder (COMPROMISO C3): the watcher
+                // resumes the dev, so nothing is written to it here. The
+                // rung counts the terms that find it idle; past `n_dev` the
+                // dev's commitment closes and the supervisor's takes the
+                // progress and the push. A busy or merely queued dev waits
+                // without counting.
                 if titular != Titular::IdleSinEntrega {
                     continue;
                 }
@@ -1184,24 +1172,20 @@ fn pasar_compromisos(
                         cuando,
                     )?;
                     reporte.lineas.push(format!(
-                        "compromiso {} de {}: titular terminado tras {} empujes",
+                        "compromiso {} de {}: titular terminado tras {} plazos sin entregar",
                         e.id, e.para, e.empujes
                     ));
                     asegurar_pm(base, &e, ticket, cuando, ejecutor, true)?;
                     continue;
                 }
-                let antes = reporte.lineas.len();
-                let mut hechos_dev = crate::siguiente::hechos_de(&e);
-                hechos_dev.dev_idle_push = Some(crate::siguiente::DevIdlePush {
-                    done: e.empujes + 1,
-                    of: cfg.n_dev,
-                });
-                let accion_dev = crate::siguiente::siguiente(e.objeto.as_deref(), &hechos_dev);
-                let texto = crate::siguiente::texto(&accion_dev, &e, &inbox, &po);
-                let clave_dev = format!("{}:dev{}", clave(&e, ""), e.empujes + 1);
-                enviar(raiz, &e.para, &texto, cuando, ticket, &clave_dev, reporte)?;
-                relay_log::compromiso::empujar(base, &e, cuando, plazo)?;
-                reporte.escalados += reporte.lineas.len() - antes;
+                relay_log::compromiso::contar_plazo_ocioso(base, &e, cuando, plazo)?;
+                reporte.lineas.push(format!(
+                    "compromiso {} de {}: sin entregar, plazo {} de {}",
+                    e.id,
+                    e.para,
+                    e.empujes + 1,
+                    cfg.n_dev
+                ));
                 continue;
             }
         } else if terminado(&e.de) {

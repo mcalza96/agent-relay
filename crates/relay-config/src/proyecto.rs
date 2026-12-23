@@ -618,7 +618,7 @@ pub struct MapasCfg {
 }
 
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).
-/// Absent table or absent key, today's values rule (30 min, 2 dev pushes,
+/// Absent table or absent key, today's values rule (30 min, 2 idle dev terms,
 /// 3 identical fingerprint pushes before climbing a rung).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -626,7 +626,7 @@ pub struct CompromisoCfg {
     /// Quiet term between two pushes of a rung, in minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plazo_min: Option<u64>,
-    /// Pushes the dev rung sends before the PM's commitment takes over.
+    /// Terms a dev sits idle before the supervisor's commitment takes over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n_dev: Option<u64>,
     /// Identical fingerprint pushes (object + action + state) with no

@@ -77,7 +77,6 @@ const TABLE: &[(&str, &[&str])] = &[
         &[
             "relay-core/src/json.rs",
             "relay-avisos/src/siguiente.rs",
-            "relay-avisos/src/terminados.rs",
             "relay-cli/src/cmd/gate_ejecutar.rs",
             "relay-engine/src/avanzar.rs",
             "relay-engine-base/src/firma_ops",
@@ -122,12 +121,12 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mailbox_root_str", &[]),
     ("texto_string", &[]),
     // NR-CLI-TEXTO: the relay-cli JSON readers delegate to
-    // `relay_core::json::texto`; `texto_usuario` lives in relay-avisos and
+    // `relay_core::json::texto`; `texto_usuario` has its own module and
     // `texto_ancla` in relay-board.
     ("texto_marcado", &[]),
     ("text_field", &[]),
     ("expandir", &[]),
-    ("texto_usuario", &["relay-avisos/src/evidencia.rs"]),
+    ("texto_usuario", &["relay-cli/src/cmd/texto_usuario.rs"]),
     ("texto_ancla", &["relay-board/src/ancla.rs"]),
     ("es_id_dep", &[]),
     // NR-CLI-TIEMPO: clock and civil-date copies in relay-cli are gone;

@@ -44,7 +44,7 @@ pub struct Encargo {
     pub head: Option<String>,
     /// Last progress on the object, if any since it opened.
     pub progreso_ts: Option<String>,
-    /// Pushes the dev rung has sent in the current quiet stretch
+    /// Terms the dev rung found its dev idle in the current quiet stretch
     /// (COMPROMISO C3): zero since the last progress.
     pub empujes: i64,
     /// Producer facts as JSON (`relay_avisos::siguiente::Hechos`), merged by
@@ -493,10 +493,15 @@ pub fn avanzar(
     Ok(())
 }
 
-/// Count one push of the dev rung (COMPROMISO C3) on `e` and restart its
-/// quiet clock at `ts`: the next push is a whole term away, and the count
+/// Count one term that found the dev idle (COMPROMISO C3) on `e` and restart
+/// its quiet clock at `ts`: the next one is a whole term away, and the count
 /// survives passes until progress resets it ([`avanzar`], [`responder`]).
-pub fn empujar(base: &Connection, e: &Encargo, ts: &str, plazo: i64) -> Result<(), Error> {
+pub fn contar_plazo_ocioso(
+    base: &Connection,
+    e: &Encargo,
+    ts: &str,
+    plazo: i64,
+) -> Result<(), Error> {
     base.execute(
         "UPDATE compromiso SET empujes = empujes + 1, progreso_ts = ?3, vence_ts = ?4,
            huella = NULL, huella_n = 0, huella_ts = NULL

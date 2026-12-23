@@ -154,7 +154,10 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("head", "head al abrir"),
             Columna("origen", "mensaje que abrio"),
             Columna("progreso_ts", "ultimo avance del objeto"),
-            Columna("empujes", "empujes del escalon dev (COMPROMISO C3)"),
+            Columna(
+                "empujes",
+                "plazos del escalon dev sin entrega (COMPROMISO C3)",
+            ),
             Columna(
                 "hechos",
                 "producer facts JSON for siguiente (COMPROMISO C4)",

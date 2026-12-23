@@ -180,7 +180,7 @@ acciones = ["sin-rojo", "candados-ok"]
 
 # COMPROMISO C3: plazos de la escalera de compromisos que lee la pasada
 # (`relay avisos pasar`): silencio tras el que se empuja al titular y
-# empujes del escalón dev antes de escalar al PM. Con la tabla ausente
+# plazos sin entrega del dev antes de pasar el ticket al supervisor. Con la tabla ausente
 # valen estos mismos defaults.
 [compromiso]
 plazo_min = 30

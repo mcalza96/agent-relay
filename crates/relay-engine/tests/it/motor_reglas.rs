@@ -1145,8 +1145,8 @@ fn harness_dev(extra: Value) -> Value {
 
 /// COMPROMISO C3: this rule no longer resumes a harness dev whose turn
 /// ended without delivering, and never marks it terminal: it declares
-/// the plain `sin-causa` wait and tells the PM once. Pushing the idle
-/// dev (up to `n_dev` times, then escalating to the PM) is the dev rung
+/// the plain `sin-causa` wait and tells the PM once. Handing an idle
+/// dev's ticket to the supervisor (after `n_dev` terms) is the dev rung
 /// of the commitments ladder, covered by `compromiso_dev`.
 #[test]
 fn a_harness_dev_whose_turn_ended_gets_the_sin_causa_wait() {

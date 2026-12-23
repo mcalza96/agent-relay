@@ -33,7 +33,8 @@ fn legacy_state_file(inbox: &Path) -> PathBuf {
         .join("estado-avisos.jsonl")
 }
 
-/// Sids the finished-dev pass already notified, oldest mark first.
+/// Sids of the finished devs marked before the watcher took them over:
+/// for launches with no receipt this is the only record of their end.
 pub fn dev_marks(base: &Connection) -> Result<BTreeSet<String>, Error> {
     let mut stmt = base.prepare("SELECT sesion FROM aviso_dev ORDER BY rowid")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;

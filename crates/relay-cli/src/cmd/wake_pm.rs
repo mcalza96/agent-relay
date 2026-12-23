@@ -28,7 +28,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::inbox_relevada::{comandos, firmas};
-use relay_avisos::evidencia::texto_usuario;
+use crate::texto_usuario::texto_usuario;
 
 const USO: &str =
     "uso: relay wake --pm <inbox> [<buzon> [--adoptar ID | --repo R] [--reemplazar ID]]";

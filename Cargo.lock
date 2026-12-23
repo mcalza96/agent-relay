@@ -1776,12 +1776,10 @@ name = "relay-avisos"
 version = "0.3.0"
 dependencies = [
  "insta",
- "nix 0.29.0",
  "proptest",
  "relay-config",
  "relay-core",
  "relay-gate",
- "relay-harness",
  "relay-log",
  "relay-notify",
  "rusqlite",

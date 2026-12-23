@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use relay_avisos::evidencia::texto_usuario;
+use crate::texto_usuario::texto_usuario;
 use relay_avisos::identidad::{destinatario_de, plain, resolver_y_anotar, Resolucion};
 use relay_core::entorno::Entorno;
 use relay_harness::reclamo::Contexto;
