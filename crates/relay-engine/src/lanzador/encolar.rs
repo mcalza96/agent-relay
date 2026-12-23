@@ -634,7 +634,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     };
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
-    let (uniq, data, bloqueados, supersedables, conservados) = {
+    let (uniq, bloqueados, supersedables, conservados) = {
         let _candado = relay_request::candado::candado_lanzar(&root)?;
         let bloqueados: Vec<String> = if retry {
             cola_de(&root, q.ticket, &[".json.blocked"])
@@ -794,15 +794,6 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["expected"] = json!(e);
         }
         let ruta = qd.join(format!("{uniq}.json"));
-        // RECIBO-QUITA-CAMPOS: `data` is a fresh queue document, so the
-        // stored attempt's un-named keys leave through `reserva::escribir`,
-        // which computes that removal once for every queue write.
-        crate::lanzador::reserva::escribir(
-            &root,
-            &ruta,
-            &data,
-            &relay_engine_base::consumidor::ahora_iso(),
-        )?;
         // C1: a relaunch supersedes every earlier non-terminal request of the
         // ticket with nothing to rescue (no commit, clean worktree); one with
         // work stays and the supervisor gets a single notice naming it.
@@ -823,7 +814,38 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 supersedables.push(pid);
             }
         }
-        (uniq, data, bloqueados, supersedables, conservados)
+        // ENCOLAR-SIN-CARRERA: annotate `encolado` BEFORE publishing the
+        // queue row, for a fresh launch and a rework alike, under the launch
+        // lock already held. The annotation goes through the single queue
+        // writer (`reserva::escribir` -> `registrar_recibo`, which decides
+        // from the stored typed projection) to the `.delivery` stage: the
+        // queue enumeration never serves `.delivery` rows, so no launcher
+        // can take the order before the annotation has landed, and if the
+        // annotation fails no takeable `.json` row is published at all. The
+        // projection decides, not the legacy `status` in the stored row: a
+        // rework's row still reads `delivered` after its `Reintentado`
+        // event, and only the projection knows it already stands `Encolado`.
+        // RECIBO-QUITA-CAMPOS: `data` is a fresh queue document, so the
+        // stored attempt's un-named keys leave through `reserva::escribir`,
+        // which computes that removal once for every queue write.
+        let mut anotacion = data.clone();
+        anotacion["status"] = json!("encolado");
+        crate::lanzador::reserva::escribir(
+            &root,
+            &qd.join(format!("{uniq}.delivery")),
+            &anotacion,
+            &relay_engine_base::consumidor::ahora_iso(),
+        )?;
+        // Publish step: only now does the `.json` row become visible to the
+        // launcher, with `encolado` already annotated above.
+        data["status"] = json!("encolado");
+        crate::lanzador::reserva::escribir(
+            &root,
+            &ruta,
+            &data,
+            &relay_engine_base::consumidor::ahora_iso(),
+        )?;
+        (uniq, bloqueados, supersedables, conservados)
     };
     for pid in bloqueados {
         superseder(&root, &pid, &uniq, cause)?;
@@ -851,12 +873,8 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             ),
         );
     }
-    // A retry is a request like any other: without its `encolado` receipt
-    // the launch finds no state to move to `lanzado`, the dev runs anyway
-    // and its delivery has no receipt to land on.
-    let mut d = data.as_object().cloned().unwrap_or_default();
-    d.retain(|k, _| k != "id" && k != "status");
-    actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
+    // The `encolado` annotation already landed under the launch lock,
+    // before the queue row was published (ENCOLAR-SIN-CARRERA above).
     if q.rework.is_some() {
         // The order keeps its id: a leftover blocked stage of the same id
         // would resurrect beside the fresh queue row.

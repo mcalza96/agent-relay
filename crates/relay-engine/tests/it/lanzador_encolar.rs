@@ -696,3 +696,200 @@ fn a_hold_leaves_retry_rework_and_a_rowless_ticket_alone() {
     board(&m, "T-1", "espera: merge:#12", "NO lanzar");
     encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap();
 }
+
+/// ENCOLAR-SIN-CARRERA seed: an order imported at `status` (typed
+/// projection walked by the importer), as a rework finds it. Returns
+/// the synthetic base sha the attempt carries.
+fn semilla(m: &Mundo, pid: &str, status: &str, session: Option<&str>) -> String {
+    let base = "a".repeat(40);
+    let mut doc = json!({
+        "id": pid, "ticket": "T-1", "pm": "PM-x", "project": m.project,
+        "branch": format!("dev/{pid}"), "base": base, "status": status,
+    });
+    if let Some(session) = session {
+        doc["session"] = json!(session);
+    }
+    let pid_t = relay_core::ids::PedidoId::nuevo(pid).unwrap();
+    let mut base_db = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base_db,
+        &m.root,
+        &pid_t,
+        &doc,
+        "2026-12-01T12:00:00-03:00",
+        "lanzar",
+        &format!("test.semilla/{pid}"),
+    )
+    .unwrap();
+    base
+}
+
+/// The queue document of `<id>.json` as the launcher enumerates it.
+fn entrada_cola(root: &Path, id: &str) -> Option<Value> {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    relay_log::show_queue(base.as_ref(), root)
+        .into_iter()
+        .find(|e| e.name == format!("{id}.json"))
+        .map(|e| e.data)
+}
+
+/// Appends a launch-log line for `pid` (the predecessor shape the
+/// enqueue reads when it reviews earlier attempts of the ticket).
+fn anotar_log(m: &Mundo, pid: &str) {
+    use std::io::Write as _;
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(m.root.join(".lanzar/log"))
+        .unwrap();
+    writeln!(
+        log,
+        "{}",
+        json!({"id": pid, "ticket": "T-1", "project": m.project})
+    )
+    .unwrap();
+}
+
+/// ENCOLAR-SIN-CARRERA point 1: a simulated launcher polls the queue and
+/// takes the row the moment it appears (claim + launch registration,
+/// the real launcher's take). The rework keeps its id, so on the old
+/// order the row appeared before the `encolado` annotation and the take
+/// stranded it in `Trabajando`; the annotation must land first, the
+/// re-queue must succeed, and the order ends `Trabajando` with no
+/// `Caido`/`Escalated` fall recorded against it.
+#[test]
+fn un_lanzador_que_toma_la_fila_al_aparecer_no_tumba_el_reintento() {
+    use relay_core::entorno::Reloj as _;
+    let m = mundo();
+    let pid = "T-1--PM-x--20261201000000-1";
+    let base = semilla(&m, pid, "superseded", Some("ses-vieja"));
+    // A second, supersedable predecessor: the enqueue reviews and
+    // supersedes it between publishing and annotating on the old order,
+    // which is the window the simulated launcher races.
+    let otro = "T-1--PM-x--20251201000000-2";
+    semilla(&m, otro, "sin_entrega", None);
+    anotar_log(&m, otro);
+    // The rework's own first step (`rework::relanzar`): `Reintentado`
+    // moves the typed order to `Encolado` under attempt I-2.
+    let pid_t = relay_core::ids::PedidoId::nuevo(pid).unwrap();
+    let mut base_db = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    relay_log::registrar(
+        &mut base_db,
+        &relay_core::evento::Evento::Reintentado {
+            pedido: pid_t.clone(),
+            intento: relay_core::ids::IntentoId::nuevo("I-2").unwrap(),
+            base: relay_core::ids::Sha::nuevo(base).unwrap(),
+            actor: relay_core::evento::Actor::nuevo("motor").unwrap(),
+            en: relay_core::entorno::Sistema.ahora(),
+        },
+        relay_log::Origen::numerado("test.rework"),
+        None,
+    )
+    .unwrap();
+    drop(base_db);
+
+    let root_poll = m.root.clone();
+    let pid_poll = pid.to_string();
+    let lanzador = std::thread::spawn(move || {
+        use rusqlite::OptionalExtension as _;
+        // Poll the row suffix directly on one connection: cheap enough
+        // to take the row in the same beat it is published in.
+        let base_poll = relay_log::conectar(&relay_log::ruta_db(&root_poll)).unwrap();
+        let limite = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while std::time::Instant::now() < limite {
+            let texto: Option<String> = base_poll
+                .query_row(
+                    "SELECT datos FROM recibos WHERE id = ?1 AND sufijo = '.json'",
+                    [&pid_poll],
+                    |f| f.get(0),
+                )
+                .optional()
+                .ok()
+                .flatten();
+            if let Some(mut entry) = texto
+                .as_deref()
+                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            {
+                entry["status"] = json!("launching");
+                let cuando = relay_engine_base::consumidor::ahora_iso();
+                let ruta_claim = root_poll
+                    .join(".lanzar")
+                    .join(format!("{pid_poll}.json.claim"));
+                if relay_engine::lanzador::reserva::escribir(
+                    &root_poll,
+                    &ruta_claim,
+                    &entry,
+                    &cuando,
+                )
+                .is_ok()
+                    && relay_engine::lanzador::registrar::registrar(
+                        &root_poll,
+                        &entry,
+                        "ses-simulada",
+                        "",
+                        None,
+                        &cuando,
+                    )
+                    .is_ok()
+                {
+                    return true;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        false
+    });
+
+    let p = m.prompt.to_str().unwrap();
+    let mut q = pedido(&m, p, false, None);
+    q.rework = Some(pid);
+    let resultado = encolar(&q, &Caido);
+    assert_eq!(
+        resultado.as_deref(),
+        Ok(pid),
+        "el reintento entra a la cola: {resultado:?}"
+    );
+    assert!(
+        lanzador.join().unwrap(),
+        "el lanzador simulado tomó la fila"
+    );
+
+    let base_db = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let estado = relay_log::proyeccion::leer(&base_db, &pid_t)
+        .unwrap()
+        .unwrap()
+        .estado()
+        .clone();
+    assert_eq!(estado, relay_core::estado::Estado::Trabajando);
+    let caidos: i64 = base_db
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo IN ('Caido', 'Escalated')",
+            [pid],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(caidos, 0, "sin Caido ni Escalated tras la toma");
+}
+
+/// ENCOLAR-SIN-CARRERA point 2: when the `encolado` annotation cannot
+/// land — the typed projection stands `Entregado` with no `Reintentado`
+/// before it, so `Encolado` is more than one step away and the single
+/// writer refuses the write — the enqueue fails and leaves no `.json`
+/// queue row anyone could take.
+#[test]
+fn si_la_anotacion_falla_no_queda_fila_tomable() {
+    let m = mundo();
+    let pid = "T-1--PM-x--20261201000000-1";
+    semilla(&m, pid, "delivered", Some("ses-vieja"));
+
+    let p = m.prompt.to_str().unwrap();
+    let mut q = pedido(&m, p, false, None);
+    q.rework = Some(pid);
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("Entregado"), "{err}");
+    assert!(
+        entrada_cola(&m.root, pid).is_none(),
+        "sin fila `.json` tomable: {:?}",
+        cola(&m.root, ".json")
+    );
+}
