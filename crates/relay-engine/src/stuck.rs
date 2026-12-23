@@ -317,7 +317,9 @@ pub struct Input<'a> {
     /// verdict, also after the dev that queued it ended).
     pub gate_live: bool,
     /// The gate's latest verdict for the pedido (gates `en_gate` and
-    /// `lanzado` with no live row): a green verdict still owns the receipt, a red one or
+    /// `lanzado` with no live row; for a `lanzado` the caller only counts
+    /// rows queued since the attempt in course started, see
+    /// [`gate_verdict_desde`]): a green verdict still owns the receipt, a red one or
     /// no verdict at all (the gate died mid-run, case 72913) lets it go.
     pub gate_verdict: Option<GateVerdict>,
     /// Start of the stuck clock (launch, delivery or resume mark); `None`
@@ -461,6 +463,22 @@ pub fn queue_held(inbox: &Path, id: &str) -> bool {
 /// keeps those through `gate_live`.
 #[must_use]
 pub fn gate_verdict(rows: &[relay_gate::cola::Entrada], id: &str) -> Option<GateVerdict> {
+    gate_verdict_desde(rows, id, None)
+}
+
+/// Like [`gate_verdict`], but only a verdict queued since `desde` counts:
+/// a correction reuses the same pedido id, so the previous attempt's gate
+/// row must not keep (or condemn) the attempt in course
+/// (DEV-CAIDO-EN-CORRECCION). With `desde` known, a newest row enqueued
+/// before it judges nothing; a row without a known enqueue time still
+/// counts, so an unknown stamp conserves the pedido. `None` counts every
+/// row, as [`gate_verdict`] always did.
+#[must_use]
+pub fn gate_verdict_desde(
+    rows: &[relay_gate::cola::Entrada],
+    id: &str,
+    desde: Option<f64>,
+) -> Option<GateVerdict> {
     let mut latest: Option<&relay_gate::cola::Entrada> = None;
     for row in rows.iter().filter(|row| {
         row.tipo == "entrega"
@@ -478,6 +496,12 @@ pub fn gate_verdict(rows: &[relay_gate::cola::Entrada], id: &str) -> Option<Gate
         }
     }
     let row = latest?;
+    if let Some(desde) = desde {
+        let encolado = row.encolado_ts;
+        if encolado.is_finite() && encolado > 0.0 && encolado < desde {
+            return None;
+        }
+    }
     for estado in row
         .veredicto
         .as_ref()

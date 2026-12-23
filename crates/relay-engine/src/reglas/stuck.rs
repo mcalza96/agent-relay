@@ -37,17 +37,37 @@ impl Stuck<'_> {
             .map_or_else(|| self.inbox.clone(), Path::to_path_buf)
     }
 
-    fn inicio(&self, entry: &Value, datos: &Value, id: &str) -> Option<f64> {
-        if let Some(inicio) = crate::stuck::started_of(entry, datos) {
-            return Some(inicio);
+    /// Stuck clock start plus, when a real stamp knows it, the start of
+    /// the attempt in course. The attempt start is the newest of the
+    /// launch/retry stamps already recorded: the last `Lanzado`/
+    /// `Reintentado`/`Arrancado` event (the owner reader in relay-log)
+    /// and the launch/receipt stamps [`crate::stuck::started_of`] reads.
+    /// A correction keeps the pedido id, so the first attempt's stamps
+    /// alone would date the second attempt from the first launch
+    /// (DEV-CAIDO-EN-CORRECCION). With no stamp at all the clock falls
+    /// back as before (receipt file mtime, then the row projection `ts`)
+    /// and the attempt start stays unknown (`None`): the caller then
+    /// conserves the pedido instead of guessing which attempt a gate
+    /// row belongs to.
+    fn inicios(&self, entry: &Value, datos: &Value, id: &str) -> Option<(f64, Option<f64>)> {
+        let base = relay_engine_base::receipt_base::base(&self.inbox);
+        let evento = base
+            .as_ref()
+            .and_then(|base| relay_log::consultas::ultimo_inicio_intento(base, id))
+            .and_then(|ts| relay_core::reloj::epoch_of(&ts).map(|e| e as f64));
+        let intento = [evento, crate::stuck::started_of(entry, datos)]
+            .into_iter()
+            .flatten()
+            .reduce(f64::max);
+        if let Some(inicio_intento) = intento {
+            return Some((inicio_intento, Some(inicio_intento)));
         }
         // FUENTE-UNICA-R3 item 9: presence is the base row
         // (`row_ts`/`estado_fila` vote) or the legacy file; the clock
         // prefers the receipt file mtime when the file exists (the exact
         // old instant) and falls back to the row projection `ts` for a
         // receipt whose file is gone.
-        let fila_ts = relay_engine_base::receipt_base::base(&self.inbox)
-            .and_then(|base| relay_log::consultas::row_ts(&base, id));
+        let fila_ts = base.and_then(|base| relay_log::consultas::row_ts(&base, id));
         let ruta = self.inbox.join(".lanzar").join(format!("{id}.delivery"));
         if fila_ts.is_none() && !ruta.is_file() {
             return None;
@@ -58,6 +78,7 @@ impl Stuck<'_> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duracion| duracion.as_secs_f64())
             .or_else(|| fila_ts.and_then(|ts| relay_core::reloj::epoch_of(&ts).map(|e| e as f64)))
+            .map(|inicio| (inicio, None))
     }
 
     fn entrada_decision(
@@ -69,7 +90,7 @@ impl Stuck<'_> {
     ) -> Option<(String, String)> {
         let estado = texto_lleno(datos, "status").unwrap_or("");
         let nombre = crate::stuck::canonical(estado)?;
-        let inicio = self.inicio(entry, datos, id)?;
+        let (inicio, intento_desde) = self.inicios(entry, datos, id)?;
         let mut held = false;
         let mut live = false;
         let mut verdict = None;
@@ -79,13 +100,22 @@ impl Stuck<'_> {
             // A `lanzado` whose dev already queued its delivery is not a
             // dead dev: the gate owns it until its verdict lands, even
             // after the session ends (GATE-RANURA-UNICA, 6 green gates lost).
+            // A `lanzado` in a correction counts only rows queued since
+            // the attempt in course started: the previous attempt's
+            // verdict belongs to that attempt, not to this dev
+            // (DEV-CAIDO-EN-CORRECCION). An `en_gate` keeps counting
+            // every row, as before.
             "en_gate" | "lanzado" => {
                 let gestion = self.gestion();
                 live = relay_engine_base::vida_lecturas::en_gate(&gestion, Some(id), None);
                 if !live {
-                    verdict = relay_gate::cola_io::leer(&gestion)
-                        .ok()
-                        .and_then(|rows| crate::stuck::gate_verdict(&rows, id));
+                    verdict = relay_gate::cola_io::leer(&gestion).ok().and_then(|rows| {
+                        if nombre == "lanzado" {
+                            crate::stuck::gate_verdict_desde(&rows, id, intento_desde)
+                        } else {
+                            crate::stuck::gate_verdict(&rows, id)
+                        }
+                    });
                 }
             }
             _ => {}
