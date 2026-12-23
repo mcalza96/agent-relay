@@ -1564,7 +1564,6 @@ fn probar_modelo(
         titulo: "relay setup --probar: model probe",
         buzon: "",
         modelo,
-        directorio: None,
         herramientas: &[],
         ..Default::default()
     };
