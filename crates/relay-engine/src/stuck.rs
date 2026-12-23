@@ -20,6 +20,12 @@
 // to `Caido` by event (status [`CAIDO_STATUS`]) instead of a discard: one
 // with work on disk is never discarded and the supervisor gets one `[encargo]`
 // naming the rescued path, a clean tree follows the normal sweep notice.
+// Exception (DEV-CAIDO-SE-REANUDA): a dead `lanzado` whose session already
+// spent its one watcher resume ([`Input::sesion_ya_reanudada`]) goes to
+// `Caido` at once, skipping both the grace and the recent-write/commit
+// wait — but never a live delivery or live work under its worktree
+// ([`Input::trabajo_vivo`]), and never inside the margin of an accepted
+// resume ([`Input::corte_en_margen`]).
 #![forbid(unsafe_code)]
 
 use std::path::Path;
@@ -323,6 +329,27 @@ pub struct Input<'a> {
     /// dev showing these is working with a stale session record, never a
     /// dead dev: the sweep keeps its receipt however old.
     pub recent_activity: bool,
+    /// Whether this session already spent its one cut resume in the
+    /// watcher (DEV-CAIDO-SE-REANUDA: the `.reanudados` mark), the resume
+    /// refused or the resumed session ended again past the accepted
+    /// margin. Only gates a dead `lanzado`: such a session goes `Caido`
+    /// at once, with no grace and no recent-write/commit wait, because
+    /// its one resume is spent — but only with no live work (see
+    /// [`Input::trabajo_vivo`]).
+    pub sesion_ya_reanudada: bool,
+    /// Whether the cut resume was accepted and this sweep still falls
+    /// inside the short margin since it (the queued-message-before-busy
+    /// gap): the session may not read alive yet without being a second
+    /// cut, so a dead `lanzado` keeps its receipt until the margin
+    /// passes. Only gates `lanzado`.
+    pub corte_en_margen: bool,
+    /// Live work of the dev beyond the harness session (only gates a
+    /// spent cut resume of a dead `lanzado`): a real `entregar` of the
+    /// pedido in flight, or a live process of the dev's own turn under
+    /// its worktree. Such a dev is mid-delivery or mid-work, never a
+    /// fallen one: the receipt stays however spent the cut mark is.
+    /// Recent writes or a recent commit alone are not this.
+    pub trabajo_vivo: bool,
     /// Hard cap of one attempt (`[topes] intento_tope_s`, only gates a live
     /// `lanzado`): past it without recent signs of life the attempt fails
     /// instead of holding its slot forever (DEV-VIDA-INTENTO point 4).
@@ -361,6 +388,29 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     // would only misname it and send a second, wrong notice.
     if name == "lanzado" && (entregado_a_cola || input.gate_verdict == Some(GateVerdict::Red)) {
         return None;
+    }
+    // DEV-CAIDO-SE-REANUDA: a `lanzado` whose session already spent its
+    // one watcher resume (refused, or resumed and ended again without
+    // delivering) is a fallen dev now, in this same pass: neither the
+    // dead-dev grace nor recent worktree writes or a recent commit —
+    // the cut itself wrote those — keep it. The existing `Caido` path
+    // and its automatic retry take it from here. Two keeps stand before
+    // it: an accepted resume still inside its margin (the message is
+    // queued, the session not busy yet — an idle read there is not a
+    // second cut), and live work of the dev (a delivery in flight or a
+    // live process under its worktree), which a resumed session running
+    // in the shared service legitimately shows while `viveza_de` reads
+    // it dead. A resumed session that is alive again is not this case:
+    // it falls to the live branch below.
+    if name == "lanzado" && !input.session_alive && input.corte_en_margen {
+        return None;
+    }
+    if name == "lanzado" && input.sesion_ya_reanudada && !input.session_alive {
+        return if input.trabajo_vivo {
+            None
+        } else {
+            reason_for(name)
+        };
     }
     // VIGIA-SIN-FALSO-CAIDO: a `lanzado` showing recent signs of life is a
     // dev with a stale harness session, not a dead one. The watcher's cut

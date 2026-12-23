@@ -1,7 +1,8 @@
 //! UI-PULSO (fase 1): `relay panel --foto` muestra el pulso de solo
 //! lectura de la gestion (pedidos por estado, cola del gate con su
 //! veredicto, PRs y PMs), y sin motor sigue mostrando el ultimo estado sin
-//! escribir nada.
+//! escribir nada. PANEL-MUESTRA-RECHAZO: `--foto` tambien muestra cada
+//! pedido rechazado al lanzar con ticket, motivo y arreglo.
 //!
 //! Este test solo usa rutas largas (un gestion temporal, un
 //! `proyectos.toml`, el binario construido), asi que en un arbol sin la
@@ -117,6 +118,56 @@ fn foto_muestra_el_pulso_con_el_dato_nuevo() {
     );
     assert!(out.contains("== prs =="), "seccion de prs:\n{out}");
     assert!(out.contains("== pms y devs =="), "seccion de pms:\n{out}");
+}
+
+const MOTIVO_REJ: &str = "falta la fila sintetica de REJ-9 en el tablero";
+
+/// Un pedido rechazado al lanzar: recibo `blocked` con el motivo en `error`.
+fn plantar_bloqueado(m: &Mundo, id: &str, ticket: &str, status: &str, motivo: &str) {
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.inbox())).expect("db");
+    let datos = serde_json::json!({
+        "id": id, "ticket": ticket, "status": status, "error": motivo,
+        "prompt": "/nonexistent/synth-prompt.md",
+    })
+    .to_string();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) \
+         VALUES(?1, ?2, 'h', '.json', '2026-12-01 12:00 +0000') \
+         ON CONFLICT(id) DO UPDATE SET datos = excluded.datos",
+        rusqlite::params![id, datos],
+    )
+    .expect("recibo");
+}
+
+#[test]
+fn foto_muestra_el_rechazo_con_ticket_motivo_y_arreglo() {
+    let m = Mundo::nuevo();
+    plantar_bloqueado(&m, "REJ-9--PM-x--1", "REJ-9", "blocked", MOTIVO_REJ);
+    let (code, out) = m.correr(&["panel", "--foto"]);
+    assert_eq!(code, 0, "panel --foto sale 0");
+    assert!(out.contains("== rechazados =="), "seccion:\n{out}");
+    assert!(out.contains("REJ-9"), "ticket:\n{out}");
+    assert!(out.contains(MOTIVO_REJ), "motivo:\n{out}");
+    assert!(
+        out.contains("relanza con relay inbox lanzar"),
+        "arreglo de relanzar:\n{out}"
+    );
+    assert!(
+        out.contains("descarta con relay dev_worktree descartar"),
+        "arreglo de descartar:\n{out}"
+    );
+
+    plantar_bloqueado(&m, "REJ-9--PM-x--1", "REJ-9", "discarded", MOTIVO_REJ);
+    let (code, out) = m.correr(&["panel", "--foto"]);
+    assert_eq!(code, 0, "panel --foto sale 0 tras descartar");
+    assert!(
+        !out.contains("rechazados"),
+        "descartado ya no se muestra:\n{out}"
+    );
+    assert!(
+        !out.contains(MOTIVO_REJ),
+        "el motivo ya no se muestra:\n{out}"
+    );
 }
 
 #[test]

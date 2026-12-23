@@ -42,3 +42,34 @@ fn the_machine_temp_dir_wins_over_the_inherited_one() {
     assert_eq!(tmpdirs(&tmp), [tmp.display().to_string()]);
     assert_eq!(tmpdirs(&casa.path().join("missing")), heredado);
 }
+
+/// A dev that delivers starts the queue, and the queue also pushes merges:
+/// the dev env's empty credential helper must not reach it, while a
+/// `GIT_CONFIG_*` of the caller's own does.
+#[test]
+fn the_empty_credential_helper_of_a_dev_stays_behind() {
+    let relay = std::path::Path::new("/nonexistent/skill/bin/relay");
+    let git_config = || -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> =
+            relay_engine_base::consumidor::entorno_sin_identidad_en(relay, None)
+                .into_iter()
+                .filter(|(k, _)| k.starts_with("GIT_CONFIG_"))
+                .filter(|(k, _)| k.ends_with("_COUNT") || k.ends_with("_0"))
+                .collect();
+        env.sort();
+        env
+    };
+    for (k, v) in relay_engine_base::lanzador::entorno_dev::GIT_EMPTY_HELPER {
+        std::env::set_var(k, v);
+    }
+    assert_eq!(git_config(), []);
+
+    std::env::set_var("GIT_CONFIG_KEY_0", "core.pager");
+    let own = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "core.pager"),
+        ("GIT_CONFIG_VALUE_0", ""),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()));
+    assert_eq!(git_config(), own);
+}

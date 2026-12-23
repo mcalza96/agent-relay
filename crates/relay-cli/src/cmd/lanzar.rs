@@ -114,7 +114,8 @@ impl OjosReales {
 
     /// Commands of this dev already resumed, one `pid:start` per line.
     fn reanudados(&self) -> PathBuf {
-        relay_engine_base::lanzador::tick::qdir(&self.root).join(".reanudados")
+        relay_engine_base::lanzador::tick::qdir(&self.root)
+            .join(relay_engine_base::lanzador::tick::REANUDADOS)
     }
 
     /// Whether this pedido no longer waits on the dev (shared by the

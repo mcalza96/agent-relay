@@ -22,6 +22,18 @@ pub fn entradas(adapters: &Path) -> BTreeMap<String, String> {
     crate::entradas::entries(adapters, adapters)
 }
 
+/// Every file the launcher demands committed in `main` before it can
+/// take a ticket: the keys of [`entradas`]. This is the single shared
+/// list — `validar_consumidor`/`validar_auto_hospedada` below decide
+/// from [`entradas`], whose keys are exactly this list, and `relay
+/// setup --check`'s `config-committed` row guards exactly these
+/// paths (plus the config and generated tree setup itself writes),
+/// so the row can never demand less than the launcher.
+#[must_use]
+pub fn archivos_exigidos(adapters: &Path) -> Vec<String> {
+    entradas(adapters).keys().cloned().collect()
+}
+
 /// What the check needs besides the project.
 pub struct Instalacion<'a> {
     pub adapters: &'a Path,

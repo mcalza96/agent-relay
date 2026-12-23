@@ -111,6 +111,19 @@ pub trait Mundo {
         let _ = (entry, datos);
         false
     }
+    /// Live work of the dev beyond its harness session (DEV-CAIDO-SE-REANUDA
+    /// review): a real `entregar` of the pedido in flight
+    /// (`recursos::delivery_in_flight`) or a live process of the dev's own
+    /// turn under its worktree (`recursos::trabajo_suelto_con`). Only the
+    /// stuck sweep asks, only for a dead `lanzado` whose session already
+    /// spent its one cut resume: such live work keeps the receipt even
+    /// though recent writes and a recent commit no longer do. Default: no
+    /// live work (doubles decide; the production world probes the process
+    /// table through `recursos`).
+    fn trabajo_vivo(&self, entry: &Value, datos: &Value) -> bool {
+        let _ = (entry, datos);
+        false
+    }
     /// Deaths already recorded for (`ticket`, `causa`) in the event store:
     /// the automatic-retry counter the stuck sweep reads before relaunching
     /// a dead dev (production counts the store's `sin_entrega` receipts;

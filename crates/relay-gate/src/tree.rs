@@ -2259,13 +2259,11 @@ pub fn run_con_corte(
             }
         }
         if !setup.disco.alcanza(&donde) {
-            return Err(Error::Payload(format!(
-                "disco bajo en {}: {:.1} GB libres < {:.0} GB, el gate no compila sin espacio \
-                 (compila en TMPDIR o en CARGO_TARGET_DIR: apúntalos a un volumen con espacio)",
-                donde.display(),
-                setup.disco.libre_gb(&donde),
-                setup.disco.min_gb()
-            )));
+            return Err(Error::DiscoBajo {
+                donde: donde.display().to_string(),
+                libre_gb: setup.disco.libre_gb(&donde),
+                min_gb: setup.disco.min_gb(),
+            });
         }
     }
     let base = temp_root();

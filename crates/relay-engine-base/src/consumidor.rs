@@ -276,7 +276,11 @@ pub fn asegurar(e: &Evento, ahora: f64, criador: &mut impl Criador) -> Resultado
 /// (IDENTIDAD-NO-SE-HEREDA), whoever queued it. The temporary directory is
 /// the machine's when it declares one: each gate starts the next with its
 /// own environment, so one caller without `TMPDIR` sent every later gate to
-/// a small `/tmp`.
+/// a small `/tmp`. The dev env's empty credential helper
+/// ([`GIT_EMPTY_HELPER`](crate::lanzador::entorno_dev::GIT_EMPTY_HELPER))
+/// stays behind for the same reason: a delivery started the queue without
+/// credentials and no later merge could push to main (2026-12-23). A
+/// caller's own `GIT_CONFIG_*` passes.
 #[must_use]
 pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
     entorno_sin_identidad_en(relay, relay_core::entorno::agent_relay_dir().as_deref())
@@ -301,6 +305,13 @@ pub fn entorno_sin_identidad_en(relay: &Path, maquina: Option<&Path>) -> Vec<(St
     let tmp = maquina.and_then(relay_config::tmp_dir_maquina_en);
     if tmp.is_some() {
         fuera.push("TMPDIR".to_string());
+    }
+    let dev = crate::lanzador::entorno_dev::GIT_EMPTY_HELPER;
+    if dev
+        .iter()
+        .all(|(k, v)| std::env::var(k).is_ok_and(|x| x == *v))
+    {
+        fuera.extend(dev.iter().map(|(k, _)| (*k).to_string()));
     }
     std::env::vars()
         .filter(|(k, _)| !fuera.contains(k))

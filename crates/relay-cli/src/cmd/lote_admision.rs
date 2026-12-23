@@ -152,6 +152,7 @@ mod tests {
                     gestion,
                     root,
                     tool: tmp.path().to_path_buf(),
+                    disco: relay_gate::tree::Disco::default(),
                 },
                 _tmp: tmp,
                 base,
