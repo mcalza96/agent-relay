@@ -208,7 +208,7 @@ pub fn con_vida_con(
             // the enumeration answers from it (the same `receipts_at`).
             let recibo_propio;
             let recibo: Option<&Value> = if leido.tiene_recibos() {
-                pid.and_then(|p| leido.recibo(p))
+                pid.and_then(|p| leido.recibo_de(p))
             } else {
                 recibo_propio = pid.and_then(|p| relay_log::receipt_at_en(base.as_ref(), root, p));
                 recibo_propio.as_ref()

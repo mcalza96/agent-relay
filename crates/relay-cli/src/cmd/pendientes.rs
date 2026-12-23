@@ -35,7 +35,7 @@ pub(crate) fn gather_lanzables(
     lecturas: &vida_lecturas::Lecturas,
 ) -> Vec<Lanz> {
     let root = gestion.join("inbox");
-    let recibos = lecturas.recibos();
+    let recibos = lecturas.recibos_por_id();
     let lanzamientos = relay_log::launches_at(&root);
     let en_log: BTreeSet<String> = lanzamientos
         .iter()
@@ -103,7 +103,7 @@ pub(crate) fn abiertas_de(
     root: &Path,
     lecturas: &vida_lecturas::Lecturas,
 ) -> Vec<(Abierta, String)> {
-    relay_engine::proyeccion::entregas_abiertas_con(root, lecturas.recibos())
+    relay_engine::proyeccion::entregas_abiertas_con(root, lecturas.recibos_por_id())
         .into_iter()
         .map(|e| {
             (
@@ -340,7 +340,7 @@ pub fn estado(args: &[String]) -> i32 {
     }
     // A request refused at launch: its ticket, recorded motive and fix,
     // until it is relaunched or discarded.
-    for r in relay_engine::proyeccion::rechazados_con(&inbox, lecturas.recibos()) {
+    for r in relay_engine::proyeccion::rechazados_con(&inbox, lecturas.recibos_por_id()) {
         println!(
             "rechazado: {} ({}): {} — {}",
             r.ticket, r.pedido, r.motivo, r.arreglo
@@ -538,7 +538,7 @@ fn estado_json(gestion: &Path, lecturas: &vida_lecturas::Lecturas) -> String {
     // Requests refused at launch, from their blocked receipts: ticket,
     // recorded motive and fix, until relaunched or discarded.
     let rechazados: Vec<serde_json::Value> =
-        relay_engine::proyeccion::rechazados_con(&gestion.join("inbox"), lecturas.recibos())
+        relay_engine::proyeccion::rechazados_con(&gestion.join("inbox"), lecturas.recibos_por_id())
             .into_iter()
             .map(|r| {
                 serde_json::json!({

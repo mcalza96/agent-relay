@@ -273,7 +273,7 @@ fn reunir<D: Diffs>(
     // snapshot when it made one (`relay estado`); fresh otherwise.
     let recibos_propios;
     let recibos: &BTreeMap<String, Value> = match lecturas {
-        Some(leido) => leido.recibos(),
+        Some(leido) => leido.recibos_por_id(),
         None => {
             relay_engine_base::proyeccion::conteo::anotar("recibos", gestion);
             recibos_propios = relay_log::receipts_at(&root);

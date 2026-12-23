@@ -131,7 +131,7 @@ fn tablero_para(
     // A review round is never the ticket's work (REVISOR-MUERE-CON-PEDIDO):
     // its receipt neither decides the row nor makes it "in progress".
     let mut crudos = match lecturas {
-        Some(leido) => leido.recibos().clone(),
+        Some(leido) => leido.recibos_por_id().clone(),
         None => {
             relay_engine_base::proyeccion::conteo::anotar("recibos", gestion);
             relay_log::receipts_at(&inbox)

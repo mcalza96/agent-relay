@@ -92,7 +92,7 @@ impl Lecturas {
     /// Every receipt by id, when read with [`Lecturas::leer_con_recibos`]
     /// (empty otherwise).
     #[must_use]
-    pub fn recibos(&self) -> &BTreeMap<String, Value> {
+    pub fn recibos_por_id(&self) -> &BTreeMap<String, Value> {
         &self.recibos
     }
 
@@ -104,7 +104,7 @@ impl Lecturas {
 
     /// The receipt of `pid` in this read, when it carries receipts.
     #[must_use]
-    pub fn recibo(&self, pid: &str) -> Option<&Value> {
+    pub fn recibo_de(&self, pid: &str) -> Option<&Value> {
         self.recibos.get(pid)
     }
 
