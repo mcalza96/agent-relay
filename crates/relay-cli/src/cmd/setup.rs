@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const USO: &str = "usage: relay setup [project] [--yes] [--gate CMD] \
      [--harness H] [--modelo M] [--gestion DIR] [--casa DIR] [--adapters-dir DIR] \
-     [--check [--json]] [--probar [--json]]";
+     [--check [--json]] [--probar [--json]] [--demo [--json]]";
 
 const OPCIONES_CON_VALOR: [&str; 6] = [
     "--gate",
@@ -37,6 +37,7 @@ struct Opciones {
     yes: bool,
     check: bool,
     probar: bool,
+    demo: bool,
     json: bool,
     gate: Option<String>,
     harness: Option<String>,
@@ -81,21 +82,23 @@ fn parsear(args: &[String]) -> Result<Opciones, ()> {
             && token != "--yes"
             && token != "--check"
             && token != "--probar"
+            && token != "--demo"
             && token != "--json"
             && !es_conocida
         {
             return Err(());
         }
     }
-    // `--json` is the machine form of `--check`/`--probar`, never of a
-    // mutating run. `--check` and `--probar` are separate readings:
-    // `--probar` runs the check list itself first.
+    // `--json` is the machine form of `--check`/`--probar`/`--demo`, never
+    // of a mutating run. `--check`, `--probar` and `--demo` are separate
+    // readings: `--probar` runs the check list itself first.
     let tiene_check = args.iter().any(|a| a == "--check");
     let tiene_probar = args.iter().any(|a| a == "--probar");
-    if args.iter().any(|a| a == "--json") && !tiene_check && !tiene_probar {
+    let tiene_demo = args.iter().any(|a| a == "--demo");
+    if args.iter().any(|a| a == "--json") && !tiene_check && !tiene_probar && !tiene_demo {
         return Err(());
     }
-    if tiene_check && tiene_probar {
+    if u8::from(tiene_check) + u8::from(tiene_probar) + u8::from(tiene_demo) > 1 {
         return Err(());
     }
     let mut opciones = Opciones {
@@ -103,6 +106,7 @@ fn parsear(args: &[String]) -> Result<Opciones, ()> {
         yes: args.iter().any(|a| a == "--yes"),
         check: tiene_check,
         probar: tiene_probar,
+        demo: tiene_demo,
         json: args.iter().any(|a| a == "--json"),
         gate: valor_opcion(args, "--gate")?,
         harness: valor_opcion(args, "--harness")?,
@@ -2343,6 +2347,502 @@ fn ejecutar_probar(
     imprimir_filas(opciones, proyecto, &filas, "relay setup --probar")
 }
 
+// --demo: the example ticket that goes all the way to its PR link.
+
+/// The demo ticket and its epic: the same example the Quick start used
+/// to build by hand, so the guided run creates exactly what it describes.
+const DEMO_TICKET: &str = "EXAMPLE-1";
+const DEMO_EPIC: &str = "epic-ejemplo";
+const DEMO_TITULO: &str = "create hello.txt with a single hello line";
+
+/// How long `--demo` follows its order before giving up naming the last
+/// state: a dev run plus its gate can take a while, but never forever.
+/// `AGENT_RELAY_DEMO_TIMEOUT_S` overrides it (doubles in tests pin it).
+const DEMO_LIMITE_S: f64 = 1800.0;
+/// Pause between two readings of the demo order's advance
+/// (`AGENT_RELAY_DEMO_ESPERA_S` overrides it, as the probes do).
+const DEMO_ESPERA_S: f64 = 2.0;
+
+/// One reading of the demo order's advance: its state, why it stopped
+/// (when it did), and its PR when one is registered.
+#[derive(Debug, Clone)]
+struct AvanceDemo {
+    estado: String,
+    motivo: Option<String>,
+    pr: Option<u64>,
+    pr_url: Option<String>,
+}
+
+/// The demo run's final answer: the order followed and its last reading.
+struct ResultadoDemo {
+    pedido: Option<String>,
+    avance: AvanceDemo,
+}
+
+/// A reading that already failed before any order existed.
+fn avance_error(motivo: String) -> AvanceDemo {
+    AvanceDemo {
+        estado: "error".to_string(),
+        motivo: Some(motivo),
+        pr: None,
+        pr_url: None,
+    }
+}
+
+/// The stopping motive of a reading: the recorded one (a return's cause
+/// or the receipt's `motivo`/`causa`), else the state that stopped it.
+fn motivo_demo(avance: &AvanceDemo) -> String {
+    avance.motivo.clone().unwrap_or_else(|| {
+        format!(
+            "demo ticket {DEMO_TICKET} stopped in state {} with no recorded motive",
+            avance.estado
+        )
+    })
+}
+
+/// Renders the demo result: text lines naming the outcome, or the
+/// machine form (`--json`: final state, motive when it failed, PR link).
+/// Exit 0 only with a PR registered.
+fn resultado_demo(opciones: &Opciones, resultado: &ResultadoDemo) -> i32 {
+    let avance = &resultado.avance;
+    let ok = avance.pr.is_some();
+    if opciones.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "ticket": DEMO_TICKET,
+                "pedido": resultado.pedido,
+                "estado": avance.estado,
+                "motivo": if ok { None } else { Some(motivo_demo(avance)) },
+                "pr": avance.pr,
+                "pr_url": avance.pr_url,
+            })
+        );
+    } else if ok {
+        match &avance.pr_url {
+            Some(url) => println!("relay setup --demo: {DEMO_TICKET} pull request: {url}"),
+            None => println!(
+                "relay setup --demo: {DEMO_TICKET} pull request #{} registered",
+                avance.pr.unwrap_or_default()
+            ),
+        }
+    } else {
+        eprintln!("relay setup --demo: failed: {}", motivo_demo(avance));
+    }
+    if ok {
+        0
+    } else {
+        1
+    }
+}
+
+/// The demo's cost warning plus its «sí»: only a typed «sí» in an
+/// interactive terminal (or `--yes`) starts it. Without a terminal and
+/// without `--yes` nothing is asked and nothing starts.
+fn confirmar_demo(opciones: &Opciones) -> Result<(), String> {
+    if opciones.yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(
+            "demo no lanzada: abrirá una PR real y gasta cupo del modelo; pide el «sí» \
+             a la persona en una terminal interactiva (`relay setup --demo`), o reejecuta \
+             con `relay setup --demo --yes` solo tras ese sí"
+                .to_string(),
+        );
+    }
+    eprintln!(
+        "relay setup --demo: esto abrirá una PR real y gasta cupo del modelo \
+         (el dev de la demostración corre con el modelo declarado)."
+    );
+    if opciones.json {
+        eprint!("relay setup --demo: ¿seguimos? (escribe «sí» para confirmar) ");
+    } else {
+        print!("relay setup --demo: ¿seguimos? (escribe «sí» para confirmar) ");
+    }
+    let _ = std::io::stdout().flush();
+    let mut linea = String::new();
+    let _ = std::io::stdin().read_line(&mut linea);
+    if es_si(&linea) {
+        Ok(())
+    } else {
+        Err("demo cancelada: solo un «sí» escrito (o `--yes --demo`) la inicia".to_string())
+    }
+}
+
+/// The `owner/repo` slug of a GitHub remote URL (ssh or https spelling).
+fn slug_de_url(url: &str) -> Option<String> {
+    let limpio = url.trim();
+    let limpio = limpio.strip_suffix(".git").unwrap_or(limpio);
+    let resto = limpio
+        .strip_prefix("git@github.com:")
+        .or_else(|| limpio.strip_prefix("https://github.com/"))
+        .or_else(|| limpio.strip_prefix("ssh://git@github.com/"))?;
+    let resto = resto.trim_matches('/');
+    (resto.contains('/') && !resto.chars().any(char::is_whitespace)).then(|| resto.to_string())
+}
+
+/// The slug of the project's `origin`, read with the git already used here.
+fn slug_remoto(proyecto: &Path) -> Option<String> {
+    let salida = correr_git(proyecto, &["remote", "get-url", "origin"]).ok()?;
+    if !salida.status.success() {
+        return None;
+    }
+    slug_de_url(&String::from_utf8_lossy(&salida.stdout))
+}
+
+/// One reading of the demo order: the projected state (the event store's
+/// reader), the return motive when one was recorded, and the registered
+/// PR with its link. No second reader: the projection, the receipt
+/// (`receipt_base::show`), `ultimo_retorno` and `registered_pr_at` are
+/// the owners' own readings.
+fn avance_demo(inbox: &Path, pedido: &str, proyecto: &Path) -> AvanceDemo {
+    let recibo = relay_engine_base::receipt_base::show(inbox, pedido);
+    let texto = |clave: &str| {
+        recibo
+            .as_ref()
+            .and_then(|d| d.get(clave))
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+    };
+    let mut estado: Option<String> = None;
+    let mut motivo: Option<String> = None;
+    if let Some(base) = relay_engine_base::receipt_base::base(inbox) {
+        if let Ok(pid) = relay_core::ids::PedidoId::nuevo(pedido) {
+            if let Ok(Some(p)) = relay_log::proyeccion::leer(&base, &pid) {
+                estado = Some(p.estado().nombre().to_string());
+            }
+        }
+        if let Ok(Some((tipo, datos))) = relay_log::consultas::ultimo_retorno(&base, pedido) {
+            if tipo == "Devuelto" {
+                motivo = datos
+                    .get("Devuelto")
+                    .and_then(|d| d.get("motivo"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string);
+            }
+        }
+    }
+    if estado.is_none() {
+        estado = texto("status");
+    }
+    if motivo.is_none() {
+        motivo = texto("motivo")
+            .or_else(|| texto("causa"))
+            .or_else(|| texto("cause"));
+    }
+    let pr = relay_log::consultas::registered_pr_at(inbox, pedido)
+        .ok()
+        .and_then(|r| r.pr.map(|n| n.get()));
+    let pr_url = pr.and_then(|n| {
+        let slug = texto("pr_repo").or_else(|| slug_remoto(proyecto));
+        slug.map(|s| format!("https://github.com/{s}/pull/{n}"))
+    });
+    AvanceDemo {
+        estado: estado.unwrap_or_else(|| "encolado".to_string()),
+        motivo,
+        pr,
+        pr_url,
+    }
+}
+
+/// Whether a reading without a PR is one that stopped the demo: a
+/// returned, fallen, discarded, parked or closed order (projected names
+/// and their legacy receipt spellings), never a live advance.
+fn demo_detiene(avance: &AvanceDemo) -> bool {
+    avance.pr.is_none()
+        && matches!(
+            avance.estado.as_str(),
+            "Devuelto"
+                | "Caido"
+                | "Descartado"
+                | "Escalated"
+                | "Detenido"
+                | "Cerrado"
+                | "superseded"
+                | "sin_entrega"
+                | "descartado"
+                | "discarded"
+                | "dropped"
+                | "bloqueado"
+                | "blocked"
+                | "closed"
+                | "cerrado"
+                | "excepcion"
+        )
+}
+
+/// Writes `contenido` at `ruta` only when it does not exist yet: a demo
+/// file the user already edited is theirs, never overwritten.
+fn asegurar_archivo_demo(ruta: &Path, contenido: &str) -> Result<(), String> {
+    if ruta.is_file() {
+        return Ok(());
+    }
+    if let Some(padre) = ruta.parent() {
+        std::fs::create_dir_all(padre)
+            .map_err(|e| format!("cannot create {}: {e}", padre.display()))?;
+    }
+    std::fs::write(ruta, contenido).map_err(|e| format!("cannot write {}: {e}", ruta.display()))
+}
+
+/// Creates the demo ticket, its prompt and its board row when absent —
+/// each through its owner: the ticket and prompt files here, the row
+/// with the board's own alta primitives. Returns the prompt path.
+fn asegurar_demo(gestion: &Path, proyecto: &Path) -> Result<PathBuf, String> {
+    let ticket_ruta = gestion
+        .join(DEMO_EPIC)
+        .join("tickets")
+        .join(format!("{DEMO_TICKET}.md"));
+    asegurar_archivo_demo(
+        &ticket_ruta,
+        &format!(
+            "# {DEMO_TICKET} · {DEMO_TITULO}\n\n\
+             Epic {DEMO_EPIC} · Lane **DEMO**\n\n\
+             ## Why\n\n\
+             The guided demonstration of `relay setup --demo`: one small ticket \
+             that goes from the board to a pull request link.\n\n\
+             ## Tasks\n\n\
+             - Create `hello.txt` containing the single line `hello`.\n\
+             - Stop there: do not sign or merge anything.\n\n\
+             ## Report\n\n\
+             Deliver with `relay dev_worktree entregar` as the launcher instructs.\n"
+        ),
+    )?;
+    let prompt_ruta = gestion.join("prompts").join(format!("{DEMO_TICKET}.md"));
+    asegurar_archivo_demo(
+        &prompt_ruta,
+        &format!(
+            "TO: dev {DEMO_TICKET}\n\n\
+             Implement the demo ticket at {}: create `hello.txt` containing \
+             the single line `hello` and stop. Deliver it with \
+             `relay dev_worktree entregar` as the launcher instructs; do not \
+             open a PR, sign or merge by hand — the motor does that.\n",
+            ticket_ruta.display()
+        ),
+    )?;
+    if relay_board::filas::filas(gestion, Some(DEMO_TICKET), "STATUS.md").is_empty() {
+        // The row through the board owner's own primitives (the same
+        // `texto_fila_alta` + atomic write `status alta` composes),
+        // never through the alta command itself: its stdout line would
+        // corrupt this run's `--json` form.
+        let pm = relay_config::po_de_en(proyecto);
+        let pm = if pm.trim().is_empty() {
+            "PO".to_string()
+        } else {
+            pm
+        };
+        relay_board::mando::validar_alta(DEMO_TICKET, DEMO_TITULO, &pm)
+            .map_err(|e| format!("cannot create the {DEMO_TICKET} board row: {e}"))?;
+        let ruta_status = gestion.join(DEMO_EPIC).join("STATUS.md");
+        if !ruta_status.is_file() {
+            let cabecera = format!(
+                "# STATUS · {DEMO_EPIC}\n{}\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n",
+                relay_board::escribir::GENERATED_HEADER
+            );
+            if let Some(padre) = ruta_status.parent() {
+                std::fs::create_dir_all(padre)
+                    .map_err(|e| format!("cannot create {}: {e}", padre.display()))?;
+            }
+            std::fs::write(&ruta_status, cabecera)
+                .map_err(|e| format!("cannot write {}: {e}", ruta_status.display()))?;
+        }
+        let (actualizado, hoy) = crate::status::sellos();
+        let rel = format!("{DEMO_EPIC}/tickets/{DEMO_TICKET}.md");
+        let fila = relay_board::mando::texto_fila_alta(
+            DEMO_TICKET,
+            DEMO_TITULO,
+            &pm,
+            "—",
+            &hoy,
+            &actualizado,
+            &rel,
+        );
+        let antes = std::fs::read_to_string(&ruta_status)
+            .map_err(|e| format!("cannot read {}: {e}", ruta_status.display()))?;
+        let mut lineas: Vec<String> = antes.split('\n').map(str::to_string).collect();
+        if lineas.last().is_some_and(|l| l.is_empty()) {
+            lineas.insert(lineas.len() - 1, fila);
+        } else {
+            lineas.push(fila);
+        }
+        let lineas = relay_board::escribir::with_generated_header(&lineas);
+        relay_board::escribir::escribir_atomico(&ruta_status, &antes, &lineas)
+            .map_err(|e| format!("cannot write the {DEMO_TICKET} board row: {e}"))?;
+    }
+    Ok(prompt_ruta)
+}
+
+/// `relay setup --demo`: confirm the real PR and the model spend, create
+/// the example ticket with its row, enqueue it with the very function of
+/// `relay inbox lanzar`, and show its advance until the PR link — or its
+/// stopping motive. An already open demo is followed, never duplicated.
+fn ejecutar_demo(opciones: &Opciones, proyecto: &Path, sistema: &impl Entorno) -> i32 {
+    let error = |motivo: String| {
+        resultado_demo(
+            opciones,
+            &ResultadoDemo {
+                pedido: None,
+                avance: avance_error(motivo),
+            },
+        )
+    };
+    if let Err(motivo) = confirmar_demo(opciones) {
+        return error(motivo);
+    }
+    if opciones.yes {
+        eprintln!(
+            "relay setup --demo: esto abrirá una PR real y gasta cupo del modelo \
+             (confirmado con --yes)."
+        );
+    }
+    let existente = match leer_existente(proyecto) {
+        Ok(e) => e,
+        Err(motivo) => {
+            return error(format!(
+                "fix .agent-relay/proyecto.toml ({motivo}), then re-run `relay setup --demo`"
+            ));
+        }
+    };
+    let (gestion, _) =
+        match resolver_gestion(proyecto, sistema, opciones.gestion.as_deref(), &existente) {
+            Ok(par) => par,
+            Err(motivo) => return error(motivo),
+        };
+    let inbox = gestion.join("inbox");
+    if !inbox.is_dir() {
+        return error(format!(
+            "no inbox at {}; run `relay setup` first, then `relay setup --demo`",
+            inbox.display()
+        ));
+    }
+    let prompt_ruta = match asegurar_demo(&gestion, proyecto) {
+        Ok(ruta) => ruta,
+        Err(motivo) => return error(motivo),
+    };
+    // Enqueue with the function of `relay inbox lanzar` itself (the same
+    // `Pedido`, `comprobar_previo`, `encolar` and launch event its `run`
+    // composes), or follow the demo order already open.
+    let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(
+        &inbox,
+        relay_harness::sesion::Opencode::del_entorno(&Sistema),
+    );
+    let pedido = match relay_engine::lanzador::encolar::abierto_sin(
+        &inbox,
+        DEMO_TICKET,
+        false,
+        &puerto,
+        None,
+    ) {
+        Some(id) => {
+            eprintln!(
+                "relay setup --demo: {DEMO_TICKET} ya está abierto en {id}; se sigue ese pedido"
+            );
+            id
+        }
+        None => {
+            let prompt = prompt_ruta.to_string_lossy().into_owned();
+            let proyecto_txt = proyecto.to_string_lossy().into_owned();
+            let q = relay_engine::lanzador::encolar::Pedido {
+                root: &inbox,
+                ticket: DEMO_TICKET,
+                prompt: &prompt,
+                sender: None,
+                retry: false,
+                cause: None,
+                retry_sha: None,
+                project: Some(&proyecto_txt),
+                harness: None,
+                modelo: None,
+                rework: None,
+            };
+            if let Err(e) = relay_engine::lanzador::encolar::comprobar_previo(&q) {
+                return error(e);
+            }
+            match relay_engine::lanzador::encolar::encolar(&q, &puerto) {
+                Ok(id) => {
+                    crate::inbox_lanzar::evento_lanzar(&inbox);
+                    id
+                }
+                Err(e) => return error(e),
+            }
+        }
+    };
+    if !opciones.json {
+        println!("relay setup --demo: {pedido} encolado; sigo su avance hasta la PR");
+    } else {
+        eprintln!("relay setup --demo: {pedido} encolado; sigo su avance hasta la PR");
+    }
+    let limite = std::time::Duration::from_secs_f64(segundos_probe(
+        sistema,
+        "AGENT_RELAY_DEMO_TIMEOUT_S",
+        DEMO_LIMITE_S,
+    ));
+    let espera = std::time::Duration::from_secs_f64(segundos_probe(
+        sistema,
+        "AGENT_RELAY_DEMO_ESPERA_S",
+        DEMO_ESPERA_S,
+    ));
+    let inicio = std::time::Instant::now();
+    let mut ultimo = String::new();
+    loop {
+        let avance = avance_demo(&inbox, &pedido, proyecto);
+        if avance.estado != ultimo {
+            let linea = match &avance.pr_url {
+                Some(url) => format!(
+                    "relay setup --demo: {} {} — PR: {}",
+                    pedido, avance.estado, url
+                ),
+                None => format!("relay setup --demo: {} {}", pedido, avance.estado),
+            };
+            if opciones.json {
+                eprintln!("{linea}");
+            } else {
+                println!("{linea}");
+            }
+            ultimo = avance.estado.clone();
+        }
+        if avance.pr.is_some() {
+            return resultado_demo(
+                opciones,
+                &ResultadoDemo {
+                    pedido: Some(pedido),
+                    avance,
+                },
+            );
+        }
+        if demo_detiene(&avance) {
+            return resultado_demo(
+                opciones,
+                &ResultadoDemo {
+                    pedido: Some(pedido),
+                    avance,
+                },
+            );
+        }
+        let resto = match limite.checked_sub(inicio.elapsed()) {
+            Some(resto) if !resto.is_zero() => resto,
+            _ => {
+                let mut avance = avance;
+                avance.motivo = Some(format!(
+                    "timed out after {}s waiting for {DEMO_TICKET} (last state {})",
+                    limite.as_secs(),
+                    avance.estado
+                ));
+                return resultado_demo(
+                    opciones,
+                    &ResultadoDemo {
+                        pedido: Some(pedido),
+                        avance,
+                    },
+                );
+            }
+        };
+        std::thread::sleep(espera.min(resto));
+    }
+}
+
 /// Values an existing config already answers for, so setup neither asks
 /// again nor overwrites them.
 #[derive(Debug, Default)]
@@ -3269,6 +3769,12 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     // probes); it never falls into the mutating guided setup below.
     if opciones.probar {
         return ejecutar_probar(&opciones, &proyecto, sistema, &soportados, &lectura);
+    }
+    // `--demo` is its own reading too: it creates the example ticket and
+    // follows it to its PR link (or its stopping motive). `--yes` alone
+    // never reaches here, so it launches no demonstration.
+    if opciones.demo {
+        return ejecutar_demo(&opciones, &proyecto, sistema);
     }
     let faltas = requisitos_faltantes(&lectura);
     if !faltas.is_empty() {
