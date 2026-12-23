@@ -12,9 +12,11 @@
 //!   keeps its own `fusion` GitHub message). Every PR is recorded as merged
 //!   with its own Fi. Fn contains every Fi, and the tree that passed is the
 //!   one that lands.
-//! - **Red, or no verdict** ([`Puerta::Rojo`], [`Puerta::Tope`]): nothing is
+//! - **Red, or no verdict** ([`Puerta::Rojo`], [`Puerta::Tope`],
+//!   [`Puerta::DiscoBajo`]): nothing is
 //!   pushed, no PR is returned, the batch ends in an error and the caller
-//!   takes the single path, where each PR proves alone. A member withdrawn
+//!   takes the single path, where each PR proves alone (and a low-disk
+//!   row waits for space there). A member withdrawn
 //!   between two phases ([`Puerta::Retirada`]) ends the batch the same way:
 //!   Fn carries its commits and could no longer be pushed. When a single PR
 //!   survived the chain, its red is its own and closes it here.
@@ -211,9 +213,10 @@ pub fn fusionar_lote(
                 error: None,
             })
         }
-        Puerta::Rojo(detalle) | Puerta::Tope(detalle) | Puerta::Retirada(detalle) => {
-            Err(primera_linea(&detalle, "rojo"))
-        }
+        Puerta::Rojo(detalle)
+        | Puerta::Tope(detalle)
+        | Puerta::Retirada(detalle)
+        | Puerta::DiscoBajo { detalle, .. } => Err(primera_linea(&detalle, "rojo")),
     }
 }
 

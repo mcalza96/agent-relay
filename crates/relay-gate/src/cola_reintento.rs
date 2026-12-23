@@ -59,6 +59,8 @@ pub fn es_fallo_sin_reintento(pedido: &Entrada) -> bool {
 
 /// Keys a retry does not inherit from the interrupted row. The owner pids
 /// ride in [`CAMPOS_DUENO`][relay_core::proceso::CAMPOS_DUENO], not here.
+/// The low-disk wait fields are run-scoped too: a retry row has not hit
+/// the disk guard yet, so it must not inherit a stale space wait.
 const NO_HEREDA: &[&str] = &[
     "inicio_ts",
     "inicio",
@@ -68,6 +70,8 @@ const NO_HEREDA: &[&str] = &[
     "motivo",
     "detalle",
     "veredicto",
+    "disco_libre_gb",
+    "disco_min_gb",
 ];
 
 fn texto<'a>(p: &'a Entrada, k: &str) -> Option<&'a str> {

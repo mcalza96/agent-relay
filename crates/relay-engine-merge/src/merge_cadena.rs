@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::path::Path;
 
 /// What one gate over F said.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Puerta {
     Verde,
     /// Red, attributed to this PR: first line of the detail.
@@ -24,18 +24,33 @@ pub enum Puerta {
     /// No verdict, by infrastructure (timeout, no results, git, the event
     /// store): F is not pushed and the PR is not returned.
     Tope(String),
+    /// Low free disk stopped the gate before it started
+    /// (GATE-DISCO-SE-REINTENTA): no verdict on F, and the row waits for
+    /// space instead of closing.
+    DiscoBajo {
+        detalle: String,
+        libre_gb: f64,
+        min_gb: f64,
+    },
     /// The merge veto withdrew a row of F between two phases, with the
     /// veto's own reason: no verdict, and the row is not retried.
     Retirada(String),
 }
 
 /// How the chain ended.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Fin {
     Empujado(String),
     Rojo(String),
     /// The gate gave no verdict: infrastructure, the row is retried.
     Tope(String),
+    /// Low free disk stopped the gate before it started: nothing was
+    /// pushed and the row waits for space.
+    DiscoBajo {
+        detalle: String,
+        libre_gb: f64,
+        min_gb: f64,
+    },
     /// Text conflict with main: back to the PM, no gate ran.
     Conflicto(String),
 }
@@ -180,6 +195,17 @@ pub fn fusionar(
                 }
                 Puerta::Rojo(detalle) => return Ok(Fin::Rojo(detalle)),
                 Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
+                Puerta::DiscoBajo {
+                    detalle,
+                    libre_gb,
+                    min_gb,
+                } => {
+                    return Ok(Fin::DiscoBajo {
+                        detalle,
+                        libre_gb,
+                        min_gb,
+                    });
+                }
                 Puerta::Retirada(detalle) => return Err(ChainError::Replaced(detalle)),
             }
         }
@@ -253,6 +279,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         seleccion_desde: desde.map(str::to_string),
         candados_ok: g.candados_ok.clone(),
         lote: g.lote.clone(),
+        disco: g.disco,
         ..FullRequest::default()
     };
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
@@ -342,6 +369,15 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
             }
         }
         Verdict::Refused(detail) => Puerta::Rojo(primera(&detail)),
+        Verdict::DiscoBajo {
+            detalle,
+            libre_gb,
+            min_gb,
+        } => Puerta::DiscoBajo {
+            detalle: primera(&detalle),
+            libre_gb,
+            min_gb,
+        },
         Verdict::Interrupted(detail) | Verdict::Error(detail) => Puerta::Tope(primera(&detail)),
     }
 }
@@ -443,6 +479,10 @@ pub struct PuertaMerge<'a> {
     pub lote: Option<relay_gate::delivery::Lote>,
     /// Queue wait in seconds the book row carries (0.0 outside the queue).
     pub espera_s: f64,
+    /// Free-disk measurement and floor of the gate guard: the queue entry
+    /// passes its injection; outside the queue the default (no limit)
+    /// keeps the historical behaviour.
+    pub disco: relay_gate::tree::Disco,
     /// Asked before every phase: `Some` with the veto's reason ends the
     /// gate there (`merge_veto::veto_firme`).
     pub retirada: &'a dyn Fn() -> Option<String>,
@@ -475,6 +515,7 @@ mod tests {
             candados_ok: None,
             lote: None,
             espera_s: 0.0,
+            disco: relay_gate::tree::Disco::default(),
             retirada: &|| None,
         };
         sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()], &[], false, true);

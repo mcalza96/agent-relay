@@ -500,6 +500,7 @@ impl Cola {
             candados_ok: None,
             lote: None,
             espera_s: 0.0,
+            disco: relay_gate::tree::Disco::default(),
             retirada: &retirada,
         };
         puerta_completa(&gate, fusion, base, None)
