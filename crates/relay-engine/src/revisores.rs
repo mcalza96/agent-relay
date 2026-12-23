@@ -993,6 +993,20 @@ fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &s
     lineas.join("\n")
 }
 
+/// The verdict file of one lens over `head`: the expected
+/// `REV-<pedido>--<head12>--<lente>.json`, or, when that file does not
+/// exist, the same name with the full SHA of `head` (a lens sometimes
+/// writes the full SHA it was given in the prompt instead of the 12-char
+/// prefix of the path). The one path rule for both readers of a verdict
+/// file: [`veredicto_de`] and the round's reception in [`procesar`].
+fn archivo_veredicto(dir: &Path, pedido: &str, head: &str, lente: &str) -> PathBuf {
+    let esperado = dir.join(format!("{}.json", id(pedido, head, lente)));
+    if esperado.exists() {
+        return esperado;
+    }
+    dir.join(format!("{PREFIJO}{pedido}--{head}--{lente}.json"))
+}
+
 /// The verdict file of one lens over `head`, parsed: the one reader of a
 /// `REV-<pedido>--<head12>--<lente>.json` file, shared by the round summary
 /// and by the rework's findings (`crate::rework::hallazgos`).
@@ -1002,7 +1016,7 @@ pub(crate) fn veredicto_de(
     head: &str,
     lente: &str,
 ) -> Result<Veredicto, String> {
-    let ruta = dir.join(format!("{}.json", id(pedido, head, lente)));
+    let ruta = archivo_veredicto(dir, pedido, head, lente);
     std::fs::read_to_string(&ruta)
         .map_err(|e| e.to_string())
         .and_then(|t| leer_veredicto(&t))
@@ -1956,7 +1970,7 @@ pub fn procesar(
             retirar(root, entry, "pedido terminal: la revisión se detiene");
             continue;
         }
-        let esperado = PathBuf::from(texto(entry, "expected"));
+        let esperado = archivo_veredicto(&dir(root), pedido, &head, &texto(entry, "lente"));
         let salida = std::fs::read_to_string(&esperado).ok();
         let resultado = match salida {
             Some(texto) => recibir(root, entry, &texto, entorno, git),
@@ -3188,6 +3202,155 @@ mod pruebas {
         );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "one failure, not one per tick");
+        assert!(revs[0]
+            .motivo
+            .as_deref()
+            .unwrap_or("")
+            .contains("sin escribir su veredicto"));
+    }
+
+    /// Writes a verdict file named with the full SHA of `nombre` (the lens
+    /// wrote the full SHA it was given, not the 12-char prefix), whose
+    /// content says `head_revisado`.
+    fn escribir_veredicto_sha_completo(c: &Caso, nombre: &str, lente: &str, head_revisado: &str) {
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": head_revisado, "lente": lente,
+            "veredicto": "ok", "hallazgos": [],
+        });
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(
+            dir(&c.root).join(format!("{PREFIJO}P-1--{nombre}--{lente}.json")),
+            salida.to_string(),
+        )
+        .unwrap();
+    }
+
+    // VEREDICTO-SHA-COMPLETO (1): `archivo_veredicto` is the expected name
+    // when it exists and the full-SHA name when it does not.
+    #[test]
+    fn el_archivo_del_veredicto_es_el_esperado_o_el_del_sha_completo() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let esperado = dir(&c.root).join(format!("{}.json", id("P-1", &h, LENTE_INVERSO)));
+        let completo = dir(&c.root).join(format!("{PREFIJO}P-1--{h}--{LENTE_INVERSO}.json"));
+        assert_eq!(
+            archivo_veredicto(&dir(&c.root), "P-1", &h, LENTE_INVERSO),
+            completo,
+            "without the expected file, the full-SHA name"
+        );
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(&esperado, "{}").unwrap();
+        std::fs::write(&completo, "{}").unwrap();
+        assert_eq!(
+            archivo_veredicto(&dir(&c.root), "P-1", &h, LENTE_INVERSO),
+            esperado,
+            "the expected file wins when it exists"
+        );
+    }
+
+    // VEREDICTO-SHA-COMPLETO (2): `veredicto_de` reads the full-SHA file of
+    // this head and never the one of another head.
+    #[test]
+    fn veredicto_de_lee_el_sha_completo_y_no_el_de_otro_head() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        escribir_veredicto_sha_completo(&c, &h, LENTE_INVERSO, &h);
+        let v = veredicto_de(&dir(&c.root), "P-1", &h, LENTE_INVERSO).unwrap();
+        assert_eq!(v.head, h);
+        assert!(
+            veredicto_de(&dir(&c.root), "P-1", &head('b'), LENTE_INVERSO).is_err(),
+            "the full SHA of another head is not this head's verdict"
+        );
+    }
+
+    // VEREDICTO-SHA-COMPLETO (2+3): the reception in `procesar` reads the
+    // full-SHA file through the same rule, and a finished session with
+    // that verdict records `Revisado`, never `RevisionCaida`.
+    #[test]
+    fn un_veredicto_con_el_sha_completo_en_el_nombre_se_registra() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        escribir_veredicto_sha_completo(&c, &h, LENTE_INVERSO, &h);
+        procesar(
+            &c.root,
+            &|_: &Value| Viveza::Muerta,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1, "{revs:?}");
+        assert_eq!(revs[0].veredicto.as_deref(), Some("ok"), "{revs:?}");
+        assert!(revs[0].motivo.is_none(), "no RevisionCaida: {revs:?}");
+    }
+
+    // VEREDICTO-SHA-COMPLETO (3): the content is validated as today — a
+    // full-SHA file whose `head_revisado` is another head is discarded,
+    // with no fact recorded.
+    #[test]
+    fn un_sha_completo_con_head_revisado_viejo_se_descarta() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        escribir_veredicto_sha_completo(&c, &h, LENTE_INVERSO, &head('b'));
+        procesar(
+            &c.root,
+            &|_: &Value| Viveza::Muerta,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
+        assert!(
+            revisiones(&c).is_empty(),
+            "a stale head_revisado records no fact: {:?}",
+            revisiones(&c)
+        );
+    }
+
+    // VEREDICTO-SHA-COMPLETO (cómo probar): the full-SHA file of another
+    // head is not read; a finished session without its verdict falls as
+    // today.
+    #[test]
+    fn el_sha_completo_de_otro_head_no_se_lee_y_la_sesion_cae() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        escribir_veredicto_sha_completo(&c, &head('b'), LENTE_INVERSO, &head('b'));
+        procesar(
+            &c.root,
+            &|_: &Value| Viveza::Muerta,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1, "{revs:?}");
+        assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
         assert!(revs[0]
             .motivo
             .as_deref()
