@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::cli_harness::{
-    comando_claude, hook_claude, hook_claude_reporte, sesion_claude, BuscarAgente,
+    comando_claude, comando_claude_una_respuesta, hook_claude, hook_claude_reporte, sesion_claude,
+    BuscarAgente,
 };
 use crate::lanzar_opencode::{Arranque, Lanzar};
 
@@ -35,6 +36,12 @@ impl LanzarClaude {
 }
 
 impl Lanzar for LanzarClaude {
+    /// One foreground call (`-p`): answers once and exits, unlike the
+    /// `--bg` launch [`Lanzar::comando`] builds.
+    fn comando_minimo(&self, a: &Arranque) -> Result<Vec<String>, String> {
+        Ok(comando_claude_una_respuesta(a.binario, a.modelo))
+    }
+
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
         Ok(comando_claude(
             a.binario,

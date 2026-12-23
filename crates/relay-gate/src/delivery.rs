@@ -1641,6 +1641,52 @@ fn fill(
     }
 }
 
+/// What [`pasos_y_entorno`] prepares for one run: the phase steps with
+/// `{seleccion}` expanded, the environment every phase inherits, the
+/// cache-env warnings and the broad-selection motive when the
+/// `{seleccion}` phases were dropped.
+#[derive(Debug, Clone)]
+pub struct PasosEntorno {
+    pub steps: Vec<String>,
+    pub extra: BTreeMap<String, String>,
+    pub avisos: Vec<String>,
+    pub motivo_amplia: Option<String>,
+}
+
+/// The preparation every gate-side run shares — the delivery gate and
+/// the setup `--probar` gate probe alike: `extra` starts from
+/// [`gate_env`] (`GATE_BASE`/`GATE_HEAD` of `tip`), the steps' `{seleccion}`
+/// expands over that range, the project's declared cache env extends
+/// `extra` and its `home` override lands last. Extracted so the probe
+/// cannot drift from the real gate (a phase reading `$GATE_HEAD` or a
+/// declared variable must not go red in false). `[entorno_dev]` merges
+/// later, inside [`crate::tree::run`], for both alike.
+pub fn pasos_y_entorno(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    tip: &str,
+    gate_base: Option<&str>,
+    config: &ProyectoConfig,
+    steps: Vec<String>,
+    home: Option<&Path>,
+) -> Result<PasosEntorno, Error> {
+    let mut extra = gate_env(git, project, tip, gate_base);
+    let (steps, motivo_amplia) =
+        crate::seleccion::expandir_entrega(steps, config, git, project, &extra)
+            .map_err(Error::Refused)?;
+    let (cache_env, avisos) = relay_config::proyecto::cache_env(config);
+    extra.extend(cache_env);
+    if let Some(home) = home {
+        extra.insert("HOME".to_string(), home.display().to_string());
+    }
+    Ok(PasosEntorno {
+        steps,
+        extra,
+        avisos,
+        motivo_amplia,
+    })
+}
+
 /// Run the delivery gate of `req.head` in a clean temporary worktree.
 ///
 /// `tool` is the agent-relay checkout scripts missing from the tree come
@@ -1745,20 +1791,20 @@ pub fn deliver(
             )));
         }
     }
-    let mut extra = gate_env(
+    let PasosEntorno {
+        steps,
+        extra,
+        avisos: cache_warnings,
+        motivo_amplia,
+    } = pasos_y_entorno(
         git,
         &req.project,
         probado.as_deref().unwrap_or(&tip),
         req.gate_base.as_deref(),
-    );
-    let (steps, motivo_amplia) =
-        crate::seleccion::expandir_entrega(steps, &config, git, &req.project, &extra)
-            .map_err(Error::Refused)?;
-    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
-    extra.extend(cache_env);
-    if let Some(home) = req.home.as_ref() {
-        extra.insert("HOME".to_string(), home.display().to_string());
-    }
+        &config,
+        steps,
+        req.home.as_deref(),
+    )?;
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),

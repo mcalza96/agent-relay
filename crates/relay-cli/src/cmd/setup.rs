@@ -1518,14 +1518,26 @@ fn ejecutar_check(
 /// tests pin the bound instead of waiting the real one out).
 const PROBAR_MODELO_LIMITE_S: f64 = 120.0;
 
-/// The model probe bound in force: the env override when it parses to
-/// a positive number, else [`PROBAR_MODELO_LIMITE_S`].
-fn limite_modelo(sistema: &impl Entorno) -> f64 {
+/// A probe bound in seconds from `clave`: the override when it parses
+/// to a finite number in `(0, 3600]`, else `defecto`. The finiteness and
+/// the cap matter: `Duration::from_secs_f64` panics on an infinite or
+/// enormous bound, so an absurd override falls back instead.
+fn segundos_probe(sistema: &impl Entorno, clave: &str, defecto: f64) -> f64 {
     sistema
-        .var("AGENT_RELAY_PROBAR_TIMEOUT_S")
+        .var(clave)
         .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|s| *s > 0.0)
-        .unwrap_or(PROBAR_MODELO_LIMITE_S)
+        .filter(|s| s.is_finite() && *s > 0.0 && *s <= 3600.0)
+        .unwrap_or(defecto)
+}
+
+/// The model probe bound in force ([`segundos_probe`] over
+/// `AGENT_RELAY_PROBAR_TIMEOUT_S`, default [`PROBAR_MODELO_LIMITE_S`]).
+fn limite_modelo(sistema: &impl Entorno) -> f64 {
+    segundos_probe(
+        sistema,
+        "AGENT_RELAY_PROBAR_TIMEOUT_S",
+        PROBAR_MODELO_LIMITE_S,
+    )
 }
 
 /// First non-empty line of `texto`, trimmed (the one line a pending
@@ -1568,7 +1580,10 @@ fn probar_modelo(
         ..Default::default()
     };
     let limite = limite_modelo(sistema);
-    let mut argv = match adaptador.comando(&arranque) {
+    // One foreground call, never the (possibly background) launch argv:
+    // a `--bg` spawn exits 0 at once with the session still alive, which
+    // proves nothing about the model answering.
+    let mut argv = match adaptador.comando_minimo(&arranque) {
         Ok(argv) => argv,
         Err(e) => {
             return fila(
@@ -1581,14 +1596,27 @@ fn probar_modelo(
         }
     };
     argv.push("Reply with exactly: ok".to_string());
+    // The child's environment is a real dev child's: `entorno_dev_para`
+    // for this harness (its declared model key included, foreign keys
+    // and credentials excluded; its values never printed). The gate
+    // runner only passes its suite names from the base map, so the
+    // rest travels in `extra`.
+    let ruta_relay = relay_core::fs::ruta_programa_instalado(&skill);
+    let hijo = relay_engine_base::lanzador::entorno_dev::entorno_dev_para(
+        harness,
+        Some(&ruta_relay),
+        relay_engine::lanzador::real::dev_child_env(proyecto),
+    );
     let mut entorno = std::collections::BTreeMap::new();
-    for nombre in ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE"] {
-        if let Some(valor) = sistema.var(nombre) {
-            entorno.insert(nombre.to_string(), valor);
+    let mut extra = std::collections::BTreeMap::new();
+    for (nombre, valor) in hijo {
+        if relay_gate::runner::ENTORNO_SUITE.contains(&nombre.as_str()) {
+            entorno.insert(nombre, valor);
+        } else {
+            extra.insert(nombre, valor);
         }
     }
     let permitir: Vec<String> = entorno.keys().cloned().collect();
-    let mut extra = std::collections::BTreeMap::new();
     if let Some(dir) = sistema
         .var("AGENT_RELAY_DIR")
         .filter(|v| !v.trim().is_empty())
@@ -1623,11 +1651,22 @@ fn probar_modelo(
             arreglo,
             "human",
         ),
-        Ok(corrida) if corrida.codigo == Some(0) => fila_ready(
+        Ok(corrida) if corrida.codigo == Some(0) && !corrida.salida.trim().is_empty() => {
+            fila_ready(
+                "model",
+                format!(
+                    "minimal call with `{harness}`{sufijo_modelo} answered within {limite}s"
+                ),
+            )
+        }
+        Ok(corrida) if corrida.codigo == Some(0) => fila(
             "model",
+            EstadoCheck::Pending,
             format!(
-                "minimal call with `{harness}`{sufijo_modelo} answered within {limite}s"
+                "minimal call with `{harness}`{sufijo_modelo} exited 0 without a model reply (empty output)"
             ),
+            arreglo,
+            "human",
         ),
         Ok(corrida) => fila(
             "model",
@@ -1728,15 +1767,39 @@ fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCh
             );
         }
     };
+    // The real gate's own preparation, shared with delivery: `extra`
+    // from `GATE_BASE`/`GATE_HEAD` plus the project's declared env, the
+    // steps with `{seleccion}` expanded over that range. Without it a
+    // gate reading those would go red in false here.
+    let preparado = match relay_gate::delivery::pasos_y_entorno(
+        &relay_git::arbol::GitCli,
+        proyecto,
+        &tip,
+        None,
+        &cfg,
+        fases.clone(),
+        None,
+    ) {
+        Ok(preparado) => preparado,
+        Err(e) => {
+            return fila(
+                "gate",
+                EstadoCheck::Pending,
+                format!("cannot prepare the gate run on a clean tree of {corto}: {e}"),
+                arreglo,
+                "agent",
+            );
+        }
+    };
     let setup_gate = relay_gate::tree::Setup {
         tool: crate::raiz::raiz_repo().unwrap_or_else(|| proyecto.to_path_buf()),
         project: proyecto.to_path_buf(),
         gestion: gestion.to_path_buf(),
         tip: tip.clone(),
-        phases: fases.clone(),
+        phases: preparado.steps,
         junit: cfg.junit.clone(),
         known_failures: cfg.fallos_conocidos.clone(),
-        extra: std::collections::BTreeMap::new(),
+        extra: preparado.extra,
         overlay: None,
         state: relay_gate::tree::State::default(),
         timeout_s: cfg.topes.gate_tope_s,
@@ -1790,13 +1853,59 @@ fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCh
     }
 }
 
+/// Default wait for the plugin-wake notice probe: with a harness that
+/// wakes through its own plugin no `aviso.despertado` is ever recorded
+/// here, so the probe waits (briefly) for the message to be seen.
+/// `AGENT_RELAY_PROBAR_AVISO_ESPERA_S` overrides it (tests pin it).
+const PROBAR_AVISO_ESPERA_S: f64 = 30.0;
+
+/// The notice-probe wait in force ([`segundos_probe`] over
+/// `AGENT_RELAY_PROBAR_AVISO_ESPERA_S`, default [`PROBAR_AVISO_ESPERA_S`]).
+fn espera_aviso_visto(sistema: &impl Entorno) -> std::time::Duration {
+    std::time::Duration::from_secs_f64(segundos_probe(
+        sistema,
+        "AGENT_RELAY_PROBAR_AVISO_ESPERA_S",
+        PROBAR_AVISO_ESPERA_S,
+    ))
+}
+
+/// Polls message `id` of `buzon` for its `aviso.visto` fact until `tope`
+/// runs out; `Some(actor)` when the addressee's session saw it.
+fn esperar_aviso_visto(
+    inbox: &Path,
+    buzon: &str,
+    id: &str,
+    tope: std::time::Duration,
+) -> Option<String> {
+    let inicio = std::time::Instant::now();
+    loop {
+        let visto = relay_log::conectar(&relay_log::ruta_db(inbox))
+            .ok()
+            .and_then(|base| relay_log::aviso::hechos(&base, buzon, id).ok())
+            .and_then(|hechos| {
+                hechos
+                    .into_iter()
+                    .find(|h| h.tipo == relay_log::aviso::TIPO_VISTO)
+                    .map(|h| h.actor)
+            });
+        if visto.is_some() {
+            return visto;
+        }
+        let resto = tope.checked_sub(inicio.elapsed())?;
+        std::thread::sleep(resto.min(std::time::Duration::from_millis(200)));
+    }
+}
+
 /// Notice probe: one test message to the PO mailbox through the normal
 /// mailbox writer, then the normal wake (`relay despertar`, in-process
 /// so `--json` stays clean). Ready only when the wake recorded its
 /// delivery to the PO session (`aviso.despertado` in `eventos.db`); the
 /// message asks for no reply and carries no `[encargo]`, so it leaves
-/// no obligation open.
-fn probar_aviso(proyecto: &Path, gestion: &Path) -> FilaCheck {
+/// no obligation open. When the wake answers that the session wakes
+/// through its own plugin's hook (no `aviso.despertado` is recorded for
+/// those), the probe instead waits briefly for the `aviso.visto` fact
+/// of that same message.
+fn probar_aviso(proyecto: &Path, gestion: &Path, sistema: &impl Entorno) -> FilaCheck {
     let inbox = gestion.join("inbox");
     let buzon = relay_config::po_de_en(proyecto);
     let arreglo = format!(
@@ -1877,6 +1986,35 @@ fn probar_aviso(proyecto: &Path, gestion: &Path) -> FilaCheck {
             ),
         ),
         None => {
+            // Woken by its own plugin: the normal wake recorded nothing,
+            // so ready means the session saw the message (`aviso.visto`)
+            // within the wait. No harness is named here: the wake's own
+            // answer is the only signal.
+            if linea.contains("despierta por el hook de su harness") {
+                let espera = espera_aviso_visto(sistema);
+                let arreglo_plugin = format!(
+                    "make sure the PO session is open, its plugin installed and no turn \
+                     is in course, then re-run `relay setup {} --probar`",
+                    proyecto.display()
+                );
+                return match esperar_aviso_visto(&inbox, &buzon, &envio.id, espera) {
+                    Some(actor) => fila_ready(
+                        "notice",
+                        format!("test message {} seen by the PO session ({actor})", envio.id),
+                    ),
+                    None => fila(
+                        "notice",
+                        EstadoCheck::Pending,
+                        format!(
+                            "test message {} was not seen by the PO session within {}s: {linea}",
+                            envio.id,
+                            espera.as_secs_f64()
+                        ),
+                        arreglo_plugin,
+                        "human",
+                    ),
+                };
+            }
             // A busy PO session is not a registration problem: the fix
             // names the wait instead of the registrar command.
             let arreglo = if linea.starts_with("busy:") {
@@ -1940,7 +2078,7 @@ fn ejecutar_probar(
     match resolver_gestion(proyecto, sistema, opciones.gestion.as_deref(), &existente) {
         Ok((gestion, _)) => {
             filas.push(probar_gate(proyecto, &gestion, &existente));
-            filas.push(probar_aviso(proyecto, &gestion));
+            filas.push(probar_aviso(proyecto, &gestion, sistema));
         }
         Err(e) => {
             let arreglo = format!(
@@ -3686,6 +3824,39 @@ mod pruebas {
         assert_eq!(
             casa_maquina(&sin_flag, &vars_sin_env()),
             PathBuf::from(".agent-relay")
+        );
+    }
+
+    #[test]
+    fn limites_probe_rechazan_infinitos_enormes_y_no_positivos() {
+        let con = |valor: &str| {
+            let mut tabla = std::collections::HashMap::new();
+            tabla.insert(
+                "AGENT_RELAY_PROBAR_TIMEOUT_S".to_string(),
+                valor.to_string(),
+            );
+            Vars(tabla)
+        };
+        // An infinite or enormous bound would panic
+        // `Duration::from_secs_f64` downstream: the default rules.
+        for absurdo in ["inf", "1e300", "3601", "0", "-5", "abc"] {
+            assert_eq!(
+                limite_modelo(&con(absurdo)),
+                PROBAR_MODELO_LIMITE_S,
+                "{absurdo}"
+            );
+        }
+        assert_eq!(limite_modelo(&con("3600")), 3600.0);
+        assert_eq!(limite_modelo(&con("0.5")), 0.5);
+        // The notice wait reads its own override with the same guard.
+        let mut tabla = std::collections::HashMap::new();
+        tabla.insert(
+            "AGENT_RELAY_PROBAR_AVISO_ESPERA_S".to_string(),
+            "inf".to_string(),
+        );
+        assert_eq!(
+            espera_aviso_visto(&Vars(tabla)),
+            std::time::Duration::from_secs_f64(PROBAR_AVISO_ESPERA_S)
         );
     }
 

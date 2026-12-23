@@ -304,6 +304,19 @@ pub fn comando_claude(
     cmd
 }
 
+/// The argv of ONE foreground claude call (without the prompt): print
+/// mode (`-p`) answers once on stdout and exits, leaving no `--bg`
+/// session alive. The setup model probe speaks through here, never
+/// through [`comando_claude`]: a `--bg` spawn returning at once proves
+/// nothing about the model.
+pub fn comando_claude_una_respuesta(binario: &str, modelo: Option<&str>) -> Vec<String> {
+    let mut cmd = [binario, "-p"].map(str::to_string).to_vec();
+    if let Some(m) = modelo.filter(|m| !m.is_empty()) {
+        cmd.extend(["--model".to_string(), m.to_string()]);
+    }
+    cmd
+}
+
 /// The argv (without the prompt) starting the codex dev on `modelo`.
 pub fn comando_codex(binario: &str, modelo: Option<&str>) -> Vec<String> {
     let mut cmd = [
@@ -433,6 +446,13 @@ pub fn comando_grok(
 }
 
 impl Lanzar for CliHarness {
+    fn comando_minimo(&self, a: &Arranque) -> Result<Vec<String>, String> {
+        match self.sabor {
+            Sabor::Claude => Ok(comando_claude_una_respuesta(&self.binario, a.modelo)),
+            _ => self.comando(a),
+        }
+    }
+
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
         match self.sabor {
             Sabor::Claude => Ok(comando_claude(

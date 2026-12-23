@@ -232,6 +232,46 @@ fn claude_runs_in_background_with_the_guard_hook_and_its_mailbox() {
 }
 
 #[test]
+fn claude_minimal_call_is_foreground_without_bg() {
+    use relay_harness::lanzar_claude::LanzarClaude;
+    let c = LanzarClaude {
+        hook_js: "/s/adapters/claude/hook.js".into(),
+        agente: Box::new(|_| None),
+    };
+    let a = Arranque {
+        binario: "claude",
+        titulo: "dev T",
+        buzon: "PM-x",
+        modelo: Some("opus"),
+        ..Default::default()
+    };
+    // One foreground `-p` call with the model: a `--bg` spawn would
+    // return at once and leave a session alive, proving nothing.
+    assert_eq!(
+        c.comando_minimo(&a).unwrap(),
+        ["claude", "-p", "--model", "opus"]
+    );
+    let sin_modelo = Arranque {
+        binario: "claude",
+        ..Default::default()
+    };
+    assert_eq!(c.comando_minimo(&sin_modelo).unwrap(), ["claude", "-p"]);
+}
+
+#[test]
+fn minimal_call_defaults_to_the_launch_argv() {
+    let a = Arranque {
+        binario: "opencode",
+        titulo: "dev T",
+        ..Default::default()
+    };
+    assert_eq!(
+        LanzarOpencode.comando_minimo(&a).unwrap(),
+        LanzarOpencode.comando(&a).unwrap()
+    );
+}
+
+#[test]
 fn only_the_opencode_usage_limit_text_is_an_exhausted_quota() {
     use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
     assert!(LanzarOpencode.cuota_agotada("Error: Usage limit reached for today"));

@@ -108,10 +108,13 @@ fn mundo(permiso: Option<&str>) -> Mundo {
          echo \"unexpected gh call: $*\" >&2; exit 1\n"
     );
     relay_core::testkit::bin::write_double(&bin, "gh", &gh_script, "@echo off\r\nexit 1\r\n");
+    // The model double answers: a silent exit 0 is NOT an answer (the
+    // `--probar` model row requires output), so the default double
+    // replies `ok` like a minimal call would.
     relay_core::testkit::bin::write_double(
         &bin,
         "opencode",
-        "#!/bin/sh\nexit 0\n",
+        "#!/bin/sh\necho ok\nexit 0\n",
         "@echo off\r\nexit 0\r\n",
     );
     servicio_double(&bin, &estado);
@@ -618,6 +621,106 @@ fn registrar_po_grok(mundo: &Mundo) {
     );
 }
 
+/// A PO session that wakes through its own plugin's hook: the normal
+/// wake answers `skipped: ... despierta por el hook de su harness` and
+/// records no `aviso.despertado`. A silent `claude` double sits on PATH
+/// for the rows that look for the binary.
+fn registrar_po_claude(mundo: &Mundo) {
+    let inbox = inbox_de(mundo);
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    std::fs::write(
+        inbox.join(".pm-sessions.json"),
+        r#"{"PO":{"harness":"claude","id":"ses-claude-po"}}"#,
+    )
+    .expect("pm-sessions");
+    relay_core::testkit::bin::write_double(
+        &mundo.bin,
+        "claude",
+        "#!/bin/sh\necho ok\nexit 0\n",
+        "@echo off\r\nexit 0\r\n",
+    );
+}
+
+/// Simulates the PO session's plugin seeing the probe message: a
+/// thread watches the PO mailbox and records the `aviso.visto` fact of
+/// the setup-probe message as soon as it lands.
+fn registrar_visto_cuando_llegue(mundo: &Mundo) {
+    let inbox = inbox_de(mundo);
+    std::thread::spawn(move || {
+        let inicio = std::time::Instant::now();
+        while inicio.elapsed() < std::time::Duration::from_secs(20) {
+            let localizado = relay_notify::mailbox::Mailbox::new(&inbox, "PO")
+                .and_then(|b| b.messages())
+                .ok()
+                .and_then(|mensajes| {
+                    mensajes
+                        .iter()
+                        .find(|m| m.text.contains("Setup probe"))
+                        .map(|m| m.id.clone())
+                });
+            if let Some(id) = localizado {
+                if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(&inbox)) {
+                    let cuando = relay_core::entorno::epoch_now().to_string();
+                    if relay_log::aviso::registrar(
+                        &base,
+                        "PO",
+                        &id,
+                        relay_log::aviso::TIPO_VISTO,
+                        &serde_json::json!({}),
+                        "doble-po-plugin",
+                        &cuando,
+                    )
+                    .is_ok()
+                    {
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
+}
+
+/// The world's declared dev harness becomes `claude` (regenerated and
+/// committed, so `--check` stays green): the probe then speaks through
+/// the adapter whose launch runs in the background.
+fn fijar_harness_dev_claude(mundo: &Mundo) {
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    let indice = config.find("[roles.dev]").expect("[roles.dev]");
+    let (antes, desde) = config.split_at(indice);
+    let desde = desde.replacen("harness = \"opencode\"", "harness = \"claude\"", 1);
+    assert!(desde.contains("harness = \"claude\""), "{config}");
+    std::fs::write(&ruta, format!("{antes}{desde}")).expect("escribe harness");
+    let o = relay(mundo, &["generar", mundo.repo.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "generar: {}", texto(&o));
+    let o = git(
+        mundo,
+        &[
+            "add",
+            ".agent-relay/proyecto.toml",
+            ".agent-relay/README.md",
+            ".agent-relay/ORG.md",
+            ".agent-relay/FLUJO.md",
+        ],
+    );
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "harness claude de prueba",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+}
+
 /// Ends the fake grok wake still sleeping from a previous probe run,
 /// so a second `--probar` in the same world wakes a fresh one instead
 /// of finding the PO session busy.
@@ -827,4 +930,214 @@ fn probar_aviso_sin_entregar_solo_marca_su_fila() {
         std::fs::read_to_string(inbox_de(&mundo).join("PO.md")).expect("mensaje en el buzón PO");
     assert!(buzon.contains("Setup probe"), "{buzon}");
     assert!(!buzon.contains("[encargo]"), "sin encargo abierto: {buzon}");
+}
+
+/// Background-style model double: exits 0 at once without answering
+/// (the old `--bg` handoff shape). Even through the foreground minimal
+/// call, no output means no answer: only the model row falls, and the
+/// double's argv log proves no `--bg` was ever constructed.
+#[test]
+fn probar_modelo_fondo_sin_respuesta_queda_pending() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    registrar_po_grok(&mundo);
+    fijar_harness_dev_claude(&mundo);
+    let args_log = mundo.base.join("claude-args.log");
+    let args_txt = args_log.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        &mundo.bin,
+        "claude",
+        &format!("#!/bin/sh\necho \"$@\" >> \"{args_txt}\"\nexit 0\n"),
+        "@echo off\r\nexit 0\r\n",
+    );
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] model:"), "{t}");
+    assert!(t.contains("without a model reply"), "{t}");
+    assert!(t.contains("[ready] gate:"), "{t}");
+    assert!(t.contains("[ready] notice:"), "{t}");
+    let args = std::fs::read_to_string(&args_log).expect("el doble debió llamarse");
+    assert!(!args.contains("--bg"), "sin lanzamiento de fondo: {args}");
+    assert!(
+        args.contains("-p"),
+        "llamada mínima en primer plano: {args}"
+    );
+}
+
+/// The adapter's declared model key reaches the probe child (the same
+/// construction as a real dev launch), and its value is never printed.
+#[test]
+fn probar_modelo_llave_adapter_llega_al_hijo() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    registrar_po_grok(&mundo);
+    // The installed skill declares the opencode model's key.
+    let adapter = mundo.home.join("skill-inexistente/adapters/opencode");
+    std::fs::create_dir_all(&adapter).expect("adapter dir");
+    std::fs::write(
+        adapter.join("adapter.toml"),
+        "llave_modelo = \"OPENCODE_API_KEY\"\n",
+    )
+    .expect("adapter.toml");
+    let marca = mundo.base.join("llave-recibida");
+    let marca_txt = marca.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        &mundo.bin,
+        "opencode",
+        &format!("#!/bin/sh\nprintf %s \"$OPENCODE_API_KEY\" > \"{marca_txt}\"\necho ok\nexit 0\n"),
+        "@echo off\r\nexit 0\r\n",
+    );
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[
+            ("TMPDIR", &tmp.1),
+            ("OPENCODE_API_KEY", "sk-doble-de-prueba"),
+        ],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("[ready] model:"), "{t}");
+    let recibida = std::fs::read_to_string(&marca).expect("marca de la llave");
+    assert_eq!(recibida, "sk-doble-de-prueba");
+    assert!(
+        !t.contains("sk-doble-de-prueba"),
+        "el valor de la llave nunca se imprime: {t}"
+    );
+}
+
+/// PO that wakes through its plugin: the session sees the probe
+/// message (`aviso.visto`) inside the wait, so the notice row is ready
+/// even though no `aviso.despertado` is ever recorded.
+#[test]
+fn probar_aviso_plugin_con_visto_queda_ready() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    registrar_po_claude(&mundo);
+    registrar_visto_cuando_llegue(&mundo);
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[
+            ("TMPDIR", &tmp.1),
+            ("AGENT_RELAY_PROBAR_AVISO_ESPERA_S", "5"),
+        ],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert_eq!(pendientes(&t).len(), 0, "{t}");
+    assert!(t.contains("[ready] notice:"), "{t}");
+    assert!(t.contains("seen by the PO session"), "{t}");
+}
+
+/// Same plugin-wake PO, but nothing records `aviso.visto` within the
+/// (test-shortened) wait: only the notice row falls, and its fix names
+/// the open session, the installed plugin and no turn in course.
+#[test]
+fn probar_aviso_plugin_sin_visto_queda_pending() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    registrar_po_claude(&mundo);
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[
+            ("TMPDIR", &tmp.1),
+            ("AGENT_RELAY_PROBAR_AVISO_ESPERA_S", "0.5"),
+        ],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] notice:"), "{t}");
+    assert!(t.contains("was not seen by the PO session"), "{t}");
+    assert!(t.contains("session is open"), "{t}");
+    assert!(t.contains("plugin installed"), "{t}");
+    assert!(t.contains("no turn"), "{t}");
+    assert!(t.contains("[ready] model:"), "{t}");
+    assert!(t.contains("[ready] gate:"), "{t}");
+}
+
+/// Gate probe under the real gate's preparation: the phase reads
+/// `$GATE_HEAD` (from `gate_env`) and a variable the project declares
+/// in `[entorno_dev]`. With an empty `extra` this gate went red.
+#[test]
+fn probar_gate_lee_gate_head_y_entorno_declarado() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(
+        &mundo,
+        "#!/bin/sh\n\
+         [ -n \"$GATE_HEAD\" ] || { echo \"sin GATE_HEAD\"; exit 5; }\n\
+         [ \"$MI_VAR_DE_GATE\" = \"valor-declarado\" ] || { echo \"falta la var declarada: [$MI_VAR_DE_GATE]\"; exit 6; }\n\
+         echo puerta verde\nexit 0\n",
+    );
+    // Declare the variable and commit it with the gate config.
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let mut config = std::fs::read_to_string(&ruta).expect("config");
+    assert!(!config.contains("MI_VAR_DE_GATE"), "{config}");
+    config.push_str("\n[entorno_dev]\nMI_VAR_DE_GATE = \"valor-declarado\"\n");
+    std::fs::write(&ruta, &config).expect("escribe entorno_dev");
+    let o = relay(&mundo, &["generar", mundo.repo.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "generar: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "add",
+            ".agent-relay/proyecto.toml",
+            ".agent-relay/README.md",
+            ".agent-relay/ORG.md",
+            ".agent-relay/FLUJO.md",
+        ],
+    );
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "entorno declarado de prueba",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+    registrar_po_grok(&mundo);
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert_eq!(pendientes(&t).len(), 0, "{t}");
+    assert!(t.contains("[ready] gate:"), "{t}");
+    assert!(t.contains("passed on a clean tree"), "{t}");
+    temporal_vacio(&mundo);
+    matar_grok_falso(&mundo);
 }
