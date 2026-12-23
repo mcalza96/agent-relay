@@ -7,12 +7,6 @@ use clap::{Arg, ArgAction, Command};
 
 #[path = "cmd/ancla.rs"]
 mod ancla;
-#[path = "cmd/archivar.rs"]
-mod archivar;
-#[path = "cmd/archivar_piernas.rs"]
-mod archivar_piernas;
-#[path = "cmd/archivar_tableros.rs"]
-mod archivar_tableros;
 #[path = "cmd/args.rs"]
 mod args;
 #[path = "cmd/avisos.rs"]
@@ -517,7 +511,6 @@ fn main() {
         "pendientes" => tiempos::salir(pendientes::run(&remaining(&matches, subcommand))),
         "estado" => tiempos::salir(pendientes::estado(&remaining(&matches, subcommand))),
         "focus" => tiempos::salir(focus::run(&remaining(&matches, subcommand))),
-        "archivar" => tiempos::salir(archivar::run(&remaining(&matches, subcommand))),
         "despliegue" => tiempos::salir(deploy::cli(&remaining(&matches, subcommand))),
         "db" => tiempos::salir(db::run(&remaining(&matches, subcommand))),
         "turn-end" => tiempos::salir(turn_end::run(&remaining(&matches, subcommand))),

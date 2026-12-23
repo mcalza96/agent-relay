@@ -26,6 +26,17 @@ pub struct Rotation {
     pub max_age: Duration,
 }
 
+/// The logs of a mailbox folder (`.wakes.log`, `.vigilante-turnos.log`,
+/// `.bloqueos.log`, `.turn-end.log`). Their readers look a message or a
+/// session up by id, and a message lives as long as it stays unread, so
+/// only size rotates them: a quiet project keeps its whole history.
+/// 8 MB holds more than a week of the busiest one (`.wakes.log`, under
+/// 1 MB on its worst day of wake decisions, measured 2026-12-23).
+pub const MAILBOX_LOG: Rotation = Rotation {
+    max_bytes: 8 * 1024 * 1024,
+    max_age: Duration::MAX,
+};
+
 /// The rotated generation of `path`: `<file>.1`, next to it.
 #[must_use]
 pub fn rotated(path: &Path) -> PathBuf {
@@ -76,30 +87,38 @@ pub fn rotate_if_due(path: &Path, policy: &Rotation) -> io::Result<bool> {
 
 /// Appends `line` plus a newline to the log at `path`, rotating it first
 /// when due. A failed rotation never loses the line: it is still appended
-/// to the live file.
+/// to the live file. Line and newline go in one write, so concurrent
+/// appenders never split each other's lines.
 pub fn append_line(path: &Path, line: &str, policy: &Rotation) -> io::Result<()> {
     let _ = rotate_if_due(path, policy);
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)?;
-    writeln!(file, "{line}")
+    file.write_all(format!("{line}\n").as_bytes())
 }
 
 /// The log at `path` for a window that starts at `since`, oldest line
 /// first: the rotated generation when it was still written at or after
-/// `since`, then the live file. `NotFound` only when neither exists.
+/// `since`, then the live file. `NotFound` only when neither exists. A
+/// rotation that lands between the two reads restarts them: the lines it
+/// moved would otherwise be in neither text.
 pub fn read_since(path: &Path, since: SystemTime) -> io::Result<String> {
     let old = rotated(path);
-    let reaches = std::fs::metadata(&old)
-        .and_then(|m| m.modified())
-        .is_ok_and(|last| last >= since);
-    let mut text = if reaches {
-        std::fs::read_to_string(&old).unwrap_or_default()
-    } else {
-        String::new()
+    let written = || std::fs::metadata(&old).and_then(|m| m.modified()).ok();
+    let (mut text, live) = loop {
+        let last = written();
+        let text = if last.is_some_and(|last| last >= since) {
+            read_lossy(&old).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let live = read_lossy(path);
+        if written() == last {
+            break (text, live);
+        }
     };
-    match std::fs::read_to_string(path) {
+    match live {
         Ok(live) => {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
@@ -110,6 +129,18 @@ pub fn read_since(path: &Path, since: SystemTime) -> io::Result<String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound && old.exists() => Ok(text),
         Err(e) => Err(e),
     }
+}
+
+/// The text of `path`; a byte that is not UTF-8 costs that character, never
+/// the whole generation.
+fn read_lossy(path: &Path) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
+}
+
+/// Both generations of the log at `path`, `""` when it was never written.
+#[must_use]
+pub fn read_all(path: &Path) -> String {
+    read_since(path, SystemTime::UNIX_EPOCH).unwrap_or_default()
 }
 
 /// [`read_since`] for a window start in epoch seconds.
@@ -214,5 +245,50 @@ mod tests {
             read_since(&log, week).expect_err("none").kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn a_window_across_the_cut_loses_no_line_not_even_a_broken_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("log.jsonl");
+        std::fs::write(
+            &log,
+            b"torn \xff byte, padded well past the 64 bytes of the cap of this policy\n",
+        )
+        .expect("live");
+        append_line(&log, "after", &SMALL).expect("append");
+        assert_eq!(lines(&log), ["after"]);
+        let text = read_all(&log);
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(
+            text.starts_with("torn ") && text.ends_with("\nafter\n"),
+            "{text}"
+        );
+        assert_eq!(read_all(&dir.path().join("never")), "");
+    }
+
+    #[test]
+    fn concurrent_writers_rotate_once_and_keep_every_line() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("log.jsonl");
+        let full = "x".repeat(100);
+        std::fs::write(&log, format!("{full}\n")).expect("live");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let (log, start) = (&log, &start);
+                s.spawn(move || {
+                    start.wait();
+                    append_line(log, &format!("w{i}"), &SMALL).expect("append");
+                });
+            }
+        });
+        // A second rotation would have dropped the full generation.
+        assert_eq!(lines(&rotated(&log))[0], full);
+        let mut all: Vec<String> = read_all(&log).lines().map(str::to_string).collect();
+        all.sort();
+        let mut want: Vec<String> = (0..8).map(|i| format!("w{i}")).collect();
+        want.push(full);
+        assert_eq!(all, want);
     }
 }

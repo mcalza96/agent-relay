@@ -164,10 +164,7 @@ pub fn corte_del_vigia(root: &Path, sesion: &str) -> bool {
     if sesion.is_empty() {
         return false;
     }
-    let Ok(texto) = std::fs::read_to_string(root.join(LOG_VIGIA)) else {
-        return false;
-    };
-    texto
+    relay_core::rotation::read_all(&root.join(LOG_VIGIA))
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .any(|v| {
@@ -243,6 +240,20 @@ mod pruebas {
     fn sin_hechos_no_se_deriva_causa() {
         assert_eq!(derivar(&Hechos::default()), None);
         assert_eq!(derivar(&solo_error(Some("bug-flujo"))), None);
+    }
+
+    #[test]
+    fn a_cut_in_the_rotated_log_still_counts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join(LOG_VIGIA);
+        std::fs::write(
+            relay_core::rotation::rotated(&log),
+            "{\"sid\":\"ses-1\",\"accion\":\"corte\"}\n",
+        )
+        .expect("rotated");
+        std::fs::write(&log, "{\"sid\":\"ses-2\",\"accion\":\"silencio\"}\n").expect("live");
+        assert!(corte_del_vigia(dir.path(), "ses-1"));
+        assert!(!corte_del_vigia(dir.path(), "ses-2"));
     }
 
     #[test]

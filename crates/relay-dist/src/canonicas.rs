@@ -112,7 +112,7 @@ pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
 }
 
 /// Real source of each entry in the skill that is still Python
-/// (`installation.ruta_fuente`). `focus` and `archivar` went native in
+/// (`installation.ruta_fuente`). `focus` went native in
 /// RUST-70-STATUS, `mailbox` in RUST-93B2-HUBS: their sources no longer
 /// exist, so they are not compared.
 pub const FUENTES: [&str; 1] = ["SKILL.md"];

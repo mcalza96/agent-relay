@@ -151,7 +151,6 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "skill_al_dia PM-urgencias"
         | "skill_al_dia inbox"
         | "stale_worktrees"
-        | "archivar"
         | "away merge"
         | "away status"
         | "away"
@@ -1271,7 +1270,6 @@ mod tests {
             "skill_al_dia PM-urgencias",
             "skill_al_dia inbox",
             "stale_worktrees",
-            "archivar",
             "away merge",
             "away status",
             "away",

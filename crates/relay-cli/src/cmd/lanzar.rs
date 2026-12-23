@@ -13,7 +13,6 @@ use relay_engine_motor::lanzador::tick_real::TickReal;
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -281,11 +280,11 @@ impl Ojos for OjosReales {
     }
     fn registrar(&mut self, sin_s: u64, accion: &str, detalle: &str) {
         let linea = serde_json::json!({"sid": self.sid, "sin_tokens_s": sin_s, "accion": accion, "detalle": detalle});
-        if let Ok(mut f) = relay_core::fs::lock_path(&self.root.join(".vigilante-turnos.log")) {
-            use std::io::{Seek, SeekFrom};
-            let _ = f.seek(SeekFrom::End(0));
-            let _ = writeln!(f, "{linea}");
-        }
+        let _ = relay_core::rotation::append_line(
+            &self.root.join(relay_log::causa_derivada::LOG_VIGIA),
+            &linea.to_string(),
+            &relay_core::rotation::MAILBOX_LOG,
+        );
     }
     fn ahora_ms(&self) -> i64 {
         relay_core::entorno::epoch_now_millis()

@@ -177,7 +177,7 @@ pub fn entrada_vigente_loader_viejo(
 }
 
 /// The full entry set: hooks plus one-liners. No `scripts/*.py` shortcuts:
-/// the native `relay` binary offers `inbox`, `focus`, `archivar` and
+/// the native `relay` binary offers `inbox`, `focus` and
 /// `gestion` itself (INSTALL-SIN-ATAJOS-PY).
 #[must_use]
 pub fn entries(adapters_dir: &Path, base: &Path) -> BTreeMap<String, String> {
