@@ -1877,7 +1877,6 @@ dependencies = [
 name = "relay-dist"
 version = "0.3.0"
 dependencies = [
- "insta",
  "relay-config",
  "relay-core",
  "relay-git",

@@ -81,7 +81,6 @@
     "gate_disco_min_gb": 20,
     "gate_tope_s": 900,
     "intento_tope_s": 21600,
-    "job_tope_ms": 1800000,
     "ocupada_frescura_s": 900,
     "pm_compactar_tokens": 120000,
     "pm_vivo_min": 10,

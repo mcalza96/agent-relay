@@ -45,7 +45,6 @@ pub fn disco_min_gb_en(dir: Option<&Path>) -> f64 {
 #[derive(Debug, Clone, PartialEq, JsonSchema)]
 pub struct Topes {
     pub ocupada_frescura_s: f64,
-    pub job_tope_ms: f64,
     pub detenido_min: f64,
     pub gate_tope_s: f64,
     pub aviso_ventana_s: f64,
@@ -86,7 +85,6 @@ impl Default for Topes {
     fn default() -> Self {
         Self {
             ocupada_frescura_s: 900.0,
-            job_tope_ms: 1800000.0,
             detenido_min: 30.0,
             gate_tope_s: 900.0,
             aviso_ventana_s: 120.0,
@@ -116,7 +114,6 @@ impl Default for Topes {
 /// Claves conocidas de `[topes]`: lo que no está aquí es desconocido (M-56).
 pub const CLAVES: &[&str] = &[
     "ocupada_frescura_s",
-    "job_tope_ms",
     "detenido_min",
     "gate_tope_s",
     "aviso_ventana_s",
@@ -171,7 +168,6 @@ impl<'de> Deserialize<'de> for Topes {
         let mut mapa = HashMap::<String, toml::Value>::deserialize(deserializador)?;
         let mut salida = Self::default();
         tope!(mapa, salida, ocupada_frescura_s);
-        tope!(mapa, salida, job_tope_ms);
         tope!(mapa, salida, detenido_min);
         tope!(mapa, salida, gate_tope_s);
         tope!(mapa, salida, aviso_ventana_s);
@@ -216,7 +212,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 25)?;
+        let mut estado = salida.serialize_struct("Topes", 23)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -228,7 +224,6 @@ impl Serialize for Topes {
             }};
         }
         campo!(ocupada_frescura_s);
-        campo!(job_tope_ms);
         campo!(detenido_min);
         campo!(gate_tope_s);
         campo!(aviso_ventana_s);
