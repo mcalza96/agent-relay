@@ -1783,7 +1783,15 @@ fn tip_de_probar(proyecto: &Path) -> Result<String, String> {
 /// dependencies or `[estado].instalar` is probed with them, not
 /// against an empty state that could go false red or false green.
 /// A red run leaves its output in the gate log named in the row.
-fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCheck {
+/// `disco` is the host measurement in production ([`relay_gate::tree::Disco::Maquina`])
+/// and injected in tests, so no test depends on the machine's free disk
+/// (GATE-DISCO-AISLADO, as in `gate_ejecutar`).
+fn probar_gate(
+    proyecto: &Path,
+    gestion: &Path,
+    existente: &Existente,
+    disco: relay_gate::tree::Disco,
+) -> FilaCheck {
     let fases: Vec<String> = existente
         .gate_comandos
         .iter()
@@ -1867,7 +1875,7 @@ fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCh
         test_max_s: cfg.topes.pt_test_max_s,
         failures_max: cfg.topes.pt_fallos_max,
         clean_junit: false,
-        disco: relay_gate::tree::Disco::Maquina,
+        disco,
     };
     match relay_gate::tree::run(&setup_gate, &relay_git::arbol::GitCli, true) {
         Err(e) => fila(
@@ -2139,7 +2147,12 @@ fn ejecutar_probar(
     filas.push(fila_modelo);
     match resolver_gestion(proyecto, sistema, opciones.gestion.as_deref(), &existente) {
         Ok((gestion, _)) => {
-            filas.push(probar_gate(proyecto, &gestion, &existente));
+            filas.push(probar_gate(
+                proyecto,
+                &gestion,
+                &existente,
+                relay_gate::tree::Disco::Maquina,
+            ));
             filas.push(probar_aviso(proyecto, &gestion, sistema));
         }
         Err(e) => {
@@ -4349,7 +4362,17 @@ mod pruebas {
             gate_comandos: vec!["test -f instalado.txt".to_string()],
             ..Existente::default()
         };
-        let fila = probar_gate(&proyecto, &gestion, &existente);
+        // Injected: the unit test never reads the host disk (it went red
+        // on the gate machine at 18.2 GB free < the 20 GB floor).
+        let fila = probar_gate(
+            &proyecto,
+            &gestion,
+            &existente,
+            relay_gate::tree::Disco::Fija {
+                libre_gb: f64::INFINITY,
+                min_gb: 0.0,
+            },
+        );
         assert!(
             matches!(fila.estado, EstadoCheck::Ready),
             "el instalar de [estado] debió correr antes de la fase: {}",

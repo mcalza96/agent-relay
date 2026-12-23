@@ -304,6 +304,14 @@ pub fn estado(args: &[String]) -> i32 {
             lista.join(", ")
         );
     }
+    // A request refused at launch: its ticket, recorded motive and fix,
+    // until it is relaunched or discarded.
+    for r in relay_engine::proyeccion::rechazados(&inbox) {
+        println!(
+            "rechazado: {} ({}): {} — {}",
+            r.ticket, r.pedido, r.motivo, r.arreglo
+        );
+    }
     // REVISORES-FUERA-DEL-CUPO: one line per lane, each against its own cap.
     let corriendo =
         |e: &serde_json::Value| relay_engine::lanzador::vivos::corriendo(Some(&puerto), e);
@@ -427,7 +435,19 @@ fn estado_json(gestion: &Path) -> String {
             "updated": celda(6),
         }));
     }
-    serde_json::json!({"tickets": tickets}).to_string()
+    // Requests refused at launch, from their blocked receipts: ticket,
+    // recorded motive and fix, until relaunched or discarded.
+    let rechazados: Vec<serde_json::Value> =
+        relay_engine::proyeccion::rechazados(&gestion.join("inbox"))
+            .into_iter()
+            .map(|r| {
+                serde_json::json!({
+                    "ticket": r.ticket, "pedido": r.pedido,
+                    "motivo": r.motivo, "arreglo": r.arreglo,
+                })
+            })
+            .collect();
+    serde_json::json!({"tickets": tickets, "rechazados": rechazados}).to_string()
 }
 
 #[cfg(test)]

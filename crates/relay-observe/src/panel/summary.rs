@@ -86,6 +86,7 @@ pub fn resumen(detalle: &Value, tope: &Value, prs: u64) -> Value {
         "atascos": atascos,
         "prs_espera": prs,
         "merges_hoy": foto.get("merges_hoy").unwrap_or(&Value::Null),
+        "rechazados": foto.get("rechazados").cloned().unwrap_or_else(|| json!([])),
         "gates": puertas,
         "tope": tope,
         "vivos": vivos,

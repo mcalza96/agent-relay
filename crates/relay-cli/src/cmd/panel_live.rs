@@ -535,6 +535,13 @@ impl Pulse {
             "buzones_edad": ages,
             "lineas_edad": idle,
             "muestra": muestra,
+            "rechazados": relay_engine::proyeccion::rechazados(&self.gestion.join("inbox"))
+                .into_iter()
+                .map(|r| json!({
+                    "ticket": r.ticket, "pedido": r.pedido,
+                    "motivo": r.motivo, "arreglo": r.arreglo,
+                }))
+                .collect::<Vec<_>>(),
             "devs_vivos": self.live_devs,
             "gates_ciego": self.state.gates_blind,
         });

@@ -16,20 +16,15 @@ fn cita(args: &[&str]) -> String {
     t
 }
 
-/// `(class, text)` of the notice for `entry` and `msg`.
-#[must_use]
-pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
+/// The relaunch and discard commands of a refused request. Both need a
+/// closed cause (RELANZAR-MOTIVO): the reader picks one from the list, so
+/// the commands show the choice instead of the free-text error.
+fn comandos(root: &Path, entry: &Value) -> (String, String) {
     let ticket = campo(entry, "ticket");
-    if campo(entry, "status") != "blocked" {
-        return ("bloqueo", format!("[bloqueo] {ticket}: {msg}"));
-    }
     let r = root.to_string_lossy();
     let prompt = Some(campo(entry, "prompt"))
         .filter(|p| !p.is_empty())
         .unwrap_or("<prompt>");
-    // Both commands need a closed cause (RELANZAR-MOTIVO): the reader picks one
-    // from the list, so the notice shows the choice instead of the free-text
-    // error (which is already in `msg` above).
     let causas = relay_log::revision_choice_syntax();
     let relanzar = cita(&[
         "inbox", "lanzar", &r, "--ticket", ticket, "--prompt", prompt, "--retry", "--causa",
@@ -44,6 +39,25 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
         "--causa",
         &causas,
     ]);
+    (relanzar, descartar)
+}
+
+/// How a refused request is unblocked: fix it and relaunch, or discard it.
+/// The one wording the notice and the readers (`estado`, `panel`) share.
+#[must_use]
+pub fn arreglo(root: &Path, entry: &Value) -> String {
+    let (relanzar, descartar) = comandos(root, entry);
+    format!("corrige y relanza con {relanzar}, o descarta con {descartar}")
+}
+
+/// `(class, text)` of the notice for `entry` and `msg`.
+#[must_use]
+pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
+    let ticket = campo(entry, "ticket");
+    if campo(entry, "status") != "blocked" {
+        return ("bloqueo", format!("[bloqueo] {ticket}: {msg}"));
+    }
+    let (relanzar, descartar) = comandos(root, entry);
     (
         // An `[encargo]` with the relaunch/discard commands: a decision
         // for the owning mailbox, the class the PO mailbox admits.

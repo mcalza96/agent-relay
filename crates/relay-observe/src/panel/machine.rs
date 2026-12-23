@@ -149,5 +149,25 @@ pub fn project_rows(resumenes: &[Value], width: usize, mode: Option<Mode>) -> Ve
     for linea in tabla.iter() {
         salida.push(style::cut(linea, width, mode));
     }
+    // One line per request refused at launch, with its motive and fix.
+    for r in resumenes {
+        let Some(items) = r.get("rechazados").and_then(Value::as_array) else {
+            continue;
+        };
+        let nombre = relay_core::json::texto(r, "nombre");
+        for it in items {
+            salida.push(style::cut(
+                &format!(
+                    "rechazado: {nombre} {} ({}): {} — {}",
+                    relay_core::json::texto(it, "ticket"),
+                    relay_core::json::texto(it, "pedido"),
+                    relay_core::json::texto(it, "motivo"),
+                    relay_core::json::texto(it, "arreglo")
+                ),
+                width,
+                mode,
+            ));
+        }
+    }
     salida
 }
