@@ -5,10 +5,9 @@
 
 use relay_avisos::envio::{enviar, Envio};
 use relay_engine::lanzador::encolar::{encolar, estado_de, Pedido, Puerto};
-use relay_engine::lanzador::reserva::escribir;
 use relay_engine_base::despertar_cuota::pausa;
 use relay_engine_base::lanzador::tick::qdir;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -300,19 +299,6 @@ pub fn lanzar_auto(
             // entrega (mismo constructor que `armar`); si la reescritura
             // falla, el lanzamiento igual la agrega al entregar el prompt.
             let _ = canonico(root, &gestion, ticket, Some(&qid), Some(project));
-        }
-        let ruta = qdir(root).join(format!("{qid}.json"));
-        if let Some(mut pedido) = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        {
-            pedido["auto"] = json!(true);
-            if pedido.get("expected").is_none_or(Value::is_null) {
-                if let Some(e) = esperado(&gestion, ticket) {
-                    pedido["expected"] = json!(e);
-                }
-            }
-            let _ = escribir(root, &ruta, &pedido, "lanzar_auto");
         }
         // AVISOS-SOLO-ACCION: an auto-launch is a fact (the queued order
         // itself), never a mailbox row for the PO.

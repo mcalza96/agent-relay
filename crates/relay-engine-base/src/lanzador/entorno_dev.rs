@@ -379,10 +379,10 @@ mod tests {
             "variables_sesion = [\"OPENCODE_SESSION_ID\"]\nllave_modelo = \"OPENCODE_API_KEY\"\n",
         )
         .expect("mark");
-        let codex = dir.path().join("codex");
-        std::fs::create_dir(&codex).expect("adapter dir");
+        let otro = dir.path().join("otro");
+        std::fs::create_dir(&otro).expect("adapter dir");
         std::fs::write(
-            codex.join("adapter.toml"),
+            otro.join("adapter.toml"),
             "llave_modelo = \"OPENAI_API_KEY\"\n",
         )
         .expect("mark");

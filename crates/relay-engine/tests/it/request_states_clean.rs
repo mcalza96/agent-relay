@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::avanzar::vencer_lanzamientos;
-use relay_engine::lanzador::encolar::{abierto, encolar, trabajo_por_rescatar, Pedido, Puerto};
+use relay_engine::lanzador::encolar::{abierto_sin, encolar, trabajo_por_rescatar, Pedido, Puerto};
 use relay_engine::reacciones::{lanzamiento_vencido, Lanzamiento};
 use relay_engine_base::vida::{estado, Estado, Observado};
 use relay_engine_motor::reconciliar::{decidir_huerfanos, Efecto, Vista};
@@ -101,7 +101,7 @@ fn relanzar_supersede_al_anterior_limpio_sin_commit() {
         json!({"id": viejo, "status": "lanzado"}).to_string(),
     )
     .unwrap();
-    assert_eq!(abierto(&m.root, "T-1", false, &Muerta), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", false, &Muerta, None), None);
     let nuevo = encolar(
         &pedido(&m, m.prompt.to_str().unwrap(), false, None),
         &Muerta,

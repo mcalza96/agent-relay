@@ -1,14 +1,12 @@
 //! Quiet open PRs: one next step and one owner, from facts.
 //
 // Every open PR of the app that a request registered waits on exactly one
-// of four facts:
+// of three facts:
 //
 // - a red gate: the PM owns the rework/relaunch;
 // - a requested signature nobody gave: the PO owns the signature;
 // - a green gate plus the signature with no merge queued: the PM owns the
-//   merge follow-up (`mergear`);
-// - an empty diff against main with the receipt already `closed`: nobody
-//   owns anything, the motor closes the PR in GitHub itself.
+//   merge follow-up (`mergear`).
 //
 // Past [`DEFAULT_QUIET_MIN`] minutes (a `[topes]` key, same clock as every
 // other rule) with no new fact, the rule ensures ONE commitment on
@@ -51,8 +49,6 @@ pub enum Paso {
     FirmaPedida,
     /// Green plus signed with no merge queued: merge it.
     ListaParaMerge,
-    /// Empty diff against main with the receipt `closed`: close the PR.
-    CierreVacio,
 }
 
 impl Paso {
@@ -64,7 +60,6 @@ impl Paso {
             Paso::GateRojo => "gate-rojo",
             Paso::FirmaPedida => "firma-pedida",
             Paso::ListaParaMerge => "lista-para-merge",
-            Paso::CierreVacio => "cierre-vacio",
         }
     }
 
@@ -73,57 +68,41 @@ impl Paso {
     pub fn dueno(self) -> Dueno {
         match self {
             Paso::LentesEnCurso => Dueno::Nadie,
-            Paso::GateRojo | Paso::ListaParaMerge | Paso::CierreVacio => Dueno::Pm,
+            Paso::GateRojo | Paso::ListaParaMerge => Dueno::Pm,
             Paso::FirmaPedida => Dueno::Po,
         }
     }
 }
 
-/// Pure inputs of one quiet-PR decision.
+/// Pure inputs of one quiet-PR decision, over a PR the forge still lists
+/// open.
 pub struct Entrada {
-    /// The forge still reports the PR open and unmerged.
-    pub pr_abierta: bool,
     /// The gate judged the head red.
     pub gate_rojo: bool,
     /// The gate judged the head green.
     pub gate_verde: bool,
-    /// The PR is registered, so the signature step is open.
-    pub firma_pedida: bool,
     /// The head's lens round still runs and its wait has not expired: the
     /// signature step has not started (REVISION-ANTES-DE-FIRMA item 7).
     pub ronda_en_curso: bool,
-    /// Moment the round closed or expired: the signature step's clock
-    /// origin. `None` reads as now (no round to wait for).
-    pub ronda_desde: Option<f64>,
     /// A role signature covers the head.
     pub firmada: bool,
-    /// The merge is already queued.
-    pub merge_encolado: bool,
     /// The gate queue holds a live merge row for this head: the queue owns
     /// the wait, and an older red row of the same head is superseded.
     pub merge_en_cola: bool,
-    /// Merging the head into `origin/main` changes nothing.
-    pub diff_vacio: bool,
-    /// The receipt already reached `closed`.
-    pub recibo_cerrado: bool,
 }
 
 /// The next step and its owner, or `None` while something else owns the
-/// wait (gate running, merge queued, PR already gone).
+/// wait (gate running, merge queued).
 #[must_use]
 pub fn decidir(e: &Entrada) -> Option<(Paso, Dueno)> {
-    if !e.pr_abierta || e.merge_en_cola {
+    if e.merge_en_cola {
         return None;
-    }
-    if e.diff_vacio && e.recibo_cerrado {
-        let paso = Paso::CierreVacio;
-        return Some((paso, paso.dueno()));
     }
     if e.gate_rojo {
         let paso = Paso::GateRojo;
         return Some((paso, paso.dueno()));
     }
-    if e.firma_pedida && !e.firmada {
+    if !e.firmada {
         // Item 7: the signature step (and its clock) starts when the lens
         // round closes or its wait expires; before that it is «lentes en
         // curso» and nothing escalates.
@@ -134,7 +113,7 @@ pub fn decidir(e: &Entrada) -> Option<(Paso, Dueno)> {
         };
         return Some((paso, paso.dueno()));
     }
-    if e.gate_verde && e.firmada && !e.merge_encolado {
+    if e.gate_verde {
         let paso = Paso::ListaParaMerge;
         return Some((paso, paso.dueno()));
     }

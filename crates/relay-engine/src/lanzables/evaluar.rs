@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use relay_engine_base::lanzables::deps::{deps_crudos, deps_fila, sin_lanzar};
 use relay_engine_base::lanzables::espera::{espera, Espera};
@@ -33,8 +33,6 @@ pub struct Candidato {
     pub espera: Vec<Espera>,
     /// `al-cumplirse:avisar:PM-x` target, if any.
     pub avisar: Option<String>,
-    /// Freeze rejection text (`lecturas.congelado`), if any.
-    pub congelado: Option<String>,
     /// Whether the ticket file declares `estado: semilla`.
     pub semilla: bool,
     /// `(position, mother)` among the ids sharing its `**Madre:**`, if any.
@@ -53,8 +51,6 @@ pub struct Proyeccion {
     pub dropped: BTreeSet<String>,
     /// Machine quota resolved by the feeder.
     pub cupo: Cupo,
-    /// Margin warnings by ticket (`frontera.txt` R5); informational only.
-    pub alertas: BTreeMap<String, Vec<String>>,
 }
 
 impl Proyeccion {
@@ -82,29 +78,24 @@ pub struct Cupo {
 pub struct Fila {
     /// Ticket id.
     pub ticket: String,
-    /// No holder: the lane is a grouping, not an owner. Kept as `None` for
-    /// the readers that still ask (they fall back to the technical role).
-    pub pm: Option<String>,
     /// `None` means launchable now.
     pub motivo: Option<String>,
     /// Hitos notice target, only when launchable.
     pub avisar: Option<String>,
     /// Fulfilled conditions, only when launchable.
     pub cumplidas: Vec<String>,
-    /// Margin warnings (`frontera.txt` R5); informational only.
-    pub alertas: Vec<String>,
     /// The ticket waits on something its lane PM cannot move: an open or
-    /// declared dependency, an earlier part, an `espera:` condition, a
-    /// freeze or a «NO lanzar» row. The board commitment does not escalate
-    /// a wait (12-12: FUENTE-UNICA-S7, a seed behind S6 in flight).
+    /// declared dependency, an earlier part, an `espera:` condition or a
+    /// «NO lanzar» row. The board commitment does not escalate a wait
+    /// (12-12: FUENTE-UNICA-S7, a seed behind S6 in flight).
     #[serde(skip)]
     pub espera_ajena: bool,
 }
 
 /// The query: every candidate with its launch motive (`None` = launchable).
 ///
-/// The order of checks: «NO lanzar», open request, previous part, deps, `espera:`,
-/// freeze. The quota applies last, over the launchable rows;
+/// The order of checks: «NO lanzar», open request, previous part, deps,
+/// `espera:`. The quota applies last, over the launchable rows;
 /// any quota reason starting with `sin cupo` reads exactly `sin cupo`
 /// (the fair-share text survives intact).
 #[must_use]
@@ -191,15 +182,12 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             });
         } else if let Some(primera) = pendientes.first().cloned() {
             motivo = Some(Motivo::Espera { detalle: primera });
-        } else if let Some(texto) = c.congelado.clone() {
-            motivo = Some(Motivo::Congelado { texto });
         }
     }
     let lanzable = motivo.is_none();
     let espera_ajena = espera_ajena(proyeccion, c);
     Fila {
         ticket: c.ticket.clone(),
-        pm: None,
         motivo: motivo.map(|m| m.texto()),
         avisar: if lanzable {
             Some(c.avisar.clone().unwrap_or_default())
@@ -207,11 +195,6 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             None
         },
         cumplidas: if lanzable { cumplidas } else { Vec::new() },
-        alertas: proyeccion
-            .alertas
-            .get(&c.ticket)
-            .cloned()
-            .unwrap_or_default(),
         espera_ajena,
     }
 }
@@ -221,7 +204,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
 /// whose dependencies are still open waits too, though its motive reads
 /// `semilla`.
 fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato) -> bool {
-    if sin_lanzar(&c.celdas) || c.parte_anterior.is_some() || c.congelado.is_some() {
+    if sin_lanzar(&c.celdas) || c.parte_anterior.is_some() {
         return true;
     }
     let cerradas = proyeccion.cerradas_para();

@@ -64,6 +64,19 @@ impl ApiOpencode for ServicioFalso {
     }
 }
 
+/// Lent to an adapter, so the test reads the calls afterwards.
+impl ApiOpencode for &mut ServicioFalso {
+    fn api(
+        &mut self,
+        operacion: &str,
+        sid: Option<&str>,
+        datos: Option<&str>,
+        params: &[(&str, &str)],
+    ) -> Result<Option<String>, String> {
+        (**self).api(operacion, sid, datos, params)
+    }
+}
+
 /// Adapter under contract, preloaded as the contract requires.
 #[must_use]
 pub fn ficticio_para_contrato() -> Ficticio {
@@ -72,7 +85,6 @@ pub fn ficticio_para_contrato() -> Ficticio {
         .con_ocupada("ses-ocupada")
         .con_no_despertable("ses-quieta")
         .con_compactada("ses-1")
-        .con_fallida("ses-caida", "boom")
 }
 
 /// Runs every case of the contract over `harness`.
@@ -80,8 +92,7 @@ pub fn ficticio_para_contrato() -> Ficticio {
 /// Fixture the adapter needs before calling: mailbox `buzon-1` bound to
 /// session `ses-1`, session `ses-ocupada` busy, session `ses-quieta`
 /// opted out of wakes, session `ses-1` compacted (anchor-once condition c
-/// fires), session `ses-caida` failed with `boom`, session `ses-libre`
-/// plain. [`ficticio_para_contrato`] preloads exactly that.
+/// fires), session `ses-libre` plain. [`ficticio_para_contrato`] preloads exactly that.
 ///
 /// Returns one message per violated case; every message starts with
 /// `nombre`, the adapter under test. Empty means the adapter passes.
@@ -147,28 +158,6 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
         falla(
             "compacto_desde",
             "ses-libre is not compacted and had to not give Some(true)".into(),
-        );
-    }
-
-    if harness.sesion_fallida("ses-caida").as_deref() != Some("boom") {
-        falla(
-            "sesion_fallida",
-            format!(
-                "ses-caida failed with boom, gave {:?}",
-                harness.sesion_fallida("ses-caida")
-            ),
-        );
-    }
-    if harness.sesion_fallida("ses-1").is_some() {
-        falla(
-            "sesion_fallida",
-            "a live session is not failed and had to give None".into(),
-        );
-    }
-    if harness.sesion_fallida("ses-desconocida").is_some() {
-        falla(
-            "sesion_fallida",
-            "an unknown session is not failed and had to give None".into(),
         );
     }
 

@@ -11,7 +11,7 @@
 use relay_core::entorno::Criador;
 use relay_core::testkit::{FakeProcess, FakeSpawner, SinSuite};
 use relay_engine::lanzador::elegir::Candidato;
-use relay_engine::lanzador::uno::{uno, Resultado, Tick};
+use relay_engine::lanzador::uno::{uno_excluding, Resultado, Tick};
 use relay_engine_base::cupo::{hay_cupo, puede_lanzar, Recursos, Tipo};
 use relay_engine_base::lanzador::reintento;
 use serde_json::json;
@@ -281,7 +281,10 @@ fn el_tick_toma_el_cupo_bajo_el_candado_de_maquina() {
     }
     let mut vista = BTreeSet::new();
     let mut m = Mundo::default();
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses".into())
+    );
     let orden = |e: &str| m.eventos.iter().position(|x| x == e).unwrap();
     assert!(orden("maquina") < orden("puede"), "decide bajo el candado");
     assert!(orden("puede") < orden("toma"), "toma bajo el candado");
@@ -299,7 +302,10 @@ fn el_tick_toma_el_cupo_bajo_el_candado_de_maquina() {
         lleno: true,
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(
         m.eventos,
         vec![

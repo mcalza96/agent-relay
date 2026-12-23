@@ -1,13 +1,8 @@
-//! The opencode wake transport: expiry and delivery (RUST-91B).
-//!
-//! One test per criterion: the expiry/delivery contract over the
-//! real store with the fake service (parity P1–P7, D1–D4 in the R1
-//! report), the static no-timers lock from the 2026-12-08 re-spec, and the
-//! role model the wake puts the session on (DESPERTAR-MODELO).
+//! The opencode wake transport over the real store with the fake service:
+//! delivery, resume, the static no-timers lock and the role model the wake
+//! puts the session on (DESPERTAR-MODELO).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-use relay_core::evento::Instante;
-use relay_core::testkit::FakeClock;
 use relay_harness::despertar_opencode;
 use relay_harness::sesion::Opencode;
 use relay_harness::testkit::ServicioFalso;
@@ -41,91 +36,36 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
     (dir, db)
 }
 
-fn instante(valor: &str) -> Instante {
-    Instante::nuevo(valor).unwrap()
-}
-
-/// Expired notices never reach the service; a fresh one to the same
-/// session still goes out, so the round never stays blocked.
+/// A free session takes the notice through `session.prompt`; a busy or
+/// unknown one never reaches the service, and a refused call reads as unsent
+/// so the round retries.
 #[test]
-fn el_aviso_caducado_no_sale_y_el_vigente_si() {
+fn the_notice_goes_out_only_to_a_free_session() {
     let (_dir, db) = tienda();
     let tienda = Opencode::en(&db);
-    let reloj = FakeClock("2026-12-09T12:00:00Z");
     let mut api = ServicioFalso::nuevo();
-
-    // Expired (and exactly at the deadline): unsent, service untouched.
-    assert!(!despertar_opencode::despertar(
-        &tienda,
-        &mut api,
-        &reloj,
-        "ses-libre",
-        "hola",
-        &instante("2026-12-09T11:59:59Z"),
-    ));
-    assert!(!despertar_opencode::despertar(
-        &tienda,
-        &mut api,
-        &reloj,
-        "ses-libre",
-        "hola",
-        &instante("2026-12-09T12:00:00Z"),
-    ));
-    assert!(api.llamadas().is_empty());
-
-    // Fresh and free (P3): out through `session.prompt`, queued.
-    assert!(despertar_opencode::despertar(
-        &tienda,
-        &mut api,
-        &reloj,
-        "ses-libre",
-        "hola",
-        &instante("2026-12-09T12:05:00Z"),
-    ));
-    assert!(api
-        .llamadas()
-        .contains(&("session.prompt".to_string(), Some("ses-libre".to_string()))));
-
-    // Busy (P4) and unknown (P5): unsent, no new service call.
-    let antes = api.llamadas().len();
-    assert!(!despertar_opencode::despertar(
-        &tienda,
-        &mut api,
-        &reloj,
-        "ses-ocupada",
-        "hola",
-        &instante("2026-12-09T12:05:00Z"),
-    ));
-    assert!(!despertar_opencode::despertar(
-        &tienda,
-        &mut api,
-        &reloj,
-        "ses-nadie",
-        "hola",
-        &instante("2026-12-09T12:05:00Z"),
-    ));
-    assert_eq!(api.llamadas().len(), antes);
-
-    // Quota (P6) and service errors (P7): unsent, the round retries.
-    let mut cuota =
-        ServicioFalso::nuevo().con_error("session.prompt", "API error: usage limit reached");
-    assert!(!despertar_opencode::despertar(
-        &tienda,
-        &mut cuota,
-        &reloj,
-        "ses-libre",
-        "hola",
-        &instante("2026-12-09T12:05:00Z"),
-    ));
-    let mut caida = ServicioFalso::nuevo().con_error("session.prompt", "connection refused");
-    assert!(!despertar_opencode::despertar(
-        &tienda,
-        &mut caida,
-        &reloj,
-        "ses-libre",
-        "hola",
-        &instante("2026-12-09T12:05:00Z"),
-    ));
+    for (sesion, sale) in [
+        ("ses-ocupada", false),
+        ("ses-nadie", false),
+        ("ses-libre", true),
+    ] {
+        assert_eq!(
+            despertar_opencode::entregar(&tienda, &mut api, sesion, "hola"),
+            sale,
+            "{sesion}"
+        );
+    }
+    assert_eq!(
+        api.llamadas(),
+        &[("session.prompt".to_string(), Some("ses-libre".to_string()))]
+    );
+    for error in ["API error: usage limit reached", "connection refused"] {
+        let mut caida = ServicioFalso::nuevo().con_error("session.prompt", error);
+        assert!(
+            !despertar_opencode::entregar(&tienda, &mut caida, "ses-libre", "hola"),
+            "{error}"
+        );
+    }
 }
 
 /// DEV-NO-CIERRA-ESPERANDO: the resume queues into the same session even when

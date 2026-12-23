@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-21B-UN-ESCRITOR-PY.md\")"
----
-id=RUST-21B-UN-ESCRITOR-PY clase=mejora depende=RUST-21-IMPORTADOR
-es_bug=false

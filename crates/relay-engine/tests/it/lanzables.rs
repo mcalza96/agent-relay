@@ -78,9 +78,7 @@ fn paridad_con_el_snapshot_python() {
         let got = por_ticket
             .get(ticket)
             .unwrap_or_else(|| panic!("falta {ticket}"));
-        // `pm` is out on purpose: a lane is a grouping, not an owner
-        // (LANZAR-SIN-PM); the Python snapshot still names one.
-        for clave in ["motivo", "avisar", "cumplidas", "alertas"] {
+        for clave in ["motivo", "avisar", "cumplidas"] {
             assert_eq!(
                 serde_json::to_value(got).unwrap().get(clave),
                 fila.get(clave),
@@ -102,7 +100,6 @@ fn candidato(ticket: &str) -> Candidato {
         parte_anterior: None,
         espera: Vec::new(),
         avisar: None,
-        congelado: None,
         semilla: false,
         hijo: None,
     }
@@ -117,7 +114,6 @@ fn proyeccion(candidatos: Vec<Candidato>) -> Proyeccion {
             puede: true,
             motivo: None,
         },
-        alertas: BTreeMap::new(),
     }
 }
 
@@ -129,8 +125,7 @@ fn motivo_de(p: &Proyeccion, ticket: &str) -> Option<String> {
 }
 
 /// LANZAR-SIN-PM: a lane that resolves to no `PM-*` mailbox no longer
-/// blocks; with its dependencies closed the ticket is launchable and the row
-/// carries no holder.
+/// blocks; with its dependencies closed the ticket is launchable.
 #[test]
 fn a_lane_without_pm_is_launchable_when_its_dependencies_are_closed() {
     let mut c = candidato("T-1");
@@ -142,7 +137,6 @@ fn a_lane_without_pm_is_launchable_when_its_dependencies_are_closed() {
     };
     let fila = evaluar(&p).into_iter().find(|f| f.ticket == "T-1").unwrap();
     assert_eq!(fila.motivo, None, "no PM owner is no motive");
-    assert_eq!(fila.pm, None, "the lane is a grouping, not an owner");
 }
 
 #[test]
@@ -181,17 +175,6 @@ fn ticket_with_only_discarded_requests_is_launchable() {
     let fila = filas.iter().find(|f| f.ticket == "T-1").unwrap();
     assert_eq!(fila.motivo, None);
     assert_eq!(fila.avisar, Some(String::new()));
-}
-
-#[test]
-fn motivo_congelado_copia_el_texto() {
-    let texto = "la decisión M-1 congela `src/*.py` y T-1 toca `src/a.py`";
-    let mut c = candidato("T-1");
-    c.congelado = Some(texto.to_string());
-    assert_eq!(
-        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
-        Some(texto)
-    );
 }
 
 #[test]
@@ -331,20 +314,14 @@ fn quinientos_tickets_en_menos_de_50ms() {
 }
 
 // RUST-52 replacements for the Python launchable tests whose private helpers moved here.
-fn una_espera(
-    depende: &str,
-    verdes: &[&str],
-    ahora_min: Option<u32>,
-) -> (Vec<Espera>, Option<String>) {
+fn una_espera(depende: &str, ahora_min: Option<u32>) -> (Vec<Espera>, Option<String>) {
     let vacio = BTreeSet::new();
-    let verdes: BTreeSet<String> = verdes.iter().map(|s| (*s).to_string()).collect();
     relay_engine_base::lanzables::espera::resolver_espera(
         depende,
         &vacio,
         &vacio,
         &BTreeSet::new(),
         &vacio,
-        &verdes,
         ahora_min,
     )
 }
@@ -352,38 +329,34 @@ fn una_espera(
 #[test]
 fn hora_pendiente_antes_y_cumplida_desde_la_hora() {
     assert_eq!(
-        una_espera("espera: hora:09:30", &[], Some(9 * 60 + 29)).0[0].estado,
+        una_espera("espera: hora:09:30", Some(9 * 60 + 29)).0[0].estado,
         EstadoEspera::Pendiente
     );
     assert_eq!(
-        una_espera("espera: hora:09:30", &[], Some(9 * 60 + 30)).0[0].estado,
+        una_espera("espera: hora:09:30", Some(9 * 60 + 30)).0[0].estado,
         EstadoEspera::Cumplida
     );
     assert_eq!(
-        una_espera("espera: hora:09:30", &[], None).0[0].estado,
+        una_espera("espera: hora:09:30", None).0[0].estado,
         EstadoEspera::Pendiente
     );
 }
 
 #[test]
-fn linea_verde_se_cumple_con_evidencia_de_la_linea() {
+fn an_old_green_line_wait_reads_as_any_unknown_condition() {
     assert_eq!(
-        una_espera("espera: linea-verde:rust", &[], None).0[0].estado,
-        EstadoEspera::Pendiente
+        una_espera("espera: linea-verde:rust", None).0[0].estado,
+        una_espera("espera: otra-cosa:rust", None).0[0].estado
     );
     assert_eq!(
-        una_espera("espera: linea-verde:rust", &["rust"], None).0[0].estado,
-        EstadoEspera::Cumplida
+        una_espera("espera: linea-verde:rust", None).0[0].estado,
+        EstadoEspera::Invalida
     );
 }
 
 #[test]
 fn al_cumplirse_avisar_conserva_un_solo_separador() {
-    let (_, aviso) = una_espera(
-        "espera: decision:M-9; al-cumplirse: avisar:claude",
-        &[],
-        None,
-    );
+    let (_, aviso) = una_espera("espera: decision:M-9; al-cumplirse: avisar:claude", None);
     assert_eq!(aviso.as_deref(), Some("avisar:claude"));
 }
 

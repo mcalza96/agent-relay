@@ -1,39 +1,18 @@
-//! Opencode wake transport: an already-decided notice, with expiry.
+//! Opencode wake transport: hands an already-decided notice to a session.
 //!
-//! Ports the delivery half of the opencode adapter (`Opencode.enviar` and
-//! the round `dispatch`) under the 2026-12-08 re-spec:
-//! the engine decides when and who; this module only hands the notice to
-//! the opencode session and answers whether it went out. No own queue, no
-//! leadership, no timers of its own.
+//! The engine decides when and who; this module only answers whether the
+//! notice went out. No own queue, no leadership, no timers of its own.
 //!
-//! Contract (parity P1–P7, D1–D4 in the R1 report):
-//!
-//! - Expired (`reloj` at or past `expira_en`) reads as unsent without
-//!   touching the service; a fresh notice may still go out right after,
-//!   so the round never stays blocked.
-//! - Unknown or archived session reads as unsent (Python raised
-//!   `SesionMuerta`; the transport answers instead, fail-closed).
-//! - Busy session (`time_busy` over `time_idle`) reads as unsent without
-//!   touching the service (Python raised `SesionOcupada`; `dispatch`
-//!   answered `False`).
-//! - Service or quota error reads as unsent (quota matches Python; a hard
-//!   service error answers `false` here while Python raised — the 91A
-//!   `entregar` already reads every service error as unsent so the round
-//!   retries).
+//! - Unknown, archived or busy session (`time_busy` over `time_idle`): unsent,
+//!   without touching the service.
+//! - Service or quota error: unsent, so the round retries.
 //! - Any other free session goes out through `session.prompt` with
-//!   `delivery: queue`, like `sessions.api`, and answers `true`.
+//!   `delivery: queue`.
 //!
-//! Out of scope on purpose: session resolution (`_find_session`, registry
-//! first and then the bounded scan), `_reap`, `_activos`, `--pm`
-//! registration and the sweep policy all stay with the engine nucleus and
-//! later tickets (RUST-55 owns the wake rounds, RUST-93B3 the registry
-//! writes); the transport takes the session id directly. The store opens
-//! read-only with the same 60 s bound Python enforced.
+//! Out of scope on purpose: session resolution, registration and the sweep
+//! policy stay with the engine; the transport takes the session id directly.
 
 #![forbid(unsafe_code)]
-
-use relay_core::entorno::Reloj;
-use relay_core::evento::Instante;
 
 use crate::harness_opencode::ApiOpencode;
 use crate::sesion::{Estado, ObservarSesion, Opencode};
@@ -88,25 +67,6 @@ pub fn fijar_modelo<A: ApiOpencode>(
     let datos = serde_json::json!({"model": {"id": id, "providerID": proveedor}}).to_string();
     api.api("session.switchModel", Some(sesion), Some(&datos), &[])?;
     Ok(true)
-}
-
-/// Hand an already-decided notice to `sesion` before its deadline.
-///
-/// An expired notice never reaches the service and answers `false`; a
-/// fresh one follows the [`entregar`] contract. The clock arrives injected
-/// ([`Reloj`]): the transport owns no clock and no timers.
-pub fn despertar<A: ApiOpencode, R: Reloj>(
-    tienda: &Opencode,
-    api: &mut A,
-    reloj: &R,
-    sesion: &str,
-    aviso: &str,
-    expira_en: &Instante,
-) -> bool {
-    if reloj.ahora().as_str() >= expira_en.as_str() {
-        return false;
-    }
-    entregar(tienda, api, sesion, aviso)
 }
 
 /// A session takes a notice only while the store sees it free and idle.

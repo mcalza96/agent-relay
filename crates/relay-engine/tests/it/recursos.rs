@@ -8,8 +8,7 @@
 
 use relay_config::ProyectoConfig;
 use relay_engine::recursos::{
-    build_dirs, liberar_target, plan, plan_sweep, relieve_disk, remove_build_dirs, Candidate,
-    Transition,
+    build_dirs, liberar_target, plan_sweep, relieve_disk, remove_build_dirs, Candidate,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -39,15 +38,6 @@ fn config_with(dirs: &[&str]) -> ProyectoConfig {
 // Criterion 1: `delivered` + idle session → processes freed, worktree stays.
 #[test]
 fn delivered_idle_frees_processes_and_keeps_the_worktree() {
-    assert_eq!(
-        plan(Transition::Delivered, false, false),
-        relay_engine::recursos::Outcome::FreeProcesses
-    );
-    assert_eq!(
-        plan(Transition::Delivered, false, true),
-        relay_engine::recursos::Outcome::FreeProcesses,
-        "unpushed work never blocks the delivered effect: the worktree stays anyway"
-    );
     let wt = worktree_with_output(&["target"]);
     let pids = relay_engine::recursos::terminate_under(wt.path());
     assert!(pids.is_empty(), "no stray process in a fresh tempdir");
@@ -57,10 +47,6 @@ fn delivered_idle_frees_processes_and_keeps_the_worktree() {
 // Criterion 2: PR registered → declared `build_dirs` gone, tracked intact.
 #[test]
 fn pr_registered_frees_declared_build_dirs_and_keeps_tracked_files() {
-    assert_eq!(
-        plan(Transition::PrRegistered, false, false),
-        relay_engine::recursos::Outcome::FreeBuildDirs
-    );
     let wt = worktree_with_output(&["target", "dist"]);
     let removed = remove_build_dirs(wt.path(), &build_dirs(&config_with(&["target", "dist"])));
     assert_eq!(removed, vec!["target".to_string(), "dist".to_string()]);
@@ -80,8 +66,6 @@ fn pr_registered_frees_declared_build_dirs_and_keeps_tracked_files() {
 // Criterion 3: terminal transitions free everything when safe.
 #[test]
 fn terminal_transitions_free_all_when_idle_and_integrated() {
-    use relay_engine::recursos::Outcome;
-    assert_eq!(plan(Transition::Terminal, false, false), Outcome::FreeAll);
     let wt = tempfile::tempdir().unwrap();
     let id = format!("sweep-{}", std::process::id());
     let tmp = tempfile::tempdir().unwrap();
@@ -103,10 +87,6 @@ fn terminal_transitions_free_all_when_idle_and_integrated() {
 // in it, and a kept worktree is never retired later.
 #[test]
 fn unpushed_unintegrated_work_keeps_the_branch_and_frees_the_worktree() {
-    assert_eq!(
-        plan(Transition::Terminal, false, true),
-        relay_engine::recursos::Outcome::FreeWorktree
-    );
     let rows = plan_sweep(
         vec![Candidate {
             directory: PathBuf::from("/wt-wip"),
@@ -156,9 +136,7 @@ fn missing_branch_is_not_unpushed_work() {
 fn live_session_keeps_the_worktree_with_the_reason() {
     use relay_engine::lanzador::encolar::Puerto;
     use relay_engine::reacciones::{viveza_de, Viveza};
-    use relay_engine::recursos::{plan, Outcome, Transition};
     use relay_engine::recursos::{HARNESS_NO_CONSULTABLE, SESION_EN_CURSO};
-    assert_eq!(plan(Transition::Terminal, false, false), Outcome::FreeAll);
     struct Falso {
         estado: Option<&'static str>,
     }
@@ -218,14 +196,6 @@ fn live_session_keeps_the_worktree_with_the_reason() {
     assert_eq!(ver(None, None, Some(&viva), |_| true), Viveza::Muerta);
     assert_eq!(SESION_EN_CURSO, "live session in the worktree");
     assert_eq!(HARNESS_NO_CONSULTABLE, "harness no consultable");
-    assert_eq!(
-        plan(Transition::Terminal, true, false),
-        Outcome::Keep("live session in the worktree".to_string())
-    );
-    assert_eq!(
-        plan(Transition::Delivered, true, false),
-        Outcome::Keep("live session in the worktree".to_string())
-    );
 }
 
 // Criterion 6: no `[resources]` → nothing language-specific is handled.
@@ -248,7 +218,7 @@ fn without_resources_only_worktree_branch_and_processes_apply() {
 #[test]
 fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     use relay_engine::lanzador::encolar::Puerto;
-    use relay_engine::recursos::on_superseded;
+    use relay_engine::recursos::on_terminal;
     use relay_git::arbol::FalsoGit;
     struct Ocupada;
     impl Puerto for Ocupada {
@@ -302,7 +272,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     let git = FalsoGit::default()
         .con("rev-parse --show-toplevel", Ok(top.as_str()))
         .con("worktree list --porcelain", Ok(porcelain.as_str()));
-    let out = on_superseded(&root, id, &git, Some(&Ocupada));
+    let out = on_terminal(&root, id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(
         out["freed"]
@@ -324,7 +294,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     for d in ["target", "dist"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
-    let out = on_superseded(&root, id, &git, Some(&Ocupada));
+    let out = on_terminal(&root, id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(
         out["freed"].as_array().is_some_and(|f| f.is_empty()),
@@ -343,7 +313,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     .unwrap();
     let sibling = base_path.join("outside");
     std::fs::create_dir_all(&sibling).unwrap();
-    let out = on_superseded(&root, id, &git, Some(&Ocupada));
+    let out = on_terminal(&root, id, &git, Some(&Ocupada));
     assert!(
         out["freed"].as_array().is_some_and(|f| f.is_empty()),
         "escapes free nothing: {out}"

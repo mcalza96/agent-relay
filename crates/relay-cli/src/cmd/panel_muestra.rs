@@ -210,7 +210,7 @@ mod pruebas {
         declara(dir.path(), &[("pm-a", "PM-a")]);
         std::fs::write(
             inbox.join(".pm-sessions.json"),
-            r#"{"PM-a": {"id": "ses_a", "harness": "codex"}}"#,
+            r#"{"PM-a": {"id": "ses_a", "harness": "grok"}}"#,
         )
         .expect("write");
         // The production observer reads the opencode store and the claude

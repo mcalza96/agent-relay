@@ -14,7 +14,6 @@ fn a_depends_cell_with_accents_does_not_panic_the_wait_parser() {
         &vacio,
         &BTreeSet::new(),
         &vacio,
-        &vacio,
         None,
     );
     assert_eq!(esperas.len(), 1);

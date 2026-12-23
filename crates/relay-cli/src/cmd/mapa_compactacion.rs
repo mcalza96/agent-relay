@@ -14,9 +14,7 @@ use std::path::{Path, PathBuf};
 
 use relay_core::entorno::Sistema;
 use relay_engine_servicio::despertar_ancla::{anotar_mapa, debe_traer_mapa, mapas_entregados};
-use relay_harness::harness_opencode::OpencodeHarness;
 use relay_harness::sesion::Opencode;
-use relay_harness::Harness;
 
 fn uso() -> i32 {
     eprintln!(
@@ -110,9 +108,8 @@ pub fn run(args: &[String]) -> i32 {
     let Some(tienda) = Opencode::del_entorno(&Sistema) else {
         return 0;
     };
-    let harness = OpencodeHarness::en(tienda.ruta());
     let ts = mapas_entregados(&inbox).get(&sid).copied().unwrap_or(0.0);
-    let compacto = harness.compacto_desde(&sid, ts);
+    let compacto = tienda.compacto_desde(&sid, ts);
     if let Some(seccion) = consultar(&inbox, &sid, &worktree, &proyecto, &base, compacto, true) {
         println!("{seccion}");
     }

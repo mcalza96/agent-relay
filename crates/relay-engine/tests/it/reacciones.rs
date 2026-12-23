@@ -249,7 +249,7 @@ fn harness_ajeno_al_opencode_nunca_es_muerta() {
         Viveza::NoConsultable(Razon::SinReporte)
     );
     assert_eq!(
-        ver(Some(&uuid), Some("codex"), Some(&o), |_| true),
+        ver(Some(&uuid), Some("grok"), Some(&o), |_| true),
         Viveza::NoConsultable(Razon::SinReporte)
     );
     assert_eq!(

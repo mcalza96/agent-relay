@@ -1750,8 +1750,7 @@ pub fn con_entorno_dev(
 /// The environment of one phase run, gate and dev pre-run alike: the
 /// process environment (the runner filters it to
 /// [`crate::runner::ENTORNO_SUITE`]) and the `extra` every phase inherits:
-/// the project `[entorno_dev]`, the cargo target of `tree` and the
-/// queue-turn marker. One source: no caller assembles its own copy.
+/// the project `[entorno_dev]` and the cargo target of `tree`. One source: no caller assembles its own copy.
 #[must_use]
 pub fn entorno_de_fases(
     project: &Path,
@@ -1769,9 +1768,6 @@ pub fn entorno_de_fases(
             tree,
         );
         extra.insert("CARGO_TARGET_DIR".to_string(), target);
-    }
-    if env.contains_key("GATE_COLA_TURNO_HIJO") {
-        extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
     }
     (env, extra)
 }

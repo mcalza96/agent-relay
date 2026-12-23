@@ -90,15 +90,14 @@ fn ancla_campo(texto: &str, ini: usize) -> bool {
 ///
 /// `conocidos` are the tickets the `cerrados:` pattern can match (board plus
 /// archived), `merges` the merged PR numbers, `decisiones` the taken decision
-/// ids, `verdes` the lines with green evidence, `ahora_min` the local minutes
-/// since midnight (if the feeder knows the clock).
+/// ids, `ahora_min` the local minutes since midnight (if the feeder knows the
+/// clock).
 pub fn resolver_espera(
     depende: &str,
     cerrados: &BTreeSet<String>,
     conocidos: &BTreeSet<String>,
     merges: &BTreeSet<u64>,
     decisiones: &BTreeSet<String>,
-    verdes: &BTreeSet<String>,
     ahora_min: Option<u32>,
 ) -> (Vec<Espera>, Option<String>) {
     let (campos, aviso_raw) = campos_hitos(depende);
@@ -110,9 +109,7 @@ pub fn resolver_espera(
                 continue;
             }
             espera.push(Espera {
-                estado: estado_cond(
-                    cond, cerrados, conocidos, merges, decisiones, verdes, ahora_min,
-                ),
+                estado: estado_cond(cond, cerrados, conocidos, merges, decisiones, ahora_min),
                 cond: cond.to_string(),
             });
         }
@@ -141,7 +138,6 @@ fn estado_cond(
     conocidos: &BTreeSet<String>,
     merges: &BTreeSet<u64>,
     decisiones: &BTreeSet<String>,
-    verdes: &BTreeSet<String>,
     ahora_min: Option<u32>,
 ) -> EstadoEspera {
     let (kind, valor) = cond.split_once(':').unwrap_or(("", ""));
@@ -159,16 +155,6 @@ fn estado_cond(
     if kind.eq_ignore_ascii_case("decision") {
         if valido_nombre(valor) {
             return if decisiones.contains(valor) {
-                EstadoEspera::Cumplida
-            } else {
-                EstadoEspera::Pendiente
-            };
-        }
-        return EstadoEspera::Invalida;
-    }
-    if kind.eq_ignore_ascii_case("linea-verde") {
-        if valido_nombre(valor) {
-            return if verdes.contains(valor) {
                 EstadoEspera::Cumplida
             } else {
                 EstadoEspera::Pendiente
@@ -202,7 +188,7 @@ fn estado_cond(
     EstadoEspera::Invalida
 }
 
-/// `decision:`/`linea-verde:` values: ASCII alnum first, `[A-Za-z0-9_-]*` rest.
+/// `decision:` values: ASCII alnum first, `[A-Za-z0-9_-]*` rest.
 fn valido_nombre(v: &str) -> bool {
     let bytes = v.as_bytes();
     if bytes.is_empty() || !(bytes[0] as char).is_ascii_alphanumeric() {

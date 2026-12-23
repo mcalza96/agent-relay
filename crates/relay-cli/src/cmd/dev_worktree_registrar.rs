@@ -157,7 +157,6 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
             candados_ok: candados,
             estado_ok: flag(args, "--estado-ok"),
             firma: firma.as_ref().map(|(h, s)| (buzon, h.as_str(), s.as_str())),
-            tool: &repo,
             cupo: crate::deploy::cupo(&project),
             git: &GitCli,
             forja: &mut forja,

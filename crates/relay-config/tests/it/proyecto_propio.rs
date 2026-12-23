@@ -169,7 +169,7 @@ gate_tope_s = 123
 tope_nuevo = 5
 
 [roles.po]
-harness = "codex"
+harness = "grok"
 campo_nuevo = "x"
 
 [[regla]]
@@ -209,7 +209,7 @@ fn la_tolerante_ignora_desconocidas_y_entrega_conocidas() {
     assert_eq!(config.topes.gate_tope_s, 123.0);
     assert_eq!(
         config.roles["po"].harness.as_deref(),
-        Some("codex"),
+        Some("grok"),
         "role entries prune nested unknowns too"
     );
     assert_eq!(config.regla[0].id, "R9");

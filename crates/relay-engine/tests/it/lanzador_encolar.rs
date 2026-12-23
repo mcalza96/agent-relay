@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::lanzador::encolar::{abierto, encolar, Pedido, Puerto};
+use relay_engine::lanzador::encolar::{abierto_sin, encolar, Pedido, Puerto};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -134,7 +134,7 @@ fn an_open_request_refuses_a_second_one() {
     let p = m.prompt.to_str().unwrap();
     let primero = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert_eq!(
-        abierto(&m.root, "T-1", false, &Caido),
+        abierto_sin(&m.root, "T-1", false, &Caido, None),
         Some(primero.clone())
     );
     let err = encolar(&pedido(&m, p, false, None), &Caido).unwrap_err();
@@ -173,6 +173,23 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
         propio["status"], "encolado",
         "a retry gets its own encolado receipt: {propio}"
     );
+}
+
+/// A stored receipt keeps the harness and the profile it was launched with,
+/// even when neither exists anymore.
+#[test]
+fn a_stored_receipt_of_a_retired_harness_and_profile_is_still_read() {
+    let m = mundo();
+    let id = "T-1--PM-x--20261201000000-1";
+    let ruta = relay_log::live_receipt_path(&m.root, id);
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    let guardado = json!({"id": id, "ticket": "T-1", "status": "lanzado",
+                          "harness": "codex", "perfil": "solo_lectura"});
+    std::fs::write(&ruta, guardado.to_string()).unwrap();
+    let recibo = relay_engine_base::receipt_base::show(&m.root, id).unwrap();
+    assert_eq!(recibo["status"], "lanzado", "{recibo}");
+    assert_eq!(recibo["harness"], "codex", "{recibo}");
+    assert_eq!(recibo["perfil"], "solo_lectura", "{recibo}");
 }
 
 #[test]
@@ -240,9 +257,9 @@ fn a_session_born_dead_frees_the_retry_and_a_live_one_blocks() {
     let pid = "T-1--PM-x--20261201000000-1";
     let fila = json!({"id": pid, "ticket": "T-1", "session": "ses_d", "status": "launched"});
     std::fs::write(m.root.join(".lanzar/log"), format!("{fila}\n")).unwrap();
-    assert_eq!(abierto(&m.root, "T-1", true, &Nacio(true)), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", true, &Nacio(true), None), None);
     assert_eq!(
-        abierto(&m.root, "T-1", true, &Nacio(false)),
+        abierto_sin(&m.root, "T-1", true, &Nacio(false), None),
         Some(pid.to_string())
     );
 }
@@ -256,8 +273,8 @@ fn a_log_line_without_a_queue_file_or_session_does_not_block() {
     let fila = json!({"id": pid, "ticket": "T-1", "pm": "PM-x", "project": "x",
         "directory": "y", "branch": format!("dev/{pid}"), "base": "abc"});
     std::fs::write(m.root.join(".lanzar/log"), format!("{fila}\n")).unwrap();
-    assert_eq!(abierto(&m.root, "T-1", false, &Caido), None);
-    assert_eq!(abierto(&m.root, "T-1", true, &Caido), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", false, &Caido, None), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", true, &Caido, None), None);
     let p = m.prompt.to_str().unwrap();
     let nuevo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert_ne!(nuevo, pid);
@@ -275,6 +292,23 @@ fn refuses_a_harness_without_its_mark() {
     q.harness = Some("con/barra");
     let err = encolar(&q, &Caido).unwrap_err();
     assert!(err.contains("harness invalido 'con/barra'"), "{err}");
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
+/// The shipped adapters decide: a retired harness is refused at enqueue and
+/// the message names the ones available (surfaces and doubles are not).
+#[test]
+fn refuses_a_retired_harness_naming_the_available_ones() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("AGENT_RELAY_SKILL", &repo);
+    let m = mundo();
+    let mut q = pedido(&m, m.prompt.to_str().unwrap(), false, None);
+    q.harness = Some("codex");
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(
+        err.contains("harness invalido 'codex': available: claude, grok, opencode;"),
+        "{err}"
+    );
     assert!(cola(&m.root, ".json").is_empty());
 }
 

@@ -353,11 +353,11 @@ fn branch_reuse_reads_the_delivery_from_the_base() {
     );
 }
 
-/// Item 1 (`encolar::cola_de` via `abierto`): the open-request lookup sees
+/// Item 1 (`encolar::cola_de` via `abierto_sin`): the open-request lookup sees
 /// base queue rows; a retry still ignores the blocked stage.
 #[test]
 fn the_open_request_lookup_sees_the_base_queue_rows() {
-    use relay_engine::lanzador::encolar::{abierto, Puerto};
+    use relay_engine::lanzador::encolar::{abierto_sin, Puerto};
     struct PuertoNulo;
     impl Puerto for PuertoNulo {
         fn corriendo(&self, _: &Value) -> Option<bool> {
@@ -380,11 +380,11 @@ fn the_open_request_lookup_sees_the_base_queue_rows() {
         json!({"ticket": "T-1", "pm": "PM-x"}),
     );
     assert_eq!(
-        abierto(&root, "T-1", false, &PuertoNulo).as_deref(),
+        abierto_sin(&root, "T-1", false, &PuertoNulo, None).as_deref(),
         Some("T-1--PM-x--1")
     );
     assert_eq!(
-        abierto(&root, "T-1", true, &PuertoNulo),
+        abierto_sin(&root, "T-1", true, &PuertoNulo, None),
         None,
         "a retry does not treat the blocked stage as open"
     );

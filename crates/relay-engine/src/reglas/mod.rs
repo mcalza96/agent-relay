@@ -241,7 +241,7 @@ pub fn lanzar_tick(
         return crate::lanzador::uno::Resultado::Vacio;
     }
     // Every order the event released launches in this pass, one at a time:
-    // each `uno` re-reads the machine quota, so the cap still bounds it.
+    // each `uno_excluding` re-reads the machine quota, so the cap still bounds it.
     // A failed launch does not stop the pass: the shared drain moves on
     // to the next request (without retrying the failed one here) and the
     // result still reports the failure.

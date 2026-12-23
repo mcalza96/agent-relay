@@ -71,7 +71,7 @@ fn resolve_and_chokepoint_match_python() {
     );
     assert_eq!(
         resolve(
-            &records(json!({"PM-y": {"harness": "codex"}})),
+            &records(json!({"PM-y": {"harness": "grok"}})),
             "PM-y",
             "opencode"
         ),

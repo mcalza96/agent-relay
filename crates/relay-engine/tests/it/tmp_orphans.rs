@@ -167,7 +167,7 @@ fn dir_carrying_a_live_request_id_stays() {
 }
 
 /// Flow-owned temp names stay, even old and tagged: the gate's `g-<pid>-*`
-/// trees, `agent-relay-*` files and the gate python scratch dirs.
+/// trees and the `agent-relay-*` files.
 #[test]
 fn flow_owned_names_stay() {
     if !require_snapshot() {
@@ -176,11 +176,9 @@ fn flow_owned_names_stay() {
     let root = tempfile::tempdir().unwrap();
     let gate = build_dir(root.path(), "g-12345-abc", false, true);
     let flow = build_dir(root.path(), "agent-relay-demanda-memo", false, true);
-    let scratch = build_dir(root.path(), "relay-py-unittest-999", true, true);
     let lines = sweep_tmp_orphans(&roots(&root), &live_none(), THRESHOLD_H, now());
     assert!(gate.is_dir(), "{lines:?}");
     assert!(flow.is_dir(), "{lines:?}");
-    assert!(scratch.is_dir(), "{lines:?}");
     assert!(lines.is_empty(), "{lines:?}");
 }
 

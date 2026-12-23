@@ -157,7 +157,7 @@ fn without_a_session_id_a_registered_mailbox_fails_closed() {
 
 /// The manifests and the live adapters name the same variables and
 /// executables. Migrated adapters answer through their Rust side (claude and
-/// codex through the CLI harness, whose launch argv carries the manifest
+/// grok through the CLI harness, whose launch argv carries the manifest
 /// executable; opencode through the store harness, whose service resolves
 /// the manifest executable). The ficticio test double is manifest-only:
 /// its Python port is deleted (PY-RESIDUO-NUCLEO) and the in-memory double
@@ -218,7 +218,7 @@ fn every_manifest_matches_its_python_adapter() {
                         "opencode executables"
                     );
                 }
-                "claude" | "codex" | "grok" => {}
+                "claude" | "grok" => {}
                 otro => {
                     panic!("{otro}: adapter.toml without harness.py and without CliHarness support")
                 }

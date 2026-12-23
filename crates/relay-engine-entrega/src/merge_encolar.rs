@@ -247,7 +247,6 @@ fn fila_merge(f: &Fila, extra: &[(&str, Value)], ahora: &str) -> Nuevo {
         ("encolado", json!(ahora)),
         ("gate_base", Value::Null),
         ("root", json!(f.root)),
-        ("db_path", json!("")),
         ("head", json!(f.head)),
         ("origen", f.origen.clone()),
     ] {
@@ -497,12 +496,6 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
             Some(m)
         }
         Decision::Return(m) => Some(m),
-        Decision::Escalate(clase) => Some(format!(
-            "escala ({}): la PR #{} no converge sobre el head {}",
-            clase.as_str(),
-            p.pr,
-            relay_core::texto::corto(head)
-        )),
     };
     if let Some(motivo) = motivo {
         // ROJO-MERGE-A-DEV: a text conflict is no longer a dead end for the

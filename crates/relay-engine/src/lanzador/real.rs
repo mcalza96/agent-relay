@@ -285,8 +285,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         let a = Arranque {
             binario: self.binario,
             titulo: texto(entry, "title"),
-            perfil: entry.get("perfil").and_then(Value::as_str),
-            expected: entry.get("expected").and_then(Value::as_str),
             buzon: &buzon,
             modelo: self.modelo,
             directorio: entry.get("directory").and_then(Value::as_str),

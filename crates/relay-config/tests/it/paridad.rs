@@ -100,7 +100,7 @@ fn tope_invalido_avisa_y_cae_al_default() {
 fn roles_responden_como_python() {
     let config = leer_fixture();
     let roles = config.roles_vigentes();
-    assert_eq!(relay_config::harness(&roles, "pm"), Some("codex"));
+    assert_eq!(relay_config::harness(&roles, "pm"), Some("grok"));
     assert_eq!(relay_config::modelo(&roles, "dev"), Some("gpt-6-luna"));
     assert!(relay_config::puede(&roles, "PO", "mergear"));
     assert!(!relay_config::puede(&roles, "claude", "aprobar:po"));

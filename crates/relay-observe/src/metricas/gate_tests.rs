@@ -359,7 +359,7 @@ fn analyze_inner(
         .collect()
 }
 
-/// Bare test name: the token [`ultimo_toque`] greps for, so ids sharing
+/// Bare test name: the token [`resolver_toque`] greps for, so ids sharing
 /// it share the touch. Empty when the id carries no name.
 fn desnudo(prueba: &str) -> &str {
     prueba.rsplit("::").next().unwrap_or(prueba).trim()
@@ -418,17 +418,6 @@ fn resolver_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> ToqueR
             }
         }
         Err(_) => ToqueResolucion::Desconocido,
-    }
-}
-
-/// Last commit that mentions `prueba`: the files naming the test, newest
-/// touch first. `None` when the test does not exist any more or git cannot
-/// answer; [`MemoriaToques::toque_resuelto`] keeps those two apart for the
-/// callers that must (discounting a deleted test, closing its commitment).
-pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
-    match resolver_toque(git, repo, prueba) {
-        ToqueResolucion::Encontrado(toque) => Some(toque),
-        ToqueResolucion::NoExiste | ToqueResolucion::Desconocido => None,
     }
 }
 

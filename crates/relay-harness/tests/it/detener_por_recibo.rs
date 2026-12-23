@@ -87,40 +87,36 @@ fn claude_stop_failure_is_reported() {
 /// reason gives the real exit (by hand, discard without `--detener`), never
 /// a retry that cannot work.
 #[test]
-fn codex_and_grok_without_a_pid_snapshot_say_the_real_exit() {
+fn grok_without_a_pid_snapshot_says_the_real_exit() {
     let (_d, bin, log) = doble(0);
-    for harness in ["codex", "grok"] {
-        let r = detener_con(harness, &bin, "sesion-1", "P-1", None);
-        let Detencion::SinPrueba(razon) = r else {
-            panic!("se esperaba SinPrueba, llegó {r:?}");
-        };
-        assert!(razon.contains("a mano"), "{razon}");
-        assert!(razon.contains("sin --detener"), "{razon}");
-        assert!(!razon.contains("repite"), "{razon}");
-        assert!(!log.exists());
-    }
+    let r = detener_con("grok", &bin, "sesion-1", "P-1", None);
+    let Detencion::SinPrueba(razon) = r else {
+        panic!("se esperaba SinPrueba, llegó {r:?}");
+    };
+    assert!(razon.contains("a mano"), "{razon}");
+    assert!(razon.contains("sin --detener"), "{razon}");
+    assert!(!razon.contains("repite"), "{razon}");
+    assert!(!log.exists());
 }
 
 /// With the receipt's pid snapshot the tree is stopped and its absence
 /// verified: a real child stands in for the dev process.
 #[test]
-fn codex_and_grok_with_a_pid_snapshot_stop_that_tree() {
+fn grok_with_a_pid_snapshot_stops_that_tree() {
     let (_d, bin, _log) = doble(0);
-    for harness in ["codex", "grok"] {
-        let mut hijo = std::process::Command::new("sleep")
-            .arg("120")
-            .spawn()
-            .expect("spawn sleep");
-        let pid = hijo.id();
-        let inicio = relay_core::proceso::inicio(pid).expect("start time");
-        let r = detener_con(harness, &bin, "sesion-1", "P-1", Some((pid, inicio)));
-        assert!(r.es_probada(), "{harness}: {r:?}");
-        let _ = hijo.wait();
-        assert!(
-            !relay_core::proceso::viva_u64(u64::from(pid)),
-            "{harness}: {pid} sigue vivo"
-        );
-    }
+    let mut hijo = std::process::Command::new("sleep")
+        .arg("120")
+        .spawn()
+        .expect("spawn sleep");
+    let pid = hijo.id();
+    let inicio = relay_core::proceso::inicio(pid).expect("start time");
+    let r = detener_con("grok", &bin, "sesion-1", "P-1", Some((pid, inicio)));
+    assert!(r.es_probada(), "{r:?}");
+    let _ = hijo.wait();
+    assert!(
+        !relay_core::proceso::viva_u64(u64::from(pid)),
+        "{pid} sigue vivo"
+    );
 }
 
 #[test]
