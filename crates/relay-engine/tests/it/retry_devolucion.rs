@@ -269,6 +269,47 @@ fn sin_reporte_el_prompt_real_conserva_el_texto_de_escribirlo() {
     assert!(!p.contains("ya está creado"), "{p}");
 }
 
+/// ENCARGO-PIDE-MAPAS: el lanzamiento inicial trae, una sola vez y con
+/// los comandos del proyecto, el paso de orientar antes de editar y el
+/// de revisar el diff tras el último cambio. Los comandos son
+/// sintéticos: si el prompt nombrara una herramienta fija, fallaría.
+#[test]
+fn el_prompt_real_con_mapa_declarado_pide_orientar_y_diff_con_los_comandos_del_proyecto() {
+    let m = montaje();
+    std::fs::create_dir_all(m.project.join(".agent-relay")).unwrap();
+    std::fs::write(
+        m.project.join(".agent-relay/proyecto.toml"),
+        "[entrega.mapas]\n\
+         orientar = [\"herramienta-sintetica --orientar\"]\n\
+         diff = [\"herramienta-sintetica --diff main\"]\n",
+    )
+    .unwrap();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", false));
+    assert_eq!(
+        p.matches("herramienta-sintetica --orientar <archivo>")
+            .count(),
+        1,
+        "{p}"
+    );
+    assert_eq!(
+        p.matches("herramienta-sintetica --diff main").count(),
+        1,
+        "{p}"
+    );
+    assert!(p.contains("solo de texto"), "{p}");
+    assert!(p.contains("nadie pide pegar las salidas"), "{p}");
+}
+
+/// ENCARGO-PIDE-MAPAS: sin `[entrega.mapas]` el prompt real no pide
+/// ninguna consulta de mapas (queda igual que hoy).
+#[test]
+fn el_prompt_real_sin_mapa_declarado_no_pide_consultas() {
+    let m = montaje();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", false));
+    assert!(!p.contains("consulta el mapa"), "{p}");
+    assert!(!p.contains("revisa el diff contra main"), "{p}");
+}
+
 /// LANZAR-TRAE-DEVOLUCION criterio 2: la devolución anterior a un pedido
 /// `Mergeada` posterior del mismo ticket no se trae.
 #[test]

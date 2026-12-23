@@ -790,6 +790,13 @@ fn escribir_prompt(
     let reporte = crate::delivery_check::report_of(gestion, &d.ticket)
         .filter(|p| p.is_file())
         .map(|p| p.to_string_lossy().to_string());
+    // ENCARGO-PIDE-MAPAS: a relaunched encargo asks for the maps too,
+    // with the project's `[entrega.mapas]` commands.
+    let config = relay_config::leer(&d.project).ok();
+    let mapas = config
+        .as_ref()
+        .and_then(|c| c.entrega.as_ref())
+        .and_then(|e| e.mapas.as_ref());
     let texto = armar(
         &crudo,
         &Contexto {
@@ -808,6 +815,7 @@ fn escribir_prompt(
             solo_lectura: None,
             report_path: reporte.as_deref(),
             report_is_filled: true,
+            mapas,
             devoluciones: &vistas,
         },
     );
@@ -1218,6 +1226,57 @@ mod pruebas {
         .expect("receipt");
         let d = datos(root, pedido).expect("datos");
         assert_eq!(d.pm, "PO", "no [roles.po]: the historic PO mailbox");
+    }
+
+    /// ENCARGO-PIDE-MAPAS: a relaunched (rework) encargo asks for the
+    /// maps once too, with the project's own `[entrega.mapas]`
+    /// commands (invented here, so no tool name can be hardcoded).
+    #[test]
+    fn el_prompt_de_rework_pide_el_mapa_con_los_comandos_del_proyecto() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("inbox");
+        let project = dir.path().join("app");
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        std::fs::create_dir_all(project.join(".agent-relay")).expect("config dir");
+        std::fs::write(
+            project.join(".agent-relay/proyecto.toml"),
+            "[entrega.mapas]\n\
+             orientar = [\"herramienta-sintetica --orientar\"]\n\
+             diff = [\"herramienta-sintetica --diff main\"]\n",
+        )
+        .expect("config");
+        let d = Datos {
+            ticket: "T-1".into(),
+            pm: "PM-x".into(),
+            project,
+            rama: "dev/T-1".into(),
+            base: "a".repeat(40),
+            intento: "I-2".into(),
+            pr: None,
+            propio: false,
+        };
+        let retorno = Retorno::Supervisor(Devuelto {
+            motivo: "motivo de prueba".into(),
+            actor: "PO".into(),
+            fecha: "2026-12-23T00:00:00+00:00".into(),
+            causa: Some(ReturnCause::Supervisor),
+        });
+        let ruta = escribir_prompt(&root, "T-1--PM-x--1", 1, &d, &retorno, false).expect("prompt");
+        let texto = std::fs::read_to_string(&ruta).expect("prompt reads");
+        assert_eq!(
+            texto
+                .matches("herramienta-sintetica --orientar <archivo>")
+                .count(),
+            1,
+            "{texto}"
+        );
+        assert_eq!(
+            texto.matches("herramienta-sintetica --diff main").count(),
+            1,
+            "{texto}"
+        );
+        assert!(texto.contains("solo de texto"), "{texto}");
+        assert!(texto.contains("nadie pide pegar las salidas"), "{texto}");
     }
 
     #[test]
