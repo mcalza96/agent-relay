@@ -4266,17 +4266,13 @@ mod pruebas {
         assert_eq!(por_id(&filas, "quotas").estado, EstadoCheck::Warning);
         assert_eq!(codigo_check(&filas), 1);
         assert_eq!(por_id(&filas, "git-repo").bloqueado_por, ["git"]);
-        assert!(
-            por_id(&filas, "git-repo")
-                .observado
-                .contains("blocked by `git`")
-        );
+        assert!(por_id(&filas, "git-repo")
+            .observado
+            .contains("blocked by `git`"));
         assert_eq!(por_id(&filas, "git-identity").bloqueado_por, ["git-repo"]);
-        assert!(
-            por_id(&filas, "git-identity")
-                .observado
-                .contains("blocked by `git-repo`")
-        );
+        assert!(por_id(&filas, "git-identity")
+            .observado
+            .contains("blocked by `git-repo`"));
         assert_eq!(
             por_id(&filas, "github-remote").bloqueado_por,
             ["git-repo", "gh-session"]
@@ -5823,7 +5819,9 @@ mod pruebas {
         git_ok(&repo, &["add", "--", "preparado.txt"]);
         std::fs::write(repo.join("suelto.txt"), "sin preparar\n").expect("suelto");
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         assert!(matches!(resultado, Some(ResultadoSubida::Subido(_))));
 
         let en_el_commit = git_ok(&repo, &["show", "--name-only", "--format=", "HEAD"]);
@@ -5863,7 +5861,9 @@ mod pruebas {
 
         std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         let sha = git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
         match &resultado {
             Some(ResultadoSubida::RechazadoPush(sha_push, motivo)) => {
@@ -5932,7 +5932,9 @@ mod pruebas {
         assert_eq!(previos, vec!["README.md".to_string()]);
         assert_eq!(limpios, vec!["de-setup.txt".to_string()]);
 
-        let resultado = ofrecer_subida(&repo, &limpios, true, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &limpios, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         assert!(matches!(resultado, Some(ResultadoSubida::Subido(_))));
         let en_el_commit = git_ok(&repo, &["show", "--name-only", "--format=", "HEAD"]);
         assert!(en_el_commit.contains("de-setup.txt"), "{en_el_commit}");
@@ -5981,7 +5983,9 @@ mod pruebas {
 
         std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         let sha = git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
         assert!(
             matches!(resultado, Some(ResultadoSubida::RechazadoPush(_, _))),
