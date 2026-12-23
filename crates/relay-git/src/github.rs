@@ -19,7 +19,14 @@ pub struct GhCli;
 
 fn correr(repo: &str, args: &[&str]) -> Result<String, Error> {
     let inicio = std::time::Instant::now();
-    let salida = Command::new("gh").current_dir(repo).args(args).output();
+    // On Windows the resolved PATH hit, so a `gh.cmd` first on PATH (a
+    // wrapper or a test double) wins over a later `gh.exe`:
+    // `Command::new("gh")` alone only finds `.exe` spellings (the same
+    // rule `entorno_git` applies to `git`). Without it the full-gate PR
+    // cutoff never sees a `.cmd` double (WIN-TESTS-ENTORNO).
+    let programa =
+        relay_core::fs::resolve_program("gh").unwrap_or_else(|| std::path::PathBuf::from("gh"));
+    let salida = Command::new(programa).current_dir(repo).args(args).output();
     relay_core::medida::externo("gh", args, inicio.elapsed());
     let salida = salida.map_err(|e| Error::Forja {
         args: args.join(" "),

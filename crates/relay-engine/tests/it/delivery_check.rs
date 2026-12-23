@@ -457,16 +457,17 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     .unwrap();
     std::fs::create_dir_all(app.join(".config")).unwrap();
     std::fs::write(app.join(".config/nextest.toml"), "[profile.ci]\n").unwrap();
-    // On Windows the phase runs under Git Bash, whose `/usr/bin` comes
-    // first on PATH with GNU `link` ahead of the MSVC linker rustc
-    // would find: pin the bundled `rust-lld` (MSVC target only; the
-    // section is inert on every other host).
-    std::fs::create_dir_all(app.join(".cargo")).unwrap();
-    std::fs::write(
-        app.join(".cargo/config.toml"),
-        "[target.x86_64-pc-windows-msvc]\nlinker = \"rust-lld\"\n",
-    )
-    .unwrap();
+    // No linker pin on Windows (WIN-TESTS-ENTORNO): pinning the bundled
+    // `rust-lld` made the link fail with `could not open 'kernel32.lib'`
+    // — a custom linker loses the MSVC library search paths rustc
+    // otherwise discovers from the Visual Studio installation (registry),
+    // and `rust-lld` only reads the `LIB` env the phase runner strips.
+    // With no pin, rustc's MSVC discovery still needs the install roots
+    // to locate `vswhere`: the phase runner passes `ProgramFiles(x86)` /
+    // `ProgramFiles` on Windows (`ENTORNO_SUITE`), and only then does it
+    // find Visual Studio and the real `link.exe`. Without them it never
+    // finds VS and falls back to Git Bash's GNU `link` on PATH
+    // (`link: missing operand`).
     // Su propio HEAD: `quick` lee la config del árbol juzgado y, sin repo
     // propio, git subiría al checkout que contiene el tempdir.
     relay_core::testkit::repo::git::init(&app, ".agent-relay/proyecto.toml", &config).unwrap();

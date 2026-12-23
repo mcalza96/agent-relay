@@ -141,11 +141,11 @@ fn shim_git(base: &Path) -> PathBuf {
          set \"contar=0\"\r\n\
          if \"%RELAY_GIT_SOLO_REPO%\"==\"\" set \"contar=1\"\r\n\
          set \"solo=%RELAY_GIT_SOLO_REPO%\"\r\n\
-         set \"solo=!solo:\\=/%\"\r\n\
+         set \"solo=!solo:\\=/!\"\r\n\
          set \"args=%*\"\r\n\
-         set \"args=!args:\\=/%\"\r\n\
+         set \"args=!args:\\=/!\"\r\n\
          set \"cdir=%CD%\"\r\n\
-         set \"cdir=!cdir:\\=/%\"\r\n\
+         set \"cdir=!cdir:\\=/!\"\r\n\
          if not \"!solo!\"==\"\" echo !args!|findstr /L /C:\"!solo!\" >nul 2>&1 && set \"contar=1\"\r\n\
          if not \"!solo!\"==\"\" echo !cdir!|findstr /L /C:\"!solo!\" >nul 2>&1 && set \"contar=1\"\r\n\
          if \"%contar%\"==\"1\" echo x>>\"%RELAY_GIT_COUNT%\"\r\n\

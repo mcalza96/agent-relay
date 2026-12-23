@@ -60,6 +60,15 @@ fn git() -> std::path::PathBuf {
 
 /// Runs `git credential fill` with a clean environment plus `extra`, feeding
 /// one https request with stdin closed: no prompt can hang the test.
+///
+/// The child is isolated from the system configuration
+/// (`GIT_CONFIG_NOSYSTEM=1`, Windows tests WIN-TESTS-ENTORNO): the system
+/// gitconfig of Git for Windows installs its GUI credential manager
+/// helper, which waits for a window despite `GIT_TERMINAL_PROMPT=0` and
+/// closed stdin and hung this test to the 300 s timeout. The fixture's
+/// global `.gitconfig` under `home` stays enabled — that helper is the
+/// one under test. `USERPROFILE` mirrors `HOME` (the Windows spelling
+/// `git` also reads for its global config).
 fn fill(extra: &[(String, String)], home: &std::path::Path) -> (String, Option<i32>) {
     let mut hijo = std::process::Command::new(git())
         .arg("credential")
@@ -68,6 +77,8 @@ fn fill(extra: &[(String, String)], home: &std::path::Path) -> (String, Option<i
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(extra.iter().cloned())
         .stdin(std::process::Stdio::piped())
