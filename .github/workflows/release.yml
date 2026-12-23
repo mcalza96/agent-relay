@@ -166,7 +166,9 @@ jobs:
     name: publish GitHub release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    needs: [build-macos, build-linux, build-windows]
+    # Linux (and the optional Windows job) gate the publication; macOS
+    # no longer does: `release-macos` adds its package afterwards.
+    needs: [build-linux, build-windows]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -175,10 +177,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/relay-macos-universal
-            dist/relay-macos-universal.sha256
-            dist/relay-macos-universal.tar.gz
-            dist/relay-macos-universal.tar.gz.sha256
             dist/relay-linux-x86_64
             dist/relay-linux-x86_64.sha256
             dist/relay-linux-x86_64.tar.gz
@@ -197,3 +195,25 @@ jobs:
             dist/relay-windows-x86_64.sha256
             dist/relay-windows-x86_64.tar.gz
             dist/relay-windows-x86_64.tar.gz.sha256
+
+  release-macos:
+    name: add macOS package to the published release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [build-macos, release]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: relay-macos-universal
+          path: dist
+      # The release already exists (published by `release`); this only
+      # adds the macOS assets to it. Re-running the failed jobs reruns
+      # this job against the artifacts of the same run, so a late macOS
+      # runner never brings the Linux publication down with it.
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/relay-macos-universal
+            dist/relay-macos-universal.sha256
+            dist/relay-macos-universal.tar.gz
+            dist/relay-macos-universal.tar.gz.sha256

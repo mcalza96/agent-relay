@@ -38,12 +38,18 @@ fn fakebin(tmp: &Path, os: &str, arch: &str) -> PathBuf {
 /// Builds the fake release package (real tar.gz, stub binary) into
 /// `dir/<pkg>` plus its `.sha256` sidecar.
 fn fake_package(dir: &Path, tamper: bool) {
+    fake_package_con_version(dir, tamper, "0.0.0-test");
+}
+
+/// Like [`fake_package`], with the version the stub binary reports, so a
+/// test serving several versions can tell which one got installed.
+fn fake_package_con_version(dir: &Path, tamper: bool, version: &str) {
     std::fs::create_dir_all(dir).expect("release dir");
     let stage = dir.join("stage");
     std::fs::create_dir_all(stage.join("bin")).expect("stage bin");
     std::fs::create_dir_all(stage.join("adapters")).expect("stage adapters");
     let relay = stage.join("bin/relay");
-    std::fs::write(&relay, "#!/bin/sh\necho \"relay 0.0.0-test\"\n").expect("stub relay");
+    std::fs::write(&relay, format!("#!/bin/sh\necho \"relay {version}\"\n")).expect("stub relay");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -475,5 +481,136 @@ fn install_sh_reinstalls_with_the_old_link_dangling() {
     assert!(
         std::fs::read_to_string(nueva.join("SKILL.md")).is_ok(),
         "new name resolves"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_falls_back_to_the_most_recent_version_with_a_package_for_this_system() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    // The latest release carries no package for this system, and the
+    // version right below it does not either; v0.2.0 does (and v0.1.0
+    // also does, older still).
+    std::fs::create_dir_all(base.join("latest/download")).expect("latest without package");
+    std::fs::create_dir_all(base.join("download/v0.3.0")).expect("newer without package");
+    fake_package_con_version(&base.join("download/v0.2.0"), false, "0.2.0-fake");
+    fake_package_con_version(&base.join("download/v0.1.0"), false, "0.1.0-fake");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(
+        code, 0,
+        "fallback installs the older version with a package: {err}"
+    );
+    assert!(
+        err.contains("the latest release has no package for this system"),
+        "it says the latest has no package for this system: {err}"
+    );
+    assert!(
+        err.contains("v0.2.0"),
+        "it names the version it installs: {err}"
+    );
+    let instalada = home.join(".agents/skills/agent-relay/bin/relay");
+    let salida = Command::new(&instalada)
+        .arg("--version")
+        .output()
+        .expect("installed relay --version");
+    assert!(
+        String::from_utf8_lossy(&salida.stdout).contains("0.2.0-fake"),
+        "the most recent version with a package got installed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_falls_back_when_latest_has_a_package_without_its_sha256() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    // The latest release carries the package for this system but not its
+    // `.sha256` sidecar, and the version right below it is incomplete the
+    // same way; v0.2.0 carries the complete pair (and v0.1.0 also does,
+    // older still): package and sidecar are treated as one unit, so the
+    // incomplete versions are skipped rather than dying on the sidecar.
+    fake_package_con_version(&base.join("latest/download"), false, "latest-fake");
+    std::fs::remove_file(base.join("latest/download").join(format!("{PKG}.sha256")))
+        .expect("latest without sidecar");
+    fake_package_con_version(&base.join("download/v0.3.0"), false, "0.3.0-fake");
+    std::fs::remove_file(base.join("download/v0.3.0").join(format!("{PKG}.sha256")))
+        .expect("v0.3.0 without sidecar");
+    fake_package_con_version(&base.join("download/v0.2.0"), false, "0.2.0-fake");
+    fake_package_con_version(&base.join("download/v0.1.0"), false, "0.1.0-fake");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(
+        code, 0,
+        "a latest package without its .sha256 falls back instead of dying: {err}"
+    );
+    assert!(
+        err.contains("the latest release has no package for this system"),
+        "it says the latest has no (complete) package for this system: {err}"
+    );
+    assert!(
+        err.contains("v0.2.0"),
+        "it names the version it installs: {err}"
+    );
+    let instalada = home.join(".agents/skills/agent-relay/bin/relay");
+    let salida = Command::new(&instalada)
+        .arg("--version")
+        .output()
+        .expect("installed relay --version");
+    assert!(
+        String::from_utf8_lossy(&salida.stdout).contains("0.2.0-fake"),
+        "the most recent version with a complete package got installed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_pinned_version_without_a_package_fails_without_changing_version() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    // The pinned version has no package for this system; an older one
+    // does, but a pin is never silently swapped for it.
+    std::fs::create_dir_all(base.join("download/v9.9.9")).expect("pinned without package");
+    fake_package_con_version(&base.join("download/v0.2.0"), false, "0.2.0-fake");
+
+    let (code, _out, err) = correr(
+        tmp.path(),
+        &home,
+        &base,
+        "Linux",
+        "x86_64",
+        Some("9.9.9"),
+        false,
+    );
+    assert_ne!(code, 0, "a pinned version without a package must fail");
+    assert!(
+        err.contains("RELAY_VERSION") && err.contains("no package for this system"),
+        "it explains the pinned version has no package: {err}"
+    );
+    assert!(
+        !home.join(".agents/skills/agent-relay").exists(),
+        "nothing was installed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_fails_when_no_version_has_a_package_for_this_system() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    std::fs::create_dir_all(base.join("latest/download")).expect("latest without package");
+    std::fs::create_dir_all(base.join("download/v0.3.0")).expect("version without package");
+    std::fs::create_dir_all(base.join("download/v0.2.0")).expect("older version without package");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_ne!(code, 0, "with no package anywhere the install must fail");
+    assert!(
+        err.contains("no published version carries a package for this system"),
+        "it says no version carries one: {err}"
+    );
+    assert!(
+        !home.join(".agents/skills/agent-relay").exists(),
+        "nothing was installed"
     );
 }

@@ -189,6 +189,15 @@ pub enum ResultadoActualizacion {
         /// Installed version.
         version: String,
     },
+    /// The latest release carries no package (or no `.sha256` sidecar)
+    /// for this system yet: the installed folder is kept as it is and
+    /// the caller says so. Not a download failure.
+    SinPaqueteEnUltima {
+        /// Latest release tag as published.
+        tag: String,
+        /// Latest release version (tag without the leading `v`).
+        version: String,
+    },
     /// The folder was swapped whole.
     Actualizado(Informe),
 }
@@ -333,11 +342,21 @@ pub fn actualiza_con_puerta_en(
             });
         }
     }
+    // The latest release exists but carries nothing installable for this
+    // system (its package may land later, like the macOS assets after a
+    // per-platform publication): keep the installed folder untouched and
+    // report it, without attempting a download that cannot succeed.
+    let (Some(paquete_url), Some(sha_url)) = (&ultimo.paquete_url, &ultimo.sha_url) else {
+        return Ok(ResultadoActualizacion::SinPaqueteEnUltima {
+            tag: ultimo.tag.clone(),
+            version: disponible,
+        });
+    };
     let paquete = forge
-        .http_get(&ultimo.paquete_url, None, "application/octet-stream")
+        .http_get(paquete_url, None, "application/octet-stream")
         .map_err(|d| format!("download failed ({d}); nothing changed"))?;
     let sha_texto = forge
-        .http_get(&ultimo.sha_url, None, "application/octet-stream")
+        .http_get(sha_url, None, "application/octet-stream")
         .map_err(|d| format!("download failed ({d}); nothing changed"))?;
     verifica_texto(&paquete, &String::from_utf8_lossy(&sha_texto)).map_err(|e| e.to_string())?;
     let padre = skill.parent().filter(|p| !p.as_os_str().is_empty());
