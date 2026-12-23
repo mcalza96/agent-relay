@@ -12,9 +12,9 @@ use relay_engine_base::proyeccion::status::{celda, estado_escrito, tickets_de_st
 use crate::proyeccion::cupo::cupo_de;
 use crate::proyeccion::diffs::Diffs;
 use crate::proyeccion::recibos::{
-    estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket,
+    estados_cola, pedido_para_ticket_idx, prs_mergeadas, recibos_por_ticket, IndicesPedido,
 };
-use crate::proyeccion::tickets::{derivacion, siguiente_parte, Derivacion};
+use crate::proyeccion::tickets::{derivacion_de, siguiente_parte_de, Derivacion};
 use relay_core::status_table::board_rows;
 use serde_json::Value;
 
@@ -51,7 +51,8 @@ fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<V
 /// gather of the gestion (shared by the open [`crate::proyeccion::Pasada`]), the
 /// caller's clock and the machine quota.
 pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
-    let mut proyeccion = reunion(entrada, diffs).con_reloj(entrada.ahora_min);
+    let mut proyeccion =
+        reunion(entrada, diffs).con_reloj(entrada.ahora_min, entrada.estados.is_some());
     proyeccion.cupo = cupo_de(entrada, &entrada.gestion.join("inbox"));
     proyeccion
 }
@@ -65,7 +66,28 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
             return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs));
         }
     }
-    std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs))
+    // Fingerprint before gathering (LANZAR-CPU-PERFIL): a write landing
+    // while `reunir` reads must not be stored under the new fingerprint
+    // with data read before it; the next reader then re-gathers.
+    let pasada = crate::proyeccion::CacheDiffs::en_pasada(entrada.gestion);
+    let huella = pasada
+        .as_ref()
+        .map(|_| relay_engine_base::proyeccion::huella::entradas(entrada.gestion));
+    let reunion = std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs));
+    // One gather per pass (LANZAR-CPU-PERFIL): a caller that resolved the
+    // liveness states itself still seeds the pass, so the file-visible
+    // readers of the same corrida (the launch check's wait) reuse this
+    // gather instead of re-reading every receipt. Seeding is safe
+    // because the gather keeps both answers: the caller's candidates
+    // apart (`Reunion::candidatos_vivos`, served only to a caller that
+    // resolved states) and the file-visible ones (`descartado` included)
+    // unchanged for every other reader of the pass. The fingerprint
+    // decides reuse at each read, so a write in between (an enqueue)
+    // gathers again; an existing entry under the same fingerprint is kept.
+    if let (Some(pasada), Some(huella)) = (pasada, huella) {
+        pasada.sembrar_reunion(huella, &reunion);
+    }
+    reunion
 }
 
 /// The launch view of `gestion` for one reader: the pass's shared gather
@@ -88,8 +110,13 @@ pub fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
 /// caller's clock (`hora:` waits) and the machine quota, plus what the
 /// clock needs to resolve the waits again.
 pub struct Reunion {
-    /// Waits resolved without a clock; `cupo` admits.
+    /// Waits resolved without a clock; `cupo` admits. Its candidates are
+    /// always the file-visible ones, whatever the gathering caller
+    /// resolved.
     proyeccion: Proyeccion,
+    /// Candidates under the gathering caller's resolved liveness, when
+    /// it resolved any; served only to such a caller (`con_reloj`).
+    candidatos_vivos: Option<Vec<crate::lanzables::Candidato>>,
     conocidos: BTreeSet<String>,
     merges: BTreeSet<u64>,
     decisiones: BTreeSet<String>,
@@ -99,9 +126,16 @@ pub struct Reunion {
 }
 
 impl Reunion {
-    /// The projection with the waits resolved at `ahora_min`.
-    fn con_reloj(&self, ahora_min: Option<u32>) -> Proyeccion {
+    /// The projection with the waits resolved at `ahora_min`. A caller
+    /// that resolved liveness itself (`con_estados`) gets its own
+    /// candidates; everyone else gets the file-visible ones.
+    fn con_reloj(&self, ahora_min: Option<u32>, con_estados: bool) -> Proyeccion {
         let mut proyeccion = self.proyeccion.clone();
+        if con_estados {
+            if let Some(vivos) = &self.candidatos_vivos {
+                proyeccion.candidatos = vivos.clone();
+            }
+        }
         if ahora_min.is_some() {
             for c in &mut proyeccion.candidatos {
                 (c.espera, c.avisar) = self.resolve_waits(&c.depende, ahora_min);
@@ -147,6 +181,42 @@ impl Reunion {
     }
 }
 
+/// Per-ticket receipt indexes over one readings' receipts: the first by
+/// the receipt's `ticket` field alone, the same rule `derivacion` filters
+/// by, so a prefix-only receipt cannot close its ticket here while
+/// staying invisible there; the delivered ids keep the union rule
+/// (receipt ticket or id prefix), as in main.
+type RecibosPorCampo<'a> = BTreeMap<String, Vec<(&'a String, &'a Value)>>;
+type EntregasIdsPorTicket = BTreeMap<String, BTreeSet<String>>;
+
+fn indices_recibos(
+    recibos: &BTreeMap<String, Value>,
+) -> (RecibosPorCampo<'_>, EntregasIdsPorTicket) {
+    let mut por_campo: RecibosPorCampo<'_> = BTreeMap::new();
+    let mut entregas_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (pid, datos) in recibos {
+        let de_campo = datos.get("ticket").and_then(Value::as_str);
+        let de_prefijo = relay_core::ticket_id::ticket_de_pedido(pid);
+        if let Some(t) = de_campo {
+            por_campo
+                .entry(t.to_string())
+                .or_default()
+                .push((pid, datos));
+        }
+        if !relay_log::consultas::es_sin_entrega(
+            datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+        ) {
+            for t in [de_campo, de_prefijo.as_deref()].into_iter().flatten() {
+                entregas_ids
+                    .entry(t.to_string())
+                    .or_default()
+                    .insert(pid.clone());
+            }
+        }
+    }
+    (por_campo, entregas_ids)
+}
+
 /// Reads every gestion file the projection needs, once.
 fn reunir<D: Diffs>(
     gestion: &Path,
@@ -186,6 +256,25 @@ fn reunir<D: Diffs>(
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
     let decisiones = relay_engine_base::contexto::decisiones_tomadas(gestion);
+    // Receipts indexed by ticket once (LANZAR-CPU-PERFIL): the derivation,
+    // in-flight and next-part questions read their ticket's receipts only,
+    // instead of scanning every receipt per board ticket.
+    let (recibos_del_ticket, entregas_ids_por_ticket) = indices_recibos(&recibos);
+    let indices_pedido = IndicesPedido::armar(&cola, &estados);
+    // File-visible twin of the queue indexes, derived from the same
+    // readings: the pass readers that resolve no liveness of their own
+    // (`vista`'s `descartado`, a later file-visible `leer`) must keep
+    // seeing these answers even when this gather seeds the pass.
+    let estados_sin;
+    let indices_sin_local;
+    let indices_sin: &IndicesPedido = if estados_vivos.is_none() {
+        &indices_pedido
+    } else {
+        estados_sin = estados_cola(&root, &cola, &registros, &recibos, None);
+        indices_sin_local = IndicesPedido::armar(&cola, &estados_sin);
+        &indices_sin_local
+    };
+    let base_proyeccion = relay_engine_base::receipt_base::base(&root);
     // A pending order behind open predecessors is neither an open request
     // nor work in progress: the board keeps reading its dependency
     // (DEPENDIENTE-SE-LANZA-SOLO) through the same check the launch uses.
@@ -233,66 +322,99 @@ fn reunir<D: Diffs>(
         .collect();
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
-        let d = derivacion(ticket, &recibos, diffs, gestion, &esperando);
+        let propios: &[(&String, &Value)] = recibos_del_ticket
+            .get(ticket)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let d = derivacion_de(ticket, propios, diffs, gestion, &esperando);
         if d == Derivacion::Cerrada {
             cerrados.insert(ticket.clone());
         }
         deriv.insert(ticket.clone(), d);
     }
     let (semillas, hijos) = crate::launch_check::mapa_orden(gestion);
-    let mut candidatos = Vec::new();
-    for ticket in por_ticket.keys() {
-        let filas_t = &por_ticket[ticket];
-        // Written `open`/`pending`, plus `in progress` without receipts:
-        // with no receipts or live queue `derivacion` stays `Abierta`.
-        let Some(celdas) = filas_t.iter().find(|c| {
-            matches!(
-                estado_escrito(celda(c, 3)).as_deref(),
-                Some("open") | Some("pending") | Some("in progress")
-            )
-        }) else {
-            continue;
-        };
-        if deriv.get(ticket).copied().unwrap_or(Derivacion::Abierta) != Derivacion::Abierta {
-            continue;
+    // Candidates over one readings' indexes: the file-visible ones are
+    // the gather's (`proyeccion`); the caller's resolved-liveness ones
+    // ride apart so seeding the pass cannot change what a file-visible
+    // reader of the same pass sees (LANZAR-CPU-PERFIL).
+    let candidatos_de = |indices: &IndicesPedido| -> Vec<crate::lanzables::Candidato> {
+        let mut candidatos = Vec::new();
+        for ticket in por_ticket.keys() {
+            let filas_t = &por_ticket[ticket];
+            // Written `open`/`pending`, plus `in progress` without receipts:
+            // with no receipts or live queue `derivacion` stays `Abierta`.
+            let Some(celdas) = filas_t.iter().find(|c| {
+                matches!(
+                    estado_escrito(celda(c, 3)).as_deref(),
+                    Some("open") | Some("pending") | Some("in progress")
+                )
+            }) else {
+                continue;
+            };
+            if deriv.get(ticket).copied().unwrap_or(Derivacion::Abierta) != Derivacion::Abierta {
+                continue;
+            }
+            // A live request without a delivery keeps the ticket out even when
+            // its row still reads `pending`.
+            let sin_entregas: BTreeSet<String> = BTreeSet::new();
+            let ids_entrega = entregas_ids_por_ticket.get(ticket).unwrap_or(&sin_entregas);
+            if indices.en_vuelo(ticket, ids_entrega) {
+                continue;
+            }
+            let depende = celda(celdas, 2).to_string();
+            let celdas_texto = celdas.join(" ");
+            let pedido = pedido_para_ticket_idx(
+                &root,
+                base_proyeccion.as_ref(),
+                indices,
+                ticket,
+                &esperando,
+            );
+            let (espera, avisar) =
+                resolver_espera(&depende, &cerrados, &conocidos, &merges, &decisiones, None);
+            let propios_vals: Vec<&Value> = recibos_del_ticket
+                .get(ticket)
+                .map(|v| v.iter().map(|(_, d)| *d).collect())
+                .unwrap_or_default();
+            let parte_anterior = siguiente_parte_de(gestion, ticket, &propios_vals, diffs)
+                .filter(|(_, anterior, _)| !anterior)
+                .map(|(siguiente, _, _)| siguiente);
+            candidatos.push(crate::lanzables::Candidato {
+                ticket: ticket.clone(),
+                lane: celda(celdas, 1).to_string(),
+                // The ticket file's own dependency header: the STATUS cell is
+                // not the only source, and a dependency declared only there
+                // must still block the launch (with its own motive).
+                declarada: crate::proyeccion::tickets::depende_declarada(gestion, ticket),
+                depende,
+                celdas: celdas_texto,
+                pedido_abierto: pedido,
+                parte_anterior,
+                espera,
+                avisar,
+                semilla: semillas.contains(ticket),
+                hijo: hijos.get(ticket).cloned(),
+            });
         }
-        // A live request without a delivery keeps the ticket out even when
-        // its row still reads `pending`.
-        if en_vuelo(&estados.1, &recibos, ticket) {
-            continue;
-        }
-        let depende = celda(celdas, 2).to_string();
-        let celdas_texto = celdas.join(" ");
-        let pedido = pedido_para_ticket(&root, &cola, &estados, ticket, &esperando);
-        let (espera, avisar) =
-            resolver_espera(&depende, &cerrados, &conocidos, &merges, &decisiones, None);
-        let parte_anterior = siguiente_parte(gestion, ticket, &recibos, diffs)
-            .filter(|(_, anterior, _)| !anterior)
-            .map(|(siguiente, _, _)| siguiente);
-        candidatos.push(crate::lanzables::Candidato {
-            ticket: ticket.clone(),
-            lane: celda(celdas, 1).to_string(),
-            // The ticket file's own dependency header: the STATUS cell is
-            // not the only source, and a dependency declared only there
-            // must still block the launch (with its own motive).
-            declarada: crate::proyeccion::tickets::depende_declarada(gestion, ticket),
-            depende,
-            celdas: celdas_texto,
-            pedido_abierto: pedido,
-            parte_anterior,
-            espera,
-            avisar,
-            semilla: semillas.contains(ticket),
-            hijo: hijos.get(ticket).cloned(),
-        });
-    }
+        candidatos
+    };
+    let candidatos = candidatos_de(indices_sin);
+    let candidatos_vivos = estados_vivos
+        .is_some()
+        .then(|| candidatos_de(&indices_pedido));
     // Another open order, or a return whose rework is on its way, still
     // carries the ticket: nothing for the supervisor to decide. An order
-    // waiting on its own predecessor counts as open here.
+    // waiting on its own predecessor counts as open here. Over the
+    // file-visible indexes: only `vista` readers ask `descartado`, and
+    // they resolve no liveness of their own.
+    let nadie: BTreeSet<String> = BTreeSet::new();
     let discarded = discarded_tickets(&recibos)
         .into_iter()
         .filter(|t| por_ticket.contains_key(t) && !cerrados.contains(t))
-        .filter(|t| pedido_para_ticket(&root, &cola, &estados, t, &BTreeSet::new()).is_none())
+        .filter(|t| {
+            pedido_para_ticket_idx(&root, base_proyeccion.as_ref(), indices_sin, t, &nadie)
+                .is_none()
+        })
         .collect();
     Reunion {
         proyeccion: Proyeccion {
@@ -304,6 +426,7 @@ fn reunir<D: Diffs>(
                 motivo: None,
             },
         },
+        candidatos_vivos,
         conocidos,
         merges,
         decisiones,
@@ -345,39 +468,6 @@ fn discarded_tickets(recibos: &BTreeMap<String, Value>) -> BTreeSet<String> {
         .into_iter()
         .filter(|(_, (_, estado))| matches!(*estado, "discarded" | "superseded"))
         .map(|(ticket, _)| ticket.to_string())
-        .collect()
-}
-
-/// A live request without a delivery for `ticket`: only caller-resolved
-/// states exclude here; the file-visible subset never invents liveness.
-fn en_vuelo(
-    registros: &[relay_engine_base::cola_lanzar::EntradaCola],
-    recibos: &BTreeMap<String, serde_json::Value>,
-    ticket: &str,
-) -> bool {
-    let entregas = entregas_ids(recibos, ticket);
-    registros.iter().any(|e| {
-        e.ticket.as_deref() == Some(ticket)
-            && !entregas.contains(e.id.as_str())
-            && relay_engine_base::cola_lanzar::VIVOS.contains(&e.estado.as_str())
-    })
-}
-
-/// Ids with a delivery for `ticket` (receipt ticket or id-prefix match),
-/// except the no-delivery ones.
-fn entregas_ids<'a>(
-    recibos: &'a BTreeMap<String, serde_json::Value>,
-    ticket: &str,
-) -> BTreeSet<&'a str> {
-    recibos
-        .iter()
-        .filter(|(pid, d)| {
-            !relay_log::consultas::es_sin_entrega(
-                d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
-            ) && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                || relay_core::ticket_id::ticket_de_pedido(pid).as_deref() == Some(ticket))
-        })
-        .map(|(pid, _)| pid.as_str())
         .collect()
 }
 
@@ -568,15 +658,61 @@ mod tests {
         std::fs::write(d.join("T-9.md"), t).unwrap();
         let p = g.path();
         let v: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        let next = |r: &BTreeMap<String, serde_json::Value>| siguiente_parte(p, "T-9", r, &S);
-        assert_eq!(next(&v), Some(("p1".into(), true, Vec::new())));
+        let next = |r: &BTreeMap<String, serde_json::Value>, ticket: &str| {
+            let entregas: Vec<&serde_json::Value> = r
+                .values()
+                .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
+                .collect();
+            siguiente_parte_de(p, ticket, &entregas, &S)
+        };
+        assert_eq!(next(&v, "T-9"), Some(("p1".into(), true, Vec::new())));
         let mut u = BTreeMap::new();
         u.insert(
             "r1".to_string(),
             serde_json::json!({"ticket": "T-9", "status": "delivered"}),
         );
-        assert_eq!(next(&u), Some(("p2".into(), false, Vec::new())));
-        assert_eq!(siguiente_parte(p, "OTRO", &u, &S), None);
+        assert_eq!(next(&u, "T-9"), Some(("p2".into(), false, Vec::new())));
+        assert_eq!(next(&u, "OTRO"), None);
+    }
+
+    /// A `closed` receipt without a `ticket` field (only the id prefix
+    /// names its ticket) must not enter the derivation index: `derivacion`
+    /// filters by the field alone, so indexing by prefix too would close
+    /// the ticket here while `efectos_motor` keeps it open. The delivered
+    /// ids keep the field-or-prefix union.
+    #[test]
+    fn closed_receipt_without_ticket_field_is_not_indexed_for_derivation() {
+        let recibos: BTreeMap<String, serde_json::Value> = BTreeMap::from([
+            (
+                "SQ-1--PM-x--20261201000000-1".to_string(),
+                serde_json::json!({"id": "SQ-1--PM-x--20261201000000-1", "status": "closed"}),
+            ),
+            (
+                "OT-2--PM-x--20261201000000-1".to_string(),
+                serde_json::json!({"id": "OT-2--PM-x--20261201000000-1", "ticket": "OT-2", "status": "delivered"}),
+            ),
+        ]);
+        let (por_campo, entregas_ids) = indices_recibos(&recibos);
+        assert!(
+            !por_campo.contains_key("SQ-1"),
+            "sin campo ticket, el recibo closed no cuenta para la derivación"
+        );
+        assert_eq!(por_campo.get("OT-2").map(Vec::len), Some(1));
+        assert!(
+            entregas_ids["SQ-1"].contains("SQ-1--PM-x--20261201000000-1"),
+            "los ids de entrega sí conservan prefijo o campo"
+        );
+        assert!(entregas_ids["OT-2"].contains("OT-2--PM-x--20261201000000-1"));
+        assert_eq!(
+            derivacion_de(
+                "SQ-1",
+                por_campo.get("SQ-1").map(Vec::as_slice).unwrap_or(&[]),
+                &S,
+                std::path::Path::new("."),
+                &BTreeSet::new()
+            ),
+            Derivacion::Abierta
+        );
     }
 
     /// A discarded review round is not the ticket's latest attempt: it

@@ -50,13 +50,29 @@ pub(crate) fn derivacion<D: Diffs>(
     gestion: &std::path::Path,
     esperando: &BTreeSet<String>,
 ) -> Derivacion {
-    let entregas: Vec<&serde_json::Value> = recibos
+    let propios: Vec<(&String, &serde_json::Value)> = recibos
+        .iter()
+        .filter(|(_, d)| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
+        .collect();
+    derivacion_de(ticket, &propios, diffs, gestion, esperando)
+}
+
+/// [`derivacion`] over the receipts of `ticket` already indexed by the
+/// caller: the gather indexes every receipt by ticket once instead of
+/// scanning all of them per board ticket (LANZAR-CPU-PERFIL).
+pub(crate) fn derivacion_de<D: Diffs>(
+    ticket: &str,
+    propios: &[(&String, &serde_json::Value)],
+    diffs: &D,
+    gestion: &std::path::Path,
+    esperando: &BTreeSet<String>,
+) -> Derivacion {
+    let entregas: Vec<&serde_json::Value> = propios
         .iter()
         // A waiting order is not in progress: its wait is the dependency
         // (DEPENDIENTE-SE-LANZA-SOLO), so the row stays a candidate.
         .filter(|(id, _)| !esperando.contains(*id))
-        .map(|(_, d)| d)
-        .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
+        .map(|(_, d)| *d)
         .filter(|d| {
             !relay_log::consultas::es_sin_entrega(
                 d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
@@ -108,21 +124,19 @@ fn es_sha(s: &str) -> bool {
     (7..=40).contains(&s.len()) && s.bytes().all(|b| (b as char).is_ascii_hexdigit())
 }
 
-/// `(siguiente, anterior_en_main, deps)`: `None` without `## Partes`.
-pub(crate) fn siguiente_parte<D: Diffs>(
+/// `(siguiente, anterior_en_main, deps)` over the receipts of `ticket`
+/// already indexed by the caller, in the order the old scan answered:
+/// `None` without `## Partes`.
+pub(crate) fn siguiente_parte_de<D: Diffs>(
     gestion: &Path,
     ticket: &str,
-    recibos: &BTreeMap<String, serde_json::Value>,
+    entregas: &[&serde_json::Value],
     diffs: &D,
 ) -> Option<(String, bool, Vec<String>)> {
     let declaradas = partes_de(gestion, ticket);
     if declaradas.is_empty() {
         return None;
     }
-    let entregas: Vec<&serde_json::Value> = recibos
-        .values()
-        .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
-        .collect();
     let i = entregas.len();
     if i >= declaradas.len() {
         return None;
