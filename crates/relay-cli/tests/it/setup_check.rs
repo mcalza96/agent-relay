@@ -361,10 +361,10 @@ fn check_vacio_pending_en_orden_sin_tocar_ni_registrar() {
     assert!(t.contains("[pending] git-repo:"), "{t}");
     assert!(t.contains("blocked by `config`"), "{t}");
     assert!(t.contains("[pending] po-session:"), "{t}");
-    // The nine project rows plus the motor (never installed here).
+    // The project rows plus the motor (never installed here).
     assert!(t.contains("[pending] motor:"), "{t}");
     assert!(t.contains("[ready] disk:"), "{t}");
-    assert_eq!(pendientes(&t).len(), 10, "{t}");
+    assert_eq!(pendientes(&t).len(), 11, "{t}");
     assert!(
         t.trim_end().ends_with(
             "run `git init <project>` first, or clone the project and run setup inside it"
@@ -423,7 +423,7 @@ fn check_completo_todo_ready_y_json_iguala_al_texto() {
         })
         .collect();
     assert_eq!(del_json, del_texto, "{t}\n{tj}");
-    assert_eq!(del_json.len(), 16, "{tj}");
+    assert_eq!(del_json.len(), 17, "{tj}");
     assert!(t.contains("[ready] disk:"), "{t}");
     assert!(t.contains("[ready] motor:"), "{t}");
 }
@@ -1154,8 +1154,8 @@ fn probar_todo_en_orden_tres_ready_y_json_iguala() {
     let json: serde_json::Value = serde_json::from_str(&tj).expect("json parses");
     assert_eq!(json["next_step"], serde_json::Value::Null);
     let filas_json = json["checks"].as_array().expect("checks");
-    assert_eq!(filas_json.len(), 19, "{tj}");
-    let ultimas: Vec<(&str, &str)> = filas_json[16..]
+    assert_eq!(filas_json.len(), 20, "{tj}");
+    let ultimas: Vec<(&str, &str)> = filas_json[17..]
         .iter()
         .map(|c| {
             (
@@ -1762,4 +1762,161 @@ fn yes_solo_no_lanza_la_demostracion() {
             .any(|e| e.file_name().to_string_lossy().starts_with("EXAMPLE-1--"))
     });
     assert!(!hay_demo, "sin pedido de demostración en la cola");
+}
+
+/// SETUP-IDENTIDAD-GIT: isolation from any global/system identity the
+/// host machine may carry, so only the local config and the
+/// `GIT_AUTHOR_*`/`GIT_COMMITTER_*` environment can decide the row.
+const SIN_CONFIG_IDENTIDAD: [(&str, &str); 2] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+];
+
+/// Removes the fixture local identity `mundo` starts with and pins
+/// `user.useConfigOnly=true`, so git cannot guess an email from the
+/// user/host when no name or email is configured anywhere.
+fn quitar_identidad(mundo: &Mundo) {
+    for clave in ["user.name", "user.email"] {
+        let o = git(mundo, &["config", "--unset", clave]);
+        assert!(o.status.success(), "unset {clave}: {}", texto(&o));
+    }
+    let o = git(mundo, &["config", "user.useConfigOnly", "true"]);
+    assert!(o.status.success(), "useConfigOnly: {}", texto(&o));
+}
+
+fn fila_identidad(tj: &str) -> serde_json::Value {
+    let json: serde_json::Value = serde_json::from_str(tj).expect("json parses");
+    json["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .find(|c| c["id"] == "git-identity")
+        .cloned()
+        .expect("git-identity row")
+}
+
+/// SETUP-IDENTIDAD-GIT 1 y 2: sin identidad la fila queda pendiente
+/// (actor `human`, ambos comandos `git config --global` con valores
+/// de ejemplo), bloqueada por `git-repo` fuera de un árbol, y lista
+/// con identidad local o por variables de entorno.
+#[test]
+fn check_identidad_git_ausente_bloqueada_y_ready_con_local_o_entorno() {
+    let mundo = mundo(Some("WRITE"));
+    quitar_identidad(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &SIN_CONFIG_IDENTIDAD,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("[pending] git-identity:"), "{t}");
+    assert!(t.contains("actor: human"), "{t}");
+    assert!(t.contains("git config --global user.name"), "{t}");
+    assert!(t.contains("git config --global user.email"), "{t}");
+    assert!(t.contains("Your Name"), "{t}");
+    assert!(t.contains("you@example.com"), "{t}");
+
+    let oj = relay(
+        &mundo,
+        &["setup", "--check", "--json", mundo.repo.to_str().unwrap()],
+        &SIN_CONFIG_IDENTIDAD,
+    );
+    let fila = fila_identidad(&String::from_utf8_lossy(&oj.stdout));
+    assert_eq!(fila["status"], "pending", "{fila}");
+    assert_eq!(fila["actor"], "human", "{fila}");
+    assert_eq!(
+        fila["blocked_by"],
+        serde_json::json!([]),
+        "git-repo is ready here, so nothing blocks the row: {fila}"
+    );
+
+    // Local identity counts.
+    for (clave, valor) in [
+        ("user.name", "Local Uno"),
+        ("user.email", "local-uno@example.invalid"),
+    ] {
+        let o = git(&mundo, &["config", clave, valor]);
+        assert!(o.status.success(), "config {clave}: {}", texto(&o));
+    }
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &SIN_CONFIG_IDENTIDAD,
+    );
+    let t = texto(&o);
+    assert!(t.contains("[ready] git-identity:"), "{t}");
+
+    // Environment identity counts too.
+    quitar_identidad(&mundo);
+    let mut envs: Vec<(&str, &str)> = SIN_CONFIG_IDENTIDAD.to_vec();
+    envs.extend([
+        ("GIT_AUTHOR_NAME", "Entorno Uno"),
+        ("GIT_AUTHOR_EMAIL", "entorno-uno@example.invalid"),
+        ("GIT_COMMITTER_NAME", "Entorno Uno"),
+        ("GIT_COMMITTER_EMAIL", "entorno-uno@example.invalid"),
+    ]);
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &envs,
+    );
+    let t = texto(&o);
+    assert!(t.contains("[ready] git-identity:"), "{t}");
+    assert!(!t.contains("entorno-uno@example.invalid"), "{t}");
+
+    // Outside a work tree the row is blocked by `git-repo`.
+    let proj = mundo.base.join("vacio");
+    std::fs::create_dir_all(&proj).expect("mkdir vacio");
+    let techo = mundo.base.to_string_lossy().into_owned();
+    let mut envs_bloqueo: Vec<(&str, &str)> = SIN_CONFIG_IDENTIDAD.to_vec();
+    envs_bloqueo.push(("GIT_CEILING_DIRECTORIES", &techo));
+    let oj = relay(
+        &mundo,
+        &["setup", "--check", "--json", proj.to_str().unwrap()],
+        &envs_bloqueo,
+    );
+    let fila = fila_identidad(&String::from_utf8_lossy(&oj.stdout));
+    assert_eq!(fila["status"], "pending", "{fila}");
+    assert_eq!(
+        fila["blocked_by"],
+        serde_json::json!(["git-repo"]),
+        "{fila}"
+    );
+}
+
+/// SETUP-IDENTIDAD-GIT 3: with a configured identity the row is
+/// ready, and neither the name nor the email appears in the text
+/// form or in `--json`.
+#[test]
+fn check_identidad_git_no_muestra_nombre_ni_correo_en_texto_o_json() {
+    let mundo = mundo(Some("WRITE"));
+    let nombre = "Nombre Secreto Identidad";
+    let correo = "correo-secreto-identidad@example.invalid";
+    for (clave, valor) in [("user.name", nombre), ("user.email", correo)] {
+        let o = git(&mundo, &["config", clave, valor]);
+        assert!(o.status.success(), "config {clave}: {}", texto(&o));
+    }
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &SIN_CONFIG_IDENTIDAD,
+    );
+    let t = texto(&o);
+    assert!(t.contains("[ready] git-identity:"), "{t}");
+    assert!(!t.contains(nombre), "el nombre no se muestra: {t}");
+    assert!(!t.contains(correo), "el correo no se muestra: {t}");
+
+    let oj = relay(
+        &mundo,
+        &["setup", "--check", "--json", mundo.repo.to_str().unwrap()],
+        &SIN_CONFIG_IDENTIDAD,
+    );
+    let tj = String::from_utf8_lossy(&oj.stdout).into_owned();
+    let fila = fila_identidad(&tj);
+    assert_eq!(fila["status"], "ready", "{fila}");
+    assert!(!tj.contains(nombre), "el nombre no va en --json: {tj}");
+    assert!(!tj.contains(correo), "el correo no va en --json: {tj}");
 }
