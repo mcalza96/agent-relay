@@ -8,7 +8,7 @@ use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
 use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::vida::{estado, Observado};
 use relay_engine_base::vida_lecturas::{procesados, Lecturas};
-use relay_request::recibo_escritor::{actualizar, actualizar_con, Cambio};
+use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -635,7 +635,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
     let (uniq, bloqueados, supersedables, conservados) = {
-        let candado = relay_request::candado::candado_lanzar(&root)?;
+        let _candado = relay_request::candado::candado_lanzar(&root)?;
         let bloqueados: Vec<String> = if retry {
             cola_de(&root, q.ticket, &[".json.blocked"])
                 .iter()
@@ -794,19 +794,6 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["expected"] = json!(e);
         }
         let ruta = qd.join(format!("{uniq}.json"));
-        // ENCOLAR-SIN-CARRERA: annotate `encolado` BEFORE publishing the
-        // queue row, for a fresh launch and a rework alike. The annotation
-        // writes at the receipt's current stage (`.delivery` for a new or
-        // returned order), which the queue enumeration never serves, so no
-        // launcher can take the row before the annotation has landed; if
-        // the annotation fails, no takeable row is published at all. The
-        // queue write below then publishes the `.json` row. Both writes
-        // stay under the launch lock already held: `actualizar_con` is the
-        // lock-held form, so no second lock is taken.
-        let mut d = data.as_object().cloned().unwrap_or_default();
-        d.retain(|k, _| k != "id" && k != "status");
-        actualizar_con(&candado, &root, &uniq, &cambio("encolado", d), "lanzar")?;
-        data["status"] = json!("encolado");
         // C1: a relaunch supersedes every earlier non-terminal request of the
         // ticket with nothing to rescue (no commit, clean worktree); one with
         // work stays and the supervisor gets a single notice naming it.
@@ -827,11 +814,31 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 supersedables.push(pid);
             }
         }
+        // ENCOLAR-SIN-CARRERA: annotate `encolado` BEFORE publishing the
+        // queue row, for a fresh launch and a rework alike, under the launch
+        // lock already held. The annotation goes through the single queue
+        // writer (`reserva::escribir` -> `registrar_recibo`, which decides
+        // from the stored typed projection) to the `.delivery` stage: the
+        // queue enumeration never serves `.delivery` rows, so no launcher
+        // can take the order before the annotation has landed, and if the
+        // annotation fails no takeable `.json` row is published at all. The
+        // projection decides, not the legacy `status` in the stored row: a
+        // rework's row still reads `delivered` after its `Reintentado`
+        // event, and only the projection knows it already stands `Encolado`.
         // RECIBO-QUITA-CAMPOS: `data` is a fresh queue document, so the
         // stored attempt's un-named keys leave through `reserva::escribir`,
-        // which computes that removal once for every queue write. This is
-        // the publish step: only now does the `.json` row become visible
-        // to the launcher, with `encolado` already annotated above.
+        // which computes that removal once for every queue write.
+        let mut anotacion = data.clone();
+        anotacion["status"] = json!("encolado");
+        crate::lanzador::reserva::escribir(
+            &root,
+            &qd.join(format!("{uniq}.delivery")),
+            &anotacion,
+            &relay_engine_base::consumidor::ahora_iso(),
+        )?;
+        // Publish step: only now does the `.json` row become visible to the
+        // launcher, with `encolado` already annotated above.
+        data["status"] = json!("encolado");
         crate::lanzador::reserva::escribir(
             &root,
             &ruta,

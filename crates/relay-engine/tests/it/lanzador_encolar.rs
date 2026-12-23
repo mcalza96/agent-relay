@@ -871,37 +871,22 @@ fn un_lanzador_que_toma_la_fila_al_aparecer_no_tumba_el_reintento() {
     assert_eq!(caidos, 0, "sin Caido ni Escalated tras la toma");
 }
 
-/// ENCOLAR-SIN-CARRERA point 2: when the `encolado` annotation is
-/// refused (the live legacy receipt stands `closed`, which the receipt
-/// writer never reopens, while the typed projection stands `Devuelto`
-/// and would let a queue write walk `Reintentado`), the enqueue fails
-/// and leaves no `.json` queue row anyone could take.
+/// ENCOLAR-SIN-CARRERA point 2: when the `encolado` annotation cannot
+/// land — the typed projection stands `Entregado` with no `Reintentado`
+/// before it, so `Encolado` is more than one step away and the single
+/// writer refuses the write — the enqueue fails and leaves no `.json`
+/// queue row anyone could take.
 #[test]
 fn si_la_anotacion_falla_no_queda_fila_tomable() {
     let m = mundo();
     let pid = "T-1--PM-x--20261201000000-1";
-    semilla(&m, pid, "superseded", Some("ses-vieja"));
-    let base_db = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
-    let texto: String = base_db
-        .query_row("SELECT datos FROM recibos WHERE id = ?1", [pid], |f| {
-            f.get(0)
-        })
-        .unwrap();
-    let mut doc: Value = serde_json::from_str(&texto).unwrap();
-    doc["status"] = json!("closed");
-    base_db
-        .execute(
-            "UPDATE recibos SET datos = ?1 WHERE id = ?2",
-            rusqlite::params![doc.to_string(), pid],
-        )
-        .unwrap();
-    drop(base_db);
+    semilla(&m, pid, "delivered", Some("ses-vieja"));
 
     let p = m.prompt.to_str().unwrap();
     let mut q = pedido(&m, p, false, None);
     q.rework = Some(pid);
     let err = encolar(&q, &Caido).unwrap_err();
-    assert!(err.contains("closed"), "{err}");
+    assert!(err.contains("Entregado"), "{err}");
     assert!(
         entrada_cola(&m.root, pid).is_none(),
         "sin fila `.json` tomable: {:?}",
