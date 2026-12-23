@@ -19,9 +19,48 @@ pub fn deps_declaradas(texto: &str) -> Option<Vec<String>> {
 }
 
 /// `nombre: valor` on the line or on one of its `·`-separated segments
-/// (ticket headers pack `Épica/Fase/PM/Depende de` on a single line).
+/// (ticket headers pack `Épica/Fase/PM/Depende de` on a single line), or as
+/// a bold field after prose on the same line (`OK dueño. **Depende de:** X`).
 fn campo_en(linea: &str, nombre: &str) -> Option<String> {
-    campo(linea, nombre).or_else(|| linea.split('·').find_map(|s| campo(s, nombre)))
+    campo(linea, nombre)
+        .or_else(|| linea.split('·').find_map(|s| campo(s, nombre)))
+        .or_else(|| campo_en_negrita(linea, nombre))
+}
+
+/// `**nombre:** valor` anywhere on the line; a quoted one (after a backtick)
+/// is prose about the field, never a declaration.
+fn campo_en_negrita(linea: &str, nombre: &str) -> Option<String> {
+    let mut trozos = linea.split("**");
+    let mut antes = trozos.next()?;
+    while let Some(trozo) = trozos.next() {
+        let clave = trozo.trim().strip_suffix(':').unwrap_or("").trim();
+        if !antes.ends_with('`') && clave.to_lowercase() == nombre {
+            let valor = trozos.next()?.trim();
+            return (!valor.is_empty()).then(|| valor.to_string());
+        }
+        antes = trozo;
+    }
+    None
+}
+
+/// `valor` without its parenthesized asides: a comma inside one (`T-1 (en
+/// main, PR #12)`) separates no dependency.
+fn sin_parentesis(valor: &str) -> String {
+    let mut nivel = 0_u32;
+    valor
+        .chars()
+        .filter(|c| match c {
+            '(' => {
+                nivel += 1;
+                false
+            }
+            ')' => {
+                nivel = nivel.saturating_sub(1);
+                false
+            }
+            _ => nivel == 0,
+        })
+        .collect()
 }
 
 /// Comma-separated ticket list; an em-dash (or «ninguno»/«nada»/«none»)
@@ -41,10 +80,10 @@ fn depende_lista(valor: &str) -> Vec<String> {
     {
         return vec![];
     }
-    valor
+    sin_parentesis(valor)
         .split([',', ';'])
         .filter_map(|parte| parte.split_whitespace().next())
-        .map(|parte| parte.trim_matches(['*', '·', '`']).to_string())
+        .map(|parte| parte.trim_matches(['*', '·', '`', '.']).to_string())
         .filter(|parte| !parte.is_empty())
         .collect()
 }
@@ -96,10 +135,24 @@ mod pruebas {
                 vec![],
             ),
             ("# T-1\n\n**Depends on:** —\n", vec![]),
+            // A comma inside an aside names no dependency.
+            (
+                "**PM:** PM-rust · **Depende de:** RUST-10 (en main `110f`, PR #1612), RUST-11\n",
+                vec!["RUST-10", "RUST-11"],
+            ),
+            // The field after prose on its line.
+            (
+                "**Épica:** x · OK dueño 2026-12-22. **Depende de:** RUST-10 (misma función).\n",
+                vec!["RUST-10"],
+            ),
         ] {
             let esperado: Vec<String> = esperado.iter().map(|s| s.to_string()).collect();
             assert_eq!(deps_declaradas(texto), Some(esperado), "{texto}");
         }
         assert_eq!(deps_declaradas("# T-1\n\nsin línea\n"), None);
+        assert_eq!(
+            deps_declaradas("no ve `**Depends on:**` ni `**Deps:**`\n"),
+            None
+        );
     }
 }
