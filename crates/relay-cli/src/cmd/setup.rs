@@ -435,6 +435,10 @@ struct LecturaConfigCheck {
     gate_comandos: Vec<String>,
     gate_deducido: Option<&'static str>,
     harness_dev: Option<String>,
+    /// The project's own motor switch (`motor = true` in
+    /// `proyecto.toml`): the `--check` motor row is pending without
+    /// it even when the machine service is healthy.
+    motor: Option<bool>,
 }
 
 /// Runs one git command in `proyecto`; `Err` names why it could not run
@@ -691,9 +695,14 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
 }
 
 /// The `motor` row: service installed, running and with a recent
-/// pass. Anything else is pending with the exact command that fixes
-/// it (`relay motor instalar`, the same command `relay setup` runs).
-fn fila_motor(m: &LecturaMaquina) -> FilaCheck {
+/// pass, and the project itself switched on (`motor = true` in its
+/// `proyecto.toml`; without it the motor never attends the project,
+/// however healthy the service is). A failing service is reported
+/// first, with the exact command that fixes it (`relay motor
+/// instalar`, the same command `relay setup` runs); only a healthy
+/// service can fall to the project's missing switch, named with the
+/// file and the line.
+fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path) -> FilaCheck {
     let motor = &m.motor;
     if !motor.instalado {
         return fila(
@@ -715,6 +724,32 @@ fn fila_motor(m: &LecturaMaquina) -> FilaCheck {
     }
     match motor.ultimo_paso_epoch {
         Some(ts) if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S => {
+            if motor_proyecto != Some(true) {
+                let ruta = proyecto.join(".agent-relay/proyecto.toml");
+                let (observado, arreglo) = match motor_proyecto {
+                    Some(false) => (
+                        format!(
+                            "motor service installed and running; `motor = false` in {} switches this project off in the motor",
+                            ruta.display()
+                        ),
+                        format!(
+                            "set `motor = true` in {} (replace `motor = false`), then re-run `relay setup --check`",
+                            ruta.display()
+                        ),
+                    ),
+                    _ => (
+                        format!(
+                            "motor service installed and running; `motor = true` is missing in {}: the motor will not attend this project",
+                            ruta.display()
+                        ),
+                        format!(
+                            "add `motor = true` to {}, then re-run `relay setup --check`",
+                            ruta.display()
+                        ),
+                    ),
+                };
+                return fila("motor", EstadoCheck::Pending, observado, arreglo, "agent");
+            }
             let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
             fila_ready(
                 "motor",
@@ -1186,7 +1221,10 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     empujar(fila_disco(maquina), vec![]);
     empujar(fila_tmp(maquina), vec![]);
     empujar(fila_cupos(maquina), vec![]);
-    empujar(fila_motor(maquina), vec![]);
+    empujar(
+        fila_motor(maquina, lectura.config.motor, &lectura.proyecto),
+        vec![],
+    );
 
     // A row blocked by a pending dependency is pending itself, names
     // the blocker and inherits its fix and actor. Dependencies always
@@ -1433,6 +1471,7 @@ fn filas_de_check(
             gate_comandos: ex.gate_comandos.clone(),
             gate_deducido: gate_deducido(proyecto),
             harness_dev: ex.harness_dev.clone(),
+            motor: ex.motor,
         },
         Err(error) => LecturaConfigCheck {
             existe: true,
@@ -1440,6 +1479,7 @@ fn filas_de_check(
             gate_comandos: Vec::new(),
             gate_deducido: gate_deducido(proyecto),
             harness_dev: None,
+            motor: None,
         },
     };
     let gestion = match &existente {
@@ -2112,6 +2152,10 @@ struct Existente {
     harness_dev: Option<String>,
     modelo_dev: Option<String>,
     gestion: Option<String>,
+    /// The declared motor switch, when the config declares one: a
+    /// written `motor = false` is the user's choice and completion
+    /// never touches it (setup only adds the key when absent).
+    motor: Option<bool>,
 }
 
 /// Reads the project's config once; `Err` names a config that exists
@@ -2148,6 +2192,7 @@ fn leer_existente(proyecto: &Path) -> Result<Existente, String> {
             .and_then(|r| r.modelo.clone())
             .filter(|m| !m.trim().is_empty()),
         gestion: cfg.gestion,
+        motor: cfg.motor,
     })
 }
 
@@ -2498,6 +2543,11 @@ fn completar_config_minima(
             texto.push_str(&format!("gestion = {}\n", toml_texto(gestion)));
         }
         texto.push_str(&format!("gate = {}\n", toml_texto(&respuestas.gate)));
+        // A project setup creates is born attended: without
+        // `motor = true` its pedidos would queue and nobody would
+        // launch them (`motor_real::pasar_en` only passes projects
+        // that declare it).
+        texto.push_str("motor = true\n");
         texto.push_str(&format!(
             "\n[roles.dev]\nharness = {}\n",
             toml_texto(&respuestas.harness)
@@ -2508,7 +2558,7 @@ fn completar_config_minima(
         relay_config::proyecto::desde_texto_tolerante(&texto, &ruta).map_err(|e| {
             format!(
                 "generated {} does not parse ({e}); nothing was written — create it \
-                 manually with `gestion`, `gate` and a `[roles.dev]` harness/modelo",
+                 manually with `gestion`, `gate`, `motor = true` and a `[roles.dev]` harness/modelo",
                 ruta.display()
             )
         })?;
@@ -2528,6 +2578,12 @@ fn completar_config_minima(
     }
     if existente.gate.is_none() {
         raices.push(format!("gate = {}", toml_texto(&respuestas.gate)));
+    }
+    // The motor switch joins only when undeclared: a written
+    // `motor = false` (or an existing `motor = true`) is respected
+    // and never duplicated or rewritten.
+    if existente.motor.is_none() && !declara_raiz(&texto, "motor") {
+        raices.push("motor = true".to_string());
     }
     // A missing answer whose key is there is a blank value (`gate = ""`):
     // a second line would not parse, and skipping it would end in "ready"
@@ -3018,6 +3074,7 @@ mod pruebas {
                 gate_comandos: vec!["cargo test".to_string()],
                 gate_deducido: Some("cargo test"),
                 harness_dev: Some("opencode".to_string()),
+                motor: Some(true),
             },
             generado: Ok(()),
             install: Ok(super::super::dist::ChequeoInstall {
@@ -3483,6 +3540,56 @@ mod pruebas {
         );
     }
 
+    /// SETUP-ENCIENDE-MOTOR point 2: with a healthy service the
+    /// `motor` row is still pending when the project does not
+    /// declare `motor = true` (absent or `false`), naming the file
+    /// and the line; a failing service is reported first.
+    #[test]
+    fn check_motor_sano_pero_proyecto_sin_motor_true_es_pending() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let mut sin_clave = lectura_check_completa(dir.path());
+        sin_clave.config.motor = None;
+        let filas = filas_check(&sin_clave);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(
+            fila.observado.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.observado.contains("motor = true"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.arreglo.contains("motor = true"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 1);
+
+        let mut apagado_en_el_proyecto = lectura_check_completa(dir.path());
+        apagado_en_el_proyecto.config.motor = Some(false);
+        let filas = filas_check(&apagado_en_el_proyecto);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("motor = false"), "{fila:?}");
+        assert!(fila.arreglo.contains("motor = true"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+
+        // The service also fails: the service is reported first,
+        // with its existing fix, not the project's switch.
+        let mut servicio_y_proyecto = lectura_check_completa(dir.path());
+        servicio_y_proyecto.config.motor = None;
+        servicio_y_proyecto.maquina.motor.instalado = false;
+        servicio_y_proyecto.maquina.motor.encendido = false;
+        let filas = filas_check(&servicio_y_proyecto);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("not installed"), "{fila:?}");
+        assert!(fila.arreglo.contains("relay motor instalar"), "{fila:?}");
+    }
+
     #[test]
     fn check_json_y_texto_muestran_las_mismas_filas() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3748,12 +3855,20 @@ mod pruebas {
             std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("lee");
         assert!(texto.contains("gestion = \"../app-gestion\""), "{texto}");
         assert!(texto.contains("gate = \"cargo test\""), "{texto}");
+        assert!(texto.contains("motor = true"), "{texto}");
+        assert_eq!(
+            relay_config::proyecto::leer(proyecto)
+                .expect("la config nueva se lee")
+                .motor,
+            Some(true),
+            "{texto}"
+        );
         assert!(texto.contains("[roles.dev]"), "{texto}");
         assert!(texto.contains("harness = \"opencode\""), "{texto}");
         assert!(texto.contains("modelo = \"m1\""), "{texto}");
 
         let conservada = "skill_min = \"0.10.0\"\ngestion = \"/tmp/otra\"\ngate = \"make check\"\n\
-            \n[roles.dev]\nharness = \"claude\"\nmodelo = \"m2\"\n";
+            motor = true\n\n[roles.dev]\nharness = \"claude\"\nmodelo = \"m2\"\n";
         std::fs::write(proyecto.join(".agent-relay/proyecto.toml"), conservada).expect("escribe");
         let existente = Existente {
             gate: Some("make check".to_string()),
@@ -3761,6 +3876,7 @@ mod pruebas {
             harness_dev: Some("claude".to_string()),
             modelo_dev: Some("m2".to_string()),
             gestion: Some("/tmp/otra".to_string()),
+            motor: Some(true),
         };
         let otra = Respuestas {
             gate: "cargo test".to_string(),
@@ -3778,6 +3894,79 @@ mod pruebas {
         let texto2 =
             std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee2");
         assert_eq!(texto2, conservada);
+    }
+
+    /// SETUP-ENCIENDE-MOTOR point 1: a fresh config is born with
+    /// `motor = true`; in an existing file an undeclared `motor` is
+    /// added as a root key leaving every other line as it was; a
+    /// written `motor = false` is respected untouched, and a
+    /// written `motor = true` is not duplicated.
+    #[test]
+    fn config_existente_agrega_motor_solo_si_falta_y_respeta_false() {
+        // A brand-new project: the created config already declares it.
+        let dir_nuevo = tempfile::tempdir().expect("tempdir");
+        completar_config_minima(
+            dir_nuevo.path(),
+            &Respuestas {
+                gate: "cargo test".to_string(),
+                harness: "opencode".to_string(),
+                modelo: None,
+            },
+            None,
+            &Existente::default(),
+        )
+        .expect("crea la config nueva");
+        assert_eq!(
+            relay_config::proyecto::leer(dir_nuevo.path())
+                .expect("se lee la nueva")
+                .motor,
+            Some(true)
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        let ruta = proyecto.join(".agent-relay/proyecto.toml");
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        let respuestas = Respuestas {
+            gate: "make check".to_string(),
+            harness: "claude".to_string(),
+            modelo: None,
+        };
+        let completa = |texto: &str, esperado: &str| {
+            std::fs::write(&ruta, texto).expect("escribe");
+            let existente = leer_existente(proyecto).expect("lee");
+            completar_config_minima(proyecto, &respuestas, None, &existente).expect("completa");
+            let resultado = std::fs::read_to_string(&ruta).expect("relee");
+            assert_eq!(resultado, esperado);
+            resultado
+        };
+
+        let sin_clave = "gate = \"make check\"\n\n[roles.dev]\nharness = \"claude\"\n";
+        let resultado = completa(
+            sin_clave,
+            "gate = \"make check\"\n\nmotor = true\n[roles.dev]\nharness = \"claude\"\n",
+        );
+        // Every other line stays exactly as it was, in order.
+        let sin_motor: Vec<&str> = resultado.lines().filter(|l| *l != "motor = true").collect();
+        assert_eq!(
+            sin_motor,
+            sin_clave.lines().collect::<Vec<_>>(),
+            "{resultado}"
+        );
+        assert_eq!(
+            relay_config::proyecto::leer(proyecto)
+                .expect("se lee")
+                .motor,
+            Some(true)
+        );
+
+        let con_false =
+            "gate = \"make check\"\nmotor = false\n\n[roles.dev]\nharness = \"claude\"\n";
+        assert_eq!(completa(con_false, con_false), con_false);
+
+        let con_true = "gate = \"make check\"\nmotor = true\n\n[roles.dev]\nharness = \"claude\"\n";
+        let resultado = completa(con_true, con_true);
+        assert_eq!(resultado.matches("motor = true").count(), 1, "{resultado}");
     }
 
     struct Vars(std::collections::HashMap<String, String>);
@@ -3918,6 +4107,7 @@ mod pruebas {
             harness_dev: Some("claude".to_string()),
             modelo_dev: None,
             gestion: None,
+            motor: None,
         };
         let respuestas = Respuestas {
             gate: "make check".to_string(),

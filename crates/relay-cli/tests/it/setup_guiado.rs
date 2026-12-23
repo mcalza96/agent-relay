@@ -297,14 +297,14 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
 }
 
 /// Point 5: an existing config is preserved byte for byte when it
-/// already declares gestion, gate and the dev role.
+/// already declares gestion, gate, `motor = true` and the dev role.
 #[test]
 fn setup_conserva_una_config_existente() {
     let mundo = mundo(true);
     let gestion = mundo.base.join("gestion-custom");
     std::fs::create_dir_all(mundo.repo.join(".agent-relay")).expect("mkdir");
     let config = format!(
-        "skill_min = \"0.10.0\"\ngestion = \"{}\"\ngate = \"make check\"\n\n\
+        "skill_min = \"0.10.0\"\ngestion = \"{}\"\ngate = \"make check\"\nmotor = true\n\n\
          [roles.dev]\nharness = \"opencode\"\nmodelo = \"m-fixed\"\n",
         gestion.to_string_lossy()
     );

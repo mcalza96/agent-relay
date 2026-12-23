@@ -83,6 +83,9 @@ Each application declares itself in two files under `.agent-relay/`:
 | `proyecto.toml` | yes, commit it | everything the flow reads: `gate`, `[roles.*]` (e.g. `[roles.dev] harness = "opencode"`), `[resources.cache]`, `[resources.heavy]`, `[topes]` |
 | `local.toml` | no | this machine's install data (paths, the owner's mailbox) and the machine keys below |
 
+`motor = true` in `proyecto.toml` tells the motor to attend this project and drive each pedido through its states.
+Without it (absent or `motor = false`), the motor ignores the project and its pedidos stay queued, unattended.
+
 `local.toml` wins over `proyecto.toml` for these keys only; any other key that `proyecto.toml` also
 declares is ignored with a warning (`relay generar` refuses it):
 
