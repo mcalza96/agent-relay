@@ -44,24 +44,19 @@ pub fn es_pesado(prefijos: &[String], args: &[String]) -> bool {
     })
 }
 
-/// `[resources] heavy_slots` of `<maquina>/config.toml`, when declared.
-#[must_use]
-pub fn limite_declarado(maquina: &Path) -> Option<usize> {
-    std::fs::read_to_string(maquina.join("config.toml"))
-        .ok()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .and_then(|t| t.get("resources")?.get("heavy_slots")?.as_integer())
-        .and_then(|n| usize::try_from(n).ok())
-        .filter(|n| *n > 0)
-}
-
 /// Machine limit: `[resources] heavy_slots` of `<maquina>/config.toml`,
 /// else half the cores (at least 1). `maquina` is the machine registry dir
 /// ([`relay_core::entorno::agent_relay_dir`]: `AGENT_RELAY_DIR`, else
 /// `~/.agent-relay`).
 #[must_use]
 pub fn limite_maquina(maquina: &Path) -> usize {
-    limite_declarado(maquina).unwrap_or_else(|| {
+    let declarado = std::fs::read_to_string(maquina.join("config.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("resources")?.get("heavy_slots")?.as_integer())
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0);
+    declarado.unwrap_or_else(|| {
         std::thread::available_parallelism()
             .map(|n| n.get() / 2)
             .unwrap_or(1)

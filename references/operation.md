@@ -94,14 +94,14 @@ declares is ignored with a warning (`relay generar` refuses it):
 - `[entorno_dev]` `CARGO_BUILD_JOBS`
 - `[resources.cache]` `dir` and `env` (per variable; never `PATH`, `HOME` or `GATE_*`)
 - `[estado]` `piloto`
-- `[topes]` `barrido_intervalo_s`, `kick_intervalo_s`, `vigia_intervalo_s`, `reglas_entrega_s`
+- `[topes]` `reglas_entrega_s`
 - `[gate_entorno]` `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`: the gate children's caps; only
   `local.toml` may carry this table
 
 Only the main checkout needs the file: its worktrees, the delivery gate and the merge gate read these
 keys from there, per project. Gate phases, JUnit, signature, rules and gate caps come from the commit.
-A variable written inside a gate phase still wins there. With no value anywhere, a machine that sets
-`heavy_slots` gives each gate `cores / heavy_slots` build jobs; otherwise the tool's default applies.
+A variable written inside a gate phase still wins there. With no value
+anywhere, the tool's default applies.
 
 A role or a cache declared only in `local.toml` is invisible to the generated tree and to other
 machines. After editing `proyecto.toml`, run `relay generar <app>` and commit `proyecto.toml`

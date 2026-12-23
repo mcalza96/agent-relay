@@ -3,13 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::git::run as git;
-use relay_core::testkit::home::IsolatedHome;
 use relay_gate::delivery::{
     claves_gate_cambiadas, config_del_arbol, deliver, full, maquina, FullRequest, Outcome, Request,
 };
-use relay_gate::tree::con_entorno_dev;
 use relay_git::arbol::GitCli;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 const PASS: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="a"/></testsuite>"#;
@@ -133,20 +130,4 @@ fn the_gate_keys_are_compared_from_the_commits_alone() {
     let (after, _) = config_del_arbol(&GitCli, &app, &head).unwrap();
     assert_eq!(before, after, "local.toml never reaches the judged config");
     assert!(claves_gate_cambiadas(&before, &after).is_empty());
-}
-
-#[test]
-fn without_any_value_the_build_jobs_come_from_the_machine() {
-    let _home = IsolatedHome::with_one_slot().with_registry_dir();
-    let jobs = |config: &str| {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".agent-relay")).unwrap();
-        std::fs::write(tmp.path().join(".agent-relay/proyecto.toml"), config).unwrap();
-        con_entorno_dev(tmp.path(), &BTreeMap::new()).remove("CARGO_BUILD_JOBS")
-    };
-    let cores = relay_core::dev_limits::machine_cores();
-    let share = relay_core::dev_limits::threads_for(cores, 1).to_string();
-    assert_eq!(jobs("gate = \"x\"\n"), Some(share));
-    let declared = "[entorno_dev]\nCARGO_BUILD_JOBS = \"3\"\n";
-    assert_eq!(jobs(declared).as_deref(), Some("3"));
 }

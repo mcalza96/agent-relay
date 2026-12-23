@@ -16,7 +16,7 @@ use crate::Error;
 
 /// Dotted paths `local.toml` may set over `proyecto.toml`; `*` is one level
 /// and a listed table admits its entries.
-pub const LOCAL_KEYS: [&str; 14] = [
+pub const LOCAL_KEYS: [&str; 11] = [
     "roles.*.harness",
     "roles.*.modelo",
     "roles.*.superficie",
@@ -25,9 +25,6 @@ pub const LOCAL_KEYS: [&str; 14] = [
     "resources.cache.dir",
     "resources.cache.env",
     "estado.piloto",
-    "topes.barrido_intervalo_s",
-    "topes.kick_intervalo_s",
-    "topes.vigia_intervalo_s",
     "topes.reglas_entrega_s",
     "gate_entorno.CARGO_BUILD_JOBS",
     "gate_entorno.NEXTEST_TEST_THREADS",

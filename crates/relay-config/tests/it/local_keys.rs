@@ -10,16 +10,14 @@ const VERSIONED: &str = "gate = \"make gate\"\n\
     modelo_claude = \"repo\"\n\
     [entorno_dev]\nCARGO_BUILD_JOBS = \"4\"\nRUSTC_WRAPPER = \"repo\"\n\
     [estado]\ncaches = [\"target\"]\npiloto = false\n\
-    [topes]\nbarrido_intervalo_s = 1\nkick_intervalo_s = 1\nvigia_intervalo_s = 1\n\
-    reglas_entrega_s = 1\ngate_tope_s = 1\n\
+    [topes]\nreglas_entrega_s = 1\ngate_tope_s = 1\n\
     [firma]\nzonas = [\"a/**\"]\n\
     [[regla]]\nid = \"r\"\nporque = \"p\"\narreglo = \"a\"\ndueno = \"d\"\nticket = \"t\"\nruta = \"x\"\n";
 
 const LISTED: &str = "modelo_claude = \"mine\"\n\
     [entorno_dev]\nCARGO_BUILD_JOBS = \"12\"\n\
     [estado]\npiloto = true\n\
-    [topes]\nbarrido_intervalo_s = 2\nkick_intervalo_s = 3\nvigia_intervalo_s = 4\n\
-    reglas_entrega_s = 5\n\
+    [topes]\nreglas_entrega_s = 5\n\
     [gate_entorno]\nCARGO_BUILD_JOBS = \"9\"\nNEXTEST_TEST_THREADS = \"7\"\n";
 
 fn write(dir: &Path, name: &str, text: &str) {
@@ -56,13 +54,7 @@ fn listed_keys_win_and_the_rest_of_each_table_stays() {
     let estado = c.estado.expect("estado");
     assert_eq!(estado["piloto"], true);
     assert_eq!(estado["caches"][0], "target");
-    let clocks = [
-        c.topes.barrido_intervalo_s,
-        c.topes.kick_intervalo_s,
-        c.topes.vigia_intervalo_s,
-        c.topes.reglas_entrega_s,
-    ];
-    assert_eq!(clocks, [2.0, 3.0, 4.0, 5.0]);
+    assert_eq!(c.topes.reglas_entrega_s, 5.0);
     let gate = c.gate_entorno.expect("gate_entorno");
     assert_eq!(gate.build_jobs.as_deref(), Some("9"));
     assert_eq!(gate.test_threads.as_deref(), Some("7"));
@@ -212,9 +204,6 @@ fn con_local_leaves_what_the_commit_decides() {
     c.entorno_dev = commit.entorno_dev.clone();
     c.estado = commit.estado.clone();
     c.gate_entorno = None;
-    c.topes.barrido_intervalo_s = 1.0;
-    c.topes.kick_intervalo_s = 1.0;
-    c.topes.vigia_intervalo_s = 1.0;
     c.topes.reglas_entrega_s = 1.0;
     assert_eq!(c, commit, "only the listed keys changed");
 }
