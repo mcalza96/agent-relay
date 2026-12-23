@@ -592,6 +592,8 @@ fn update_on_windows_fails_before_writing_and_names_install_ps1() {
     assert_eq!(update::actualizacion_rechazada_para("macos"), None);
 }
 
+// `update` refuses on Windows before it looks at the published release.
+#[cfg(unix)]
 #[test]
 fn update_keeps_installed_when_latest_has_no_package_for_this_system() {
     let tmp = tempfile::tempdir().expect("tempdir");
