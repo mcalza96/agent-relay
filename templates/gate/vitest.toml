@@ -16,15 +16,6 @@ junit = "reports/junit.xml"
 # no cabe en una línea, el comando se mueve a scripts/gate-entrega.sh.
 gate_entrega = "npx vitest related $(git diff --name-only --diff-filter=ACMR $GATE_BASE..$GATE_HEAD -- '*.ts' '*.tsx') --reporter=junit --outputFile=reports/junit.xml tests/siempre/*.test.ts"
 
-# `compartidos`: si el diff toca uno de estos, corre la suite completa y regatea.
-compartidos = [
-  "package.json",
-  "package-lock.json",
-  "tsconfig*.json",
-  "vitest*.config.*",
-  "tests/setup.ts",
-]
-
 # `rojo`: `{tests}` se sustituye por los tests del PR; escribe el MISMO junit
 # para que el conteo no quede null. `tests_glob` decide qué cuenta como test.
 rojo = "npx vitest run {tests} --reporter=junit --outputFile=reports/junit.xml"
@@ -35,8 +26,3 @@ tests_glob = "*.test.ts,*.test.tsx,*.spec.ts,*.spec.tsx,**/*.test.ts,**/*.test.t
 dependencias = ["node_modules"]
 caches = ["tsconfig.tsbuildinfo", ".next/cache"]
 clave = ["package-lock.json"]
-
-# Lo que no se pueda declarar se renuncia aquí con motivo; nada queda sin decir.
-# En este ejemplo las seis capacidades quedan declaradas y la tabla va vacía.
-# p. ej.: resultados = "costos corre su runner"  (NO activar: quita el conteo)
-[gate_sin]

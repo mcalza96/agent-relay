@@ -273,6 +273,40 @@ fn install_check_avisa_gate_sin_gate_entrega_sin_cambiar_el_codigo() {
 }
 
 #[test]
+fn config_show_and_install_check_name_a_retired_key() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home").to_string_lossy().to_string();
+    let env = [("HOME", home.as_str())];
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(repo.join(".agent-relay")).expect("repo");
+    std::fs::write(
+        repo.join(".agent-relay/proyecto.toml"),
+        "compartidos = [\"Cargo.toml\"]\n",
+    )
+    .expect("proyecto.toml");
+    let arg = repo.to_string_lossy().to_string();
+    let adapters = tmp.path().join("adapters").to_string_lossy().to_string();
+    let (code, out, err) = relay(&["config", "show", "--json", &arg], &env);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("retired keys") && err.contains("compartidos"),
+        "{err}"
+    );
+    assert!(!out.contains("compartidos"), "{out}");
+    let install = ["install", arg.as_str(), "--adapters-dir", adapters.as_str()];
+    let (_, _, err) = relay(&install, &env);
+    assert!(
+        !err.contains("retired keys"),
+        "only the check names it: {err}"
+    );
+    let (_, _, err) = relay(&[&install[..], &["--check"]].concat(), &env);
+    assert!(
+        err.contains("retired keys") && err.contains("compartidos"),
+        "{err}"
+    );
+}
+
+#[test]
 fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
     // Un equipo nuevo: `relay install` desde una skill instalada deja el
     // plugin buzon-relay en `.claude/settings.local.json` (rutas de esta

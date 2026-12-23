@@ -278,15 +278,17 @@ pub(crate) fn install_cli(args: &[String]) -> i32 {
     // AVISO-SIN-GATE-ENTREGA: `--check` revisa el proyecto; si declara
     // `gate` sin `gate_entrega` se avisa en stderr sin tocar el código
     // de salida (la función única decide y arma el texto).
-    let aviso = if tiene(args, "--check") {
-        relay_config::leer(&repo)
+    // The retired keys the project still declares go the same way.
+    if tiene(args, "--check") {
+        let sin_entrega = relay_config::leer(&repo)
             .ok()
-            .and_then(|config| relay_config::aviso_sin_gate_entrega(&config))
-    } else {
-        None
-    };
-    if let Some(aviso) = aviso {
-        eprintln!("{aviso}");
+            .and_then(|config| relay_config::aviso_sin_gate_entrega(&config));
+        for aviso in sin_entrega
+            .into_iter()
+            .chain(relay_config::retired_notice(&repo))
+        {
+            eprintln!("{aviso}");
+        }
     }
     let crudo = match modo_crudo(args, &repo) {
         Ok(crudo) => crudo,

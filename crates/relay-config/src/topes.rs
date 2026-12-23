@@ -45,55 +45,26 @@ pub fn disco_min_gb_en(dir: Option<&Path>) -> f64 {
 #[derive(Debug, Clone, PartialEq, JsonSchema)]
 pub struct Topes {
     pub ocupada_frescura_s: f64,
-    pub idle_s: f64,
-    pub stale_s: f64,
-    pub recent_ms: f64,
     pub job_tope_ms: f64,
-    pub inactividad_min: f64,
-    pub bloqueo_stale_min: f64,
     pub detenido_min: f64,
-    pub pausa_idle_s: f64,
-    pub pausa_alerta_s: f64,
-    pub gracia_cierre_min: f64,
     pub gate_tope_s: f64,
     pub reglas_entrega_s: f64,
     pub aviso_ventana_s: f64,
     pub ventana_wake_s: f64,
-    pub ticket_p90_s: f64,
-    pub gate_p90_s: f64,
-    pub cita_minima: f64,
-    pub activos_min: f64,
-    pub dp_stop_min: f64,
-    pub dp_po_tecnica_min: f64,
-    pub dp_enjambre_min: f64,
     pub dp_atasco_min: f64,
-    pub dp_atasco_wakes: f64,
     pub dp_turno_sin_tokens_s: f64,
     pub busy_largo_min: f64,
     pub po_espera_min: f64,
-    pub cupo_ocioso_min: f64,
     pub dp_tope_reenvios: f64,
     pub dp_aviso_max_mensajes: f64,
     pub dp_aviso_max_chars: f64,
     pub pm_compactar_tokens: f64,
-    pub al_dueno_min: f64,
-    pub main_rojo_min: f64,
-    pub frontera_lineas: f64,
-    pub caza_max_dia: f64,
-    pub delta_max_filas: f64,
     pub pt_fallos_max: f64,
     pub pt_test_max_s: f64,
-    pub vigia_intervalo_s: f64,
-    pub vigia_corte_gracia_s: f64,
-    pub vigia_huella_mb: f64,
-    pub aviso_pm_sin_leer_min: f64,
     pub pm_vivo_min: f64,
-    pub vigia_lento_s: f64,
     /// Minutes of model silence before the watcher's one notice of the
     /// stretch (DEV-VIDA-INTENTO point 1): silence never interrupts.
     pub vigia_silencio_modelo_min: f64,
-    pub barrido_intervalo_s: f64,
-    pub kick_intervalo_s: f64,
     pub gate_disco_min_gb: f64,
     /// Hours before an orphan build dir in temp goes (`tmp_huerfano_h`):
     /// machine config key, default below. Renamed from the key so the
@@ -102,8 +73,6 @@ pub struct Topes {
     pub tmp_orphan_h: f64,
     pub relay_procesos_alarma: f64,
     pub pr_quieta_min: f64,
-    /// Merged PRs shown per project in the panel efficiency block.
-    pub panel_prs_n: f64,
     /// Grace after a delivery before an idle, still-live dev is stopped
     /// (DEV-VIDA-INTENTO point 2), in seconds.
     pub cierre_entrega_s: f64,
@@ -118,58 +87,28 @@ impl Default for Topes {
     fn default() -> Self {
         Self {
             ocupada_frescura_s: 900.0,
-            idle_s: 1200.0,
-            stale_s: 43200.0,
-            recent_ms: 1800000.0,
             job_tope_ms: 1800000.0,
-            inactividad_min: 60.0,
-            bloqueo_stale_min: 10.0,
             detenido_min: 30.0,
-            pausa_idle_s: 300.0,
-            pausa_alerta_s: 900.0,
-            gracia_cierre_min: 30.0,
             gate_tope_s: 900.0,
             reglas_entrega_s: 120.0,
             aviso_ventana_s: 120.0,
             ventana_wake_s: 300.0,
-            ticket_p90_s: 0.0,
-            gate_p90_s: 0.0,
-            cita_minima: 20.0,
-            activos_min: 10.0,
-            dp_stop_min: 30.0,
-            dp_po_tecnica_min: 60.0,
-            dp_enjambre_min: 10.0,
             dp_atasco_min: 15.0,
-            dp_atasco_wakes: 3.0,
             dp_turno_sin_tokens_s: 300.0,
             busy_largo_min: 20.0,
             po_espera_min: 10.0,
-            cupo_ocioso_min: 10.0,
             dp_tope_reenvios: 5.0,
             dp_aviso_max_mensajes: 10.0,
             dp_aviso_max_chars: 8000.0,
             pm_compactar_tokens: 120000.0,
-            al_dueno_min: 10.0,
-            main_rojo_min: 10.0,
-            frontera_lineas: 0.0,
-            caza_max_dia: 1.0,
-            delta_max_filas: 200.0,
             pt_fallos_max: 0.0,
             pt_test_max_s: 10.0,
-            vigia_intervalo_s: 60.0,
-            vigia_corte_gracia_s: 300.0,
-            vigia_huella_mb: 2048.0,
-            aviso_pm_sin_leer_min: 30.0,
             pm_vivo_min: 10.0,
-            vigia_lento_s: 2.0,
             vigia_silencio_modelo_min: 10.0,
-            barrido_intervalo_s: 120.0,
-            kick_intervalo_s: 300.0,
             gate_disco_min_gb: 20.0,
             tmp_orphan_h: 6.0,
             relay_procesos_alarma: 200.0,
             pr_quieta_min: 30.0,
-            panel_prs_n: 10.0,
             cierre_entrega_s: 120.0,
             intento_tope_s: 21600.0,
         }
@@ -179,58 +118,28 @@ impl Default for Topes {
 /// Claves conocidas de `[topes]`: lo que no está aquí es desconocido (M-56).
 pub const CLAVES: &[&str] = &[
     "ocupada_frescura_s",
-    "idle_s",
-    "stale_s",
-    "recent_ms",
     "job_tope_ms",
-    "inactividad_min",
-    "bloqueo_stale_min",
     "detenido_min",
-    "pausa_idle_s",
-    "pausa_alerta_s",
-    "gracia_cierre_min",
     "gate_tope_s",
     "reglas_entrega_s",
     "aviso_ventana_s",
     "ventana_wake_s",
-    "ticket_p90_s",
-    "gate_p90_s",
-    "cita_minima",
-    "activos_min",
-    "dp_stop_min",
-    "dp_po_tecnica_min",
-    "dp_enjambre_min",
     "dp_atasco_min",
-    "dp_atasco_wakes",
     "dp_turno_sin_tokens_s",
     "busy_largo_min",
     "po_espera_min",
-    "cupo_ocioso_min",
     "dp_tope_reenvios",
     "dp_aviso_max_mensajes",
     "dp_aviso_max_chars",
     "pm_compactar_tokens",
-    "al_dueno_min",
-    "main_rojo_min",
-    "frontera_lineas",
-    "caza_max_dia",
-    "delta_max_filas",
     "pt_fallos_max",
     "pt_test_max_s",
-    "vigia_intervalo_s",
-    "vigia_corte_gracia_s",
-    "vigia_huella_mb",
-    "aviso_pm_sin_leer_min",
     "pm_vivo_min",
-    "vigia_lento_s",
     "vigia_silencio_modelo_min",
-    "barrido_intervalo_s",
-    "kick_intervalo_s",
     "gate_disco_min_gb",
     "tmp_huerfano_h",
     "relay_procesos_alarma",
     "pr_quieta_min",
-    "panel_prs_n",
     "cierre_entrega_s",
     "intento_tope_s",
 ];
@@ -265,53 +174,24 @@ impl<'de> Deserialize<'de> for Topes {
         let mut mapa = HashMap::<String, toml::Value>::deserialize(deserializador)?;
         let mut salida = Self::default();
         tope!(mapa, salida, ocupada_frescura_s);
-        tope!(mapa, salida, idle_s);
-        tope!(mapa, salida, stale_s);
-        tope!(mapa, salida, recent_ms);
         tope!(mapa, salida, job_tope_ms);
-        tope!(mapa, salida, inactividad_min);
-        tope!(mapa, salida, bloqueo_stale_min);
         tope!(mapa, salida, detenido_min);
-        tope!(mapa, salida, pausa_idle_s);
-        tope!(mapa, salida, pausa_alerta_s);
-        tope!(mapa, salida, gracia_cierre_min);
         tope!(mapa, salida, gate_tope_s);
         tope!(mapa, salida, reglas_entrega_s);
         tope!(mapa, salida, aviso_ventana_s);
         tope!(mapa, salida, ventana_wake_s);
-        tope!(mapa, salida, ticket_p90_s);
-        tope!(mapa, salida, gate_p90_s);
-        tope!(mapa, salida, cita_minima);
-        tope!(mapa, salida, activos_min);
-        tope!(mapa, salida, dp_stop_min);
-        tope!(mapa, salida, dp_po_tecnica_min);
-        tope!(mapa, salida, dp_enjambre_min);
         tope!(mapa, salida, dp_atasco_min);
-        tope!(mapa, salida, dp_atasco_wakes);
         tope!(mapa, salida, dp_turno_sin_tokens_s);
         tope!(mapa, salida, busy_largo_min);
         tope!(mapa, salida, po_espera_min);
-        tope!(mapa, salida, cupo_ocioso_min);
         tope!(mapa, salida, dp_tope_reenvios);
         tope!(mapa, salida, dp_aviso_max_mensajes);
         tope!(mapa, salida, dp_aviso_max_chars);
         tope!(mapa, salida, pm_compactar_tokens);
-        tope!(mapa, salida, al_dueno_min);
-        tope!(mapa, salida, main_rojo_min);
-        tope!(mapa, salida, frontera_lineas);
-        tope!(mapa, salida, caza_max_dia);
-        tope!(mapa, salida, delta_max_filas);
         tope!(mapa, salida, pt_fallos_max);
         tope!(mapa, salida, pt_test_max_s);
-        tope!(mapa, salida, vigia_intervalo_s);
-        tope!(mapa, salida, vigia_corte_gracia_s);
-        tope!(mapa, salida, vigia_huella_mb);
-        tope!(mapa, salida, aviso_pm_sin_leer_min);
         tope!(mapa, salida, pm_vivo_min);
-        tope!(mapa, salida, vigia_lento_s);
         tope!(mapa, salida, vigia_silencio_modelo_min);
-        tope!(mapa, salida, barrido_intervalo_s);
-        tope!(mapa, salida, kick_intervalo_s);
         tope!(mapa, salida, gate_disco_min_gb);
         // The field is renamed to English, so the macro's `stringify!`
         // would look up the wrong key; this arm reads the wire key.
@@ -323,7 +203,6 @@ impl<'de> Deserialize<'de> for Topes {
         }
         tope!(mapa, salida, relay_procesos_alarma);
         tope!(mapa, salida, pr_quieta_min);
-        tope!(mapa, salida, panel_prs_n);
         tope!(mapa, salida, cierre_entrega_s);
         tope!(mapa, salida, intento_tope_s);
         if let Some(clave) = mapa.keys().next() {
@@ -341,7 +220,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 55)?;
+        let mut estado = salida.serialize_struct("Topes", 25)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -353,53 +232,24 @@ impl Serialize for Topes {
             }};
         }
         campo!(ocupada_frescura_s);
-        campo!(idle_s);
-        campo!(stale_s);
-        campo!(recent_ms);
         campo!(job_tope_ms);
-        campo!(inactividad_min);
-        campo!(bloqueo_stale_min);
         campo!(detenido_min);
-        campo!(pausa_idle_s);
-        campo!(pausa_alerta_s);
-        campo!(gracia_cierre_min);
         campo!(gate_tope_s);
         campo!(reglas_entrega_s);
         campo!(aviso_ventana_s);
         campo!(ventana_wake_s);
-        campo!(ticket_p90_s);
-        campo!(gate_p90_s);
-        campo!(cita_minima);
-        campo!(activos_min);
-        campo!(dp_stop_min);
-        campo!(dp_po_tecnica_min);
-        campo!(dp_enjambre_min);
         campo!(dp_atasco_min);
-        campo!(dp_atasco_wakes);
         campo!(dp_turno_sin_tokens_s);
         campo!(busy_largo_min);
         campo!(po_espera_min);
-        campo!(cupo_ocioso_min);
         campo!(dp_tope_reenvios);
         campo!(dp_aviso_max_mensajes);
         campo!(dp_aviso_max_chars);
         campo!(pm_compactar_tokens);
-        campo!(al_dueno_min);
-        campo!(main_rojo_min);
-        campo!(frontera_lineas);
-        campo!(caza_max_dia);
-        campo!(delta_max_filas);
         campo!(pt_fallos_max);
         campo!(pt_test_max_s);
-        campo!(vigia_intervalo_s);
-        campo!(vigia_corte_gracia_s);
-        campo!(vigia_huella_mb);
-        campo!(aviso_pm_sin_leer_min);
         campo!(pm_vivo_min);
-        campo!(vigia_lento_s);
         campo!(vigia_silencio_modelo_min);
-        campo!(barrido_intervalo_s);
-        campo!(kick_intervalo_s);
         campo!(gate_disco_min_gb);
         // Renamed field: emit under the config key, like the rest.
         {
@@ -412,7 +262,6 @@ impl Serialize for Topes {
         }
         campo!(relay_procesos_alarma);
         campo!(pr_quieta_min);
-        campo!(panel_prs_n);
         campo!(cierre_entrega_s);
         campo!(intento_tope_s);
         estado.end()

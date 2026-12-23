@@ -17,16 +17,18 @@ pub mod local;
 pub mod pesado;
 pub mod proyecto;
 pub mod registro;
+pub mod retired;
 pub mod roles;
 pub mod rutas;
 pub mod topes;
 
 pub use proyecto::{
     aviso_sin_gate_entrega, leer, leer_estricto, leer_tolerante, project_requires_transitions,
-    DevLimitsCfg, EntregaCfg, FuenteCfg, HeavyResources, LoteCfg, MapaCfg, MapasCfg,
-    ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor,
+    DevLimitsCfg, EntregaCfg, FuenteCfg, HeavyResources, MapaCfg, MapasCfg, ProyectoConfig,
+    ResourcesCfg, StrOLista, UiValor,
 };
 pub use registro::{leer_registro, registrar_proyecto, EntradaRegistro, Pausado, Registro};
+pub use retired::retired_notice;
 pub use roles::{
     es_alias_de_rol, es_nombre_po, exigir, harness, modelo, puede, RolEntrada, ACCIONES,
 };

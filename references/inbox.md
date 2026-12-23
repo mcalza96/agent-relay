@@ -112,8 +112,7 @@ It moves and never deletes; whoever commits a `STATUS.md` or focus file commits 
   `po` role (`claude` in today's config), so nothing breaks. The code never
   falls back to the technical buzón.
 - `check` warns the assistant when an `[al-dueño]` goes more than 10 min
-  (`al_dueno_min` in `umbrales.json`) without a `[decisión-dueño]` citing its
-  M-NNN. One notice per message.
+  without a `[decisión-dueño]` citing its M-NNN. One notice per message.
 - When the assistant wakes on an `[al-dueño]`, the wake carries the explicit
   instruction: take the question to the owner now through its harness direct
   channel, with the M-NNN and the options. The core only sets the priority and
