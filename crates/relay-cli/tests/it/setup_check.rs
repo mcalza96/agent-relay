@@ -243,7 +243,8 @@ fn foto(raiz: &Path) -> BTreeMap<String, Vec<u8>> {
 /// `origin/main` exists without any network): the state the
 /// `config-committed` row demands of every versioned file.
 fn subir(mundo: &Mundo) {
-    let o = git(mundo, &["push", "origin", "main"]);
+    // --force: the shared bare primitive already carries a seed `main`.
+    let o = git(mundo, &["push", "--force", "origin", "main"]);
     assert!(o.status.success(), "git push: {}", texto(&o));
 }
 
@@ -282,12 +283,8 @@ fn completar(mundo: &Mundo, con_remoto: bool) {
     // back from it. With `con_remoto`, `origin` keeps the github.com
     // URL (so the github-remote row can be ready) and an
     // `url.insteadOf` rewrite sends the push to the bare repo.
-    let bare = mundo.base.join("origin.git");
-    let o = std::process::Command::new(git_real())
-        .args(["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()])
-        .output()
-        .expect("git init bare");
-    assert!(o.status.success(), "bare origin: {}", texto(&o));
+    let (bare, _clon) =
+        relay_core::testkit::repo::git::with_remote(&mundo.base, "app").expect("bare origin");
     if con_remoto {
         let o = git(
             mundo,
