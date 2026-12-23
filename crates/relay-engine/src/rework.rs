@@ -856,9 +856,54 @@ pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
     }
 }
 
+/// What a pending return needs, decided without writing anything: the
+/// pure reading of [`paso`], shared with [`devuelto_con_rework_en_camino`]
+/// so the launch never invents a second answer for the same return.
+enum Destino {
+    /// Nothing to do: not a return, no cause, main's own red, an own PR.
+    Ignorado,
+    /// Already parked for the supervisor.
+    YaEscalado,
+    /// Past the caps: [`paso`] escalates it.
+    Escalar {
+        pid: PedidoId,
+        ronda: usize,
+        motivo: String,
+    },
+    /// A new attempt is due.
+    Relanzar(Box<Relanzamiento>),
+}
+
+/// Whether the order's `Devuelto` is on its way to a new attempt (or to
+/// the escalation that parks it): the motor will move it, so its ticket
+/// is not free while the rework is armed. A return nobody relaunches —
+/// no cause, main's own red, an own PR, or one without the data to arm
+/// it — answers `false` and never holds the ticket.
+#[must_use]
+pub fn devuelto_con_rework_en_camino(root: &Path, pedido: &str) -> bool {
+    matches!(
+        destino(root, pedido),
+        Ok(Destino::Relanzar(_) | Destino::Escalar { .. })
+    )
+}
+
 /// Reads the pending return and answers what needs no new attempt: nothing
 /// to do, or the escalation past the caps.
 fn paso(root: &Path, pedido: &str) -> Result<Paso, String> {
+    match destino(root, pedido)? {
+        Destino::Ignorado => Ok(Paso::Hecho(Obra::Ignorado)),
+        Destino::YaEscalado => Ok(Paso::Hecho(Obra::Escalado)),
+        Destino::Escalar { pid, ronda, motivo } => {
+            escalar(root, &pid, ronda, &motivo)?;
+            Ok(Paso::Hecho(Obra::Escalado))
+        }
+        Destino::Relanzar(r) => Ok(Paso::Relanzar(r)),
+    }
+}
+
+/// The decision of [`paso`] without its write: an order past the caps
+/// comes back [`Destino::Escalar`] and only [`paso`] registers it.
+fn destino(root: &Path, pedido: &str) -> Result<Destino, String> {
     let pid = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
     let actual = {
         let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
@@ -866,19 +911,17 @@ fn paso(root: &Path, pedido: &str) -> Result<Paso, String> {
     };
     match actual.as_ref().map(relay_core::estado::Pedido::estado) {
         Some(relay_core::estado::Estado::Devuelto) => {}
-        Some(relay_core::estado::Estado::Escalated { .. }) => {
-            return Ok(Paso::Hecho(Obra::Escalado))
-        }
-        _ => return Ok(Paso::Hecho(Obra::Ignorado)),
+        Some(relay_core::estado::Estado::Escalated { .. }) => return Ok(Destino::YaEscalado),
+        _ => return Ok(Destino::Ignorado),
     }
     let Some(retorno) = retorno(root, pedido)? else {
-        return Ok(Paso::Hecho(Obra::Ignorado));
+        return Ok(Destino::Ignorado);
     };
     // Main's own red never reaches the dev: the one reaction may re-queue
     // it, this rework does not relaunch for it.
     if let Retorno::MergeRed(r) = &retorno {
         if r.heredado {
-            return Ok(Paso::Hecho(Obra::Ignorado));
+            return Ok(Destino::Ignorado);
         }
     }
     let ronda = ronda(root, pedido)?;
@@ -906,17 +949,16 @@ fn paso(root: &Path, pedido: &str) -> Result<Paso, String> {
         } else {
             retorno.motivo()
         };
-        escalar(root, &pid, ronda, &motivo)?;
-        return Ok(Paso::Hecho(Obra::Escalado));
+        return Ok(Destino::Escalar { pid, ronda, motivo });
     }
     let d = datos(root, pedido)?;
     if d.propio {
         // An own PR (the PO's) has no dev to relaunch: its next attempt is
         // created when the head changes (`pedido_propio`), so the return is
         // recorded and nothing is re-launched here.
-        return Ok(Paso::Hecho(Obra::Ignorado));
+        return Ok(Destino::Ignorado);
     }
-    Ok(Paso::Relanzar(Box::new(Relanzamiento {
+    Ok(Destino::Relanzar(Box::new(Relanzamiento {
         pid,
         datos: d,
         retorno,

@@ -95,6 +95,38 @@ fn fila(root: &Path, id: &str) -> Value {
     docs.get(id).cloned().flatten().unwrap()
 }
 
+/// Seeds a returned, escalated order: `superseded` receipt, a launch-log
+/// row and the stored projection `Escalated` — the state the receipt does
+/// not count and the machine still waits on.
+fn sembrar_escalado(m: &Mundo, id: &str) {
+    use std::io::Write as _;
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(m.root.join(".lanzar/log"))
+        .unwrap();
+    writeln!(
+        log,
+        "{}",
+        json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": m.project, "session": "ses-1"})
+    )
+    .unwrap();
+    std::fs::write(
+        m.root.join(format!(".lanzar/{id}.delivery")),
+        json!({"id": id, "ticket": "T-1", "status": "superseded", "session": "ses-1"}).to_string(),
+    )
+    .unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let pedido: relay_core::estado::Pedido = serde_json::from_value(json!({
+        "id": id, "ticket": "T-1", "rama": format!("dev/{id}"), "pr": null,
+        "intentos": [], "estado": {"Escalated": {"class": "rework_not_converging"}},
+    }))
+    .unwrap();
+    let tx = base.transaction().unwrap();
+    relay_log::proyeccion::guardar(&tx, &pedido, "2026-12-22T00:00:00Z").unwrap();
+    tx.commit().unwrap();
+}
+
 #[test]
 fn writes_the_request_with_its_id_and_fields() {
     let m = mundo();
@@ -143,6 +175,30 @@ fn an_open_request_refuses_a_second_one() {
         "{err}"
     );
     assert_eq!(cola(&m.root, ".json").len(), 1);
+}
+
+/// An escalated order holds its ticket: a plain launch refuses naming
+/// `relay resolve`; with `--retry` the launch proceeds as before.
+#[test]
+fn an_escalated_order_blocks_without_retry_and_names_resolve() {
+    let m = mundo();
+    let id = "T-1--PM-x--20261220000000-1";
+    sembrar_escalado(&m, id);
+    assert_eq!(
+        abierto_sin(&m.root, "T-1", false, &Caido, None),
+        Some(id.to_string())
+    );
+    assert_eq!(abierto_sin(&m.root, "T-1", true, &Caido, None), None);
+    let p = m.prompt.to_str().unwrap();
+    let err = encolar(&pedido(&m, p, false, None), &Caido).unwrap_err();
+    assert!(
+        err.contains("relay resolve") && err.contains(id),
+        "sin --retry nombra resolve y el pedido: {err}"
+    );
+    assert!(cola(&m.root, ".json").is_empty(), "nada se encoló");
+    let nuevo = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap();
+    assert_ne!(nuevo, id, "con --retry nace el pedido nuevo: {nuevo}");
+    assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
 }
 
 #[test]

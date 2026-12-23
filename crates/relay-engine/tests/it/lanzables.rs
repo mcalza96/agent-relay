@@ -413,3 +413,89 @@ fn semilla_e_hijo_fuera_de_orden_frenan_con_su_motivo() {
         )
     );
 }
+
+/// Guarda la proyección de `id` en `estado` (JSON del enum del núcleo).
+fn sembrar_proyeccion(root: &Path, id: &str, estado: serde_json::Value) {
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let pedido: relay_core::estado::Pedido = serde_json::from_value(serde_json::json!({
+        "id": id, "ticket": "T-1", "rama": format!("dev/{id}"), "pr": null,
+        "intentos": [], "estado": estado,
+    }))
+    .unwrap();
+    let tx = base.transaction().unwrap();
+    relay_log::proyeccion::guardar(&tx, &pedido, "2026-12-22T00:00:00Z").unwrap();
+    tx.commit().unwrap();
+}
+
+/// Un pedido escalado retiene su ticket aunque su recibo lea `superseded`:
+/// `lanzables` lo muestra abierto con su id y, tras descartarlo, el
+/// ticket vuelve a ser lanzable.
+#[test]
+fn un_pedido_escalado_retiene_su_ticket_hasta_descartar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gestion = tmp.path().join("gestion");
+    let epic = gestion.join("epic-x");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::write(
+        epic.join("STATUS.md"),
+        "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+         |---|---|---|---|---|---|---|\n\
+         | T-1 | pm/a |  | pending |  |  |  |\n",
+    )
+    .unwrap();
+    std::fs::write(
+        epic.join("tickets").join("T-1.md"),
+        "# T-1\n\n## Files\n\n- `src/x.py`\n",
+    )
+    .unwrap();
+    let id = "T-1--PM-x--20261220000000-1";
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!(
+            "{}\n",
+            serde_json::json!({"id": id, "ticket": "T-1", "pm": "PM-x", "session": "ses-1"})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(format!(".lanzar/{id}.delivery")),
+        serde_json::json!({"id": id, "ticket": "T-1", "status": "superseded", "session": "ses-1"})
+            .to_string(),
+    )
+    .unwrap();
+    sembrar_proyeccion(
+        &root,
+        id,
+        serde_json::json!({"Escalated": {"class": "rework_not_converging"}}),
+    );
+    let entrada = relay_engine::proyeccion::Entrada {
+        gestion: &gestion,
+        casa: None,
+        ahora_min: None,
+        estados: None,
+    };
+    let motivo = |e: &relay_engine::proyeccion::Entrada| {
+        evaluar(&relay_engine::proyeccion::leer(e, &DiffsFijos))
+            .into_iter()
+            .find(|f| f.ticket == "T-1")
+            .map(|f| f.motivo)
+            .expect("la fila de T-1")
+    };
+    assert_eq!(
+        motivo(&entrada).as_deref(),
+        Some(format!("pedido abierto: {id}").as_str()),
+        "escalado: el ticket no se lanza de nuevo"
+    );
+    // Tras `resolve discard` la proyección sale de `Escalated` y el
+    // ticket vuelve a ser lanzable.
+    sembrar_proyeccion(&root, id, serde_json::json!("Descartado"));
+    std::fs::write(
+        root.join(format!(".lanzar/{id}.delivery")),
+        serde_json::json!({"id": id, "ticket": "T-1", "status": "discarded", "session": "ses-1"})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(motivo(&entrada), None, "descartado: el ticket se libera");
+}

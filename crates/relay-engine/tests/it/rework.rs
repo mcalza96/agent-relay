@@ -774,6 +774,70 @@ fn un_devuelto_sin_causa_no_entra_al_rework() {
     assert!(cola(&c).is_empty(), "{:?}", cola(&c));
 }
 
+/// Puerto nulo para preguntar por el pedido abierto sin sesiones.
+struct SinPuerto;
+impl relay_engine::lanzador::encolar::Puerto for SinPuerto {
+    fn corriendo(&self, _: &Value) -> Option<bool> {
+        None
+    }
+    fn estado(&self, _: &str) -> Option<&'static str> {
+        None
+    }
+    fn turno_ok(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// Entre `Devuelto` y `Reintentado`, con el rework en camino, el ticket
+/// ya tiene pedido abierto: ni un lanzamiento a mano ni el automático
+/// cuelan otro. Un `Devuelto` que nadie va a relanzar (sin causa) no
+/// retiene el ticket.
+#[test]
+fn entre_devuelto_y_reintentado_el_ticket_no_se_lanza_dos_veces() {
+    use relay_engine::lanzador::encolar::abierto_sin;
+    let c = caso();
+    en_cola_de_merge(&c);
+    revisado(&c, "inverso", 2, 2);
+    devuelto(&c, Some(ReturnCause::Review), &motivo_revision());
+    assert_eq!(estado(&c), "Devuelto");
+    assert!(relay_engine::rework::devuelto_con_rework_en_camino(
+        &c.root, "T-1"
+    ));
+    assert_eq!(
+        abierto_sin(&c.root, "T", false, &SinPuerto, None),
+        Some("T-1".to_string()),
+        "con el rework en camino, un lanzamiento sin --retry se rechaza"
+    );
+    assert_eq!(
+        abierto_sin(&c.root, "T", true, &SinPuerto, None),
+        None,
+        "con --retry sigue el camino de hoy"
+    );
+    // Y el rework mismo, cuando el motor lo arma, deja un solo vivo.
+    assert!(matches!(
+        tras_devuelto(&c.root, "T-1").unwrap(),
+        Obra::Relanzado { .. }
+    ));
+    assert_eq!(
+        abierto_sin(&c.root, "T", false, &SinPuerto, None),
+        Some("T-1".to_string())
+    );
+
+    let c = caso();
+    en_cola_de_merge(&c);
+    devuelto(&c, None, "el gate de merge quedó rojo");
+    assert_eq!(estado(&c), "Devuelto");
+    assert!(!relay_engine::rework::devuelto_con_rework_en_camino(
+        &c.root, "T-1"
+    ));
+    assert_eq!(
+        abierto_sin(&c.root, "T", true, &SinPuerto, None),
+        None,
+        "un devuelto que nadie relanza no bloquea su ticket para siempre: \
+         sin rework en camino, el --retry de hoy lo libera"
+    );
+}
+
 /// (e) `Devuelto{supervisor}` (la salida de `resolve return`) también relanza,
 /// y el prompt lleva el motivo del supervisor.
 #[test]
