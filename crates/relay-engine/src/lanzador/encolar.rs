@@ -7,9 +7,10 @@ use crate::lanzador::encolar_reglas::validar;
 use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
 use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::vida::{estado, Observado};
-use relay_engine_base::vida_lecturas::{en_cola, en_gate, firmado, procesados};
+use relay_engine_base::vida_lecturas::{procesados, Lecturas};
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What enqueuing asks of the harness.
@@ -112,20 +113,85 @@ fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
     None
 }
 
-/// The motor state of one entry (`store.estado_recibo`).
-pub fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
-    let gestion = root.parent().unwrap_or(root).to_path_buf();
+/// The sources [`estado_de`] decides over, read once for a whole pass
+/// (LANZAR-SIN-RECORRER-TODO): the queue/gate/signatures read
+/// ([`Lecturas`]), the processed sessions, one connection for the receipts
+/// and the launch-log ids as a set. Building it is the only reading; the
+/// decision itself never touches the disk beyond the receipt lookup
+/// through that connection. When the event base file exists but does not
+/// open, [`Fuentes::error_base`] names it (the connection stays `None`,
+/// so a legacy-file fallback still answers for direct callers;
+/// `lanzar_auto` refuses the pass instead).
+pub struct Fuentes {
+    root: PathBuf,
+    lecturas: Lecturas,
+    procesados: BTreeSet<String>,
+    base: Option<rusqlite::Connection>,
+    ids: BTreeSet<String>,
+    error_base: Option<String>,
+}
+
+impl Fuentes {
+    /// Reads every source of `root` once; `ids` is the launch-log id set.
+    #[must_use]
+    pub fn leer(root: &Path, ids: BTreeSet<String>) -> Self {
+        let ruta = relay_log::ruta_db(root);
+        let (base, error_base) = if !ruta.is_file() {
+            (None, None)
+        } else {
+            match relay_log::conectar(&ruta) {
+                Ok(base) => (Some(base), None),
+                Err(error) => (
+                    None,
+                    Some(format!(
+                        "base de eventos {} no abre: {error}",
+                        ruta.display()
+                    )),
+                ),
+            }
+        };
+        Self {
+            root: root.to_path_buf(),
+            lecturas: Lecturas::leer(root),
+            procesados: procesados(root),
+            base,
+            ids,
+            error_base,
+        }
+    }
+
+    /// [`Fuentes::leer`] with the id set taken from a launch `log`.
+    #[must_use]
+    pub fn desde_log(root: &Path, log: &[Value]) -> Self {
+        let ids = log
+            .iter()
+            .filter_map(|e| s(e, "id").map(str::to_string))
+            .collect();
+        Self::leer(root, ids)
+    }
+
+    /// Why the event base does not open, when its file exists.
+    #[must_use]
+    pub fn error_base(&self) -> Option<&str> {
+        self.error_base.as_deref()
+    }
+}
+
+/// The motor state of one entry (`store.estado_recibo`) over sources
+/// already read ([`Fuentes`]): one decision function, no re-reading copy.
+pub fn estado_de(e: &Value, fuentes: &Fuentes, p: &dyn Puerto) -> String {
     let (pid, ticket) = (s(e, "id"), s(e, "ticket"));
-    // Shared reader (row first, legacy gaps inside relay-log).
-    let recibo = pid.and_then(|x| relay_engine_base::receipt_base::show(root, x));
-    let hechos = procesados(root);
+    // Shared reader over the caller's one connection (row first, legacy
+    // gaps inside relay-log).
+    let recibo =
+        pid.and_then(|x| relay_log::receipt_at_en(fuentes.base.as_ref(), &fuentes.root, x));
     let o = Observado {
         recibo: recibo.as_ref(),
-        en_cola: &|| en_cola(root, pid, ticket),
-        lanzado: &|| pid.is_some_and(|x| log_ids.iter().any(|i| i == x)),
-        en_gate: &|| en_gate(&gestion, pid, ticket),
-        procesado: &|sid| hechos.contains(sid),
-        firmado: &|pr| firmado(&gestion, pr),
+        en_cola: &|| fuentes.lecturas.en_cola(pid, ticket),
+        lanzado: &|| pid.is_some_and(|x| fuentes.ids.contains(x)),
+        en_gate: &|| fuentes.lecturas.en_gate(pid, ticket),
+        procesado: &|sid| fuentes.procesados.contains(sid),
+        firmado: &|pr| fuentes.lecturas.firmado(pr),
         corriendo: &|| p.corriendo(e),
         nacio_muerta: &|| p.nacio_muerta(e),
     };
@@ -166,10 +232,9 @@ pub fn abierto_sin(
     excluir: Option<&str>,
 ) -> Option<String> {
     let log = relay_log::launches_at(root);
-    let ids: Vec<String> = log
-        .iter()
-        .filter_map(|e| s(e, "id").map(str::to_string))
-        .collect();
+    // Fresh sources on every call: under `encolar`'s launch lock this
+    // never reuses a snapshot taken earlier in the pass (LANZAR-SIN-RECORRER-TODO 3).
+    let fuentes = Fuentes::desde_log(root, &log);
     let sufijos: &[&str] = if retry {
         &[".json", ".json.claim"]
     } else {
@@ -184,7 +249,7 @@ pub fn abierto_sin(
         .map(|(r, v)| EntradaCola {
             id: id_de(r, v),
             ticket: Some(ticket.into()),
-            estado: estado_de(root, v, &ids, p),
+            estado: estado_de(v, &fuentes, p),
         })
         .collect();
     let resueltos: Vec<EntradaCola> = log
@@ -194,7 +259,7 @@ pub fn abierto_sin(
         .map(|e| EntradaCola {
             id: s(e, "id").unwrap_or("").into(),
             ticket: Some(ticket.into()),
-            estado: estado_de(root, e, &ids, p),
+            estado: estado_de(e, &fuentes, p),
         })
         .collect();
     if let Some(id) = pedido_abierto(&cola, &resueltos, ticket, retry) {
