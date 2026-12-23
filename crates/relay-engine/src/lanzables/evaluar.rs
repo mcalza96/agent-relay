@@ -5,9 +5,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use relay_engine_base::lanzables::deps::{deps_crudos, deps_fila, sin_lanzar};
+use relay_engine_base::lanzables::deps::{deps_crudos, deps_fila};
 use relay_engine_base::lanzables::espera::{espera, Espera};
 use relay_engine_base::lanzables::motivo::Motivo;
+
+use crate::launch_check::row_hold;
 
 /// One candidate row: an `open`/`pending` board row with resolved inputs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,16 +153,17 @@ fn motivo_orden(c: &Candidato) -> Option<Motivo> {
 
 #[allow(clippy::too_many_lines)]
 fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
-    let mut motivo: Option<Motivo> = None;
     let mut cumplidas: Vec<String> = Vec::new();
-    if let Some(m) = motivo_orden(c) {
-        motivo = Some(m);
-    } else if sin_lanzar(&c.celdas) {
-        motivo = Some(Motivo::NoLanzar);
+    let hold = row_hold(&c.celdas, &c.espera);
+    let espera_ajena = hold.is_some() || espera_ajena(proyeccion, c);
+    let motivo = if let Some(m) = motivo_orden(c) {
+        Some(m)
+    } else if hold == Some(Motivo::NoLanzar) {
+        hold
     } else if let Some(id) = c.pedido_abierto.clone() {
-        motivo = Some(Motivo::PedidoAbierto { id });
+        Some(Motivo::PedidoAbierto { id })
     } else if let Some(siguiente) = c.parte_anterior.clone() {
-        motivo = Some(Motivo::ParteAnterior { siguiente });
+        Some(Motivo::ParteAnterior { siguiente })
     } else {
         let cerradas = proyeccion.cerradas_para();
         let deps = deps_fila(&c.depende, &c.ticket, &cerradas);
@@ -172,20 +175,18 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             .filter(|d| !cerradas.contains(*d) && !deps.contains(*d) && *d != &c.ticket)
             .cloned()
             .collect();
-        let (pendientes, cumpl) = espera(&c.espera);
-        cumplidas = cumpl;
+        cumplidas = espera(&c.espera).1;
         if !deps.is_empty() {
-            motivo = Some(Motivo::Dependencia { abiertas: deps });
+            Some(Motivo::Dependencia { abiertas: deps })
         } else if !declaradas.is_empty() {
-            motivo = Some(Motivo::DependenciaDeclarada {
+            Some(Motivo::DependenciaDeclarada {
                 abiertas: declaradas,
-            });
-        } else if let Some(primera) = pendientes.first().cloned() {
-            motivo = Some(Motivo::Espera { detalle: primera });
+            })
+        } else {
+            hold
         }
-    }
+    };
     let lanzable = motivo.is_none();
-    let espera_ajena = espera_ajena(proyeccion, c);
     Fila {
         ticket: c.ticket.clone(),
         motivo: motivo.map(|m| m.texto()),
@@ -199,21 +200,17 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     }
 }
 
-/// Whether `c` waits on something outside its lane PM (see
-/// [`Fila::espera_ajena`]). Evaluated apart from the motive order: a seed
+/// Whether `c` waits on other work: an earlier part or an open dependency
+/// (see [`Fila::espera_ajena`]). Evaluated apart from the motive order: a seed
 /// whose dependencies are still open waits too, though its motive reads
 /// `semilla`.
 fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato) -> bool {
-    if sin_lanzar(&c.celdas) || c.parte_anterior.is_some() {
+    if c.parte_anterior.is_some() {
         return true;
     }
     let cerradas = proyeccion.cerradas_para();
-    if !deps_fila(&c.depende, &c.ticket, &cerradas).is_empty()
+    !deps_fila(&c.depende, &c.ticket, &cerradas).is_empty()
         || c.declarada
             .iter()
             .any(|d| !cerradas.contains(d) && d != &c.ticket)
-    {
-        return true;
-    }
-    !espera(&c.espera).0.is_empty()
 }

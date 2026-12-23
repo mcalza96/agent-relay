@@ -561,6 +561,14 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     };
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
+    // Read before the queue lock (it gathers the board), reported after the
+    // open-order refusals: an order already queued is the first answer.
+    let held = if retry {
+        None
+    } else {
+        root.parent()
+            .and_then(|gestion| crate::launch_check::held_refusal(gestion, q.ticket))
+    };
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
     let (uniq, data, bloqueados, supersedables, conservados) = {
@@ -662,6 +670,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 .is_some_and(|e| revision_pendiente(&root, e, p))
         {
             return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del supervisor permite --retry", q.ticket));
+        }
+        if let Some(refusal) = held {
+            return Err(refusal);
         }
         let sello = format!(
             "{}-{}",
