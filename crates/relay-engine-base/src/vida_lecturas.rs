@@ -28,6 +28,7 @@ impl Lecturas {
     #[must_use]
     pub fn leer(root: &Path) -> Self {
         let gestion = root.parent().unwrap_or(root);
+        crate::proyeccion::conteo::anotar("gate", gestion);
         Self {
             cola: cola_leida(root),
             gate: relay_gate::cola_io::leer(gestion).unwrap_or_default(),
@@ -62,6 +63,7 @@ impl Lecturas {
 /// queue lookup, because a queued request has no `.delivery` row yet.
 /// `en_cola_de` keeps its suffix priority and matching untouched.
 fn cola_leida(root: &Path) -> Vec<(String, Value)> {
+    crate::proyeccion::conteo::anotar("cola", root.parent().unwrap_or(root));
     let base = crate::receipt_base::base(root);
     relay_log::show_queue(base.as_ref(), root)
         .into_iter()
@@ -122,6 +124,7 @@ pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool 
     if pid.is_none() && ticket.is_none() {
         return false;
     }
+    crate::proyeccion::conteo::anotar("gate", gestion);
     relay_gate::cola_io::leer(gestion).is_ok_and(|filas| en_gate_de(&filas, pid, ticket))
 }
 
@@ -129,10 +132,12 @@ pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool 
 /// table in `eventos.db`; the retired `.aviso-dev` file moves in once).
 #[must_use]
 pub fn procesados(root: &Path) -> BTreeSet<String> {
+    crate::proyeccion::conteo::anotar("procesados", root.parent().unwrap_or(root));
     relay_log::notice::devs_notified(root)
 }
 
 fn firmas(gestion: &Path) -> Vec<Value> {
+    crate::proyeccion::conteo::anotar("firmas", gestion);
     // FUENTE-UNICA-S6: the signature `Approved` events (and legacy `Firmada`) plus the frozen file rows,
     // deduped ([`relay_log::firmas_todas`]).
     relay_log::firmas_todas(

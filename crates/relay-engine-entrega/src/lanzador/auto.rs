@@ -4,9 +4,9 @@
 //! own prompt, its `## Prompt dev` or the canonical one.
 
 use relay_avisos::envio::{enviar, Envio};
-use relay_engine::lanzador::encolar::{encolar, estado_de, Pedido, Puerto};
+use relay_engine::lanzador::encolar::{encolar, estado_de, Fuentes, Pedido, Puerto};
 use relay_engine_base::despertar_cuota::pausa;
-use relay_engine_base::lanzador::tick::qdir;
+use relay_engine_base::lanzador::tick::{omitido, qdir};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -190,20 +190,23 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
     let _ = relay_core::fs::write_atomic(&ruta, serde_json::to_string(&marcas).unwrap_or_default());
 }
 
-/// The `lanzables()` rows with liveness resolved here (`_base`).
-fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
+/// The `lanzables()` rows with liveness resolved here (`_base`). The
+/// decision sources are read once for the whole log ([`Fuentes`]); when
+/// the event base exists but does not open, the pass is refused with
+/// that reason instead of deciding over the file fallback.
+fn filas(root: &Path, p: &dyn Puerto) -> Result<Vec<Value>, String> {
     let gestion = root.parent().unwrap_or(root);
     let log = relay_log::launches_at(root);
-    let ids: Vec<String> = log
-        .iter()
-        .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_string))
-        .collect();
+    let fuentes = Fuentes::desde_log(root, &log);
+    if let Some(motivo) = fuentes.error_base() {
+        return Err(motivo.to_string());
+    }
     let estados = log
         .iter()
         .filter_map(|e| {
             Some((
                 e.get("id")?.as_str()?.to_string(),
-                estado_de(root, e, &ids, p),
+                estado_de(e, &fuentes, p),
             ))
         })
         .collect();
@@ -219,10 +222,10 @@ fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
     };
     let diffs = relay_engine::proyeccion::diffs::CacheDiffs::persistente(gestion);
     let proyeccion = relay_engine::proyeccion::armar::leer(&entrada, &diffs);
-    relay_engine::lanzables::evaluar(&proyeccion)
+    Ok(relay_engine::lanzables::evaluar(&proyeccion)
         .iter()
         .filter_map(|f| serde_json::to_value(f).ok())
-        .collect()
+        .collect())
 }
 
 /// One pass of the automatic launch; returns the enqueued ids. The
@@ -239,7 +242,16 @@ pub fn lanzar_auto(
         return Vec::new();
     };
     let gestion = root.parent().unwrap_or(root).to_path_buf();
-    let candidatos = filas(root, p);
+    // An event base that exists but does not open refuses the whole
+    // pass: nothing is enqueued and the reason lands in the launcher
+    // registry (`tick.log`, via `omitido`).
+    let candidatos = match filas(root, p) {
+        Ok(candidatos) => candidatos,
+        Err(motivo) => {
+            omitido(root, &motivo);
+            return Vec::new();
+        }
+    };
     for f in &candidatos {
         avisar_cumplidas(root, relay, f);
     }
