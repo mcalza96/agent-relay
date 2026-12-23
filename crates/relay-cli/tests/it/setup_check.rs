@@ -81,6 +81,21 @@ fn mundo(permiso: Option<&str>) -> Mundo {
     for dir in [&home, &bin, &estado, &repo, &tmpdisco] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
+    // The idle PO session every binary run happens inside (`relay()`
+    // presents it): one idle row in a seeded opencode store, the shape
+    // `verificar` accepts for a supervisor at rest.
+    let conn = rusqlite::Connection::open(base.join("opencode.db")).expect("opencode db");
+    conn.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
+         time_busy INTEGER, time_idle INTEGER, title TEXT);",
+    )
+    .expect("opencode schema");
+    conn.execute(
+        "INSERT INTO session_v2 VALUES ('ses-po-check', NULL, 1, 2, 'dev')",
+        [],
+    )
+    .expect("idle PO session");
+    drop(conn);
     // Machine config with a disk floor the temp volume always clears,
     // one heavy slot and an explicit on-disk temp dir, so the machine
     // rows are deterministic on any host.
@@ -138,6 +153,11 @@ fn relay(mundo: &Mundo, args: &[&str], envs: &[(&str, &str)]) -> Output {
     cmd.env("PATH", path);
     cmd.env("AGENT_RELAY_DIR", mundo.home.join(".agent-relay"));
     cmd.env("AGENT_RELAY_SKILL", mundo.home.join("skill-inexistente"));
+    // Inside the seeded PO session: setup registers it (`alta_po`) and
+    // verificar recognizes it by its harness variable alone, with no
+    // `AGENT_RELAY_SESION` export to lose between commands.
+    cmd.env("CLAUDE_CODE_SESSION_ID", "ses-po-check");
+    cmd.env("OPENCODE_DB", mundo.base.join("opencode.db"));
     for (k, v) in envs {
         cmd.env(k, v);
     }

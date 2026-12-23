@@ -42,16 +42,20 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         .cloned()
         .or_else(|| sistema.var("PWD"))
         .unwrap_or_else(|| ".".to_string());
-    let sesion = tomar(args, "--sesion")
-        .or_else(|| sistema.var("AGENT_RELAY_SESION"))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
     let Some(tope) = tope_git(&cwd) else {
         return crate::salida::falla(
             "relay quien",
             &format!("{cwd} no está en un repositorio con gestión"),
         );
     };
+    let soportados = super::verificar::adapters_de(Path::new(&tope));
+    let sesion = super::verificar::resolver_sesion(
+        sistema,
+        tomar(args, "--sesion").as_deref(),
+        None,
+        &soportados,
+    )
+    .map(|(sesion, _)| sesion);
     let raiz = match super::verificar::raiz_gestion(sistema, Path::new(&tope)) {
         Ok(raiz) => raiz.join("inbox"),
         Err(motivo) => return crate::salida::falla("relay quien", &motivo),

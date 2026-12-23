@@ -1195,11 +1195,35 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     };
     empujar(fila_registro, vec!["config"]);
 
-    // po-session (the `relay verificar` evaluation, silently)
+    // po-session (the `relay verificar` evaluation, silently): ready only
+    // when verificar accepts and a supervisor (rol `po`) is actually
+    // registered in the gestion — an empty registry passes verificar
+    // leniently, but it is not a registered PO.
+    let supervisor_registrado = match &lectura.gestion {
+        Ok(gestion) => super::verificar::registrados(gestion).iter().any(|f| {
+            f.rol
+                .as_deref()
+                .is_some_and(|r| r.eq_ignore_ascii_case("po"))
+        }),
+        Err(_) => false,
+    };
     let fila_po = match &lectura.po {
-        Ok(()) => fila_ready(
+        Ok(()) if supervisor_registrado => fila_ready(
             "po-session",
             "`relay verificar` accepts the current session".to_string(),
+        ),
+        Ok(()) => fila(
+            "po-session",
+            EstadoCheck::Pending,
+            "no supervisor (po) is registered in the gestion".to_string(),
+            "open the PO session in the project and register it (`relay registrar --rol po`), \
+             then re-run `relay setup --check`"
+                .to_string(),
+            if lectura.sesion_en_curso {
+                "agent"
+            } else {
+                "human"
+            },
         ),
         Err(mensaje) => fila(
             "po-session",
@@ -1517,7 +1541,8 @@ fn filas_de_check(
             &[proyecto.to_string_lossy().into_owned()],
             sistema,
         ),
-        sesion_en_curso: sesion_en_curso(sistema, soportados).is_some(),
+        sesion_en_curso: super::verificar::resolver_sesion(sistema, None, None, soportados)
+            .is_some(),
         maquina: lectura_maquina(proyecto, &casa, opciones),
     };
     filas_check(&lectura)
@@ -2349,30 +2374,6 @@ fn preferido(
     instalados.first().cloned()
 }
 
-/// The agent session this process runs inside, when it does: the
-/// declared session id plus the harness that owns it, when known. A
-/// bare invented id is never created here (that is registrar's seam).
-fn sesion_en_curso(
-    sistema: &impl Entorno,
-    soportados: &[relay_engine_base::firmante::Adapter],
-) -> Option<(String, Option<String>)> {
-    let sesion = sistema
-        .var("AGENT_RELAY_SESION")
-        .filter(|s| !s.trim().is_empty())?;
-    let harness = sistema
-        .var("AGENT_RELAY_HARNESS")
-        .filter(|h| !h.trim().is_empty())
-        .or_else(|| {
-            soportados.iter().find_map(|a| {
-                a.variables_sesion
-                    .iter()
-                    .any(|v| sistema.var(v).is_some_and(|x| !x.trim().is_empty()))
-                    .then(|| a.nombre.clone())
-            })
-        });
-    Some((sesion, harness))
-}
-
 /// Lexically normalizes an absolute path (`.`/`..` resolved without
 /// touching the disk), so two spellings of one folder compare equal.
 fn normalizar_absoluta(ruta: &Path) -> PathBuf {
@@ -2741,7 +2742,9 @@ fn alta_po(
     sistema: &impl Entorno,
     soportados: &[relay_engine_base::firmante::Adapter],
 ) -> Result<(), i32> {
-    let Some((sesion, harness)) = sesion_en_curso(sistema, soportados) else {
+    let Some((sesion, harness)) =
+        super::verificar::resolver_sesion(sistema, None, None, soportados)
+    else {
         println!(
             "relay setup: not inside an agent session; the PO was not registered. \
              From your agent session in {} run:\n  relay registrar --rol po",
@@ -2754,6 +2757,11 @@ fn alta_po(
         args.push("--harness".to_string());
         args.push(harness);
     }
+    // The session resolved here travels explicitly: registrar resolves the
+    // same chain, but from the adapters it loads itself, which need not be
+    // the `--adapters-dir` list this setup run resolved from.
+    args.push("--sesion".to_string());
+    args.push(sesion.clone());
     args.push(proyecto.to_string_lossy().into_owned());
     match super::registrar::ejecutar(&args, sistema) {
         0 => {
@@ -3054,6 +3062,19 @@ mod pruebas {
     /// A complete fabricated reading: every row ready. Each test below
     /// breaks exactly one field and expects exactly its row to fall.
     fn lectura_check_completa(proyecto: &Path) -> LecturaCheck {
+        // A real (temp) gestion carrying one registered `po` row: the
+        // po-session row reads it from disk, so the fabricated gestion
+        // must exist for the row to be ready.
+        let gestion = proyecto.join("gestion-check");
+        let sesiones = gestion.join(".sesiones");
+        std::fs::create_dir_all(&sesiones).expect("sesiones dir");
+        std::fs::write(
+            sesiones.join("registro.jsonl"),
+            serde_json::json!({"sesion": "ses-po-check", "rol": "po", "hash": "", "harness": "claude"})
+                .to_string()
+                + "\n",
+        )
+        .expect("registro");
         LecturaCheck {
             proyecto: proyecto.to_path_buf(),
             requisitos: LecturaRequisitos {
@@ -3087,10 +3108,10 @@ mod pruebas {
             config_commit: CommitConfig::Limpio,
             registro: Ok(vec![(
                 proyecto.to_string_lossy().into_owned(),
-                "/tmp/app-gestion".to_string(),
+                gestion.to_string_lossy().into_owned(),
             )]),
             registro_ruta: PathBuf::from("/tmp/casa/proyectos.toml"),
-            gestion: Ok(PathBuf::from("/tmp/app-gestion")),
+            gestion: Ok(gestion),
             po: Ok(()),
             sesion_en_curso: false,
             maquina: LecturaMaquina {
@@ -3217,6 +3238,34 @@ mod pruebas {
             json["checks"].as_array().expect("checks").len(),
             filas.len()
         );
+    }
+
+    /// SESION-PO-SE-DETECTA 3: verificar passes leniently on an empty
+    /// registry, but `--check` must not call that a registered PO: with
+    /// no `po` row in the gestion, po-session stays pending.
+    #[test]
+    fn check_sin_supervisor_registrado_deja_po_session_pendiente() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        let sin_po = tempfile::tempdir().expect("gestion sin po");
+        std::fs::create_dir_all(sin_po.path().join(".sesiones")).expect("sesiones");
+        std::fs::write(
+            sin_po.path().join(".sesiones/registro.jsonl"),
+            serde_json::json!({"sesion": "ses-dev", "rol": "dev", "hash": "", "harness": "claude"})
+                .to_string()
+                + "\n",
+        )
+        .expect("registro");
+        lectura.gestion = Ok(sin_po.path().to_path_buf());
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "po-session");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("no supervisor"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains("relay registrar --rol po"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
     }
 
     #[test]
