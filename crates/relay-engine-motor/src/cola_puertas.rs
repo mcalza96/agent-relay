@@ -212,8 +212,10 @@ pub fn decidir_ci(
 }
 
 /// Records a [`DecisionCi`] on the row: who it waits on and since when, or
-/// the motive of a row that continued anyway. A green or keyless row that
-/// was waiting has the wait cleared; a red row keeps its detail only.
+/// the motive of a row that continued anyway. A green, keyless or red row
+/// that was waiting has the wait cleared (a red row's detail travels in
+/// the verdict, not on the row), so `pendientes` never reports a wait on
+/// a check that already finished.
 pub fn anotar_ci(
     place: &Place,
     fila: &Entrada,
@@ -246,8 +248,11 @@ pub fn anotar_ci(
                 }),
             );
         }
-        DecisionCi::Verde | DecisionCi::SinClave => {
-            if fila.resto.get("ci_espera").is_some_and(|v| !v.is_null()) {
+        DecisionCi::Verde | DecisionCi::SinClave | DecisionCi::Rojo { .. } => {
+            let tiene_espera = ["ci_espera", "ci_espera_desde", "ci_motivo"]
+                .iter()
+                .any(|k| fila.resto.get(*k).is_some_and(|v| !v.is_null()));
+            if tiene_espera {
                 place.publish(
                     &fila.id,
                     serde_json::json!({
@@ -258,7 +263,6 @@ pub fn anotar_ci(
                 );
             }
         }
-        DecisionCi::Rojo { .. } => {}
     }
 }
 
@@ -825,6 +829,48 @@ mod tests {
         assert!(
             matches!(&salida, RowOutcome::Red(d) if d.contains("demo-ci") && d.contains("runs/demo-ci")),
             "{salida:?}"
+        );
+        main_queda_en(&mundo, &mundo.base);
+    }
+
+    #[test]
+    fn un_chequeo_rojo_limpia_la_espera_de_la_fila() {
+        let mut mundo = mundo_ci();
+        mundo
+            .fila
+            .resto
+            .insert("ci_espera".into(), serde_json::json!("demo-ci"));
+        mundo
+            .fila
+            .resto
+            .insert("ci_espera_desde".into(), serde_json::json!(1.0));
+        cola_io::con_bloqueo(&mundo.gestion, || {
+            cola_io::escribir(&mundo.gestion, std::slice::from_ref(&mundo.fila))
+        })
+        .unwrap();
+        let forge = forja_ci(
+            &mundo,
+            serde_json::json!([corrida_ci("completed", Some("failure"))]),
+            serde_json::json!([corrida_ci("completed", Some("success"))]),
+        );
+        let salida = fusion_con(&forge, &mundo.project, &mundo.gestion, &mundo.fila);
+        assert!(
+            matches!(&salida, RowOutcome::Red(d) if d.contains("demo-ci")),
+            "{salida:?}"
+        );
+        let fila = cola_io::leer(&mundo.gestion)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.id == "G-8")
+            .unwrap();
+        assert_eq!(
+            fila.resto.get("ci_espera").and_then(Value::as_str),
+            None,
+            "la fila ya no espera un chequeo rojo"
+        );
+        assert_eq!(
+            fila.resto.get("ci_espera_desde").and_then(Value::as_f64),
+            None
         );
         main_queda_en(&mundo, &mundo.base);
     }

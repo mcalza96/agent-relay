@@ -297,15 +297,19 @@ pub fn decision(forge: &dyn GitHub, repo: &str, q: &Consulta) -> DecisionCi {
         Ok(c) => c,
         Err(_) => return sin_respuesta(primero),
     };
+    // Every declared check is judged before answering, by priority and
+    // never by declaration order: an own red outranks a wait, a wait
+    // outranks an inherited red or an expired wait, and only an
+    // all-green head is green. A `sigue()` verdict on one check must
+    // never hide a blocking verdict on another.
+    let mut veredictos: Vec<DecisionCi> = Vec::with_capacity(checks.len());
     for chequeo in checks {
-        match ultima(&del_head, chequeo) {
-            None => {
-                return esperando(chequeo, desde, espera_min, ahora);
-            }
+        let veredicto = match ultima(&del_head, chequeo) {
+            None => esperando(chequeo, desde, espera_min, ahora),
             Some(c) if c.veredicto() == Veredicto::Corriendo => {
-                return esperando(chequeo, desde, espera_min, ahora);
+                esperando(chequeo, desde, espera_min, ahora)
             }
-            Some(c) if c.veredicto() == Veredicto::Verde => {}
+            Some(c) if c.veredicto() == Veredicto::Verde => continue,
             Some(c) => {
                 // Red on the head: inherited only when the same check also
                 // finished red on the last finished `main` run (the tip
@@ -315,19 +319,33 @@ pub fn decision(forge: &dyn GitHub, repo: &str, q: &Consulta) -> DecisionCi {
                     && base != head
                     && heredado_de_main(forge, repo, &nombre, base, head, chequeo)
                 {
-                    return DecisionCi::Heredado {
+                    DecisionCi::Heredado {
                         chequeo: chequeo.clone(),
                         url: c.url.clone(),
-                    };
+                    }
+                } else {
+                    DecisionCi::Rojo {
+                        chequeo: chequeo.clone(),
+                        url: c.url.clone(),
+                    }
                 }
-                return DecisionCi::Rojo {
-                    chequeo: chequeo.clone(),
-                    url: c.url.clone(),
-                };
             }
-        }
+        };
+        veredictos.push(veredicto);
     }
-    DecisionCi::Verde
+    if let Some(d) = veredictos
+        .iter()
+        .find(|d| matches!(d, DecisionCi::Rojo { .. }))
+    {
+        return d.clone();
+    }
+    if let Some(d) = veredictos
+        .iter()
+        .find(|d| matches!(d, DecisionCi::Esperando { .. }))
+    {
+        return d.clone();
+    }
+    veredictos.into_iter().next().unwrap_or(DecisionCi::Verde)
 }
 
 fn esperando(chequeo: &str, desde: Option<f64>, espera_min: u64, ahora: f64) -> DecisionCi {
@@ -551,5 +569,71 @@ mod tests {
         );
         let d = decide(&forge, &["demo", "otra"], None);
         assert!(matches!(d, DecisionCi::Rojo { ref chequeo, .. } if chequeo == "otra"));
+    }
+
+    #[test]
+    fn un_rojo_heredado_no_esconde_un_rojo_propio() {
+        for checks in [["heredado-ci", "propio-ci"], ["propio-ci", "heredado-ci"]] {
+            let forge = forja_con(
+                vec![
+                    corrida("heredado-ci", "completed", Some("failure")),
+                    corrida("propio-ci", "completed", Some("failure")),
+                ],
+                vec![
+                    corrida("heredado-ci", "completed", Some("failure")),
+                    corrida("propio-ci", "completed", Some("success")),
+                ],
+            );
+            let d = decide(&forge, &checks, None);
+            assert!(
+                matches!(d, DecisionCi::Rojo { ref chequeo, .. } if chequeo == "propio-ci"),
+                "{checks:?}: {d:?}"
+            );
+            assert!(!d.sigue());
+        }
+    }
+
+    #[test]
+    fn una_espera_vencida_no_esconde_un_rojo_propio() {
+        for checks in [["lento-ci", "propio-ci"], ["propio-ci", "lento-ci"]] {
+            let forge = forja_con(
+                vec![
+                    corrida("lento-ci", "in_progress", None),
+                    corrida("propio-ci", "completed", Some("failure")),
+                ],
+                vec![corrida("propio-ci", "completed", Some("success"))],
+            );
+            let d = decide(&forge, &checks, Some(AHORA - 46.0 * 60.0));
+            assert!(
+                matches!(d, DecisionCi::Rojo { ref chequeo, .. } if chequeo == "propio-ci"),
+                "{checks:?}: {d:?}"
+            );
+            assert!(!d.sigue());
+        }
+    }
+
+    #[test]
+    fn un_rojo_heredado_no_esconde_un_chequeo_corriendo() {
+        for checks in [
+            ["heredado-ci", "corriendo-ci"],
+            ["corriendo-ci", "heredado-ci"],
+        ] {
+            let forge = forja_con(
+                vec![
+                    corrida("heredado-ci", "completed", Some("failure")),
+                    corrida("corriendo-ci", "in_progress", None),
+                ],
+                vec![corrida("heredado-ci", "completed", Some("failure"))],
+            );
+            let d = decide(&forge, &checks, Some(AHORA - 60.0));
+            assert_eq!(
+                d,
+                DecisionCi::Esperando {
+                    chequeo: "corriendo-ci".to_string()
+                },
+                "{checks:?}"
+            );
+            assert!(!d.sigue());
+        }
     }
 }
