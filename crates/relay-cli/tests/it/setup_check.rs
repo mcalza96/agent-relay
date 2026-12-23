@@ -625,8 +625,11 @@ fn check_config_committed_sin_subir_a_origin_main_queda_pendiente_y_lo_nombra() 
     completar(&mundo, true);
     let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
     let config = std::fs::read_to_string(&ruta).expect("config");
-    std::fs::write(&ruta, format!("{config}\n# una nota commiteada sin subir\n"))
-        .expect("escribe");
+    std::fs::write(
+        &ruta,
+        format!("{config}\n# una nota commiteada sin subir\n"),
+    )
+    .expect("escribe");
     let o = git(&mundo, &["add", ".agent-relay/proyecto.toml"]);
     assert!(o.status.success(), "git add: {}", texto(&o));
     let o = git(
@@ -710,10 +713,7 @@ fn check_motor_sin_systemd_usuario_lo_dice_y_no_repite_instalar() {
     assert!(fila_motor.contains("[pending] motor:"), "{t}");
     assert!(fila_motor.contains("no user systemd"), "{t}");
     assert!(fila_motor.contains("sin systemd de usuario"), "{t}");
-    let arreglo = fila_motor
-        .split("fix: ")
-        .nth(1)
-        .expect("motor fix");
+    let arreglo = fila_motor.split("fix: ").nth(1).expect("motor fix");
     assert!(!arreglo.contains("instalar"), "{t}");
     assert!(arreglo.contains("`relay motor`"), "{t}");
 }

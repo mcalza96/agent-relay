@@ -519,7 +519,7 @@ fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig
     let mut faltan: Vec<String> = Vec::new();
     let mut limpios: Vec<&String> = Vec::new();
     for rel in archivos {
-        let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", &rel]) {
+        let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", rel]) {
             Ok(s) => s,
             Err(e) => {
                 return CommitConfig::ErrorGit(format!(
@@ -544,7 +544,7 @@ fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig
             faltan.push(format!("{rel} (not tracked by git)"));
             continue;
         }
-        let estado = match correr_git(proyecto, &["status", "--porcelain", "--", &rel]) {
+        let estado = match correr_git(proyecto, &["status", "--porcelain", "--", rel]) {
             Ok(s) => s,
             Err(e) => {
                 return CommitConfig::ErrorGit(format!(
@@ -3264,8 +3264,8 @@ mod pruebas {
                 },
                 arreglo_motor: "run `relay motor instalar`".to_string(),
                 sin_systemd_usuario: false,
-                arreglo_motor_sin_systemd:
-                    "run the motor loop in the foreground: `relay motor`".to_string(),
+                arreglo_motor_sin_systemd: "run the motor loop in the foreground: `relay motor`"
+                    .to_string(),
             },
         }
     }
@@ -3531,8 +3531,7 @@ mod pruebas {
     #[test]
     fn verificar_commit_config_sin_repo_es_error_git() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let veredicto =
-            verificar_commit_config(dir.path(), &archivos_versionados(dir.path()));
+        let veredicto = verificar_commit_config(dir.path(), &archivos_versionados(dir.path()));
         assert!(
             matches!(veredicto, CommitConfig::ErrorGit(_)),
             "{veredicto:?}"
