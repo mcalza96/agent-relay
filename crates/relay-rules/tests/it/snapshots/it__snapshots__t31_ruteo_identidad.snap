@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-31-RUTEO-IDENTIDAD.md\")"
----
-id=RUST-31-RUTEO-IDENTIDAD clase=mejora depende=RUST-30-BUZON-OUTBOX
-es_bug=false

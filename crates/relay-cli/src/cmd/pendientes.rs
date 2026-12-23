@@ -22,9 +22,7 @@ pub(crate) fn uso() -> i32 {
 
 pub(crate) struct Lanz {
     pub(crate) ticket: String,
-    pub(crate) pm: String,
     pub(crate) motivo: Option<String>,
-    pub(crate) epic: String,
 }
 
 /// Casa/memo/clock from the edge, liveness resolved here through the single
@@ -86,9 +84,7 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         .into_iter()
         .map(|f| Lanz {
             ticket: f.ticket,
-            pm: f.pm.unwrap_or_default(),
             motivo: f.motivo,
-            epic: String::new(),
         })
         .collect()
 }
@@ -181,22 +177,19 @@ pub fn run(args: &[String]) -> i32 {
     let es_po = relay_config::es_nombre_po(nombre)
         || nombre == "po"
         || nombre == relay_config::po_de_en(&gestion);
-    let lanz = gather_lanzables(&gestion, args);
     if !es_po {
-        // The PM section reads only launchables/open deliveries/unread
-        // mail. Building the board here cost a full `tablero_de` — one
+        // The PM section reads only open deliveries and unread mail. Building the board here cost a full `tablero_de` — one
         // `git merge-tree` pair per receipt — for a result nobody used
         // (ESTADO-LENTO).
         let abiertas = abiertas_de(&root);
         let noleidos = noleidos_de(&root, buzon);
         print!(
             "{}",
-            crate::pendientes_secciones::seccion_pm(&gestion, buzon, &lanz, &abiertas, &noleidos)
-                .join("\n")
-                + "\n"
+            crate::pendientes_secciones::seccion_pm(buzon, &abiertas, &noleidos).join("\n") + "\n"
         );
         return 0;
     }
+    let lanz = gather_lanzables(&gestion, args);
     // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
     // like `mailbox._filas_status` so plans count main like Python.
     let tablero = crate::status::tablero_de(&gestion);

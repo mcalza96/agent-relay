@@ -165,6 +165,7 @@ fn anterior_lleva_el_sufijo_de_carpeta() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn update_instala_el_paquete_completo_y_guarda_el_anterior() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -220,6 +221,7 @@ fn update_instala_el_paquete_completo_y_guarda_el_anterior() {
     assert!(!tmp.path().join("skills/agent-relay.nuevo").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn suma_alterada_no_toca_nada() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -234,6 +236,8 @@ fn suma_alterada_no_toca_nada() {
     assert!(!tmp.path().join("agent-relay.nuevo").exists());
 }
 
+// `update` refuses on Windows before it downloads anything.
+#[cfg(unix)]
 #[test]
 fn paquete_cortado_deja_la_version_anterior() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -253,6 +257,7 @@ fn paquete_cortado_deja_la_version_anterior() {
     assert!(!tmp.path().join("agent-relay.nuevo").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn ya_al_dia_no_toca_nada_ni_descarga_el_paquete() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -299,6 +304,7 @@ fn check_solo_compara_versiones() {
     assert_eq!(sin.instalada, None);
 }
 
+#[cfg(unix)]
 #[test]
 fn clon_de_desarrollo_rechazado() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -319,6 +325,7 @@ fn clon_de_desarrollo_rechazado() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn carpeta_sin_paquete_dice_la_ruta_escrita() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -332,6 +339,7 @@ fn carpeta_sin_paquete_dice_la_ruta_escrita() {
     assert_eq!(std::fs::read(skill.join("binario")).expect("lee"), b"solo");
 }
 
+#[cfg(unix)]
 #[test]
 fn rollback_restaura_el_paquete_anterior_sin_red() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -363,6 +371,7 @@ fn rollback_restaura_el_paquete_anterior_sin_red() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn rollback_rechazado_si_la_base_ya_migro() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -426,6 +435,7 @@ fn restaura_rechaza_un_clon_de_desarrollo() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn puerta_antes_del_swap_corta_sin_tocar_nada() {
     // El candado se toma durante la descarga: la puerta previa al

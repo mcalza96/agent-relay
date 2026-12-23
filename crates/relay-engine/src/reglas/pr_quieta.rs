@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
 use relay_core::json::texto_lleno;
 
-use super::{entero, verdadero, Mundo};
+use super::{entero, Mundo};
 
 /// Rule 6: an open PR of a delivered request with no new fact past the
 /// quiet tope gets one `[encargo]` to its owner naming the step
@@ -62,13 +62,6 @@ impl PrQuieta<'_> {
             .unwrap_or("")
     }
 
-    /// The merge is already queued: the rule watches nothing.
-    fn merge_encolado(datos: &Value) -> bool {
-        verdadero(datos, "merge_queued")
-            || verdadero(datos, "merge_encolado")
-            || datos.get("merge").is_some_and(|m| !m.is_null())
-    }
-
     /// The open-PR set of the project, listed once per pass: every
     /// `pr_abierta` answer of this rule comes from this set.
     fn abiertas(&mut self, proyecto: &str) -> Option<BTreeSet<u64>> {
@@ -120,20 +113,14 @@ impl PrQuieta<'_> {
             None => (false, None),
         };
         let e = relay_engine_base::pr_quieta::Entrada {
-            pr_abierta: true,
             // Only the gate rows judge red: the receipt's `rojo` field is
             // the red-check record `registrar-pr` writes on every
             // registration, never a verdict.
             gate_rojo: self.mundo.borrow().gate_rojo(&proyecto, pr, &head),
             gate_verde: self.mundo.borrow().gate_verde(&proyecto, pr, &head),
-            firma_pedida: true,
             ronda_en_curso,
-            ronda_desde,
             firmada: self.mundo.borrow().firmado_pr(pr, &head),
-            merge_encolado: Self::merge_encolado(datos),
             merge_en_cola: self.mundo.borrow().merge_en_cola(&proyecto, pr, &head),
-            diff_vacio: false,
-            recibo_cerrado: false,
         };
         let (paso, dueno) = relay_engine_base::pr_quieta::decidir(&e)?;
         Some(VistaQuieta {

@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-20-LOG.md\")"
----
-id=RUST-20-LOG clase=mejora depende=RUST-11-CORE-TABLA, RUST-12-CONFIG
-es_bug=false

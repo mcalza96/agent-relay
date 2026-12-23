@@ -461,7 +461,6 @@ fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
 /// más «sin entrega registrada»).
 #[test]
 fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
-    use relay_core::testkit::github::FakeGitHub;
     use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
@@ -502,12 +501,10 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
         motivo: "",
         causa: "",
         por: "PM-x",
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
-    assert_eq!(hecho.fila["veredicto"], "ok");
+    assert_eq!(hecho["veredicto"], "ok");
     // FUENTE-UNICA-R4: the verdict lands in the row only.
     let r: serde_json::Value = {
         let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();

@@ -189,11 +189,8 @@ fn revisar_como(c: &Caso, id: &str, por: &str) -> Result<Value, String> {
         motivo: "",
         causa: "",
         por,
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
-    .map(|h| h.fila)
 }
 
 /// REVISION-UNICA-PO: the PO's signature decides its own request, so its
@@ -292,7 +289,6 @@ fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FakeGitHub) -> Result<V
         candados_ok: None,
         estado_ok: None,
         firma: None,
-        tool: Path::new("/no/existe"),
         cupo: Value::Null,
         git: &GitCli,
         forja: gh,
@@ -329,8 +325,6 @@ fn a_returned_own_pr_gets_a_new_attempt_for_the_new_head() {
         motivo: "falta un caso",
         causa: "rojo-dev",
         por: "PM-nucleo",
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
@@ -541,8 +535,6 @@ fn a_returned_own_pr_with_a_ticket_keeps_its_line_and_ticket() {
         motivo: "falta un caso",
         causa: "rojo-dev",
         por: "PM-nucleo",
-        git: &GitCli,
-        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();

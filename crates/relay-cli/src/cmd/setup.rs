@@ -259,15 +259,6 @@ fn dir_adapters(opciones: &Opciones, proyecto: &Path) -> PathBuf {
     proyecto.join("adapters")
 }
 
-/// Supported harnesses with at least one executable declared: an adapter
-/// declaring none (a fixture double) supports no real launch.
-fn harnesses_soportados(dir: &Path) -> Vec<relay_engine_base::firmante::Adapter> {
-    relay_engine_base::firmante::adapters(dir)
-        .into_iter()
-        .filter(|a| !a.ejecutables.is_empty())
-        .collect()
-}
-
 /// Names of the supported harnesses with an executable on `PATH`.
 fn harness_instalados(
     sistema: &impl Entorno,
@@ -577,6 +568,7 @@ struct LecturaMaquina {
     tmp_dir: PathBuf,
     tmp_en_memoria: Option<bool>,
     tmp_sugerido: PathBuf,
+    config_maquina: PathBuf,
     devs: usize,
     pesados: usize,
     hilos_por_pesado: usize,
@@ -643,7 +635,7 @@ fn fila_disco(m: &LecturaMaquina) -> FilaCheck {
 /// The `temp-dir` row: the directory the gates will use (`[resources]
 /// tmp_dir` of the machine config, else the system default). In
 /// memory (tmpfs on Linux) it is a warning naming the exact line to
-/// set in `~/.agent-relay/config.toml`; where the system cannot tell,
+/// set in the machine's `config.toml`; where the system cannot tell,
 /// the row says so and does not warn.
 fn fila_tmp(m: &LecturaMaquina) -> FilaCheck {
     let dir = m.tmp_dir.display();
@@ -653,9 +645,10 @@ fn fila_tmp(m: &LecturaMaquina) -> FilaCheck {
             EstadoCheck::Warning,
             format!("{dir} is in memory (tmpfs): gate temp files compete with RAM"),
             format!(
-                "create {} and set `tmp_dir = \"{}\"` under `[resources]` in ~/.agent-relay/config.toml (the machine config, never the project)",
+                "create {} and set `tmp_dir = \"{}\"` under `[resources]` in {} (the machine config, never the project)",
                 m.tmp_sugerido.display(),
-                m.tmp_sugerido.display()
+                m.tmp_sugerido.display(),
+                m.config_maquina.display()
             ),
             "human",
         ),
@@ -669,7 +662,7 @@ fn fila_tmp(m: &LecturaMaquina) -> FilaCheck {
 
 /// The `quotas` row: devs, heavy jobs at once, cores and RAM. A
 /// warning only when the heavy jobs by their threads exceed the
-/// cores; the fix always points at `~/.agent-relay/config.toml`.
+/// cores; the fix always points at the machine's `config.toml`.
 fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
     let ram = match m.ram_gb {
         Some(gb) => format!("{gb:.1} GB RAM"),
@@ -686,7 +679,8 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
             EstadoCheck::Warning,
             observado,
             format!(
-                "lower `heavy_slots` in ~/.agent-relay/config.toml: {} heavy jobs x {} threads = {hilos} threads over {} cores",
+                "lower `heavy_slots` in {}: {} heavy jobs x {} threads = {hilos} threads over {} cores",
+                m.config_maquina.display(),
                 m.pesados, m.hilos_por_pesado, m.nucleos
             ),
             "human",
@@ -1401,6 +1395,7 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
         tmp_dir,
         tmp_en_memoria,
         tmp_sugerido: casa.join("tmp"),
+        config_maquina: casa.join("config.toml"),
         devs,
         pesados: relay_gate::ranuras::limite_maquina(casa),
         hilos_por_pesado: relay_core::dev_limits::threads_for(nucleos, devs),
@@ -2760,7 +2755,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     }
 
     let dir_adapters = dir_adapters(&opciones, &proyecto);
-    let soportados = harnesses_soportados(&dir_adapters);
+    let soportados = relay_engine_base::firmante::harnesses(&dir_adapters);
     let lectura = LecturaRequisitos {
         hay_git: en_path(sistema, "git"),
         es_repositorio: es_repositorio(&proyecto),
@@ -3049,6 +3044,7 @@ mod pruebas {
                 tmp_dir: PathBuf::from("/var/tmp"),
                 tmp_en_memoria: Some(false),
                 tmp_sugerido: PathBuf::from("/tmp/casa/tmp"),
+                config_maquina: PathBuf::from("/tmp/casa/config.toml"),
                 devs: 3,
                 pesados: 2,
                 hilos_por_pesado: 2,
@@ -3356,7 +3352,7 @@ mod pruebas {
         assert!(
             fila.arreglo.contains("tmp_dir = \"/tmp/casa/tmp\"")
                 && fila.arreglo.contains("[resources]")
-                && fila.arreglo.contains("~/.agent-relay/config.toml")
+                && fila.arreglo.contains("/tmp/casa/config.toml")
                 && !fila.arreglo.contains("proyecto.toml"),
             "{fila:?}"
         );
@@ -3416,8 +3412,7 @@ mod pruebas {
             "{fila:?}"
         );
         assert!(
-            fila.arreglo.contains("heavy_slots")
-                && fila.arreglo.contains("~/.agent-relay/config.toml"),
+            fila.arreglo.contains("heavy_slots") && fila.arreglo.contains("/tmp/casa/config.toml"),
             "{fila:?}"
         );
         assert_eq!(codigo_check(&filas), 0);

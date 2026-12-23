@@ -285,8 +285,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         let a = Arranque {
             binario: self.binario,
             titulo: texto(entry, "title"),
-            perfil: entry.get("perfil").and_then(Value::as_str),
-            expected: entry.get("expected").and_then(Value::as_str),
             buzon: &buzon,
             modelo: self.modelo,
             directorio: entry.get("directory").and_then(Value::as_str),
@@ -676,7 +674,9 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let relay = super::relay_para(dir.path());
         assert!(
-            std::path::Path::new(relay.trim_matches('\'')).ends_with("bin/relay"),
+            std::path::Path::new(relay.trim_matches('\'')).ends_with(
+                std::path::Path::new("bin").join(format!("relay{}", std::env::consts::EXE_SUFFIX))
+            ),
             "{relay}"
         );
         assert!(!relay.contains("python"), "{relay}");

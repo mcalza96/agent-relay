@@ -261,10 +261,6 @@ impl relay_engine_merge::merge_cadena::Mundo for MergeWorld {
         self.place.current_head(self.numero)
     }
 
-    fn turno(&self, _base: &str) -> Option<String> {
-        None
-    }
-
     fn veto(&self) -> Option<String> {
         self.place.veto(self.numero, &self.fila)
     }

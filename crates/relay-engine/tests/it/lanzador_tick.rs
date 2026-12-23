@@ -4,7 +4,7 @@
 
 use relay_engine::lanzables::Fila;
 use relay_engine::lanzador::elegir::Candidato;
-use relay_engine::lanzador::uno::{uno, Resultado, Tick};
+use relay_engine::lanzador::uno::{uno_excluding, Resultado, Tick};
 use relay_engine::reglas::{lanzar_first, lanzar_tick};
 use relay_engine_base::cupo::Tipo;
 use serde_json::{json, Value};
@@ -163,7 +163,10 @@ fn a_tick_skips_exhausted_and_refused_requests_and_claims_the_first_launchable()
         cola: vec![json!({"id": "P0", "ticket": "T0"})],
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(m.log, vec!["lleno devs 6/1 sin cupo de máquina (6/6)"]);
     let mut m = Mundo {
         cola: vec![
@@ -175,7 +178,10 @@ fn a_tick_skips_exhausted_and_refused_requests_and_claims_the_first_launchable()
         ],
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P4".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses_P4".into())
+    );
     assert_eq!(
         m.log,
         vec![
@@ -200,7 +206,7 @@ fn seven_requests_of_one_line_launch_with_machine_quota_free() {
         ..Mundo::default()
     };
     let mut lanzados = Vec::new();
-    while let Resultado::Lanzado(sid) = uno(&mut m, &mut vista) {
+    while let Resultado::Lanzado(sid) = uno_excluding(&mut m, &mut vista, &BTreeSet::new()) {
         lanzados.push(sid);
     }
     assert_eq!(lanzados.len(), 7, "no per-PM cap: {lanzados:?}");
@@ -217,7 +223,7 @@ fn a_full_dev_quota_does_not_hold_a_pending_lens() {
         ..Mundo::default()
     };
     assert_eq!(
-        uno(&mut m, &mut vista),
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
         Resultado::Lanzado("ses_REV-T--abc--inverso".into())
     );
     assert_eq!(m.log, vec!["reclama REV-T--abc--inverso"]);
@@ -232,18 +238,19 @@ fn a_full_review_round_does_not_hold_the_next_dev() {
         cola: vec![json!({"id": "P6", "ticket": "T6"})],
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P6".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses_P6".into())
+    );
     assert_eq!(m.log, vec!["reclama P6"]);
 }
 
 fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
     Fila {
         ticket: ticket.into(),
-        pm: Some("PM-rust".into()),
         motivo: motivo.map(str::to_string),
         avisar: None,
         cumplidas: Vec::new(),
-        alertas: Vec::new(),
         espera_ajena: false,
     }
 }
@@ -327,15 +334,25 @@ fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
         esperando: BTreeSet::from(["P0".to_string()]),
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P1".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses_P1".into())
+    );
     assert_eq!(
         m.log,
         vec!["espera P0", "reclama P1"],
         "a wait does not block; the discard notice belongs to the real tick"
     );
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio, "P0 stays queued");
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio,
+        "P0 stays queued"
+    );
     m.esperando.clear();
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P0".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses_P0".into())
+    );
     let mut m = Mundo {
         cola: vec![
             json!({"id": "P2", "ticket": "T2"}),
@@ -379,7 +396,7 @@ fn a_pause_holds_every_request() {
             ..Mundo::default()
         };
         assert_eq!(
-            uno(&mut m, &mut BTreeSet::new()),
+            uno_excluding(&mut m, &mut BTreeSet::new(), &BTreeSet::new()),
             Resultado::Vacio,
             "{motivo}"
         );
@@ -397,7 +414,7 @@ fn a_pause_holds_every_request() {
         ..Mundo::default()
     };
     assert_eq!(
-        uno(&mut m, &mut BTreeSet::new()),
+        uno_excluding(&mut m, &mut BTreeSet::new(), &BTreeSet::new()),
         Resultado::Lanzado("ses_P0".into())
     );
 }
@@ -417,7 +434,10 @@ fn an_all_waiting_pass_probes_no_quota() {
         esperando: BTreeSet::from(["P0".to_string(), "P1".to_string()]),
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(
         m.cupo_sondeos, 0,
         "an idle pass with every order waiting probes no quota"
@@ -432,7 +452,10 @@ fn an_all_waiting_pass_probes_no_quota() {
         "each wait is resolved once and noted once"
     );
     m.esperando.clear();
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P0".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses_P0".into())
+    );
     assert!(
         m.cupo_sondeos > 0,
         "a released order probes the quota again"
@@ -453,7 +476,10 @@ fn reclamar_falla_registra_el_error_y_lanza_el_siguiente() {
         falla_reclamar: BTreeSet::from(["P0".to_string()]),
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P1".into()));
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Lanzado("ses_P1".into())
+    );
     assert_eq!(
         m.log,
         vec![
@@ -483,7 +509,10 @@ fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
         ],
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(
         m.log,
         vec![
@@ -496,7 +525,10 @@ fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
         cola: vec![json!({"id": "P0", "ticket": "T0", "harness": "claude"})],
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(
         m.log,
         vec![
@@ -510,7 +542,10 @@ fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
         esperando: BTreeSet::from(["P0".to_string()]),
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(m.log, vec!["espera P0", "quieta P0: predecesor abierto"]);
     // A claim error with nobody else behind it.
     let mut m = Mundo {
@@ -518,11 +553,17 @@ fn cada_salida_vacia_con_cupo_libre_deja_su_motivo() {
         falla_reclamar: BTreeSet::from(["P0".to_string()]),
         ..Mundo::default()
     };
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert_eq!(m.log, vec!["quieta P0: error al reservar: reserva ocupada"]);
     // Nothing pending: nothing is written.
     let mut m = Mundo::default();
-    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        uno_excluding(&mut m, &mut vista, &BTreeSet::new()),
+        Resultado::Vacio
+    );
     assert!(
         m.log.is_empty(),
         "an empty queue writes nothing: {:?}",

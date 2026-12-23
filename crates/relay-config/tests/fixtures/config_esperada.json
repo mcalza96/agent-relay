@@ -190,7 +190,7 @@
       "acciones": [
         "asignar"
       ],
-      "harness": "codex",
+      "harness": "grok",
       "modelo": "gpt-6-luna"
     },
     "po": {
@@ -198,7 +198,7 @@
         "aprobar:po",
         "asignar"
       ],
-      "harness": "codex",
+      "harness": "grok",
       "modelo": "gpt-6.2-sol"
     },
     "tecnica": {

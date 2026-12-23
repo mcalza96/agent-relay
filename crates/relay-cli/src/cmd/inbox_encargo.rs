@@ -153,34 +153,6 @@ pub fn validar(
     Ok(())
 }
 
-/// `(mailbox, id, text)` of every live message, skipping unreadable
-/// mailboxes (best-effort: the main close below already ran its own checks).
-fn pares_copia(inbox: &Path) -> Vec<(String, String, String)> {
-    let mut pares = Vec::new();
-    let Ok(buzones) = relay_notify::mailbox::mailboxes(inbox) else {
-        return pares;
-    };
-    for buzon in buzones {
-        let mensajes =
-            relay_notify::mailbox::Mailbox::new(inbox, &buzon).and_then(|m| m.messages());
-        let Ok(mensajes) = mensajes else { continue };
-        for m in mensajes {
-            pares.push((buzon.clone(), m.id, m.text));
-        }
-    }
-    pares
-}
-
-/// Group linked to `(de, id)` through BLOQUEO-AL-DECISOR copies (M-2924).
-fn grupo_copia_de(inbox: &Path, de: &str, id: &str) -> Vec<(String, String)> {
-    let pares = pares_copia(inbox);
-    let vista: Vec<(&str, &str, &str)> = pares
-        .iter()
-        .map(|(b, i, t)| (b.as_str(), i.as_str(), t.as_str()))
-        .collect();
-    relay_avisos::autorizacion::grupo_copia(&vista, de, id)
-}
-
 /// After a delivery, close the answered `[encargo]` and open the obligation
 /// of a new one (`relay_avisos::compromiso::abre`). A row sent by a system
 /// sender never closes by answer (it takes no reply): the delivery still
@@ -219,7 +191,16 @@ pub fn registrar(
             .map_err(|e| e.to_string())?
             .is_some_and(|fila| relay_avisos::ruteo::es_sistema(&fila.de));
         if !de_sistema {
-            responder_grupo(inbox, &base, to, req, result, id)?;
+            let cierre = format!("respuesta {} en {to}", result.id);
+            relay_log::compromiso::responder(
+                &base,
+                req.sender,
+                id,
+                &cierre,
+                req.when,
+                relay_log::compromiso::PLAZO_SECS,
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     if abre {
@@ -230,45 +211,6 @@ pub fn registrar(
             req.sender,
             req.when,
             objeto,
-            relay_log::compromiso::PLAZO_SECS,
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-/// Close the answered row and its linked copies (`orig <buzon> <M-NNN>`
-/// group, M-2924): the answer citing the copy closes the original and
-/// vice versa. The main close is still by (sender, id).
-fn responder_grupo(
-    inbox: &Path,
-    base: &rusqlite::Connection,
-    to: &str,
-    req: &SendRequest<'_>,
-    result: &SendResult,
-    id: &str,
-) -> Result<(), String> {
-    let cierre = format!("respuesta {} en {to}", result.id);
-    relay_log::compromiso::responder(
-        base,
-        req.sender,
-        id,
-        &cierre,
-        req.when,
-        relay_log::compromiso::PLAZO_SECS,
-    )
-    .map_err(|e| e.to_string())?;
-    for (b, i) in grupo_copia_de(inbox, req.sender, id) {
-        if b.as_str() == req.sender && i.as_str() == id {
-            continue;
-        }
-        let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
-        relay_log::compromiso::responder(
-            base,
-            &b,
-            &i,
-            &cierre_grupo,
-            req.when,
             relay_log::compromiso::PLAZO_SECS,
         )
         .map_err(|e| e.to_string())?;

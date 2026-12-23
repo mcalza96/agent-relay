@@ -110,7 +110,6 @@ impl Reunion {
                     &self.conocidos,
                     &self.merges,
                     &self.decisiones,
-                    &BTreeSet::new(),
                     ahora_min,
                 );
             }
@@ -256,15 +255,8 @@ fn reunir<D: Diffs>(
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
         let pedido = pedido_para_ticket(&cola, &estados, ticket, &esperando);
-        let (espera, avisar) = resolver_espera(
-            &depende,
-            &cerrados,
-            &conocidos,
-            &merges,
-            &decisiones,
-            &BTreeSet::new(),
-            None,
-        );
+        let (espera, avisar) =
+            resolver_espera(&depende, &cerrados, &conocidos, &merges, &decisiones, None);
         let parte_anterior = siguiente_parte(gestion, ticket, &recibos, diffs)
             .filter(|(_, anterior, _)| !anterior)
             .map(|(siguiente, _, _)| siguiente);
@@ -281,15 +273,10 @@ fn reunir<D: Diffs>(
             parte_anterior,
             espera,
             avisar,
-            congelado: None,
             semilla: semillas.contains(ticket),
             hijo: hijos.get(ticket).cloned(),
         });
     }
-    let alertas: BTreeMap<String, Vec<String>> = candidatos
-        .iter()
-        .map(|c| (c.ticket.clone(), Vec::new()))
-        .collect();
     Reunion {
         proyeccion: Proyeccion {
             candidatos,
@@ -299,7 +286,6 @@ fn reunir<D: Diffs>(
                 puede: true,
                 motivo: None,
             },
-            alertas,
         },
         conocidos,
         merges,

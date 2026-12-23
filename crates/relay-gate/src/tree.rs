@@ -1713,17 +1713,33 @@ pub fn target_para(
 
 /// The project's `[entorno_dev]` merged under an explicit per-run `extra`:
 /// the explicit entries win, the file only fills the gaps (the core is
-/// agnostic to the language: keys pass through as is). The non-interactive
-/// session editor is pinned on top of both: a gate child runs headless, so
-/// no phase under it may hang on an editor.
+/// agnostic to the language: keys pass through as is). This machine's
+/// `[gate_entorno]` wins over both. The non-interactive session editor is
+/// pinned on top: a gate child runs headless, so no phase under it may hang
+/// on an editor.
 #[must_use]
 pub fn con_entorno_dev(
     project: &Path,
     extra: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut salida = extra.clone();
-    for (k, v) in relay_config::proyecto::dev_env_en(project) {
+    let config = relay_config::proyecto::leer(project).ok();
+    for (k, v) in config
+        .as_ref()
+        .map(relay_config::proyecto::dev_env)
+        .unwrap_or_default()
+    {
         salida.entry(k).or_insert(v);
+    }
+    let (jobs, threads) = config
+        .and_then(|c| c.gate_entorno)
+        .map(|g| (g.build_jobs, g.test_threads))
+        .unwrap_or_default();
+    if let Some(v) = threads {
+        salida.insert("NEXTEST_TEST_THREADS".to_string(), v);
+    }
+    if let Some(v) = jobs {
+        salida.insert("CARGO_BUILD_JOBS".to_string(), v);
     }
     for (k, v) in relay_core::entorno::SESSION_NO_EDITOR {
         salida.insert(k.to_string(), v.to_string());
@@ -1734,8 +1750,7 @@ pub fn con_entorno_dev(
 /// The environment of one phase run, gate and dev pre-run alike: the
 /// process environment (the runner filters it to
 /// [`crate::runner::ENTORNO_SUITE`]) and the `extra` every phase inherits:
-/// the project `[entorno_dev]`, the cargo target of `tree` and the
-/// queue-turn marker. One source: no caller assembles its own copy.
+/// the project `[entorno_dev]` and the cargo target of `tree`. One source: no caller assembles its own copy.
 #[must_use]
 pub fn entorno_de_fases(
     project: &Path,
@@ -1753,9 +1768,6 @@ pub fn entorno_de_fases(
             tree,
         );
         extra.insert("CARGO_TARGET_DIR".to_string(), target);
-    }
-    if env.contains_key("GATE_COLA_TURNO_HIJO") {
-        extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
     }
     (env, extra)
 }

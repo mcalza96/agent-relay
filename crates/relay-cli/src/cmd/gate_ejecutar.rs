@@ -331,7 +331,10 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
                 cierres.push((id.clone(), "reemplazado".to_string(), detalle.clone()));
             }
             DestinoMiembro::EnCola => {
-                devoluciones.push((id.clone(), "vuelve a la cola tras el lote rojo".to_string()));
+                devoluciones.push((
+                    id.clone(),
+                    "vuelve a la cola: el lote terminó antes de su turno".to_string(),
+                ));
             }
             DestinoMiembro::Conflicto { detalle } => {
                 devoluciones.push((
@@ -450,19 +453,18 @@ fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
         .map(|r| {
             let mut juez = FilaJuez::desde_valor(&Value::Object(r.clone()));
             juez.verde = delivery::green(r);
-            (r, juez)
+            juez
         })
-        .find(|(_, juez)| {
+        .find(|juez| {
             evidencia::rojo_real(juez)
                 && shas
                     .iter()
                     .flatten()
                     .any(|s| &juez.sha == s || juez.sha_dev.as_deref() == Some(s.as_str()))
         });
-    let Some((cruda, juez)) = fila_juez else {
+    let Some(juez) = fila_juez else {
         return estado.to_string();
     };
-    let _ = cruda;
     let arbol = GitCli
         .correr(&project, &["rev-parse", "refs/remotes/origin/main^{tree}"])
         .unwrap_or_default();
@@ -481,8 +483,7 @@ fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
             ..FilaJuez::desde_valor(&Value::Object(r.clone()))
         })
         .collect();
-    let salida = evidencia::clasificar(estado, Some(&juez), &evidencia::fallos_en(&filas, &arbol));
-    if salida.base_roja {
+    if evidencia::clasificar(estado, Some(&juez), &evidencia::fallos_en(&filas, &arbol)) {
         "rojo-base".to_string()
     } else {
         estado.to_string()
@@ -575,10 +576,7 @@ fn cerrar(
     let Ok(Some(final_fila)) = final_fila else {
         return (estado.to_string(), detalle.to_string());
     };
-    if root_of(&final_fila).is_none()
-        || final_fila.resto.get("cierre-pendiente").is_some()
-        || fila.resto.get("_avisado").and_then(Value::as_bool) == Some(true)
-    {
+    if root_of(&final_fila).is_none() || final_fila.resto.get("cierre-pendiente").is_some() {
         return (
             final_fila.estado.clone(),
             texto(&final_fila, "detalle").unwrap_or_default(),

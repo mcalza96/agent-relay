@@ -165,73 +165,32 @@ fn every_request_for_action_opens_one_and_a_dev_implies_its_ticket() {
 }
 
 #[test]
-fn respuesta_que_cita_la_copia_cierra_el_original() {
-    // M-2924: bloqueo del dev a su PM con copia BLOQUEO-AL-DECISOR al
-    // decisor (la que produce routing.py con `(orig <buzon> <M-NNN>)`); el
-    // dueño responde citando la copia. Sin el fix el original sigue abierto
-    // y el check escala de más; con él no queda nada abierto.
+fn an_answered_block_closes_its_commitment_and_only_that_one() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
-    let orig = id_of(&send(
+    let bloqueo = id_of(&send(
         inbox,
         "dev-X",
         "PM-a",
         "[bloqueo] sin candados-ok: ¿autorizas?",
         None,
     ));
-    let copia_texto = format!(
-        "[bloqueo] sin candados-ok: ¿autorizas? (copia BLOQUEO-AL-DECISOR): \
-         claude · autoriza:candados-ok (orig PM-a {orig})"
-    );
-    let copia = id_of(&send(inbox, "dev-X", "claude", &copia_texto, None));
-    assert_eq!(abiertos(inbox).len(), 2);
-
-    id_of(&send(
-        inbox,
-        "claude",
-        "PM-a",
-        &format!("[respuesta] {copia} autorizado"),
-        Some(&copia),
-    ));
-    assert!(
-        abiertos(inbox).is_empty(),
-        "citar la copia deja el original abierto: {:?}",
-        abiertos(inbox)
-    );
-}
-
-#[test]
-fn respuesta_que_cita_el_original_cierra_la_copia() {
-    // Viceversa: el PM responde citando el original y la copia al decisor
-    // también cierra (sin objeto declarado para poder responder a no-PM).
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let inbox = tmp.path();
-    let orig = id_of(&send(
+    let otro = id_of(&send(
         inbox,
         "PM-z",
-        "PM-a",
-        "[bloqueo] sin candados-ok: ¿autorizas?",
+        "claude",
+        "[bloqueo] falta rebase",
         None,
     ));
-    let copia_texto = format!(
-        "[bloqueo] sin candados-ok: ¿autorizas? (copia BLOQUEO-AL-DECISOR): \
-         claude · autoriza:candados-ok (orig PM-a {orig})"
-    );
-    id_of(&send(inbox, "PM-z", "claude", &copia_texto, None));
     assert_eq!(abiertos(inbox).len(), 2);
-
     id_of(&send(
         inbox,
         "PM-a",
         "claude",
-        &format!("[respuesta] {orig} autorizado"),
-        Some(&orig),
+        &format!("[respuesta] {bloqueo} autorizado"),
+        Some(&bloqueo),
     ));
-    assert!(
-        abiertos(inbox).is_empty(),
-        "citar el original deja la copia abierta: {:?}",
-        abiertos(inbox)
-    );
+    assert_eq!(abiertos(inbox), vec![("claude".to_string(), otro)]);
 }
 
 #[test]

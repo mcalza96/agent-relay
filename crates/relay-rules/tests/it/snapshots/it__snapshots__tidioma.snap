@@ -1,6 +1,0 @@
----
-source: crates/relay-rules/tests/snapshots.rs
-expression: "resumen(\"RUST-IDIOMA.md\")"
----
-id=RUST-IDIOMA clase=mejora depende=RUST-22-CORTE-ESCRITOR
-es_bug=false

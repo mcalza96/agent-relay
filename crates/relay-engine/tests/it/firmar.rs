@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine_base::firma_ops::{approve, candados, candados_stamp, ui};
+use relay_engine_base::firma_ops::{approve, candados_en, candados_stamp, ui};
 use relay_engine_base::firmar::{cabeza_ok, doble_firma, politica, rol_firmante};
 use serde_json::{json, Map, Value};
 
@@ -176,12 +176,12 @@ fn candados_lee_y_sella_sobre_el_head() {
     let recibos = vec![json!({"pr": 7, "pr_head": HEAD_A,
         "candados_ok": "OK del dueño M-1", "candados_ok_head": HEAD_B})];
     assert_eq!(
-        candados(7, None, Some(HEAD_B), &recibos).as_deref(),
+        candados_en(7, None, Some(HEAD_B), &recibos, &|_| false).as_deref(),
         Some("OK del dueño M-1")
     );
-    assert_eq!(candados(7, None, Some("c"), &recibos), None);
+    assert_eq!(candados_en(7, None, Some("c"), &recibos, &|_| false), None);
     assert_eq!(
-        candados(7, Some("  OK  "), None, &[]).as_deref(),
+        candados_en(7, Some("  OK  "), None, &[], &|_| false).as_deref(),
         Some("  OK  ")
     );
     let mut firma = Map::new();

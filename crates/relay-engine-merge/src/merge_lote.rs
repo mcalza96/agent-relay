@@ -12,14 +12,10 @@
 //!   keeps its own `fusion` GitHub message). Every PR is recorded as merged
 //!   with its own Fi. Fn contains every Fi, and the tree that passed is the
 //!   one that lands.
-//! - **Red:** nobody is returned yet. Bisect tests F⌈n/2⌉ and recurses to
-//!   find the first red Fi. The PRs before it merge as a batch over the
-//!   last green Fi; the red PR is returned with its own result; the rest go
-//!   back to the queue. With n ≤ 4 this is at most 2 extra runs.
-//! - **No verdict** ([`Puerta::Tope`]) on Fn or on a bisect step: nothing is
+//! - **Red, or no verdict** ([`Puerta::Rojo`], [`Puerta::Tope`]): nothing is
 //!   pushed, no PR is returned, the batch ends in an error and the caller
-//!   takes the single path. A failing test ends here when Fn sits
-//!   on another fusion, because only a base already in main can lend its red.
+//!   takes the single path, where each PR proves alone. When a single PR
+//!   survived the chain, its red is its own and closes it here.
 //!
 //! No second implementation: the chain reuses `fusion`, the row runner's
 //! gate and the push path. A batch of 1 is the caller's single path, not
@@ -82,9 +78,11 @@ pub trait MundoLote {
 pub enum DestinoMiembro {
     /// Pushed to main with this fusion commit.
     Fusionado { fusion: String },
-    /// First red Fi: returned with its own gate result; `fusion` is its Fi.
+    /// The only PR left in the chain went red: returned with its own gate
+    /// result; `fusion` is its F.
     Rojo { detalle: String, fusion: String },
-    /// Back to the queue (after the red, or past a conflict): row untouched.
+    /// Back to the queue (past a conflict, or a push that stopped before it):
+    /// row untouched.
     EnCola,
     /// Its fusion conflicts: out of the batch, keeps its own row.
     Conflicto { detalle: String },
@@ -100,10 +98,6 @@ pub struct SalidaLote {
     /// One entry per attempted member, in queue order; members past a
     /// conflict are `EnCola`.
     pub miembros: Vec<DestinoMiembro>,
-    /// Gate runs performed (1 for Fn plus the bisect extras).
-    pub suites: usize,
-    /// Bisect steps for the row record (`lote_bisect`), in run order.
-    pub bisect: Vec<String>,
     /// Push stopped here: `Some` with the reason when a push failed after
     /// gating; members from that index on stay `EnCola`.
     pub error: Option<String>,
@@ -160,29 +154,22 @@ pub fn fusionar_lote(
             Err(e) => return Err(e.to_string()),
         }
     }
-    if fusiones.is_empty() {
+    let Some(ultima) = fusiones.len().checked_sub(1) else {
         return Ok(SalidaLote {
             miembros: destinos,
-            suites: 0,
-            bisect: Vec::new(),
             error: None,
         });
-    }
-    let mut suites = 0usize;
-    let mut bisect = Vec::new();
+    };
+    let previa = ultima.checked_sub(1).map_or(&base, |i| &fusiones[i]);
     // One gate run over Fn.
-    let ultima = fusiones.len() - 1;
-    suites += 1;
     match m.puerta(
         miembros[activos[ultima]].numero,
         &fusiones[ultima],
-        &base_de(&base, &fusiones, ultima),
+        previa,
         &base,
     ) {
         Puerta::Verde => {
-            bisect.push(format!("F{}: verde", fusiones.len()));
-            let mut salida = destinos;
-            let error = fusionar_hasta(
+            let error = empujar_lote(
                 git,
                 project,
                 gestion,
@@ -190,133 +177,34 @@ pub fn fusionar_lote(
                 miembros,
                 &activos,
                 &fusiones,
-                fusiones.len(),
                 m,
                 &prs,
-                &mut salida,
+                &mut destinos,
             );
             Ok(SalidaLote {
-                miembros: salida,
-                suites,
-                bisect,
+                miembros: destinos,
                 error,
             })
         }
-        Puerta::Rojo(detalle) => {
-            bisect.push(format!("F{}: rojo", fusiones.len()));
-            let (primera, detalle_primera) = primera_roja(
-                miembros,
-                &activos,
-                &fusiones,
-                &base,
-                &mut suites,
-                &mut bisect,
-                m,
-                &detalle,
-            )?;
-            // The PRs before it merge as a batch over the last green Fi.
-            let mut salida = destinos;
-            let error = fusionar_hasta(
-                git,
-                project,
-                gestion,
-                &base,
-                miembros,
-                &activos,
-                &fusiones,
-                primera,
-                m,
-                &prs,
-                &mut salida,
-            );
-            if error.is_none() {
-                salida[activos[primera]] = DestinoMiembro::Rojo {
-                    detalle: primera_linea(&detalle_primera, "rojo"),
-                    fusion: fusiones[primera].clone(),
-                };
-                m.publicar(
-                    miembros[activos[primera]].fila,
-                    serde_json::json!({
-                        "fusion": fusiones[primera],
-                        "lote": prs,
-                        "lote_bisect": bisect,
-                    }),
-                );
-            }
+        Puerta::Rojo(detalle) if ultima == 0 => {
+            destinos[activos[0]] = DestinoMiembro::Rojo {
+                detalle: primera_linea(&detalle, "rojo"),
+                fusion: fusiones.remove(0),
+            };
             Ok(SalidaLote {
-                miembros: salida,
-                suites,
-                bisect,
-                error,
+                miembros: destinos,
+                error: None,
             })
         }
-        Puerta::Tope(detalle) => Err(primera_linea(&detalle, "rojo")),
+        Puerta::Rojo(detalle) | Puerta::Tope(detalle) => Err(primera_linea(&detalle, "rojo")),
     }
 }
 
-/// Base Fi was built on: main for F1, F(i-1) after.
-fn base_de(base: &str, fusiones: &[String], i: usize) -> String {
-    if i == 0 {
-        base.to_string()
-    } else {
-        fusiones[i - 1].clone()
-    }
-}
-
-/// Bisect to the first red Fi: tests F⌈n/2⌉ and recurses. Returns the
-/// active index (into `activos`/`fusiones`) and its own gate detail. With
-/// n ≤ 4 this runs at most 2 extra suites.
-///
-/// # Errors
-/// A step without a verdict: it cannot say which PR is red.
-#[allow(clippy::too_many_arguments)]
-fn primera_roja(
-    miembros: &[Miembro],
-    activos: &[usize],
-    fusiones: &[String],
-    base: &str,
-    suites: &mut usize,
-    bisect: &mut Vec<String>,
-    m: &dyn MundoLote,
-    detalle_ultima: &str,
-) -> Result<(usize, String), String> {
-    let n = fusiones.len();
-    if n == 1 {
-        return Ok((0, detalle_ultima.to_string()));
-    }
-    // Fn is red: lo..=hi with fusiones[hi] red.
-    let mut lo = 0usize;
-    let mut hi = n - 1;
-    let mut detalle = detalle_ultima.to_string();
-    while lo < hi {
-        let medio = (lo + hi) / 2;
-        *suites += 1;
-        match m.puerta(
-            miembros[activos[medio]].numero,
-            &fusiones[medio],
-            &base_de(base, fusiones, medio),
-            base,
-        ) {
-            Puerta::Verde => {
-                bisect.push(format!("F{}: verde", medio + 1));
-                lo = medio + 1;
-            }
-            Puerta::Rojo(d) => {
-                bisect.push(format!("F{}: rojo", medio + 1));
-                detalle = d;
-                hi = medio;
-            }
-            Puerta::Tope(d) => return Err(primera_linea(&d, "rojo")),
-        }
-    }
-    Ok((lo, detalle))
-}
-
-/// Check heads and veto, then push F1..F(`hasta`) in order under the project
+/// Check heads and veto, then push F1..Fn in order under the project
 /// merge lock. Members pushed are `Fusionado`. Returns `Some` with the
 /// reason when a push failed: members from that index on stay `EnCola`.
 #[allow(clippy::too_many_arguments)]
-fn fusionar_hasta(
+fn empujar_lote(
     git: &impl Git,
     project: &Path,
     gestion: &Path,
@@ -324,12 +212,11 @@ fn fusionar_hasta(
     miembros: &[Miembro],
     activos: &[usize],
     fusiones: &[String],
-    hasta: usize,
     m: &dyn MundoLote,
     prs: &[u64],
     salida: &mut [DestinoMiembro],
 ) -> Option<String> {
-    for &i in activos.iter().take(hasta) {
+    for &i in activos {
         let x = &miembros[i];
         if m.head_actual(x.numero).is_some_and(|h| h != x.head) {
             return Some(format!(
@@ -347,7 +234,7 @@ fn fusionar_hasta(
         Ok(c) => c,
         Err(e) => return Some(e.to_string()),
     };
-    for (k, f) in fusiones.iter().enumerate().take(hasta) {
+    for (k, f) in fusiones.iter().enumerate() {
         let i = activos[k];
         let anterior = if k == 0 { base } else { &fusiones[k - 1] };
         match empujar(git, project, f, anterior) {

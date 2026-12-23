@@ -652,7 +652,7 @@ mod fondo_guard {
         // not depend on the skill of the machine it runs on.
         let skill = root.path().join("skill");
         std::fs::create_dir_all(skill.join("bin")).unwrap();
-        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        std::fs::write(relay_core::fs::ruta_programa_instalado(&skill), "").unwrap();
         std::env::set_var("AGENT_RELAY_SKILL", &skill);
         // A watched process that is already over.
         let mut hijo = Command::new("true").spawn().unwrap();

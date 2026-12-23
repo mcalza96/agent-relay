@@ -162,9 +162,9 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
         let objeto = e.objeto.as_deref().unwrap_or("");
         // EMPUJE-ESPERA-PO: a ticket whose registered PR awaits the PO's
         // signature or merge, or whose holder already sent the PO an open
-        // `[bloqueo]` on it, holds no turn (like a dependency wait): the
-        // commitment stays in `compromiso mios`, and the wait escalates to
-        // the PO exactly once, as its own commitment on the same object.
+        // `[bloqueo]` on it, holds no turn: the commitment stays in
+        // `compromiso mios`, and the wait escalates to the PO exactly once,
+        // as its own commitment on the same object.
         if let Some(detalle) = relay_avisos::siguiente::espera_po_vivo(&base, para, objeto, &po) {
             let cuando = relay_core::fmt_cuando(relay_core::entorno::epoch_now() as i64);
             let _ = relay_avisos::siguiente::escalar_espera_po(
@@ -172,14 +172,12 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
             );
             continue;
         }
-        // COMPROMISO-C2 criterion 5: a ticket waiting on an open
-        // dependency holds no turn — `siguiente` says `espera Y` and the
-        // commitment stays quiet (`compromiso mios` still lists it).
+        // A row waiting on the PO or on the gate queue holds no turn
+        // (`compromiso mios` still lists it).
         let hechos = relay_avisos::siguiente::hechos_de(&e);
         if matches!(
             relay_avisos::siguiente::siguiente(e.objeto.as_deref(), &hechos),
-            relay_avisos::siguiente::Accion::WaitingDependency { .. }
-                | relay_avisos::siguiente::Accion::WaitingPo { .. }
+            relay_avisos::siguiente::Accion::WaitingPo { .. }
                 | relay_avisos::siguiente::Accion::WaitingGate { .. }
         ) {
             continue;
@@ -708,16 +706,13 @@ mod tests {
         assert_eq!(por_compromiso(dir.path(), "PM-x", true), None);
     }
 
-    /// COMPROMISO-C2 criterion 5: a ticket waiting on an open dependency
-    /// holds no turn (`espera Y`, no push).
+    /// A ticket whose delivery waits in the gate queue holds no turn.
     #[test]
-    fn a_commitment_waiting_on_a_dependency_holds_no_turn() {
+    fn a_commitment_waiting_on_the_gate_holds_no_turn() {
         let dir = tempfile::tempdir().expect("tempdir");
         let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).expect("db");
         let hechos = relay_avisos::siguiente::Hechos {
-            stuck: Some(relay_avisos::siguiente::Stuck::WaitingDependency(
-                "FUENTE-UNICA-R4".to_string(),
-            )),
+            espera_gate: Some("G-1".to_string()),
             ..Default::default()
         };
         relay_avisos::compromiso::asegurar_compromiso(

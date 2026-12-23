@@ -34,7 +34,10 @@ pub fn binario_de(harness: &str) -> String {
 #[must_use]
 pub fn lanzar_con(harness: &str, binario: &str, skill: &Path) -> Box<dyn Lanzar> {
     match harness {
-        "claude" => Box::new(crate::lanzar_claude::LanzarClaude::real(skill, binario)),
+        "claude" => Box::new(CliHarness::claude(
+            binario,
+            skill.join("adapters/claude/hook.js"),
+        )),
         "grok" => Box::new(CliHarness::grok(
             binario,
             skill.join("adapters/grok/hook.js"),
@@ -107,7 +110,7 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
         }
         "" | "opencode" => {
             let tienda = Opencode::del_entorno(&relay_core::entorno::Sistema)?;
-            let mut base = OpencodeHarness::en(tienda.ruta()).con_api(CliApi::del_sistema());
+            let mut base = OpencodeHarness::en(tienda.ruta(), CliApi::del_sistema());
             base = if ctx.creando {
                 base.con_creando(&ctx.buzon, &ctx.sid)
             } else {
@@ -122,8 +125,8 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
 /// [`detener_de_recibo`] with the claude binary injected (test doubles).
 /// The one door: every caller stops a dev through here, never by harness
 /// name in its own code. `proceso` is the receipt's recorded dev process
-/// (`dev: {pid, inicio}`), which codex and grok stop when their session has
-/// no interrupt.
+/// (`dev: {pid, inicio}`), which grok stops because its session has no
+/// interrupt.
 pub fn detener_con(
     harness: &str,
     binario_claude: &str,
@@ -137,12 +140,7 @@ pub fn detener_con(
             .map_or_else(Detencion::SinPrueba, |()| {
                 Detencion::Probada(Fuente::SalidaObservada)
             }),
-        "claude" => {
-            CliHarness::claude(binario_claude, PathBuf::new(), Box::new(|_| None)).detener(sesion)
-        }
-        "codex" => CliHarness::codex("codex")
-            .con_proceso(proceso)
-            .detener(sesion),
+        "claude" => CliHarness::claude(binario_claude, PathBuf::new()).detener(sesion),
         "grok" => CliHarness::grok("grok", PathBuf::new())
             .con_proceso(proceso)
             .detener(sesion),

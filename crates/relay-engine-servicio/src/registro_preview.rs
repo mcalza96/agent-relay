@@ -12,7 +12,7 @@ use relay_git::arbol::Git;
 use relay_git::github::pulls;
 use relay_request::identidad::identidad_contradice;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::register_pr::validacion::{validar_registro, Observada};
+use relay_request::register_pr::validacion::validar_registro;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -139,19 +139,10 @@ pub fn observar(
         estado,
         pr_dato,
         pr,
-        None,
-        None,
-        None,
         data.get("reubicando")
             .is_some_and(|r| !r.is_null() && r != &json!(false)),
         texto_opt(data, "pr_repo"),
-        &Observada {
-            numero: pr,
-            repo: observada.repo.clone(),
-            rama: observada.rama.clone(),
-            head: observada.head.as_str().to_string(),
-        },
-        None,
+        &observada.repo,
         vieja_cerrada,
         mismo_head,
         contiene,

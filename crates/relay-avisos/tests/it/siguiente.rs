@@ -10,7 +10,7 @@ use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::evidencia::{Sesiones, Turno};
 use relay_avisos::siguiente::{
-    hechos_de, huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr, Stuck,
+    hechos_de, huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr,
 };
 use relay_avisos::terminados::{pasar_terminados, Buzones};
 use relay_core::epoch_of;
@@ -34,43 +34,6 @@ fn finished() -> FinishedDev {
 #[test]
 fn siguiente_maps_each_fact_to_its_action() {
     let ticket = Some("ticket:B");
-    assert_eq!(
-        siguiente(
-            ticket,
-            &Hechos {
-                stuck: Some(Stuck::NoPmOwner),
-                ..Hechos::default()
-            }
-        ),
-        Accion::NoPmOwner {
-            ticket: "B".to_string()
-        }
-    );
-    assert_eq!(
-        siguiente(
-            ticket,
-            &Hechos {
-                stuck: Some(Stuck::Launchable),
-                ..Hechos::default()
-            }
-        ),
-        Accion::Launchable {
-            ticket: "B".to_string()
-        }
-    );
-    assert_eq!(
-        siguiente(
-            ticket,
-            &Hechos {
-                stuck: Some(Stuck::BlockedLaunch("B--PM-x--1 (instala)".to_string())),
-                ..Hechos::default()
-            }
-        ),
-        Accion::BlockedLaunch {
-            ticket: "B".to_string(),
-            detail: "B--PM-x--1 (instala)".to_string(),
-        }
-    );
     assert_eq!(
         siguiente(
             ticket,
@@ -118,9 +81,8 @@ fn siguiente_maps_each_fact_to_its_action() {
 }
 
 #[test]
-fn siguiente_priority_is_alarm_then_stuck_pm_facts_then_finished_dev() {
+fn siguiente_priority_is_alarm_then_finished_dev_then_quiet_pr() {
     let hechos = Hechos {
-        stuck: Some(Stuck::NoPmOwner),
         finished_dev: Some(finished()),
         quiet_pr: Some(QuietPr {
             pr: 5,
@@ -138,20 +100,9 @@ fn siguiente_priority_is_alarm_then_stuck_pm_facts_then_finished_dev() {
         Accion::Alarm("[bloqueo] #5 merge rojo".to_string()),
         "the alarm's own text wins"
     );
-    let sin_alarma = Hechos {
-        alarm: None,
-        ..hechos.clone()
-    };
-    assert_eq!(
-        siguiente(Some("ticket:B"), &sin_alarma),
-        Accion::NoPmOwner {
-            ticket: "B".to_string()
-        },
-        "a stuck fact the PM can act on beats the finished dev"
-    );
     let solo_dev = Hechos {
-        stuck: None,
-        ..sin_alarma
+        alarm: None,
+        ..hechos
     };
     assert!(
         matches!(
@@ -179,24 +130,6 @@ fn siguiente_priority_is_alarm_then_stuck_pm_facts_then_finished_dev() {
 fn texto_renders_the_action_the_producers_used_to_word() {
     let fila =
         relay_avisos::siguiente::fila_sintetica("PM-x", "lanzables", CUANDO, Some("ticket:B"));
-    let faltan = texto(
-        &siguiente(
-            Some("ticket:B"),
-            &Hechos {
-                stuck: Some(Stuck::NoPmOwner),
-                ..Hechos::default()
-            },
-        ),
-        &fila,
-        "inbox",
-        "claude",
-    );
-    assert!(
-        faltan.starts_with("[encargo] B: no tiene PM dueño"),
-        "{faltan}"
-    );
-    assert!(faltan.contains("relay status reasignar"), "{faltan}");
-
     let quieta = texto(
         &siguiente(
             Some("pr:5@h2"),
@@ -237,7 +170,7 @@ fn texto_renders_the_action_the_producers_used_to_word() {
 }
 
 #[test]
-fn waiting_gate_is_a_quiet_wait_like_a_dependency() {
+fn waiting_gate_is_a_quiet_wait() {
     let hechos = Hechos {
         espera_gate: Some("G-3926".to_string()),
         ..Hechos::default()
@@ -260,12 +193,39 @@ fn waiting_gate_is_a_quiet_wait_like_a_dependency() {
     );
     assert!(texto.contains("espera el gate G-3926"), "{texto}");
     assert!(!texto.contains("sigue sin integrarse"), "{texto}");
-    // The fact merges and old rows still parse without it.
+    // The fact merges.
     let mut base = Hechos::default();
     base.merge(&hechos);
     assert_eq!(base.espera_gate.as_deref(), Some("G-3926"));
-    let viejos: Hechos = serde_json::from_str(r#"{"stuck":"Launchable"}"#).expect("old facts");
-    assert!(viejos.espera_gate.is_none());
+}
+
+/// Rows stored with the retired `stuck` fact are still read: every other
+/// fact is kept and the action follows from them.
+#[test]
+fn an_old_row_with_stuck_is_read_with_its_other_facts() {
+    let row = |hechos: &str| {
+        let mut fila =
+            relay_avisos::siguiente::fila_sintetica("PM-x", "lanzables", CUANDO, Some("ticket:B"));
+        fila.hechos = Some(hechos.to_string());
+        hechos_de(&fila)
+    };
+    for stuck in [
+        r#""Launchable""#,
+        r#""NoPmOwner""#,
+        r#"{"BlockedLaunch":"B--PM-x--1 (instala)"}"#,
+        r#"{"WaitingDependency":"A"}"#,
+        "null",
+    ] {
+        let alone = row(&format!(
+            r#"{{"stuck":{stuck},"finished_dev":null,"quiet_pr":null,"alarm":null,"dev_idle_push":null}}"#
+        ));
+        assert_eq!(alone, Hechos::default(), "{stuck}");
+        let with_more = row(&format!(
+            r#"{{"stuck":{stuck},"alarm":"[bloqueo] #5","espera_gate":"G-1"}}"#
+        ));
+        assert_eq!(with_more.alarm.as_deref(), Some("[bloqueo] #5"), "{stuck}");
+        assert_eq!(with_more.espera_gate.as_deref(), Some("G-1"), "{stuck}");
+    }
 }
 
 #[test]
@@ -287,9 +247,7 @@ fn huella_is_object_action_and_state() {
         a,
         huella(
             Some("ticket:B"),
-            &Accion::NoPmOwner {
-                ticket: "B".to_string()
-            },
+            &Accion::PrOwed,
             "7|2026-12-08 15:04 +0000"
         ),
         "a new action changes the fingerprint"
@@ -1025,20 +983,20 @@ fn gate_row_other_ticket_does_not_silence() {
     assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
 }
 
-/// Criterion 2: the same ticket stuck and with a finished dev produces ONE
+/// Criterion 2: the same ticket with an alarm and a finished dev produces ONE
 /// commitment (held by the PM) whose merged facts drive one `siguiente`
 /// action — never two compromiso.
 #[test]
-fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
+fn alarm_and_finished_dev_ensure_one_commitment_with_one_action() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    // Producer 1: the last launch of B was blocked; the live producer
-    // entry point ensures the ticket commitment with that stuck fact.
-    let hechos_bloqueado = Hechos {
-        stuck: Some(Stuck::BlockedLaunch("B--PM-x--1 (instala)".to_string())),
+    // Producer 1: an alarm on B; the live producer entry point ensures the
+    // ticket commitment with that fact.
+    let hechos_alarma = Hechos {
+        alarm: Some("[bloqueo] B: merge rojo".to_string()),
         ..Hechos::default()
     };
     relay_avisos::compromiso::asegurar_compromiso(
@@ -1049,11 +1007,11 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
             sender: "claude",
             when: CUANDO,
             object: "ticket:B",
-            origin: "blocked-launch",
-            facts: &hechos_bloqueado,
+            origin: "alarma",
+            facts: &hechos_alarma,
         },
     )
-    .expect("blocked commitment");
+    .expect("alarm commitment");
 
     // Producer 2 (terminados): the dev of B ended without delivering.
     std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
@@ -1082,7 +1040,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert_eq!(rows[0].para, "PM-x");
     assert_eq!(rows[0].objeto.as_deref(), Some("ticket:B"));
     let hechos = rows[0].hechos.clone().expect("merged facts");
-    assert!(hechos.contains("BlockedLaunch"), "{hechos}");
+    assert!(hechos.contains("merge rojo"), "{hechos}");
     assert!(hechos.contains("finished_dev"), "{hechos}");
     assert_eq!(
         textos(inbox, "PM-x").len(),
@@ -1090,11 +1048,11 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
         "the second producer sent no encargo: the commitment already stood"
     );
 
-    // The pass pushes the single action `siguiente` derives (stuck wins).
+    // The pass pushes the single action `siguiente` derives (the alarm wins).
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     let pm = textos(inbox, "PM-x");
     assert_eq!(pm.len(), 1, "{pm:?}");
-    assert!(pm[0].contains("quedó bloqueado"), "{}", pm[0]);
+    assert!(pm[0].contains("B: merge rojo"), "{}", pm[0]);
     assert!(
         !pm[0].contains("terminó sin entregar"),
         "one action per push, not one per producer: {}",

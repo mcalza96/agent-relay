@@ -82,7 +82,7 @@ reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas e
 comentario = { ".py" = "#", ".js" = "//", ".rs" = "//" }
 
 [roles.po]
-harness = "codex"
+harness = "grok"
 modelo = "gpt-6.2-sol"
 acciones = ["aprobar:po", "asignar"]
 
@@ -93,7 +93,7 @@ acciones = ["aprobar:tecnica", "mergear", "cerrar",
             "autoriza:tope"]
 
 [roles.pm]
-harness = "codex"
+harness = "grok"
 modelo = "gpt-6-luna"
 acciones = ["asignar"]
 

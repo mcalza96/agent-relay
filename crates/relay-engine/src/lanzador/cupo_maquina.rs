@@ -71,8 +71,9 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
         let Ok(cfg) = relay_config::leer(repo) else {
             continue;
         };
-        if let Some(cache) = cfg.resources.as_ref().and_then(|r| r.cache.as_ref()) {
-            let dir = expand_home(&cache.dir);
+        let cache = cfg.resources.as_ref().and_then(|r| r.cache.as_ref());
+        if let Some(dir) = cache.and_then(|c| c.dir.as_deref()) {
+            let dir = expand_home(dir);
             let protegida = compartida_en_uso(&dir, &mut en_uso);
             agrega(&mut out, dir, protegida);
         }

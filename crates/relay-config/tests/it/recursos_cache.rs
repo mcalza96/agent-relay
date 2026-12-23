@@ -38,7 +38,7 @@ fn full_cache_reads_with_defaults() {
         .expect("has [resources]")
         .cache
         .expect("has cache");
-    assert_eq!(cache.dir, "/tmp/x-cache");
+    assert_eq!(cache.dir.as_deref(), Some("/tmp/x-cache"));
     assert_eq!(cache.env["RUSTC_WRAPPER"], "sccache");
     assert_eq!(cache.requires.as_deref(), Some("sccache"));
     assert_eq!(cache.server.as_deref(), Some("cache-server --start"));
@@ -92,18 +92,6 @@ fn unknown_key_in_cache_fails() {
     .expect("fixture");
     let error = relay_config::leer_estricto(tmp.path()).expect_err("unknown fields fail");
     assert!(error.to_string().contains("commutador"), "{error}");
-}
-
-#[test]
-fn cache_without_dir_fails_to_read() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
-    std::fs::write(
-        tmp.path().join(".agent-relay/proyecto.toml"),
-        "[resources.cache]\nenv = { A = \"b\" }\n",
-    )
-    .expect("fixture");
-    relay_config::leer(tmp.path()).expect_err("dir is required");
 }
 
 #[test]

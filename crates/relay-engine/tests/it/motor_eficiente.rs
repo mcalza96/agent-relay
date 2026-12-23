@@ -10,8 +10,8 @@
 use relay_core::testkit::repo::Repo;
 use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine_motor::reconciliar::{
-    decidir, pasar_con_memoria, Efecto, Ejecutor, EjecutorReal, MemoriaFallos, Paso, PasoReal,
-    SalidaPaso, Vista,
+    decidir, pasar_en, Efecto, Ejecutor, EjecutorReal, MemoriaFallos, Paso, PasoReal, SalidaPaso,
+    Vista,
 };
 use relay_engine_servicio::child_runner::{ChildOutcome, ChildRunner};
 use serde_json::{json, Value};
@@ -262,18 +262,18 @@ fn failed_effect_runs_once_until_receipt_changes() {
     };
     let mut ejecutor = FallaSiempre::default();
     let mut memoria = MemoriaFallos::nuevo();
-    let primera = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria);
+    let primera = pasar_en(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria, None);
     assert_eq!(ejecutor.llamadas, 1);
     assert_eq!(primera.fallidos, 1);
     assert_eq!(primera.avisos.len(), 1, "the failure notice fires once");
-    let segunda = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria);
+    let segunda = pasar_en(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria, None);
     assert_eq!(ejecutor.llamadas, 1, "same receipt: no re-run");
     assert_eq!(segunda.omitidos, 1);
     assert_eq!(segunda.fallidos, 0);
     assert!(segunda.lineas.is_empty(), "no log line on the skip");
     assert!(segunda.avisos.is_empty(), "no second notice");
     escribir(&inbox, "P1", &"e".repeat(40));
-    let _ = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria);
+    let _ = pasar_en(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria, None);
     assert_eq!(ejecutor.llamadas, 2, "a changed receipt runs again");
 }
 
