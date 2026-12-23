@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/delivery-workflow-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/architecture/delivery-workflow-light.svg">
-  <img alt="Delivery flow from ticket to main: ticket, dev, gate, lenses, signature, merge queue and main. The motor records Approved itself for some PRs and the supervisor signs the others. A dashed return from the lenses through rework back to the dev marks rejection." src="docs/architecture/delivery-workflow-light.svg">
+  <img alt="Delivery flow from ticket to main: ticket, dev, gate, lenses, signature, merge queue and main. The motor records Approved itself for some PRs and the supervisor signs the others. A dashed return through rework back to the dev marks the rework the motor arms after the supervisor reads a blocking lens finding and decides." src="docs/architecture/delivery-workflow-light.svg">
 </picture>
 
 **Verified software delivery by agents that do not trust each other.**

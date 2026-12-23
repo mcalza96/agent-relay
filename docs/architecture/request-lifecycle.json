@@ -191,6 +191,20 @@
       "variant": "dashed"
     },
     {
+      "id": "detenido-retry",
+      "from": "detenido",
+      "to": "encolado",
+      "label": "Reintentado",
+      "variant": "dashed"
+    },
+    {
+      "id": "caido-retry",
+      "from": "caido",
+      "to": "encolado",
+      "label": "Reintentado",
+      "variant": "dashed"
+    },
+    {
       "id": "devuelto-escalated",
       "from": "devuelto",
       "to": "escalated",
