@@ -131,7 +131,7 @@ pub fn validar(
     let etiqueta = relay_avisos::ruteo::etiqueta(req.text);
     let cfg = relay_engine::avisos_real::config_de(inbox);
     let debe_objeto = etiqueta == "bloqueo"
-        || (etiqueta == "encargo" && !relay_avisos::ruteo::es_sistema(req.sender));
+        || (etiqueta == "encargo" && !relay_notify::format::is_system_sender(req.sender));
     if e.objeto.is_none()
         && debe_objeto
         && relay_avisos::compromiso::abre(req.text, req.sender, to, true, &cfg)
@@ -189,7 +189,7 @@ pub fn registrar(
         // (COMPROMISO-SIN-SALIDA). Only a person-sent row closes by answer.
         let de_sistema = relay_log::compromiso::obtener(&base, req.sender, id)
             .map_err(|e| e.to_string())?
-            .is_some_and(|fila| relay_avisos::ruteo::es_sistema(&fila.de));
+            .is_some_and(|fila| relay_notify::format::is_system_sender(&fila.de));
         if !de_sistema {
             let cierre = format!("respuesta {} en {to}", result.id);
             relay_log::compromiso::responder(

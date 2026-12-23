@@ -14,8 +14,9 @@
 //! only while nobody works on the ticket: a live attempt holds the clock.
 
 use relay_log::compromiso::Encargo;
+use relay_notify::format::is_system_sender;
 
-use crate::ruteo::{es_sistema, etiqueta};
+use crate::ruteo::etiqueta;
 
 /// Term before the reminder; the escalations come at two and four terms.
 pub use relay_log::compromiso::PLAZO_SECS;
@@ -422,7 +423,7 @@ pub fn abre(
     if de == para {
         return false;
     }
-    let persona = !es_sistema(de);
+    let persona = !is_system_sender(de);
     let po = relay_config::po_de(cfg);
     let es_pm = |buzon: &str| buzon != po && relay_config::roles::es_pm(buzon, cfg);
     match etiqueta(texto).as_str() {

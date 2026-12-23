@@ -603,3 +603,14 @@ fn archived_legacy_rows_import_as_read_without_an_archive_fact() {
         .expect("count");
     assert_eq!(archivados, 0, "no new archive fact is written");
 }
+
+/// GEMELOS-UNO: the board's and the stop's notices read as the system's,
+/// like every other automatic sender; a person's never does.
+#[test]
+fn board_and_stop_notices_are_marked_as_system() {
+    use relay_notify::format::system_notice;
+    for sender in ["tablero", "detener", "motor"] {
+        assert!(!system_notice(sender).is_empty(), "{sender}");
+    }
+    assert_eq!(system_notice("PM-x"), "");
+}

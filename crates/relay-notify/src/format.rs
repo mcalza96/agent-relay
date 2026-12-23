@@ -7,8 +7,9 @@
 /// Header template; a new mailbox starts with it.
 pub const HEADER: &str = "# Inbox of {pm}\n\nMessages to {pm}. Read the unread ones, act, then `relay inbox ack`. Never edit other rows.\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n";
 
-/// System senders: their `[bloqueo]` never escalates and gets no reply.
-pub const SYSTEM_SENDERS: &[&str] = &[
+/// Senders of the system, the one list: their messages get no reply, their
+/// `[bloqueo]` opens no commitment and their wake rule is the class mode.
+const SYSTEM_SENDERS: &[&str] = &[
     "check",
     "wake",
     "barrido",
@@ -25,7 +26,15 @@ pub const SYSTEM_SENDERS: &[&str] = &[
     "main-rojo",
     "relay",
     "lanzables",
+    "tablero",
+    "detener",
 ];
+
+/// Whether `sender` is a system sender (its messages are never answered).
+#[must_use]
+pub fn is_system_sender(sender: &str) -> bool {
+    SYSTEM_SENDERS.contains(&sender)
+}
 
 /// Initial labels accepted by `store.py::send`.
 const LABELS: &[&str] = &[
@@ -194,7 +203,7 @@ pub fn is_valid_label(text: &str) -> bool {
 /// Suffix for system senders, shared by `read` and the hook.
 #[must_use]
 pub fn system_notice(sender: &str) -> &'static str {
-    if SYSTEM_SENDERS.contains(&sender) {
+    if is_system_sender(sender) {
         " (sistema: no se responde; consultas a PO)"
     } else {
         ""
