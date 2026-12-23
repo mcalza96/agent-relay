@@ -53,9 +53,12 @@ Then, in the target project, run `relay setup --yes` and then
 `relay setup --check`. Fix the first pending row it names and re-run
 `relay setup --check` until none remain, then run `relay setup --probar`.
 Open your agent session in the project and follow
-https://github.com/mcalza96/agent-relay#quick-start to register it as PO,
-write and launch the example ticket EXAMPLE-1 there, and stop when
-EXAMPLE-1 is `closed` with its commit on `main`.
+https://github.com/mcalza96/agent-relay#quick-start to register it as PO.
+Then ask the person to confirm the demonstration — `relay setup --demo`
+opens a real pull request and spends model quota — and only with their
+«sí» run `relay setup --demo --yes` there, stopping when it prints the
+EXAMPLE-1 pull request link; the motor then carries that PR onward to
+`main`, but signing and merging stay with the supervisor and the person.
 Do not start sessions for the person or install programs without their
 permission: when a pending row's actor is `human`, stop and ask for exactly
 that step, and never set a gate to `true` to move forward.
@@ -95,13 +98,13 @@ relay registrar --rol po
 
 `relay setup --yes` takes every default. It ends with `relay setup: ready. Next step: open your agent session ...` only when every `relay setup --check` row is ready; with any row pending it names each pending row with its fix and exits non-zero instead. In an interactive terminal it lists the files it wrote and, at the end, asks whether to save and upload them to `origin/<current branch>`; only a typed «sí» commits exactly those files and pushes (never forced — a file you had already changed before setup is not included in that commit and is named separately for you to save yourself, and with no current branch (detached `HEAD`) it asks nothing and commits nothing, just listing the files. If the push fails — a protected branch, no permission, no network — it says so with git's reason, the commit stays local and it prints the commands to open a pull request: create a new branch from `HEAD`, push it without forcing, and `gh pr create` against the remote's default branch). With `--yes` or without a terminal it asks nothing and uploads nothing: it lists the files to commit, as before (commit and push those yourself: the config-committed row requires them on the remote's main branch). Running it again changes nothing. If `relay setup` already ran inside an agent session, it registered that session as PO for you; the `registrar` line above is the one its `Next step` prints when it did not.
 
-Create a small example prompt in the management directory, for instance `<project>-gestion/prompts/EXAMPLE-1.md`, asking a dev to add `hello.txt` containing the single line `hello` and stop. Any real ticket works the same way: task, files to read first, what is forbidden, and where to stop (see `templates/TICKET.md`). Then launch it:
+Now the guided demonstration, in one command. It says first that it will open a real pull request and spend model quota, and asks for a typed «sí» before starting; with `--yes --demo` it asks nothing (`--yes` alone never launches it). Any real ticket works the same way — task, files to read first, what is forbidden, and where to stop (see `templates/TICKET.md`) — but you do not write this one by hand:
 
 ```sh
-relay inbox lanzar <project>-gestion/inbox --ticket EXAMPLE-1 --prompt <project>-gestion/prompts/EXAMPLE-1.md --repo /path/to/project
+relay setup --demo
 ```
 
-You should see the request queued. The motor launches a fresh dev session for it in its own worktree; never launch a dev by hand, and never queue the same ticket twice.
+It creates the example ticket EXAMPLE-1 with its board row, enqueues it with the same function as `relay inbox lanzar`, and shows its advance until it prints the pull request link; if something stops it, it names the motive and exits non-zero (`--json` carries the final state, the motive when it failed, and the link). Re-running it while the demonstration is open follows that same order instead of creating another. The motor launches a fresh dev session for it in its own worktree; never launch a dev by hand, and never queue the same ticket twice.
 
 ### 4. Watch it reach `main`
 

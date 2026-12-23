@@ -559,6 +559,10 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
         "irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex",
         "https://github.com/mcalza96/agent-relay#quick-start",
         "EXAMPLE-1",
+        // SETUP-DEMO point 5: the agent block launches the demonstration
+        // with the guided command (after asking the person), not by hand.
+        "relay setup --demo",
+        "relay setup --demo --yes",
     ] {
         assert!(bloque.contains(esperado), "agent block missing: {esperado}");
     }
@@ -578,6 +582,10 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
         "relay setup --yes",
         "relay setup --check",
         "relay setup --probar",
+        // SETUP-DEMO point 5: the Quick start launches the example with
+        // the guided demo instead of the hand-made prompt and launch.
+        "relay setup --demo",
+        "pull request link",
         "with its commit on `main`",
         // Point 2: the limits.
         "Do not start sessions for the person",
@@ -591,14 +599,22 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
         qs.find(buscado)
             .unwrap_or_else(|| panic!("{buscado} not named in the quick start"))
     };
-    let (p_yes, p_check, p_probar) = (
+    let (p_yes, p_check, p_probar, p_demo) = (
         posicion_de("relay setup --yes"),
         posicion_de("relay setup --check"),
         posicion_de("relay setup --probar"),
+        posicion_de("relay setup --demo"),
     );
     assert!(
-        p_yes < p_check && p_check < p_probar,
-        "agent route out of order: --yes at {p_yes}, --check at {p_check}, --probar at {p_probar}"
+        p_yes < p_check && p_check < p_probar && p_probar < p_demo,
+        "agent route out of order: --yes at {p_yes}, --check at {p_check}, --probar at {p_probar}, --demo at {p_demo}"
+    );
+    // SETUP-DEMO point 5: the hand-made launch line is gone from the
+    // Quick start steps (the guided demo replaced those steps).
+    let paso3 = seccion_entre(qs, "### 3. Set up", "### 4. Watch");
+    assert!(
+        !paso3.contains("relay inbox lanzar <project>-gestion/inbox"),
+        "manual inbox lanzar back in the Quick start steps:\n{paso3}"
     );
     // Point 5: requirements are one sentence deferring to the command —
     // no bullet list repeating what `relay setup --check` already names.

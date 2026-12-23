@@ -1486,3 +1486,280 @@ fn setup_yes_tras_completar_exit_0_ready_sin_pending() {
     assert!(t.contains("relay setup: ready"), "{t}");
     assert!(pendientes(&t).is_empty(), "{t}");
 }
+
+// SETUP-DEMO: `relay setup --demo` over a completed world (harness and
+// `gh` doubles, local bare origin): a thread plays the motor side — it
+// watches the demo queue entry appear and stamps the live receipt with
+// the PR (or the rejection) through the receipt writer itself.
+
+/// Demo poll pinned short so the threaded advance lands in milliseconds.
+const DEMO_ENVS: &[(&str, &str)] = &[
+    ("AGENT_RELAY_DEMO_ESPERA_S", "0.1"),
+    ("AGENT_RELAY_DEMO_TIMEOUT_S", "25"),
+];
+
+/// Plays the motor: waits for the EXAMPLE-1 queue entry, then stamps its
+/// receipt `registrado` with PR 7 (or `sin_entrega` with a motive).
+fn simular_motor_demo(mundo: &Mundo, con_pr: bool) {
+    let inbox = inbox_de(mundo);
+    std::thread::spawn(move || {
+        // The queue is the event store now, not a file: the demo order's
+        // id is its queue receipt row, read straight from the store the
+        // enqueuing itself wrote.
+        let inicio = std::time::Instant::now();
+        let mut id: Option<String> = None;
+        while inicio.elapsed() < std::time::Duration::from_secs(90) {
+            let estado_hilo = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
+                Ok(base) => base
+                    .prepare(
+                        "SELECT id FROM recibos \
+                         WHERE json_extract(datos, '$.ticket') = 'EXAMPLE-1' \
+                         ORDER BY id DESC LIMIT 1",
+                    )
+                    .and_then(|mut consulta| {
+                        consulta.query_row([], |fila| fila.get::<_, String>(0))
+                    })
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Ok(hallado) = &estado_hilo {
+                id = Some(hallado.clone());
+            }
+            if id.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let Some(id) = id else { return };
+        // The motor side, seeded as history over the queued order: the
+        // importer walks the typed path (launch, delivery, PR) that a
+        // single live stamp cannot jump in one step.
+        let doc = if con_pr {
+            serde_json::json!({
+                "id": id,
+                "ticket": "EXAMPLE-1",
+                "status": "delivered",
+                "pr": 7,
+                "pr_repo": "example/app",
+                "pr_head": "0123456789abcdef0123456789abcdef01234567",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "branch": format!("dev/{id}"),
+                "session": "ses-demo-test",
+                "base": "main",
+            })
+        } else {
+            serde_json::json!({
+                "id": id,
+                "ticket": "EXAMPLE-1",
+                "status": "sin_entrega",
+                "motivo": "gate rojo de la demostracion: hello.txt no traia hello",
+                "branch": format!("dev/{id}"),
+                "session": "ses-demo-test",
+                "base": "main",
+            })
+        };
+        for _intento in 0..100 {
+            let res = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
+                Ok(mut base) => relay_core::ids::PedidoId::nuevo(id.clone())
+                    .map_err(|e| e.to_string())
+                    .and_then(|pid| {
+                        relay_log::importar_recibo(
+                            &mut base,
+                            &inbox,
+                            &pid,
+                            &doc,
+                            "2026-12-23T00:00:00Z",
+                            "test/motor-demo",
+                            "test/recibo/EXAMPLE-1",
+                        )
+                        .map_err(|e| e.to_string())
+                    }),
+                Err(e) => Err(e.to_string()),
+            };
+            if res.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+}
+
+/// Point 1 (success) and 3: the demo creates its ticket, prompt and row,
+/// enqueues EXAMPLE-1 and follows it to the PR link; `--json` carries
+/// the final state, a null motive and the link, exit 0.
+#[test]
+fn demo_llega_al_enlace_de_la_pr_y_json_lleva_estado_motivo_y_enlace() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    simular_motor_demo(&mundo, true);
+
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--demo",
+            "--yes",
+            "--json",
+            mundo.repo.to_str().unwrap(),
+        ],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("gasta cupo del modelo"), "coste avisado: {t}");
+    let json: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).expect("json parses");
+    assert_eq!(json["ticket"], "EXAMPLE-1", "{json}");
+    assert!(
+        json["pedido"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("EXAMPLE-1--")),
+        "pedido encolado: {json}"
+    );
+    assert!(
+        json["estado"].as_str().is_some_and(|e| !e.is_empty()),
+        "estado final: {json}"
+    );
+    assert_eq!(json["motivo"], serde_json::Value::Null, "{json}");
+    assert_eq!(json["pr"], 7, "{json}");
+    assert_eq!(
+        json["pr_url"], "https://github.com/example/app/pull/7",
+        "{json}"
+    );
+
+    let gestion = mundo.base.join("app-gestion");
+    assert!(
+        gestion.join("epic-ejemplo/tickets/EXAMPLE-1.md").is_file(),
+        "ticket de ejemplo creado"
+    );
+    assert!(
+        gestion.join("prompts/EXAMPLE-1.md").is_file(),
+        "prompt de ejemplo creado"
+    );
+    let status = std::fs::read_to_string(gestion.join("epic-ejemplo/STATUS.md"))
+        .expect("STATUS de la demostracion");
+    assert!(status.contains("| EXAMPLE-1 "), "fila creada: {status}");
+}
+
+/// Point 1 (rejection): a stopped demo names its motive and exits
+/// non-zero, with no PR link.
+#[test]
+fn demo_rechazo_muestra_el_motivo_y_sale_con_error() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    simular_motor_demo(&mundo, false);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--demo", "--yes", mundo.repo.to_str().unwrap()],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(
+        t.contains("gate rojo de la demostracion: hello.txt no traia hello"),
+        "motivo del rechazo: {t}"
+    );
+    assert!(!t.contains("pull request:"), "sin enlace de PR: {t}");
+}
+
+/// Point 4: repeating the demo while EXAMPLE-1 is open follows the same
+/// order to the same link; the launch log still holds a single entry.
+#[test]
+fn demo_repetida_sigue_el_mismo_pedido_sin_duplicar() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    simular_motor_demo(&mundo, true);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--demo", "--yes", mundo.repo.to_str().unwrap()],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(
+        t.contains("https://github.com/example/app/pull/7"),
+        "enlace de la PR: {t}"
+    );
+
+    let o = relay(
+        &mundo,
+        &["setup", "--demo", "--yes", mundo.repo.to_str().unwrap()],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(
+        t.contains("https://github.com/example/app/pull/7"),
+        "la repetida sigue el mismo enlace: {t}"
+    );
+    assert!(
+        t.contains("ya está abierto"),
+        "sigue el pedido abierto: {t}"
+    );
+
+    let entradas = relay_log::launches_at(&inbox_de(&mundo));
+    let del_demo: Vec<&serde_json::Value> = entradas
+        .iter()
+        .filter(|e| e.get("ticket").and_then(|v| v.as_str()) == Some("EXAMPLE-1"))
+        .collect();
+    assert_eq!(del_demo.len(), 1, "un solo pedido en el log: {del_demo:?}");
+}
+
+/// Points 2 and 3 (early refusal): without `--yes` and without a
+/// terminal the demo starts nothing — no ticket, no queue — and the
+/// JSON form carries the motive with a null link.
+#[test]
+fn demo_sin_confirmacion_no_crea_nada_y_json_lleva_el_motivo() {
+    let mundo = mundo(Some("WRITE"));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--demo", "--json", mundo.repo.to_str().unwrap()],
+        DEMO_ENVS,
+    );
+    let tj = String::from_utf8_lossy(&o.stdout).into_owned();
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let json: serde_json::Value = serde_json::from_str(tj.trim()).expect("json parses");
+    assert_eq!(json["estado"], "error", "{json}");
+    assert_eq!(json["pedido"], serde_json::Value::Null, "{json}");
+    assert_eq!(json["pr_url"], serde_json::Value::Null, "{json}");
+    let motivo = json["motivo"].as_str().expect("motivo");
+    assert!(motivo.contains("cupo del modelo"), "motivo: {motivo}");
+    assert!(
+        !mundo.base.join("app-gestion").exists(),
+        "sin confirmación no se crea la gestión"
+    );
+}
+
+/// Point 2 (second half): a plain `setup --yes` run sets the project up
+/// but launches no demonstration — no demo ticket, prompt or queue.
+#[test]
+fn yes_solo_no_lanza_la_demostracion() {
+    let mundo = mundo(Some("WRITE"));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(t.contains("files to commit"), "setup corrió: {t}");
+    let gestion = mundo.base.join("app-gestion");
+    assert!(
+        !gestion.join("epic-ejemplo").exists(),
+        "sin ticket de demostración"
+    );
+    assert!(
+        !gestion.join("prompts/EXAMPLE-1.md").exists(),
+        "sin prompt de demostración"
+    );
+    let cola = gestion.join("inbox/.lanzar");
+    let hay_demo = std::fs::read_dir(&cola).is_ok_and(|rd| {
+        rd.flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("EXAMPLE-1--"))
+    });
+    assert!(!hay_demo, "sin pedido de demostración en la cola");
+}
