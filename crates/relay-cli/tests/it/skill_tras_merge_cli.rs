@@ -127,6 +127,16 @@ impl Mundo {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        // The machine registry of the test: slots and disk floor isolated.
+        // The floor must be positive: `disco_min_gb` ignores 0 and falls
+        // back to the 20 GB default, which deferred every merge row
+        // (`esperando-disco`, back to `encolado`) whenever the host had
+        // less than 20 GB free.
+        std::fs::write(
+            casa.join("config.toml"),
+            "[topes]\ngate_disco_min_gb = 0.001\n[resources]\nheavy_slots = 1\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(gestion.join(".agent-relay")).unwrap();
         std::fs::write(
             gestion.join(".agent-relay/proyecto.toml"),
