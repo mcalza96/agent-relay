@@ -325,42 +325,60 @@ fn publish_rejects_an_empty_skill() {
 
 #[cfg(unix)]
 #[test]
-fn compile_con_resources_inyecta_cache_y_shims() {
+fn compile_ignora_resources_cache_y_no_arranca_su_servidor() {
     let tmp = skill_dir();
-    let cache = tmp.path().join("cache");
+    let cache = tmp.path().join("cache-negocio");
+    let testigo = tmp.path().join("servidor-arrancado.testigo");
+    let testigo_stop = tmp.path().join("servidor-detenido.testigo");
     std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("config dir");
     std::fs::write(
         tmp.path().join(".agent-relay/proyecto.toml"),
         format!(
             "[resources.cache]\ndir = \"{}\"\nrequires = \"sh\"\n\
-             env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n\
+             env = {{ RUSTC_WRAPPER = \"sccache-negocio\", RELAY_CACHE_NEGOCIO = \"{{dir}}\" }}\n\
+             server = \": > '{}'\"\n\
+             server_stop = \": > '{}'\"\n\
              [resources.heavy]\ncommands = [\"cargo build\"]\n",
-            cache.display()
+            cache.display(),
+            testigo.display(),
+            testigo_stop.display()
         ),
     )
     .expect("proyecto.toml");
     let doble = tmp.path().join("doble");
     std::fs::create_dir_all(&doble).expect("doble dir");
     let cargo = fake_cargo_env(&doble, 0);
+    let path_antes = std::env::var("PATH").expect("PATH");
     let binario = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(60))
-        .expect("compile con resources");
+        .expect("compile con resources declarados");
     assert!(binario.is_file(), "fake cargo leaves its binary");
-    let entorno = recorded_env(&cargo);
-    assert_eq!(
-        entorno.get("RUSTC_WRAPPER").map(String::as_str),
-        Some("sccache"),
-        "el wrapper declarado llega al build"
-    );
-    assert_eq!(
-        entorno.get("SCCACHE_DIR").map(String::as_str),
-        Some(cache.display().to_string().as_str()),
-        "el cache declarado se expande en el entorno"
-    );
-    let path = entorno.get("PATH").expect("PATH registrado");
-    let primero = path.split(':').next().expect("PATH no vacío");
     assert!(
-        primero.contains("shims"),
-        "los shims de ranura van primero en PATH: {primero}"
+        !testigo.exists(),
+        "el servidor de la cache compartida no debe arrancar al compilar el skill"
+    );
+    assert!(
+        !testigo_stop.exists(),
+        "el servidor de la cache compartida no debe detenerse al compilar el skill"
+    );
+    assert!(
+        !cache.exists(),
+        "compilar el skill no debe crear el dir de la cache compartida"
+    );
+    let entorno = recorded_env(&cargo);
+    assert_ne!(
+        entorno.get("RUSTC_WRAPPER").map(String::as_str),
+        Some("sccache-negocio"),
+        "las variables de [resources.cache] no llegan al build"
+    );
+    assert_eq!(
+        entorno.get("RELAY_CACHE_NEGOCIO"),
+        None,
+        "las variables de [resources.cache] no llegan al build"
+    );
+    assert_eq!(
+        entorno.get("PATH").map(String::as_str),
+        Some(path_antes.as_str()),
+        "los shims de [resources.heavy] no se anteponen en PATH"
     );
     assert_eq!(
         entorno
@@ -420,7 +438,7 @@ fn a_timed_out_build_ends_its_whole_tree() {
 
 #[cfg(unix)]
 #[test]
-fn compile_sin_resources_hereda_el_entorno() {
+fn compile_hereda_el_entorno_del_padre() {
     let tmp = skill_dir();
     let doble = tmp.path().join("doble");
     std::fs::create_dir_all(&doble).expect("doble dir");
@@ -429,24 +447,24 @@ fn compile_sin_resources_hereda_el_entorno() {
     let wrapper_antes = std::env::var("RUSTC_WRAPPER").ok();
     std::env::set_var("RELAY_FIRMA_PRUEBA", "heredado");
     let binario = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(60))
-        .expect("compile sin resources");
+        .expect("compile heredando el entorno");
     std::env::remove_var("RELAY_FIRMA_PRUEBA");
     assert!(binario.is_file(), "fake cargo leaves its binary");
     let entorno = recorded_env(&cargo);
     assert_eq!(
         entorno.get("PATH").map(String::as_str),
         Some(path_antes.as_str()),
-        "sin [resources] el PATH queda igual que hoy"
+        "el PATH del padre se hereda sin cambios"
     );
     assert_eq!(
         entorno.get("RELAY_FIRMA_PRUEBA").map(String::as_str),
         Some("heredado"),
-        "sin [resources] se hereda todo"
+        "se hereda todo lo del padre"
     );
     assert_eq!(
         entorno.get("RUSTC_WRAPPER").map(String::as_str),
         wrapper_antes.as_deref(),
-        "sin [resources] no se inyecta wrapper"
+        "no se inyecta wrapper distinto del heredado"
     );
 }
 
