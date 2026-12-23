@@ -448,16 +448,13 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     .unwrap();
     std::fs::create_dir_all(app.join(".config")).unwrap();
     std::fs::write(app.join(".config/nextest.toml"), "[profile.ci]\n").unwrap();
-    // On Windows the phase runs under Git Bash, whose `/usr/bin` comes
-    // first on PATH with GNU `link` ahead of the MSVC linker rustc
-    // would find: pin the bundled `rust-lld` (MSVC target only; the
-    // section is inert on every other host).
-    std::fs::create_dir_all(app.join(".cargo")).unwrap();
-    std::fs::write(
-        app.join(".cargo/config.toml"),
-        "[target.x86_64-pc-windows-msvc]\nlinker = \"rust-lld\"\n",
-    )
-    .unwrap();
+    // No linker pin on Windows (WIN-TESTS-ENTORNO): pinning the bundled
+    // `rust-lld` made the link fail with `could not open 'kernel32.lib'`
+    // — a custom linker loses the MSVC library search paths rustc
+    // otherwise discovers from the Visual Studio installation (registry),
+    // and `rust-lld` only reads the `LIB` env the phase runner strips.
+    // With no pin, rustc's default MSVC discovery finds the real
+    // `link.exe` itself, ahead of Git Bash's GNU `link` on PATH.
     // Su propio HEAD: `quick` lee la config del árbol juzgado y, sin repo
     // propio, git subiría al checkout que contiene el tempdir.
     relay_core::testkit::repo::git::init(&app, ".agent-relay/proyecto.toml", &config).unwrap();

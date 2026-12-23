@@ -38,7 +38,24 @@ fn deliver_report(project: &Path, gestion: &Path, head: &str) -> relay_gate::del
 /// ambient Windows PATH never appears verbatim in the output.
 fn normalized(entry: &str) -> String {
     let e = entry.trim().replace('\\', "/");
-    let e = e.trim_end_matches('/');
+    // Collapse separator runs: the ambient PATH can carry a doubled
+    // separator (`c://ghcup/bin`, or the MSYS `/c//ghcup/bin`) that the
+    // phase's own respelled PATH (`/c/ghcup/bin`) never shows, and the
+    // comparison below is on spellings only.
+    let mut collapsed = String::with_capacity(e.len());
+    let mut prev_slash = false;
+    for ch in e.chars() {
+        if ch == '/' {
+            if prev_slash {
+                continue;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        collapsed.push(ch);
+    }
+    let e = collapsed.trim_end_matches('/');
     let folded: String = if e.len() > 2
         && e.starts_with('/')
         && e.as_bytes()[1].is_ascii_alphabetic()
