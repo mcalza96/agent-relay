@@ -361,7 +361,6 @@ fn anunciar_avisos(avisos: &[String], registro: Option<&Path>, sesion: &str, com
 /// Appends `fecha sesion "cmd" tests-contexto motivo`, the same line shape
 /// `logBloqueo` writes in the adapters.
 fn registrar(ruta: &Path, sesion: &str, comando: &str, motivo: &str) {
-    use std::io::Write;
     let fecha = relay_core::fmt_cuando(relay_core::entorno::epoch_now() as i64);
     let cmd: String = comando
         .split_whitespace()
@@ -371,15 +370,9 @@ fn registrar(ruta: &Path, sesion: &str, comando: &str, motivo: &str) {
         .take(120)
         .collect::<String>()
         .replace('"', "'");
-    let linea = format!("{fecha} {sesion} \"{cmd}\" tests-contexto {motivo}\n");
+    let linea = format!("{fecha} {sesion} \"{cmd}\" tests-contexto {motivo}");
     if let Some(dir) = ruta.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(mut archivo) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ruta)
-    {
-        let _ = archivo.write_all(linea.as_bytes());
-    }
+    let _ = relay_core::rotation::append_line(ruta, &linea, &relay_core::rotation::MAILBOX_LOG);
 }

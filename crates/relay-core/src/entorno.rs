@@ -273,7 +273,7 @@ pub fn epoch_now_millis() -> i64 {
 
 /// [`epoch_now`] with the `RELAY_AHORA_EPOCH` test override (a fixed epoch
 /// from the launcher environment wins over the wall clock): the variant the
-/// archivar/pendientes CLI edges shared as a copied `ahora_epoch` fn.
+/// `pendientes` CLI edge reads.
 #[must_use]
 pub fn epoch_now_fijo() -> f64 {
     if let Some(fijo) = Sistema.var("RELAY_AHORA_EPOCH") {

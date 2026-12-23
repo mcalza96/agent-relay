@@ -73,7 +73,7 @@ pub fn run(inbox: &Path, buzon: &str, id: &str) -> i32 {
             return 2;
         }
     };
-    let log = std::fs::read_to_string(inbox.join(".wakes.log")).unwrap_or_default();
+    let log = relay_engine_servicio::despertar::leer_log(inbox);
     let hechos = relay_log::conectar(&relay_log::ruta_db(inbox))
         .and_then(|b| relay_log::aviso::hechos(&b, buzon, id))
         .unwrap_or_default();

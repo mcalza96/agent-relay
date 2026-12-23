@@ -366,7 +366,6 @@ fn recorrido_help_no_crea_ni_cambia_archivos_en_el_home() {
     let antes = arbol(&home);
 
     let mut recorridos: Vec<Vec<&str>> = [
-        "archivar",
         "away",
         "build",
         "check_report",
