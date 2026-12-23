@@ -1,14 +1,19 @@
 //! `relay rendimiento <gestion> [--dias N] [--desde FECHA] [--json]`: foto de
 //! solo lectura del consumo y los tiempos del flujo (RENDIMIENTO-CMD).
 //!
-//! Seis secciones, cada una con la fuente que el flujo ya registra:
+//! Siete secciones, cada una con la fuente que el flujo ya registra:
 //!
 //! 1. pasos por pedido (`inbox/.relay/eventos.db`, primer evento de cada tipo);
 //! 2. tramos por PR (`eventos.db`, puntos del recorrido de cada PR y su mediana);
-//! 3. cola del gate (`.sesiones/gate-cola.jsonl`, última fila por id);
-//! 4. subcomandos (`~/.agent-relay/tiempos.jsonl` y su rotado si la ventana lo alcanza, dos primeros tokens de `cmd`);
-//! 5. procesos (foto `ps`: RSS y %CPU agrupados por tipo);
-//! 6. disco (rutas administradas + espacio libre).
+//! 3. devoluciones (el mismo lector de solo lectura de `eventos.db` de los
+//!    pasos: PR integradas en la ventana de pasos y cuántas no tuvieron
+//!    ningún `Devuelto` tras su primera `PrAbierta`, sin los de reemplazo
+//!    según la causa cerrada de `relay-observe`; espera hasta la siguiente
+//!    `ARevision`);
+//! 4. cola del gate (`.sesiones/gate-cola.jsonl`, última fila por id);
+//! 5. subcomandos (`~/.agent-relay/tiempos.jsonl` y su rotado si la ventana lo alcanza, dos primeros tokens de `cmd`);
+//! 6. procesos (foto `ps`: RSS y %CPU agrupados por tipo);
+//! 7. disco (rutas administradas + espacio libre).
 //!
 //! No escribe nada: `eventos.db` se abre `mode=ro` con `query_only`, y el
 //! resto son lecturas de archivos, de la tabla de procesos y del volumen.
@@ -139,6 +144,8 @@ struct Informe {
     tramos_resumen: Vec<FilaResumenTramo>,
     /// Inicio de la ventana de los tramos (epoch).
     desde_tramos: i64,
+    /// Devoluciones de la ventana de pasos (`None` sin `eventos.db` legible).
+    devoluciones: Option<FilaDevoluciones>,
     gate: Vec<FilaGate>,
     subcomandos: Vec<FilaCmd>,
     subcomandos_largos: Vec<FilaCmd>,
@@ -491,6 +498,165 @@ fn resumen_tramos(filas: &[FilaTramo], desde: i64, hasta: i64) -> Vec<FilaResume
             }
         })
         .collect()
+}
+
+// ── 1c. Devoluciones (RENDIMIENTO-CUENTA-DEVOLUCIONES) ───────────────────
+
+/// Devoluciones de la ventana de pasos: PR integradas y espera tras cada
+/// `Devuelto` contado.
+#[derive(Debug, Clone)]
+struct FilaDevoluciones {
+    prs_integradas: usize,
+    sin_devolucion: usize,
+    sin_devolucion_pct: Option<f64>,
+    /// `Devuelto` contados (tras la primera `PrAbierta`, sin reemplazos)
+    /// cuyo instante cae en la ventana.
+    devueltos: usize,
+    espera_n: usize,
+    espera_mediana_min: Option<f64>,
+    espera_total_min: Option<f64>,
+}
+
+/// Motivo de una fila, como lo lee el lector tipado de `relay-observe`:
+/// bajo el nombre del evento (`{"Devuelto": {"motivo": …}}`) o plano
+/// (`{"motivo": …}`); vacío o ausente queda ausente, nunca se inventa.
+fn motivo_de_datos(tipo: &str, datos: &Value) -> Option<String> {
+    datos
+        .get(tipo)
+        .and_then(|inner| inner.get("motivo"))
+        .or_else(|| datos.get("motivo"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Cuenta las devoluciones con el lector de solo lectura de `eventos.db`
+/// de este informe y la causa cerrada de `medidas::causa_devolucion`: un
+/// `Devuelto` cuenta solo si es posterior a la primera `PrAbierta` de su
+/// pedido y su causa no es reemplazo. Integrada es la PR con un `Mergeada`
+/// en la ventana; sin devolución, la que ningún pedido suyo devolvió así.
+/// La espera empareja cada `Devuelto` contado de la ventana con la siguiente
+/// `ARevision` de su pedido. `None` sin `eventos.db` legible.
+fn devoluciones(gestion: &Path, desde: i64, hasta: i64) -> Option<FilaDevoluciones> {
+    // El lector de solo lectura de pasos y tramos: `relay-observe` abre el
+    // almacén con `conectar` (migra y escribe WAL), y este informe no
+    // escribe nada.
+    let base = relay_log::abrir_lectura(&relay_log::ruta_db(&gestion.join("inbox"))).ok()?;
+    let tipos = ["PrAbierta", "Mergeada", "ARevision", "Devuelto"];
+    let marcas = vec!["?"; tipos.len()].join(",");
+    let sql =
+        format!("SELECT pedido, tipo, datos, ts FROM eventos WHERE tipo IN ({marcas}) ORDER BY id");
+    let mut consulta = base.prepare(&sql).ok()?;
+    let filas = consulta
+        .query_map(rusqlite::params_from_iter(tipos.iter()), |fila| {
+            Ok((
+                fila.get::<_, String>(0)?,
+                fila.get::<_, String>(1)?,
+                fila.get::<_, String>(2)?,
+                fila.get::<_, String>(3)?,
+            ))
+        })
+        .ok()?;
+    #[derive(Default)]
+    struct PorPedido {
+        primera_pr: Option<i64>,
+        pr: Option<i64>,
+        merge_en_ventana: bool,
+        devueltos: Vec<(i64, Option<String>)>,
+        revisiones: Vec<i64>,
+    }
+    let mut por_pedido: BTreeMap<String, PorPedido> = BTreeMap::new();
+    for (pedido, tipo, datos_texto, ts_texto) in filas.flatten() {
+        let Some(ts) = Ts::parse(&ts_texto).map(|t| t.utc) else {
+            continue;
+        };
+        let datos: Value = serde_json::from_str(&datos_texto).unwrap_or(Value::Null);
+        let p = por_pedido.entry(pedido).or_default();
+        match tipo.as_str() {
+            "PrAbierta" => {
+                p.primera_pr = Some(p.primera_pr.map_or(ts, |actual| actual.min(ts)));
+                if let Some(pr) = pr_de_datos(&tipo, &datos) {
+                    p.pr = Some(pr);
+                }
+            }
+            "Mergeada" => {
+                if desde <= ts && ts <= hasta {
+                    p.merge_en_ventana = true;
+                }
+            }
+            "ARevision" => p.revisiones.push(ts),
+            "Devuelto" => p.devueltos.push((ts, motivo_de_datos(&tipo, &datos))),
+            _ => {}
+        }
+    }
+    let reemplazo = relay_log::causa_derivada::Causa::Reemplazo.nombre();
+    let mut contados: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for (pedido, p) in &por_pedido {
+        let Some(primera) = p.primera_pr else {
+            continue;
+        };
+        let lista: Vec<i64> = p
+            .devueltos
+            .iter()
+            .filter(|(ts, motivo)| {
+                *ts > primera
+                    && relay_observe::metricas::medidas::causa_devolucion(motivo.as_deref())
+                        != reemplazo
+            })
+            .map(|(ts, _)| *ts)
+            .collect();
+        if !lista.is_empty() {
+            contados.insert(pedido.clone(), lista);
+        }
+    }
+    // Unidad: la PR del pedido (su última `PrAbierta` con número); sin
+    // número, el propio pedido es su unidad.
+    let mut integradas: BTreeMap<String, bool> = BTreeMap::new();
+    for (pedido, p) in &por_pedido {
+        if !p.merge_en_ventana {
+            continue;
+        }
+        let unidad =
+            p.pr.map_or_else(|| format!("pedido:{pedido}"), |pr| format!("pr:{pr}"));
+        let con_devolucion = integradas.entry(unidad).or_insert(false);
+        if contados.contains_key(pedido) {
+            *con_devolucion = true;
+        }
+    }
+    let prs_integradas = integradas.len();
+    let con = integradas.values().filter(|c| **c).count();
+    let sin = prs_integradas - con;
+    let mut devueltos_en_ventana = 0usize;
+    let mut muestras: Vec<f64> = Vec::new();
+    for (pedido, lista) in &contados {
+        let Some(p) = por_pedido.get(pedido) else {
+            continue;
+        };
+        for ts in lista {
+            if *ts < desde || *ts > hasta {
+                continue;
+            }
+            devueltos_en_ventana += 1;
+            if let Some(siguiente) = p.revisiones.iter().filter(|r| **r >= *ts).min() {
+                muestras.push((*siguiente - *ts) as f64 / 60.0);
+            }
+        }
+    }
+    let espera_total_min = if muestras.is_empty() {
+        None
+    } else {
+        Some(muestras.iter().sum())
+    };
+    Some(FilaDevoluciones {
+        prs_integradas,
+        sin_devolucion: sin,
+        sin_devolucion_pct: (prs_integradas > 0)
+            .then(|| sin as f64 * 100.0 / prs_integradas as f64),
+        devueltos: devueltos_en_ventana,
+        espera_n: muestras.len(),
+        espera_mediana_min: mediana(&muestras),
+        espera_total_min,
+    })
 }
 
 // ── 2. Gate ─────────────────────────────────────────────────────────────
@@ -934,6 +1100,7 @@ fn informe(gestion: &Path, dias: Option<i64>, desde: Option<i64>) -> Informe {
     let dias_gate = dias.unwrap_or(1);
     let dias_sub = dias.unwrap_or(1);
     let desde_tramos = desde.unwrap_or(ahora - dias_pasos * 86_400);
+    let desde_pasos = ahora - dias_pasos * 86_400;
     let repo = repo_actual();
     let adapters = firmante::adapters(&firmante::dir_adapters(
         repo.as_deref().unwrap_or_else(|| Path::new(".")),
@@ -956,10 +1123,11 @@ fn informe(gestion: &Path, dias: Option<i64>, desde: Option<i64>) -> Informe {
         dias_pasos,
         dias_gate,
         dias_sub,
-        pasos: pasos(&gestion.join("inbox"), ahora - dias_pasos * 86_400, ahora),
+        pasos: pasos(&gestion.join("inbox"), desde_pasos, ahora),
         tramos,
         tramos_resumen,
         desde_tramos,
+        devoluciones: devoluciones(gestion, desde_pasos, ahora),
         gate: gate(gestion, (ahora - dias_gate * 86_400) as f64, ahora as f64),
         subcomandos,
         subcomandos_largos,
@@ -1008,6 +1176,16 @@ impl Informe {
                     "p90_s": opcion_json(r.p90_s),
                 })).collect::<Vec<_>>(),
             },
+            "devoluciones": self.devoluciones.as_ref().map(|d| json!({
+                "prs_integradas": d.prs_integradas,
+                "sin_devolucion": d.sin_devolucion,
+                "con_devolucion": d.prs_integradas - d.sin_devolucion,
+                "sin_devolucion_pct": opcion_json(d.sin_devolucion_pct),
+                "devueltos_en_ventana": d.devueltos,
+                "espera_n": d.espera_n,
+                "espera_mediana_min": opcion_json(d.espera_mediana_min),
+                "espera_total_min": opcion_json(d.espera_total_min),
+            })),
             "gate": self.gate.iter().map(|f| json!({
                 "tipo": f.tipo,
                 "n": f.n,
@@ -1165,6 +1343,38 @@ impl Informe {
                     "(- = falta el evento o el fin precede al inicio; mediana y p90 \
                      cuentan el tramo cuyo inicio cae en la ventana)\n",
                 );
+            }
+        }
+        out.push('\n');
+
+        out.push_str(&format!(
+            "## Devoluciones (eventos.db; ventana de pasos {} d; Devuelto tras la primera PrAbierta, sin los de reemplazo)\n",
+            self.dias_pasos
+        ));
+        match &self.devoluciones {
+            None => out.push_str(&format!(
+                "{sin}: devoluciones (sin eventos legibles en inbox/.relay/eventos.db)\n"
+            )),
+            Some(d) if d.prs_integradas == 0 => {
+                out.push_str(&format!("{sin}: sin PR integradas en la ventana\n"))
+            }
+            Some(d) => out.push_str(&format!(
+                "PR integradas {} · sin devolución {} ({:.1} %) · con devolución {}\n",
+                d.prs_integradas,
+                d.sin_devolucion,
+                d.sin_devolucion_pct.unwrap_or(0.0),
+                d.prs_integradas - d.sin_devolucion
+            )),
+        }
+        if let Some(d) = &self.devoluciones {
+            match (d.espera_mediana_min, d.espera_total_min) {
+                (Some(mediana), Some(total)) => out.push_str(&format!(
+                    "Devuelto → siguiente ARevision: n={} · mediana {mediana:.1} min · total {total:.1} min\n",
+                    d.espera_n
+                )),
+                _ => {
+                    out.push_str(&format!("Devuelto → siguiente ARevision: {sin}\n"))
+                }
             }
         }
         out.push('\n');

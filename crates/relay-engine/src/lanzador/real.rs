@@ -628,6 +628,14 @@ impl<G: Git> Mundo for Real<'_, G> {
             texto(entry, "_prompt_text"),
             extracto.as_deref(),
         );
+        // ENCARGO-PIDE-MAPAS: the project's `[entrega.mapas]` travels to
+        // the common block, so the encargo itself asks for the map
+        // queries (orient before editing, diff review at the end).
+        let config = relay_config::leer(Path::new(project)).ok();
+        let mapas = config
+            .as_ref()
+            .and_then(|c| c.entrega.as_ref())
+            .and_then(|e| e.mapas.as_ref());
         let choque: Vec<String> = entry
             .get(crate::lanzador::preparar::CHOQUE_MAIN)
             .and_then(Value::as_array)
@@ -657,6 +665,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 report_path: reporte.as_deref(),
                 report_is_filled: !vistas.is_empty(),
+                mapas,
                 devoluciones: &vistas,
             },
         );

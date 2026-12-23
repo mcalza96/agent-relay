@@ -337,6 +337,7 @@ max_sin_rango = 300
 # harness ilegible deja la nota `mapas: sin registro` en el recibo.
 [entrega.mapas]
 orientar = ["mcview --orient", "mcview_orient"]
+diff = ["mcview --diff main"]
 existe = ["mcview --exists", "mcview_exists"]
 # Only files the map provider indexes need an existence query: mcview
 # indexes the language its `mcview.toml` declares (rust).

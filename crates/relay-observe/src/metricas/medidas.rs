@@ -199,7 +199,7 @@ fn stage_stats(f: &Fuentes, v: &Ventana) -> (String, usize) {
 /// Closed return cause of a `Devuelto`/`Descartado` event reason, or the
 /// honest bucket for anything else (a free-text motive, a retry stamp, or
 /// no reason at all): the only motives the list ever names.
-pub(crate) fn causa_devolucion(reason: Option<&str>) -> String {
+pub fn causa_devolucion(reason: Option<&str>) -> String {
     match reason {
         Some(r)
             if relay_log::REVISION_CAUSES.contains(&r)

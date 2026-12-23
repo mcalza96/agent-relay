@@ -34,6 +34,33 @@ fn el_proyecto_propio_parsea_en_estricto() {
     );
 }
 
+/// ENCARGO-PIDE-MAPAS: this repo's own `[entrega.mapas]` declares the
+/// `diff` command the launch prompt asks the dev to run after the last
+/// change, next to the `orientar` command it already declared.
+#[test]
+fn el_proyecto_propio_declara_el_diff_de_mapas() {
+    let ruta = ruta_propio();
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    let config =
+        relay_config::proyecto::desde_texto(&texto, &ruta).expect("own proyecto.toml parses");
+    let mapas = config
+        .entrega
+        .and_then(|e| e.mapas)
+        .expect("[entrega.mapas] is declared");
+    assert_eq!(
+        mapas.diff.first().map(String::as_str),
+        Some("mcview --diff main"),
+        "[entrega.mapas] diff stays declared in this project"
+    );
+    assert!(
+        mapas
+            .orientar
+            .first()
+            .is_some_and(|o| o.contains("--orient")),
+        "the orientation command stays declared"
+    );
+}
+
 /// ENTREGA-CHEQUEO-WINDOWS: this repo's own `gate_entrega` declares the
 /// guarded Windows check before clippy and not `quick`, so a delivery is
 /// judged by it while the worktree pre-runs (quick phases only) are not.

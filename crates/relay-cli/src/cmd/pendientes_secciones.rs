@@ -28,6 +28,7 @@ pub(crate) fn seccion_po(
     lanz: &[Lanz],
     filas_tab: &[(String, String, Vec<String>)],
     derivados: &HashMap<String, String>,
+    pedidos_gate: &[relay_gate::cola::Entrada],
 ) -> Vec<String> {
     let por_ticket: HashMap<&str, Vec<(&String, &Vec<String>)>> = {
         let mut m: HashMap<&str, Vec<(&String, &Vec<String>)>> = HashMap::new();
@@ -170,9 +171,9 @@ pub(crate) fn seccion_po(
                 .join(", ")
         ));
     }
-    // Gate queue: merge first, bug first, ts, seq.
-    let pedidos = relay_gate::cola_io::leer(gestion).unwrap_or_default();
-    let gp: Vec<p::GatePedido> = pedidos
+    // Gate queue: merge first, bug first, ts, seq. The rows come from
+    // the run's one read, handed in by the caller.
+    let gp: Vec<p::GatePedido> = pedidos_gate
         .iter()
         .map(|e| p::GatePedido {
             id: e.id.clone(),
