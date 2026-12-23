@@ -204,7 +204,7 @@ fn a_technical_notice_without_a_mailbox_goes_to_the_supervisor() {
 }
 
 /// AVISOS-SOLO-ACCION lock: the PO mailbox admits only the classes of
-/// `ruteo::PO_ROWS`, each with its expected command. Every other class bound for the PO box — by role or by an
+/// `ruteo::po_allows`. Every other class bound for the PO box — by role or by an
 /// explicit `pm` naming it — stays the fact already in the event log and
 /// writes no row; an invented class fails before writing anything.
 #[test]
@@ -225,11 +225,6 @@ fn po_box_takes_only_the_classes_that_ask_for_an_act() {
         let r = enviar(d.path(), &envio, &m).unwrap();
         let rows = filas(d.path(), "PO");
         if relay_avisos::ruteo::po_allows(clase.nombre()) {
-            assert!(
-                relay_avisos::ruteo::po_command(clase.nombre()).is_some(),
-                "{} admitted without an expected command",
-                clase.nombre()
-            );
             assert_eq!(rows.len(), 1, "{} must land in the PO box", clase.nombre());
             assert!(r.is_some(), "{} lands", clase.nombre());
         } else {

@@ -223,7 +223,7 @@ fn the_worktree_marker_must_match_the_launch_record() {
     std::fs::write(&marker, datos.to_string()).unwrap();
     assert_eq!(
         live_entry(f.entry.clone()).unwrap_err(),
-        "[regla:pedido-vivo] metadata no coincide con el lanzamiento: trabaja en el worktree del pedido o pide a tu PM que lo relance"
+        "[regla:pedido-vivo] metadata no coincide con el lanzamiento: trabaja en el worktree del pedido o pide al supervisor que lo relance"
     );
 }
 

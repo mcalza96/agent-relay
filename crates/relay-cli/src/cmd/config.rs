@@ -96,7 +96,7 @@ pub fn gate_values(args: &[String]) -> i32 {
 /// `relay config env-cache [--json] [proyecto]`: resolved `[resources.cache]`
 /// env as `{"env": {...}, "warnings": [...]}`; 1 when the config won't read.
 ///
-/// The dev spawn (`scripts/harness.py`) merges `env` into the child; the
+/// The dev spawn merges `env` into the child; the
 /// resolution (expansion, `dir` creation, the `requires` fail-open) lives in
 /// `relay-config`, so this command holds no logic.
 pub fn env_cache(args: &[String]) -> i32 {

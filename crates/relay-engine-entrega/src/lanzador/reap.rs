@@ -1,5 +1,4 @@
-//! Devs that died without reporting (RUST-91A-LANZADOR): ports
-//! `launch._reap_failed`. The caller's probe answers whether a session's last
+//! Devs that died without reporting. The caller's probe answers whether a session's last
 //! turn failed or was interrupted; this module reads the launch log, dedups
 //! by session in `.failed` and returns who to reap. The caller projects
 //! `sin_entrega` and sends the notice.

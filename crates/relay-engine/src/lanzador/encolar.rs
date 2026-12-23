@@ -491,7 +491,7 @@ fn causa_del_predecesor(root: &Path, ticket: &str) -> Option<String> {
     relay_log::causa_derivada::derivar(&hechos).map(|c| c.nombre().to_string())
 }
 
-/// Tip a retry resumes at when the PM gives no `--retry SHA`: the
+/// Tip a retry resumes at when the launch gives no `--retry SHA`: the
 /// predecessor's delivered commit, else the tip of its `dev/<id>` branch.
 /// The skill promises it («parte de la cabeza del intento anterior»), also
 /// after `descartar --detener` kept the branch. `None` when no predecessor
@@ -642,8 +642,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 _ => String::new(),
             };
             return Err(format!(
-                "en cola, no reintentes, mira inbox/.lanzar/log (ticket {} abierto: {a}{detalle})",
-                q.ticket
+                "en cola, no reintentes: ticket {} abierto en {a}{detalle}; míralo con `relay db pedido {a} --inbox {}`",
+                q.ticket,
+                root.display()
             ));
         }
         let ids: Vec<String> = log
@@ -735,7 +736,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         )?;
         // C1: a relaunch supersedes every earlier non-terminal request of the
         // ticket with nothing to rescue (no commit, clean worktree); one with
-        // work stays and the PM gets a single notice naming it.
+        // work stays and the supervisor gets a single notice naming it.
         let mut supersedables: Vec<String> = Vec::new();
         let mut conservados: Vec<String> = Vec::new();
         for e in previos {
@@ -793,7 +794,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         let _ = std::fs::remove_file(qd.join(format!("{uniq}.json.blocked")));
     }
     // COMPROMISO C3: launching a dev opens its `ticket:` commitment, held
-    // by the dev mailbox and asked by the PM. The ladder's dev rung times
+    // by the dev mailbox and asked by the launching session. The ladder's dev rung times
     // it while it sits idle; a second launch for the same ticket dedups
     // on the open row.
     abrir_compromiso_dev(&root, q.ticket, q.sender.unwrap_or("lanzador"), &uniq);
@@ -801,9 +802,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
 }
 
 /// Open the dev's `ticket:` commitment (COMPROMISO C3): holder
-/// `dev-<ticket>`, asked by the PM, keyed by the request id. Best-effort:
-/// a launch whose commitment cannot open still launches (the PM's own
-/// commitment on the ticket keeps the debt).
+/// `dev-<ticket>`, asked by the sender, keyed by the request id. Best-effort:
+/// a launch whose commitment cannot open still launches (the sender's
+/// own commitment on the ticket keeps the debt).
 fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
     let objeto = format!("ticket:{ticket}");
     if !relay_log::compromiso::objeto_valido(&objeto) {

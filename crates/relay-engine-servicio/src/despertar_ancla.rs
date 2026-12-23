@@ -22,11 +22,10 @@ pub fn huella(texto: &str) -> String {
         .collect()
 }
 
-/// Why the anchor goes out: (a) new session, (b) changed hash, (c) compacted.
+/// Why an anchor already delivered to the session goes out again: changed
+/// hash or compaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotivoAncla {
-    /// Never delivered to this session.
-    Nueva,
     /// The static anchor text changed since the last delivery.
     Cambiada,
     /// The session compacted since the recorded delivery.

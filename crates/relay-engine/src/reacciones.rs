@@ -1,10 +1,10 @@
-//! RUST-65: engine reactions as pure decisions over one receipt.
+//! Engine reactions as pure decisions over one receipt.
 //!
 //! Each reaction reads the receipt (`datos`), the open dependencies the
-//! caller resolved and the evidence the bridge gathered (live session,
+//! caller resolved and the evidence it gathered (live session,
 //! launch epoch, now, threshold), and returns the effect to apply. The
-//! effects themselves (projecting the receipt, the notice) stay in the
-//! Python rule, which only executes what this module decides.
+//! effects themselves (projecting the receipt, the notice) stay in
+//! `reglas`, which only executes what this module decides.
 #![forbid(unsafe_code)]
 
 use serde_json::Value;
@@ -18,7 +18,7 @@ pub enum Resume {
     /// The awaited dependency closed: one notice, and the wait is removed.
     Retomar { de: String },
     /// Stopped without commit: write the wait (`ticket` with a dependency,
-    /// `sin-causa` without one; only the latter notifies the PM).
+    /// `sin-causa` without one; only the latter sends a notice).
     Esperar { de: Option<String> },
 }
 
@@ -359,7 +359,7 @@ pub struct Lanzamiento<'a> {
 }
 
 /// The launch never got a session and the deadline passed: the request is
-/// discarded with reason `launch failed`, one notice to its PM.
+/// discarded with reason `launch failed`, one notice.
 #[must_use]
 pub fn lanzamiento_vencido(l: &Lanzamiento) -> bool {
     if l.estado != "launching" || l.sesion.is_some_and(|s| !s.is_empty()) {

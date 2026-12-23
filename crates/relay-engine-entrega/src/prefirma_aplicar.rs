@@ -84,7 +84,7 @@ pub fn marca_de_recibo(data: &Value) -> Option<String> {
     Some(formatear(avisos))
 }
 
-/// The PR returns to its PM with the literal finding; never to the PO.
+/// The PR returns to the supervisor with the literal finding.
 /// It opens an obligation on `pr:<repo>#<N>@<head>` (PR-AVISO-OBLIGACION):
 /// the ack never closes it, a new registered head, the merge or the close
 /// does.
@@ -104,7 +104,7 @@ pub fn devolucion(
         otro => otro.to_string(),
     });
     let texto = format!(
-        "[bloqueo] prefirma: la PR #{pr_txt} vuelve al PM; {}",
+        "[bloqueo] prefirma: la PR #{pr_txt} vuelve al supervisor; {}",
         s.devoluciones.join(" · ")
     );
     let head = texto_lleno(data, "pr_head")
@@ -164,8 +164,8 @@ pub fn devolucion(
 }
 
 /// Runs the presign, records details and notices on the receipt (when it
-/// exists) and, with findings that return the PR, sends it back to the PM
-/// and answers `None`: the notice to the PO is not emitted and the receipt
+/// exists) and, with findings that return the PR, sends it back to the
+/// supervisor and answers `None`: the ready-to-sign notice is not emitted and the receipt
 /// keeps no presign mark of approval, so the delayed signature request
 /// cannot mistake the returned PR for a checked one. The return leaves a
 /// per-head record (`prefirma: {devuelta: <head>}`) instead, so a later

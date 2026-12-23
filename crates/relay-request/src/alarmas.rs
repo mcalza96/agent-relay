@@ -1,6 +1,4 @@
-//! Merge alarms (RUST-66 B): ports `alarma_infra_interrumpida` and
-//! `alarma_merge_rojo` from `scripts/worktree/approvals.py`. One short notice
-//! per red PR (keyed `PR n · head · text` in the mailbox key store, no
+//! Merge alarms. One short notice per red PR (keyed `PR n · head · text` in the mailbox key store, no
 //! detail): a newer notice replaces the unread previous one, and the merge
 //! retires the reds.
 //! A red main already has waits (same main) or goes back to the queue
@@ -162,7 +160,7 @@ pub fn repo_de_pr(root: &Path, pr: u64) -> Option<String> {
     relay_log::objeto::repo_pr(&base, &pr.to_string()).ok()?
 }
 
-/// Ensure the PR commitment the notice owes its PM (PR-AVISO-OBLIGACION,
+/// Ensure the PR commitment the notice opens (PR-AVISO-OBLIGACION,
 /// COMPROMISO C4): through the single ensure point, with the alarm text
 /// as its fact — `siguiente` returns it verbatim on every later push.
 /// The ack never closes it; only a new registered head, the merge or the
@@ -268,7 +266,7 @@ pub fn alarma_infra_interrumpida(
         return Ok(None);
     }
     let texto = format!(
-        "[aviso] interrumpido por infraestructura, reintentado: {}; sin firma ni devolución al PM",
+        "[aviso] interrumpido por infraestructura, reintentado: {}; sin firma ni devolución",
         relay_core::texto::primera_linea(causa, "sin causa")
     );
     envio::enviar(
@@ -377,7 +375,7 @@ pub fn alarma_merge_rojo(
                 e,
             )?;
             // A main red the queue will not retry leaves the PR with its
-            // owner: the PM gets a technical notice that opens an
+            // owner, who gets a technical notice that opens an
             // obligation on the PR (PR-AVISO-OBLIGACION). The `estado`
             // notice above stays as-is (consultable, no mailbox).
             let mut propias: Vec<String> = Vec::new();
@@ -491,7 +489,7 @@ pub fn alarma_merge_rojo(
         (&objeto, &clave_base),
     )? {
         hechas.push((buzon.clone(), mid.clone()));
-        // The technical notice asks the PM to act on the PR: it opens an
+        // The technical notice asks its owner to act on the PR: it opens an
         // obligation on the PR object (PR-AVISO-OBLIGACION). The ack never
         // closes it; a new registered head, the merge or the close does.
         if let Some(objeto) = objeto_abierto.as_deref() {

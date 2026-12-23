@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::avisos::{announce_updated, warn_blocked};
+use super::avisos::warn_blocked;
 use super::origen::destination;
 use super::rutas::skill_dir;
 use super::sincronizar::{advance_skill, binary_head, recompile, try_lock};
@@ -188,7 +188,6 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
                         Some(h) => format!("retenida {}", &h[..h.len().min(12)]),
                         None => format!("avanzó {}", &nuevo[..nuevo.len().min(12)]),
                     };
-                    announce_updated(mailbox, skill, &foto.head, &nuevo);
                     held(None, &cost)
                 }
                 Err(detail) => {
@@ -204,7 +203,7 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
     }
 }
 
-/// Layer-2 gate (+ layer 3 and reconcile on update). `None` means go.
+/// Layer-2 gate (+ reconcile on update). `None` means go.
 pub fn verify(skill: Option<&str>, mailbox: Option<&str>, force: bool) -> Verdict {
     // Inside a skill build (the cargo shim, a build script): the ancestor
     // publishing holds the build lock, so publishing here would deadlock.

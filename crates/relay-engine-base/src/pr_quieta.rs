@@ -3,12 +3,12 @@
 // Every open PR of the app that a request registered waits on exactly one
 // of three facts:
 //
-// - a red gate: the PM owns the rework/relaunch;
+// - a red gate: the request's owner owns the rework/relaunch;
 // - a requested signature nobody gave: the PO owns the signature;
-// - a green gate plus the signature with no merge queued: the PM owns the
+// - a green gate plus the signature with no merge queued: the request's owner owns the
 //   merge follow-up (`mergear`).
 //
-// Past [`DEFAULT_QUIET_MIN`] minutes (a `[topes]` key, same clock as every
+// Past [`DEFAULT_QUIETA_MIN`] minutes (a `[topes]` key, same clock as every
 // other rule) with no new fact, the rule ensures ONE commitment on
 // `--objeto pr:<N>` for the owner and merges the step fact into it
 // (COMPROMISO C4); the pass pushes the action `siguiente` derives. A new
@@ -30,7 +30,7 @@ pub const DEFAULT_QUIETA_MIN: f64 = 30.0;
 /// Who owns the next step of a quiet PR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dueno {
-    /// The request PM: rework/relaunch on red, merge follow-up when ready.
+    /// The request's owner: rework/relaunch on red, merge follow-up when ready.
     Pm,
     /// The PO: the requested signature.
     Po,

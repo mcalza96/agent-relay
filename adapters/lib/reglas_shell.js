@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { raizGestion } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
 import { interactiveEditorBlock, messagelessDetail } from "./git_editor.js";
-import { esSesionPo, logBloqueo, shellSegments } from "./shell_guard.js";
+import { buzonSupervisor, esSesionPo, logBloqueo, shellSegments } from "./shell_guard.js";
 
 export function isLaunchctlBlocked(cmd) {
   const run = cmd.split("<<")[0]
@@ -419,13 +419,12 @@ export function enforceGit(root, event, projectDir) {
         `\`${[rcmd, ...rargs].join(" ")}\` con la ventana de ausencia del dueño abierta.`);
     throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
       `\`${[rcmd, ...rargs].join(" ")}\`: ` +
-      `un pedido o una línea con su PR registrado. Todo cambio pasa por un PM: pídele el pedido, ` +
-      `él lo lanza, verifica y registra el PR antes del merge.`);
+      `un pedido con su PR registrada. Si tu cambio no tiene pedido, pídeselo al supervisor.`);
   }
   if (gitRes.regla === "git-interactive-editor")
     throw new Error(interactiveEditorBlock(gitRes.detalle));
   if (gitRes.regla === "git-cierre-administrado") {
-    throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
+    throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El supervisor debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
   }
   throw new Error(
     `bloqueado: ${gitRes.regla} (${gitRes.detalle}) en el checkout compartido. Otros agentes tienen ` +
@@ -453,14 +452,14 @@ export function isCopiaRepoBlocked(cmd) {
 export function enforceCopiaRepo(root, event) {
   const command = event?.input?.command || "";
   if (!isCopiaRepoBlocked(command)) return;
-  // El PO abre sus ramas de arreglo (merge directo urgente); el bloqueo es para devs y PMs.
+  // El PO abre sus ramas de arreglo (merge directo urgente); el bloqueo es para las demás sesiones.
   if (esSesionPo(root)) return;
   logBloqueo(root, event.sessionID || "unknown", command, "copia-repo");
   throw new Error(
     "bloqueado: copia-repo. Cada copia del repositorio recompila todo desde cero y le quita CPU " +
     "al gate de los demás. Trabaja en tu worktree. Para leer otra versión usa " +
     "`git show <sha>:<ruta>` o `git diff <base>..HEAD`. " +
-    "Si de verdad necesitas otro árbol, pídeselo a tu PM."
+    "Si de verdad necesitas otro árbol, pídeselo al supervisor."
   );
 }
 
@@ -470,9 +469,9 @@ export function enforceLaunchctl(root, event) {
   logBloqueo(root, event.sessionID || "unknown", command, "launchctl-barrido");
   throw new Error(
     `bloqueado: launchctl-barrido. El barrido vigila que el trabajo avance, y más que nunca durante ` +
-    `una pausa. Qué hacer: para pausar, escribe \`<PM dueño> <ticket>\` en la primera línea de ` +
-    `inbox/.pausa; el barrido deja de empujar a los demás y de lanzar devs, y sigue vigilando al ` +
-    `dueño. Si de verdad hay que bajar un servicio, lo hace el dueño a mano.`
+    `una pausa. Qué hacer: para pausar, escribe \`<tu buzón> <ticket> [motivo]\` en la primera línea de ` +
+    `inbox/.pausa: no se lanza ningún dev y solo despiertan ese buzón y el supervisor, hasta que ` +
+    `borres el archivo. Si de verdad hay que bajar un servicio, lo hace el dueño a mano.`
   );
 }
 
@@ -516,15 +515,14 @@ export function enforceServidor(root, event, projectDir) {
     const lista = vivos.map(v => `puerto ${v.port} (pid ${v.pid})`).join(", ");
     logBloqueo(root, sessionID, command, "servidor-duplicado", lista);
     throw new Error(`bloqueado: servidor-duplicado. Ya hay un servidor en ${dir}: ${lista}. ` +
-      "Úsalo: next dev recarga solo con tus cambios. Un worktree tiene un solo localhost; el PM muestra " +
-      "lo integrado en el de su línea.");
+      "Úsalo: next dev recarga solo con tus cambios. Un worktree tiene un solo localhost.");
   }
   if (todos.length >= TOPE_SERVIDORES) {
     const lista = todos.map(v => `puerto ${v.port} pid ${v.pid} en ${v.cwd}`).join("; ");
     logBloqueo(root, sessionID, command, "tope-servidores", lista);
-    // PREVIEW-FUERA: there is no preview command any more; a spare server is the PO's call.
+    // PREVIEW-FUERA: there is no preview command any more; a spare server is the supervisor's call.
     throw new Error(`bloqueado: tope-servidores. Ya hay ${todos.length} servidores next en la máquina ` +
-      `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o pide al PO que baje uno que ` +
+      `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o pide al supervisor que baje uno que ` +
       `ya no se use, con el pid y el motivo.`);
   }
 }
@@ -585,7 +583,7 @@ export function enforceKill(root, event, projectDir, pidsLanzados) {
     throw new Error(
       `bloqueado: pkill-bloqueado. No se puede saber de quién es el proceso. ` +
       `Motivo: proteger verificar-commit.sh, sus tsx --test y los servidores next dev ajenos. El candado huérfano se recupera solo. ` +
-      `Qué hacer: espera el turno de la cola (verificar-commit se encola) o avisa al PM. ` +
+      `Qué hacer: espera el turno de la cola (verificar-commit se encola) o avisa al supervisor. ` +
       `Alternativa para tu propio proceso: usa kill con PID descendiente de tu sesión.`
     );
   }
@@ -599,7 +597,7 @@ export function enforceKill(root, event, projectDir, pidsLanzados) {
       logBloqueo(root, sessionID, command, "kill-lsof-bloqueado");
       throw new Error(
         `bloqueado: kill-lsof-bloqueado. Sin PID explícito no se puede verificar descendencia. ` +
-        `Qué hacer: espera el turno de la cola o avisa al PM. Si es tu propio next dev, usa kill con PID que hayas lanzado (echo $!).`
+        `Qué hacer: espera el turno de la cola o avisa al supervisor. Si es tu propio next dev, usa kill con PID que hayas lanzado (echo $!).`
       );
     }
     return;
@@ -621,7 +619,7 @@ export function enforceKill(root, event, projectDir, pidsLanzados) {
       throw new Error(
         `bloqueado: kill-protegido (pid ${pid}). verificar-commit.sh, tsx --test o next dev ajeno nunca ` +
         `se tocan; el candado huérfano se recupera solo. Qué hacer: espera el turno de la cola o avisa ` +
-        `al PM. Si es un servidor next que sobra, pide al PO que lo baje, con el pid y el motivo.`
+        `al supervisor; si es un servidor next que sobra, pídele que lo baje, con el pid y el motivo.`
       );
     }
     if (!isDescendantDouble(pid, launchedSet, tree1, tree2)) {
@@ -631,7 +629,7 @@ export function enforceKill(root, event, projectDir, pidsLanzados) {
         `bloqueado: kill-ajeno. kill sobre PID no descendiente de la sesión (pid ${pid}). Solo se ` +
         `permite kill sobre PIDs que descienden de procesos lanzados por tu misma sesión. ` +
         `Motivo: una sesión mató la verificación de otra. ` +
-        `Qué hacer: espera el turno de la cola o avisa al PM.`
+        `Qué hacer: espera el turno de la cola o avisa al supervisor.`
       );
     }
   }
@@ -651,9 +649,9 @@ export function enforceEscrituraPrincipal(root, event, projectDir) {
 export function enforceSubagenteRol(root, event, herramienta = "") {
   if (!isSubagentRolBlocked(event?.tool, event?.input, herramienta)) return;
   logBloqueo(root, event.sessionID || "unknown", event.input.description, "subagente-rol");
-  throw new Error("bloqueado: subagente-rol. Un PM es una sesión principal con buzón: " +
-    "`relay inbox send <inbox> --to PM-x --from <tú> \"<encargo>\"`. Un dev se lanza con " +
-    "`relay inbox lanzar <inbox> --pm PM-x --ticket <id> --prompt <ruta> --repo <app>`. " +
+  throw new Error("bloqueado: subagente-rol. El supervisor es una sesión principal con buzón: " +
+    `\`relay inbox send ${root} --to ${buzonSupervisor(root)} --from <tu buzón> "<mensaje>"\`. Un dev se lanza con ` +
+    `\`relay inbox lanzar ${root} --ticket <id> --prompt <ruta> --repo <app>\`. ` +
     "Los subagentes son solo para análisis auxiliar.");
 }
 

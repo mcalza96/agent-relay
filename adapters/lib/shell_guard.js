@@ -12,7 +12,7 @@ import { enforceSuiteDev } from "./regla_suite_dev.js";
 import { enforceFilteredTests } from "./filtered_tests.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
-// El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
+// El lector es `relay-observe` (`firmas/mod.rs`, `"([^"]*)"`): no entiende
 // `\"`, así que el escritor no puede dejar ninguna `"` literal dentro del campo:
 // la registra como `'`. La `\` se deja tal cual: el lector nunca deshace
 // escapes y duplicarla partiría la clave de la firma en dos.
@@ -274,11 +274,10 @@ export function enforceStatusSoloStatuspy(root, event) {
 
 // 2026-11-13: el dev de SIM-289 firmó una cookie de sesión del dueño con el secreto de auth y
 // sacó capturas contra producción; otros cinco scripts captura-*.ts hacían lo mismo. Un dev no
-// verifica con login: se lo pasa al PO, que levanta un localhost para el dueño. Se mira el
+// verifica con login: lo hace el supervisor, que levanta un localhost para el dueño. Se mira el
 // comando y cada archivo que nombra, porque `npx tsx scripts/captura.ts` no dice la cookie.
-// SIN-QUESTION (2026-11-20, devolución F1): ningún dev ni PM pregunta al humano con `question`;
-// preguntan por buzón. La identidad no depende del registro de PM
-// (candado `test_no_hay_interruptor`: el guard nunca lo lee):
+// SIN-QUESTION (2026-11-20, devolución F1): ni un dev ni una sesión con buzón pregunta al humano con `question`;
+// preguntan por buzón. La identidad no depende del registro de sesiones:
 // worktree dev o `AGENT_RELAY_BUZON=PM-*`. Todo lo demás (PO, sesión fuera de
 // relay, dueño interactivo) pasa. Nunca el título de la sesión.
 export function rolPregunta(sessionID, projectDir, inboxRoot) {
@@ -313,16 +312,15 @@ export function enforceSesionSoloPo(root, event, projectDir) {
   logBloqueo(root, event.sessionID || "unknown", command, "sesion-solo-po", token);
   throw new Error(`bloqueado: sesion-solo-po (${token}). Un dev no verifica con login ni con ` +
     "cookies firmadas o cuentas de prueba. Entrega código, tsc y tests, y lista en tu reporte qué hay " +
-    "que mirar con sesión: tu PM se lo pasa al PO, que levanta un localhost para el dueño.");
+    "que mirar con sesión: el supervisor levanta un localhost para el dueño.");
 }
 
-// SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
+// SESION-RELEVADA (2026-11-20): una sesión con buzón reemplazada no puede seguir
 // actuando. Si la sesión no es la registrada para su buzón, se bloquea lo que
 // muta estado; la lectura sigue permitida para que explique qué pasó. La
 // identidad y el registro viven en el núcleo (`relay inbox relevada`:
 // registro + AGENT_RELAY_BUZON + título + lecturas); aquí solo el clasificador de
-// comandos. El guard nunca lee el registro de PM (candado
-// `test_no_hay_interruptor`).
+// comandos.
 export function esComandoRelevadaBloqueable(cmd) {
   for (const words of shellSegments(cmd.split("<<")[0])) {
     const args = [...words];
@@ -462,6 +460,21 @@ function poBuzon(root) {
   return _poBuzon;
 }
 
+// Supervisor mailbox for the commands a block prints. When the config cannot
+// be read, `PO`: the role alias `relay inbox send` resolves by itself.
+export function buzonSupervisor(root) {
+  return poBuzon(root) ?? "PO";
+}
+
+// Arguments of the `relay inbox send` a block prints, ready to copy: the
+// supervisor's mailbox and the sender's own (a dev writes as `dev-<ticket>`).
+export function envioAlSupervisor(root, projectDir, buzon, texto) {
+  const id = devWorktree(projectDir)?.id;
+  const de = id ? `dev-${id.split("--")[0]}`
+    : buzon || (process.env.AGENT_RELAY_BUZON || "").trim() || "<tu buzón>";
+  return ["inbox", "send", root, "--to", buzonSupervisor(root), "--from", de, `"${texto}"`];
+}
+
 // MERGE-URGENTE-NOCHE: la ventana `away` la abre solo el dueño, desde su
 // terminal (o con `!`, que no pasa por el guard): ninguna sesión de agente,
 // PO incluido, se da autonomía a sí misma.
@@ -496,10 +509,10 @@ export function enforcePublicarSoloDueno(root, event, projectDir) {
   const nombre = rol.rol ?? "po";
   const detalle = rol.detalle ?? "AGENT_RELAY_BUZON";
   logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", detalle);
-  const destino = nombre === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
+  const pedir = esPO ? "pídeselo al dueño" : "pide por buzón con " +
+    `\`relay ${envioAlSupervisor(root, projectDir, rol.buzon, "[bloqueo] <qué release y por qué>").join(" ")}\``;
   throw new Error(`bloqueado: publicar-solo-dueno (${nombre}, ${detalle}). Solo el dueño ` +
-    `publica releases. Si hace falta un release, pide por buzón con ` +
-    `\`relay inbox send ${root} ${destino} "[publicar] <motivo>"\` y sigue con otro encargo.`);
+    `publica releases. Si hace falta un release, ${pedir} y sigue con otro encargo.`);
 }
 
 export function isMergearCommand(cmd) {
@@ -519,7 +532,7 @@ export function enforceMergearSoloPo(root, event, projectDir) {
   const rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
   if (rol.rol !== "dev" && rol.rol !== "pm") return;
   logBloqueo(root, event.sessionID || "unknown", command, "mergear-solo-po", rol.detalle);
-  throw new Error(`bloqueado: mergear-solo-po (${rol.rol}, ${rol.detalle}). Solo PO/dueño ejecuta mergear.`);
+  throw new Error(`bloqueado: mergear-solo-po (${rol.rol}, ${rol.detalle}). Solo el supervisor o el dueño ejecuta mergear.`);
 }
 
 // SONDEO (12-12): repetir la misma consulta de estado sin novedad es sondear.
@@ -564,16 +577,15 @@ export function enforceQuestion(root, event, projectDir) {
   let rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
   if (rol.rol !== "dev" && rol.rol !== "pm") {
     const pm = sesionPmReclamado(root, event.sessionID || "unknown");
-    if (pm) rol = { rol: "pm", detalle: `${pm.estado}:${pm.buzon}` };
+    if (pm) rol = { rol: "pm", detalle: `${pm.estado}:${pm.buzon}`, buzon: pm.buzon };
   }
   if (rol.rol !== "dev" && rol.rol !== "pm") return;
   logBloqueo(root, event.sessionID || "unknown", "question", "question", rol.detalle);
-  const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
   const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
   const [rcmd, ...rargs] = relayCmdPara(ancla,
-    "inbox", "send", root, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
-  throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
-    `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
+    ...envioAlSupervisor(root, projectDir, rol.buzon, "[bloqueo] <tu pregunta>"));
+  throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ni un dev ni una ` +
+    `sesión con buzón pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
     `el turno; te responden por buzón y el wake te despierta. Si solo esperabas un comando ` +
     `largo, no preguntes: ya corre en segundo plano (background: true) y el runtime te avisa al terminar, ` +
     `no lo sondees.`);
@@ -581,7 +593,7 @@ export function enforceQuestion(root, event, projectDir) {
 
 // GUARD-PUERTO: despachante único. No define reglas ni copia texto: delega en
 // los `enforce*` en el mismo orden para todos los harness. El nombre no empieza
-// con `enforce` a propósito (`test_sync_reglas.py` exige regla literal propia).
+// con `enforce` a propósito.
 // LECTURA-ACOTADA (12-12): 583 lecturas de dev de más de 8k chars sin `limit`
 // pesaban 245M de cache read al día (21% de los devs): cada una queda en el
 // contexto hasta la compactación. Un `read` sin `limit` lee hasta
@@ -598,8 +610,8 @@ export function acotarLectura(event) {
 // LECTURA-ACOTADA: the nucleus decides (`relay lectura decidir --sesion
 // --archivo [--offset] [--limit]`), the hook only forwards its verdict —
 // no policy is copied here, so every harness enforces the same rule. Only
-// dev worktrees are gated (like `enforceSuiteDev`): PM, PO, and the main
-// checkout keep the old cap. Fail-open: a spawn error, a timeout, or any
+// dev worktrees are gated (like `enforceSuiteDev`): the main
+// checkout keeps the old cap. Fail-open: a spawn error, a timeout, or any
 // output without a `bloqueado:` line lets the read through (the cap above
 // still applies as a backstop).
 export function enforceBoundedRead(root, event, projectDir, ejecutar = null) {
@@ -637,7 +649,7 @@ function ejecutarRelayLectura(projectDir, args) {
 // ESCANEO-ACOTADO: the nucleus decides (`relay scan decidir --comando
 // --worktree`), the hook only forwards its verdict — no command list lives
 // here, so every harness enforces the same rule. Only dev worktrees are
-// gated (like `enforceSuiteDev`): PM, PO, and the main checkout pass.
+// gated (like `enforceSuiteDev`): the main checkout passes.
 // Fail-open: a spawn error, a timeout, or any output without a
 // `bloqueado:` line lets the shell command through.
 export function enforceUnboundedScan(root, event, projectDir, ejecutar = null) {
@@ -675,7 +687,7 @@ function ejecutarRelayScan(projectDir, args) {
 // CODEGRAPH-AL-BUSCAR: si la lectura es una búsqueda recursiva de un
 // identificador, el símbolo viaja en `--simbolo` y el núcleo agrega la
 // definición y los llamadores del índice.
-// Solo sesiones dev (worktree de dev, como `rolPregunta`): PM y PO fuera.
+// Solo sesiones dev (worktree de dev, como `rolPregunta`).
 const LECTURA_SHELL = /^\s*(?:cat|head|tail|grep|rg|find|ls)\b|^\s*sed\s+-n\b/;
 
 // Shell keywords that can precede a segment's program (`do grep …`,

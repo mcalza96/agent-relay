@@ -3,6 +3,7 @@
 //! `transition --id ID --a EVENT [--data JSON] [--expected JSON]` builds the
 //! `Evento`, records it and prints the new projection. `--expected`: if the
 //! projection changed, it fails with the same message and writes nothing.
+//! An option outside the usage, or one without its value, is misuse.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_core::estado::{EscalationClass, Estado, Pedido};
@@ -245,8 +246,25 @@ fn take(flag: &str, args: &[String]) -> Option<String> {
     None
 }
 
+/// The options of `transition`; each one takes a value.
+const TRANSITION_OPTIONS: [&str; 7] = [
+    "--id",
+    "--a",
+    "--data",
+    "--expected",
+    "--actor",
+    "--origin",
+    "--inbox",
+];
+
 /// `relay request transition ...`: 0 on record, 1 on failure, 2 on misuse.
 pub fn transition(args: &[String]) -> i32 {
+    if args
+        .chunks(2)
+        .any(|par| par.len() < 2 || !TRANSITION_OPTIONS.contains(&par[0].as_str()))
+    {
+        return usage();
+    }
     let Some(raw_id) = take("--id", args) else {
         return usage();
     };
@@ -277,7 +295,7 @@ pub fn transition(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let expected: Option<Pedido> = match take("--esperado", args) {
+    let expected: Option<Pedido> = match take("--expected", args) {
         None => None,
         Some(text) => match serde_json::from_str(&text) {
             Ok(pedido) => Some(pedido),
@@ -395,9 +413,9 @@ pub fn transition(args: &[String]) -> i32 {
             }
         }
     }
-    // `--origen` explícito se conserva fijo; sin él, el escritor numera
-    // dentro de su transacción.
-    let origin = match take("--origen", args) {
+    // An explicit `--origin` stays fixed; without it the writer numbers it
+    // inside its transaction.
+    let origin = match take("--origin", args) {
         Some(texto) => relay_log::Origen::fijo(texto),
         None => relay_log::Origen::numerado("relay-cli"),
     };

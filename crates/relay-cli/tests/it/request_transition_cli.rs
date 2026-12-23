@@ -211,6 +211,58 @@ fn devuelve_con_data_mueve_a_devuelto() {
         .unwrap();
     assert_eq!(motivo, "m");
 }
+
+fn eventos(root: &Path) -> Vec<(String, String)> {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let mut consulta = base
+        .prepare("SELECT tipo, origen FROM eventos WHERE pedido = ?1 ORDER BY id")
+        .unwrap();
+    let filas = consulta
+        .query_map([ID], |f| Ok((f.get(0)?, f.get(1)?)))
+        .unwrap();
+    filas.map(Result::unwrap).collect()
+}
+
+/// The options of the usage are the ones the command reads: `--expected`
+/// guards the write, `--origin` names the event, and an option outside the
+/// usage (or without its value) records nothing.
+#[test]
+fn transition_reads_the_options_of_its_usage_and_rejects_the_rest() {
+    let (_tmp, root) = inbox();
+    let datos = format!(r#"{{"intento":"I-1","base":"{COMMIT}","rama":"dev/T9","ticket":"T9"}}"#);
+    let lanzar = ["--id", ID, "--a", "Lanzado", "--data", &datos];
+    let (rc, lanzado, err) = transition(&root, &lanzar);
+    assert_eq!(rc, Some(0), "{lanzado} {err}");
+    let arrancar = [
+        "--id",
+        ID,
+        "--a",
+        "Arrancado",
+        "--data",
+        r#"{"intento":"I-1","sesion":"ses-1"}"#,
+    ];
+    let con = |extra: &[&str]| transition(&root, &[&arrancar[..], extra].concat());
+    let (rc, _, err) = con(&["--expected", &lanzado, "--origin", "mano-1"]);
+    assert_eq!(rc, Some(0), "the current projection passes: {err}");
+    let antes = eventos(&root);
+    assert_eq!(antes.last().unwrap().1, "mano-1", "{antes:?}");
+
+    let devolver = ["--id", ID, "--a", "Devuelto", "--data", r#"{"motivo":"m"}"#];
+    let con = |extra: &[&str]| transition(&root, &[&devolver[..], extra].concat());
+    let (rc, _, err) = con(&["--expected", &lanzado]);
+    assert_eq!(rc, Some(1), "a stale projection fails: {err}");
+    for extra in [
+        &["--esperado", &lanzado][..],
+        &["--origen", "mano-2"],
+        &["--expected"],
+    ] {
+        let (rc, _, err) = con(extra);
+        assert_eq!(rc, Some(2), "{extra:?}: {err}");
+        assert!(err.contains("usage: relay request transition"), "{err}");
+    }
+    assert_eq!(eventos(&root), antes, "nothing was recorded");
+}
+
 /// DEVUELVE-CANCELA-MERGE: `Devuelto` no pasa a `Mergeada` por
 /// `request transition`, ni siquiera con la nota de reparación. El head del
 /// fixture (`bbbb…`) no está en main de ningún repo: el rechazo es el

@@ -60,8 +60,6 @@ pub enum Causa {
     OtraRama(String),
     /// Local and remote histories diverged.
     Divergencia,
-    /// The advance itself failed (merge, compile or publish detail).
-    NoAvanza(String),
 }
 
 impl Causa {
@@ -72,7 +70,6 @@ impl Causa {
             Causa::CambiosLocales => "cambios locales".to_string(),
             Causa::OtraRama(rama) => format!("otra rama {rama}"),
             Causa::Divergencia => "divergencia".to_string(),
-            Causa::NoAvanza(detalle) => format!("no se pudo avanzar: {detalle}"),
         }
     }
 
@@ -131,41 +128,6 @@ pub fn decidir(foto: &Foto, marca: Option<&str>) -> Decision {
         return Decision::Rechazo(Causa::Divergencia);
     }
     Decision::Avanzar
-}
-
-/// Layer-3 notice listing the `.md` files a version bump touches.
-///
-/// Empty without `.md` changes: a text-less advance wakes nobody.
-#[must_use]
-pub fn texto_actualizada(sha: &str, mds: &[String]) -> String {
-    let resto: Vec<&str> = mds
-        .iter()
-        .map(String::as_str)
-        .filter(|m| *m != "SKILL.md")
-        .collect();
-    if !resto.is_empty() {
-        return format!(
-            "[aviso] skill actualizada a {sha}: relee SKILL.md y {}",
-            resto.join(", ")
-        );
-    }
-    if mds.iter().any(|m| m == "SKILL.md") {
-        return format!("[aviso] skill actualizada a {sha}: relee SKILL.md");
-    }
-    String::new()
-}
-
-/// `.md` files changed between two versions, ordered and deduplicated.
-#[must_use]
-pub fn md_cambiados(diff: &str) -> Vec<String> {
-    let mut vistos = std::collections::BTreeSet::new();
-    for linea in diff.lines() {
-        let nombre = linea.trim();
-        if !nombre.is_empty() && nombre.ends_with(".md") {
-            vistos.insert(nombre.to_string());
-        }
-    }
-    vistos.into_iter().collect()
 }
 
 /// Whether the gate book carries a green `mergear` verdict for `sha` (P2).

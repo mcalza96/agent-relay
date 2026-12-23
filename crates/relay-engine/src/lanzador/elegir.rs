@@ -1,6 +1,5 @@
-//! Launch queue choice (RUST-91A-LANZADOR): ports `launch._load_queue`, the
-//! capability check of `launch._puerto`, `launch._rechazo_sin_guard`,
-//! `launch_queue.read_dev_prompt` and `wake_loop._rechazo_entrega_en_cola`.
+//! Launch queue choice: which requests may start, with which harness and
+//! prompt, and why one is refused.
 //! The adapter is read from its mark (`adapters/<name>/adapter.toml`), never
 //! run: the capability matrix comes from `relay_rules::capacidades::firma_toml`.
 
@@ -110,7 +109,7 @@ pub fn prompt_dev(texto: &str, ticket: &str) -> String {
     }
 }
 
-/// Python's `repr` of an optional request field.
+/// The quoted form of an optional request field.
 fn repr(valor: Option<&str>) -> String {
     valor.map_or_else(|| "None".to_string(), |v| format!("'{v}'"))
 }
@@ -145,8 +144,7 @@ pub fn default_dev_harness(project: &Path) -> String {
 /// (request or project default); `project` the application checkout, whose
 /// `[roles.dev].harness` is the default an explicit harness must equal to
 /// skip the guard check; `puerto` the frozen port source
-/// (`relay_rules::capacidades::FUENTE_NATIVA`, the capability constants of
-/// the deleted `scripts/harness.py`).
+/// (`relay_rules::capacidades::FUENTE_NATIVA`, the capability constants).
 pub fn rechazo_harness(
     adapters: &Path,
     puerto: &str,

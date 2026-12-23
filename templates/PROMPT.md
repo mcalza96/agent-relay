@@ -28,9 +28,9 @@ that run in the container use `<exec prefix>`.
 - mutating stashes (shared across worktrees) or writing application code in the principal checkout;
 - overrides;
 - capturas, previews con sesión, cookies firmadas o cuentas de prueba: lo que necesite login va en
-  `## Qué mirar con sesión` del reporte, y el PO lo muestra al dueño;
+  `## Qué mirar con sesión` del reporte, y el supervisor lo muestra al dueño;
 - changing the model, the effort, or the config;
-- hacer push, abrir PR, hacer merge a main o publicar. El PM sube la rama y abre el PR; el PO hace el merge.
+- hacer push, abrir PR, hacer merge a main o publicar. El motor sube la rama, abre el PR y hace el merge.
 
 **Reintento y base:** en un reintento, para traer main: `git merge origin/main`; nunca cherry-pick ni
 `merge -s ours` (la historia duplicada pasa la regla de base pero ensucia main).
@@ -54,11 +54,9 @@ ticket, or a measurement and not code:**
    repeated and why, where you got stuck, and what would have saved you time.
    Then register the SHA with the `relay dev_worktree entregar` command the launcher gave you: it
    rejects a report that is missing or does not cite the SHA, and a branch with copies of gestion
-   files. `entregar` notifies your PM on accept: never send a `[listo]` by hand, the mailbox
-   rejects it. Conserva el worktree: el PM verifica, sube la rama y abre el PR. El PO presenta localhost
-   al dueño y hace el merge; después apaga el preview y retira el worktree con
-   `relay dev_worktree cerrar`, sujeto al gate del SHA integrado. El dev no borra su worktree ni inicia
-   un preview adicional por su cuenta.
+   files. `entregar` notifies the supervisor on accept: never send a `[listo]` by hand, the mailbox
+   rejects it. Conserva el worktree: el motor sube la rama, abre el PR y, con la firma, hace el merge y lo retira.
+   El dev no borra su worktree ni inicia un preview por su cuenta.
 4. Do not edit `STATUS.md`: the board row is derived from your `entregar` receipt and the PR (`relay status`).
 
 A task that ends without `entregar` (step 3) counts as not delivered, even if the file exists.

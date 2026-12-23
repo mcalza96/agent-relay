@@ -43,7 +43,7 @@ pub trait Entorno {
         None
     }
     /// Whether `buzon` is the PO mailbox. A PO-bound notice whose class
-    /// has no [`crate::ruteo::PO_ROWS`] row stays a recorded fact and
+    /// [`crate::ruteo::po_allows`] refuses stays a recorded fact and
     /// writes no row (PO-ONLY-ACTION); every other mailbox is unaffected.
     fn es_po(&self, _buzon: &str) -> bool {
         false
@@ -333,10 +333,10 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
             }
         }
     }
-    // PO-ONLY-ACTION: the PO mailbox takes only the classes of
-    // `ruteo::PO_ROWS`. A notice bound only for
-    // the PO mailbox with any other class stays the fact already in the
-    // event log and writes nothing; other mailboxes still receive it.
+    // PO-ONLY-ACTION: the PO mailbox takes only the classes
+    // `ruteo::po_allows` admits. A notice bound only for the PO mailbox with
+    // any other class stays the fact already in the event log and writes
+    // nothing; other mailboxes still receive it.
     destinos.retain(|b| !e.es_po(b) || ruteo::po_allows(envio.clase));
     if destinos.is_empty() {
         return Ok(None);

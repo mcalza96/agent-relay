@@ -4,8 +4,7 @@
 
 use relay_dist::entradas::entrada_vigente;
 use relay_dist::skill::{
-    decidir, destino, md_cambiados, mensaje_binario_viejo, mensaje_retenida, merge_ok,
-    texto_actualizada, Causa, Decision, Foto,
+    decidir, destino, mensaje_binario_viejo, mensaje_retenida, merge_ok, Causa, Decision, Foto,
 };
 use serde_json::json;
 
@@ -132,46 +131,6 @@ fn local_main_behind_keeps_rejecting() {
     assert!(matches!(decidir(&f, None), Decision::Rechazo(_)));
 }
 
-fn mds(xs: &[&str]) -> Vec<String> {
-    xs.iter().map(|s| (*s).to_string()).collect()
-}
-
-#[test]
-fn without_md_changes_there_is_no_notice() {
-    let sha = "f".repeat(40);
-    assert_eq!(texto_actualizada(&sha, &[]), "");
-    assert_eq!(texto_actualizada(&sha, &md_cambiados("dream.py\n")), "");
-}
-
-#[test]
-fn skill_md_only_names_skill_md() {
-    assert_eq!(
-        texto_actualizada(&"f".repeat(40), &mds(&["SKILL.md"])),
-        format!(
-            "[aviso] skill actualizada a {}: relee SKILL.md",
-            "f".repeat(40)
-        )
-    );
-}
-
-#[test]
-fn other_md_join_after_skill_md() {
-    let sha = "f".repeat(40);
-    let mds = md_cambiados("SKILL.md\nreferences/inbox.md\ndream.py\n");
-    let texto = texto_actualizada(&sha, &mds);
-    assert!(texto.contains("relee SKILL.md y references/inbox.md"));
-    assert!(!texto.contains("dream.py"));
-}
-
-#[test]
-fn diff_filters_orders_and_dedups_md() {
-    assert_eq!(
-        md_cambiados("b.md\na.txt\nSKILL.md\nb.md\n  \n"),
-        vec!["SKILL.md", "b.md"]
-    );
-    assert!(md_cambiados("").is_empty());
-}
-
 #[test]
 fn hold_names_both_shas_short() {
     let texto = mensaje_retenida(&"a".repeat(40), &"f".repeat(40));
@@ -284,21 +243,6 @@ fn total_row_of_another_pr_does_not_cover() {
         json!({"sha": "x", "etapa": "mergear-total", "resultado": "ok", "ticket": "T-9", "pr": 9}),
     ];
     assert!(!merge_ok(&filas, &b));
-}
-
-#[test]
-fn failed_advance_names_the_detail_once() {
-    // SKILL-AL-DIA-2 semilla: el avance fallido avisa con la causa del efecto.
-    let causa = Causa::NoAvanza("git merge --ff-only: fatal".to_string());
-    assert_eq!(
-        causa.corta(),
-        "no se pudo avanzar: git merge --ff-only: fatal"
-    );
-    assert_eq!(
-        causa.mensaje(1),
-        "[bloqueo] skill atrasada en 1 commits y no se puede avanzar: \
-         no se pudo avanzar: git merge --ff-only: fatal"
-    );
 }
 
 #[test]

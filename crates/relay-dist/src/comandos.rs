@@ -64,7 +64,7 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "maquina", uso: "machine contract (native): render docs/MAQUINA.md from the table", grupo: Grupo::Interno },
     Comando { nombre: "medir", uso: "mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]", grupo: Grupo::Diario },
     Comando { nombre: "rendimiento", uso: "read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]", grupo: Grupo::Diario },
-    Comando { nombre: "presupuesto", uso: "tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]", grupo: Grupo::Diario },
+    Comando { nombre: "presupuesto", uso: "tokens per dev intento and per mailbox per day (read-only): <gestion> [--dias N] [--json]", grupo: Grupo::Diario },
     Comando { nombre: "metricas", uso: "honest metrics of a management (native): <gestion> [--dias N] [--json]", grupo: Grupo::Diario },
     Comando { nombre: "check_report", uso: "report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]", grupo: Grupo::Diario },
     Comando { nombre: "dist", uso: "distribution (native): build|update|install", grupo: Grupo::Diario },

@@ -1,5 +1,5 @@
 //! The obligation around `relay inbox send` (`[encargo]`, `[bloqueo]`,
-//! a PM's `[decisión]`).
+//! a session's `[decisión]`).
 //!
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
 //! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID` on a
@@ -107,7 +107,7 @@ pub fn validar(
             return Err(format!(
                 "--objeto {objeto}: only a message that opens an obligation has an object \
                  (a person's [encargo] to a role mailbox, the PO's included, \
-                 [bloqueo], or a PM's [decisión] to the PO)"
+                 [bloqueo], or a session's [decisión] to the PO)"
             ));
         }
         // A ticket object that can never close is refused before writing

@@ -494,7 +494,7 @@ fn check_cli(args: &Args, resolved: PathBuf) -> i32 {
 /// usage below.
 pub const AYUDA: &str = "usage: relay inbox <action> <inbox> ...
 
-One mailbox per PM so they can tell each other what they need to know
+One mailbox per role, so sessions tell each other what they need to know
 (references/inbox.md).
 
   send <inbox> --from X --to Y [--re M-N] [--objeto ticket:ID] \"[label] text\"
@@ -511,7 +511,7 @@ One mailbox per PM so they can tell each other what they need to know
   sondeo <inbox> --sesion S --comando CMD
                                     ok, or `sondeo <s>`: same state probe, no news (guard)
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
-  lanzar <inbox> --ticket ID --prompt <path> --repo <app> [--pm BUZON (obsoleto)] [--retry --causa CAUSA]
+  lanzar <inbox> --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA]
                                     queue a dev; the launcher starts it, never by hand
 ";
 

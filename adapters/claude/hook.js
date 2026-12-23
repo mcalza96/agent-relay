@@ -34,7 +34,7 @@ function leerPayload(aplicar) {
   });
 }
 
-// El binario que lanza un PM se pasa como dato a la regla compartida.
+// El harness cuyo binario abre sesiones con buzón se pasa como dato a la regla compartida.
 const BINARIO_PM = "opencode";
 
 // Segundo plano: el adapter solo traduce el evento; `isLongCommand` decide.

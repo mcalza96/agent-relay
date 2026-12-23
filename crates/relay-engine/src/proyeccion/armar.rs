@@ -18,9 +18,9 @@ use crate::proyeccion::tickets::{derivacion, siguiente_parte, Derivacion};
 use relay_core::status_table::board_rows;
 use serde_json::Value;
 
-/// What the gather needs: the gestion, the optional machine registry, the
-/// clock in local minutes, and the demand-memo directory (all resolved by the
-/// caller; no env or clock reads in here).
+/// What the gather needs: the gestion, the optional machine registry and
+/// the clock in local minutes (all resolved by the caller; no env or clock
+/// reads in here).
 pub struct Entrada<'a> {
     /// Gestion directory (holds `epic-*/STATUS.md` and `inbox/`).
     pub gestion: &'a Path,

@@ -485,9 +485,6 @@ fn despertar_con_espera(
         registrar_decision: &mut decidir,
         dejar_pendiente: Some(&mut pendiente),
         mensaje_sin_sesion: &sin_sesion,
-        observar_ronda: None,
-        avisar_sin_sesion: None,
-        tras_entregar: None,
     };
     match confirmar {
         Some((espera, poll)) => {

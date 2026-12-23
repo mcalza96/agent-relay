@@ -1776,7 +1776,6 @@ name = "relay-avisos"
 version = "0.3.0"
 dependencies = [
  "insta",
- "proptest",
  "relay-config",
  "relay-core",
  "relay-gate",
@@ -1877,7 +1876,6 @@ dependencies = [
 name = "relay-dist"
 version = "0.3.0"
 dependencies = [
- "insta",
  "relay-config",
  "relay-core",
  "relay-git",
@@ -2020,6 +2018,7 @@ dependencies = [
 name = "relay-engine-servicio"
 version = "0.3.0"
 dependencies = [
+ "relay-avisos",
  "relay-config",
  "relay-core",
  "relay-engine-base",

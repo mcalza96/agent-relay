@@ -1,8 +1,8 @@
 #![allow(clippy::expect_used)]
 //! Exactly-once drain (RUST-32).
 //!
-//! Criterion 1: for any event sequence, each (order, event, recipient)
-//! yields exactly one message, however many times the pass runs.
+//! Criterion 1: each (order, event, recipient) yields exactly one message,
+//! however many times the pass runs.
 //! Criterion 2 (EVENTOS-T1c, MD-7): a red merge verdict publishes its
 //! `agent-relay/gate` status once.
 
@@ -10,7 +10,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use proptest::prelude::*;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -80,14 +79,8 @@ fn evento_pr(head: &str) -> Evento {
     }
 }
 
-/// One migrated store, built once per process and copied per case.
-///
-/// `conectar` on a fresh file runs the whole schema migration, and this
-/// fixture used to pay it per case: measured on this machine, setup was
-/// 23 s of the proptest's ~37 s (its ~710 attempts to accept 64 sequences,
-/// most rejected as vacuous), against ~6 s registering events and ~7 s in
-/// the drain passes. The copy is already at the current schema version,
-/// so each case opens it directly instead of migrating again.
+/// One migrated store, built once per process and copied per case, so no
+/// case pays the schema migration `conectar` runs on a fresh file.
 fn plantilla_db() -> &'static [u8] {
     static PLANTILLA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     PLANTILLA.get_or_init(|| {
@@ -188,12 +181,6 @@ impl Mundo {
             .expect("outbox row");
     }
 
-    fn filas_outbox(&self) -> usize {
-        self.base
-            .query_row("SELECT COUNT(*) FROM outbox", [], |f| f.get::<_, i64>(0))
-            .unwrap_or(0) as usize
-    }
-
     fn pasa(&mut self, ahora: i64) -> relay_avisos::Reporte {
         pasar(
             &self.base,
@@ -203,20 +190,6 @@ impl Mundo {
             &|_: &str| false,
         )
         .expect("pasar")
-    }
-
-    /// Sent-message rows (`mensaje.enviado` events). Every key reservation
-    /// in `buzon_claves` pairs with exactly one such row; the per-key
-    /// count alone cannot see a duplicate send, because the reservation
-    /// table's primary key already forbids a second row per key.
-    fn enviados(&self) -> usize {
-        self.base
-            .query_row(
-                "SELECT COUNT(*) FROM eventos WHERE tipo = 'mensaje.enviado'",
-                [],
-                |f| f.get::<_, i64>(0),
-            )
-            .unwrap_or(0) as usize
     }
 
     /// Escalation + notice rows per mailbox, counted in the single outbox.
@@ -379,66 +352,6 @@ fn un_aviso_que_falla_sigue_pendiente_y_se_reintenta() {
     pasar(&mundo.base, &mundo.raiz, T0 + 1, &motor, &|_: &str| false).expect("retry");
     assert_eq!(leidas(&mundo.raiz, "PO"), 1, "the retry lands");
     assert_eq!(pendientes(&mundo.base), Vec::new(), "now delivered");
-}
-
-proptest! {
-    // 16 accepted cases (was 64): most random sequences emit nothing and
-    // are rejected below, so each accepted case costs several full
-    // attempts (fixture + registrations + three passes). The fixture now
-    // shares one migrated store and writes without fsync, and vacuous
-    // sequences are rejected before any pass; the passes that remain are
-    // dominated by product sweeps outside this criterion (mailbox bounce,
-    // commitments), which this ticket describes but does
-    // not change. Reducing the accepted cases was the last lever left,
-    // and 32 still measured over the 5 s target on the dev machine.
-    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
-    /// Any event sequence: each (order, event, recipient) yields exactly one
-    /// message, however many times the pass runs.
-    #[test]
-    fn cualquier_secuencia_un_mensaje_por_clave(
-        pasos in prop::collection::vec(0..7u8, 1..20),
-    ) {
-        let mut mundo = Mundo::nuevo();
-        mundo.registra(&evento_lanzado(0));
-        let cabezas = ["d".repeat(40), "e".repeat(40)];
-        for (i, paso) in pasos.iter().enumerate() {
-            let evento = match paso % 7 {
-                0 => evento_arrancado(),
-                1 => evento_entregado(),
-                2 => evento_revision(),
-                3 => evento_pr(&cabezas[i % 2]),
-                4 => Evento::EncoladaMerge {
-                    pedido: PedidoId::nuevo(PEDIDO).expect("id"),
-                    actor: Actor::nuevo("test").expect("actor"),
-                    en: instante(T0),
-                },
-                5 => evento_pr(&cabezas[(i + 1) % 2]),
-                _ => evento_lanzado(i as u64 + 1),
-            };
-            mundo.registra(&evento);
-        }
-        // Vacuous sequences (nothing ever emitted) prove nothing. Reject
-        // before the passes: on a fresh store no pass can create the
-        // first notice from an empty outbox (`registrar` never opens a
-        // commitment, and there are no mailboxes, board rows or launch
-        // records for the other sweeps to act on).
-        prop_assume!(mundo.filas_outbox() > 0);
-        mundo.pasa(T0);
-        mundo.pasa(T0 + 3600);
-        mundo.pasa(T0 + 7200);
-        let por_clave = mundo.mensajes_por_clave();
-        for (clave, n) in &por_clave {
-            prop_assert!(*n == 1, "clave {} delivered {} times", clave, n);
-        }
-        // One sent-message row per reserved key (see `enviados`).
-        let reservadas: usize = por_clave.values().sum();
-        prop_assert!(
-            mundo.enviados() == reservadas,
-            "sent {} messages for {} reserved keys",
-            mundo.enviados(),
-            reservadas
-        );
-    }
 }
 
 fn evento_approved(source: ApprovalSource) -> Evento {

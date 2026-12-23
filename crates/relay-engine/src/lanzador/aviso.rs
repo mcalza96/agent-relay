@@ -1,7 +1,6 @@
-//! The launcher's notice to the PM (RUST-91A-LANZADOR L3): ports
-//! `launch._notify_launch_error`. A blocked request is a task for the
+//! The launcher's notice to the supervisor. A blocked request is a task for the
 //! technical role with the relaunch and discard commands; anything else
-//! (an uncertain start) is a result notice to the request's PM.
+//! (an uncertain start) is a result notice to the request's owner.
 
 use relay_core::json::texto as campo;
 use relay_gate::runner::citar;
@@ -28,7 +27,7 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
     let prompt = Some(campo(entry, "prompt"))
         .filter(|p| !p.is_empty())
         .unwrap_or("<prompt>");
-    // Both commands need a closed cause (RELANZAR-MOTIVO): the PM picks one
+    // Both commands need a closed cause (RELANZAR-MOTIVO): the reader picks one
     // from the list, so the notice shows the choice instead of the free-text
     // error (which is already in `msg` above).
     let causas = relay_log::revision_choice_syntax();
@@ -78,9 +77,7 @@ pub fn avisar(root: &Path, relay: Option<&Path>, entry: &Value, msg: &str) {
 mod pruebas {
     use super::*;
 
-    /// The launcher is native: its notices name `relay`, never the retired
-    /// Python entry point (a PM read «python3 scripts/relay.py inbox lanzar»
-    /// and went looking for a Python launcher, 2026-12-11).
+    /// The launcher is native: its notices name `relay`.
     #[test]
     fn blocked_notice_names_the_native_binary() {
         let entry = serde_json::json!({"ticket": "T", "pm": "PM-a", "status": "blocked",

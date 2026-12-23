@@ -15,7 +15,7 @@
 //! - the red is not the PR's: main already had it, no judged results (JUnit
 //!   missing), or main moved past the judged fusion;
 //! - at most [`TOPE_REENCOLADOS`] re-queues per head;
-//! - the invoker (when it has identity) is the order's PM or the PO.
+//! - the invoker (when it has identity) is the order's owner or the supervisor.
 
 use relay_core::texto::corto;
 use serde_json::Value;
@@ -44,7 +44,7 @@ pub struct Hechos {
     pub aprobada: bool,
     /// Reds already spent on this head.
     pub rojos: u64,
-    /// The invoker may act: no identity, or the order's PM/PO.
+    /// The invoker may act: no identity, or the order's owner or the supervisor.
     pub autorizado: bool,
 }
 
@@ -66,7 +66,9 @@ pub fn decidir(h: &Hechos) -> Decision {
         return Decision::Nada("la devolución no vino del gate de merge".into());
     }
     if !h.autorizado {
-        return Decision::Nada("solo el PM del pedido o el PO reaccionan a este rojo".into());
+        return Decision::Nada(
+            "solo el dueño del pedido o el supervisor reaccionan a este rojo".into(),
+        );
     }
     if h.rojos > TOPE_REENCOLADOS {
         return if h.heredado {

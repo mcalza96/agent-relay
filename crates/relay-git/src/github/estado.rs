@@ -17,7 +17,7 @@ pub fn argumentos(nombre: &str, head: &str, verde: bool) -> Vec<String> {
     let (estado, texto) = if verde {
         ("success", "merge gate green")
     } else {
-        ("failure", "merge gate red: the order went back to its PM")
+        ("failure", "merge gate red: the order was returned")
     };
     let (ruta, estado, contexto, texto) = (
         format!("repos/{nombre}/statuses/{head}"),

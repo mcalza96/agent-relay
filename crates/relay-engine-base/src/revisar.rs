@@ -1,8 +1,5 @@
-//! RUST-61: the PM/PO review verdict.
-//!
-//! Pure decision half of `scripts/worktree/review.py` (`revisar` writes the
-//! verdict on the receipt; only `devuelve` brakes the merge). The one-shot
-//! reviewer A/B was retired (owner, 2026-12-07).
+//! The supervisor's review verdict: the pure decision half (`revisar` writes
+//! the verdict on the receipt; only `devuelve` brakes the merge).
 
 use relay_request::revisar::{deriva_returned, Recibo, Revision};
 use serde_json::Value;
@@ -32,7 +29,7 @@ pub fn validar(veredicto: &str, motivo: &str, causa: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Authorizes the reviewer (`_autorizado`): only the owning PM or the PO,
+/// Authorizes the reviewer: only the request's owner or the supervisor,
 /// never the dev who delivered. `es_pm` and `po_buzon` come from the roles
 /// config, `dueno` from the launch record (gathered by the caller).
 pub fn autorizar(
@@ -47,12 +44,12 @@ pub fn autorizar(
     }
     if !es_pm {
         return Err(format!(
-            "{buzon} no puede revisar: solo el PM dueño del pedido o el PO; nunca el dev que entregó"
+            "{buzon} no puede revisar: solo el supervisor; nunca el dev que entregó"
         ));
     }
     if buzon != po_buzon && Some(buzon) != dueno {
         return Err(format!(
-            "{buzon} no es el PM dueño de {pedido} ({}) ni el PO; no puede revisar",
+            "{buzon} no es el dueño de {pedido} ({}) ni el supervisor; no puede revisar",
             dueno.unwrap_or_default()
         ));
     }
@@ -87,7 +84,7 @@ fn recibo_de(valor: &Value) -> Recibo {
     }
 }
 
-/// The PM brakes (`devueltas`): a live `devuelve` names the request and
+/// The review brakes: a live `devuelve` names the request and
 /// the motive. An old `devuelve` on a previous commit does not brake the
 /// new delivery.
 #[must_use]
@@ -97,7 +94,7 @@ pub fn frenos(recibos: &[Recibo]) -> Vec<String> {
         .filter(|r| deriva_returned(r))
         .map(|r| {
             format!(
-                "el PM devolvió el pedido {}: {}",
+                "el supervisor devolvió el pedido {}: {}",
                 r.id,
                 r.revision.as_ref().map_or("", |v| v.motivo.as_str())
             )
@@ -166,8 +163,7 @@ pub fn review(
     })
 }
 
-/// `request.review_brakes` as a direct call: the PM brakes over the
-/// gathered receipts (JSON rows).
+/// The review brakes over the gathered receipts (JSON rows).
 pub fn frenos_sobre(recibos: &[Value]) -> Vec<String> {
     let recibos: Vec<Recibo> = recibos.iter().map(recibo_de).collect();
     frenos(&recibos)

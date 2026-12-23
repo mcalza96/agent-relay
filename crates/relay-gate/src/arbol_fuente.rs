@@ -1,7 +1,6 @@
 //! Fuente y texto del árbol generado (REGISTRO-TRAS-MERGE A).
 //!
-//! Puerto de `fuente`/`contenidos` de `scripts/cli/relay.py`: el texto es
-//! función pura de archivos commiteados (config y roles versionados) y el
+//! El texto es función pura de archivos commiteados (config y roles versionados) y el
 //! hash es reproducible en cualquier clon.
 
 /// This file, as the workspace names it: part of the generator.
@@ -105,14 +104,16 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
                  versionados). No editar a mano: se regenera en una PR cuando cambia \
                  la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, \
                  ni contenido de buzones.";
+    let claves = relay_config::local::LOCAL_KEYS
+        .map(|k| format!("`{k}`"))
+        .join(", ");
     let readme = format!(
         "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill \
          `agent-relay`, versión mínima `{minimo}`).\n\nAntes de tocar \
          nada:\n\n1. Carga la skill (versión mínima `{minimo}`).\n2. Regístrate: \
          `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\n\
-         En `local.toml` (no versionado), `[roles.<rol>]` solo puede fijar \
-         `harness` y `modelo`: mandan sobre `proyecto.toml` en esa \
-         máquina.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
+         `local.toml` (no versionado) solo puede fijar estas claves, que \
+         mandan sobre `proyecto.toml` en esa máquina: {claves}.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
          `relay init <gestion>` en una máquina limpia), nunca con una ruta absoluta.\n\n{aviso}\n\n"
     );
     let mut org = format!(
