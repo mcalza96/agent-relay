@@ -1468,3 +1468,21 @@ fn probar_gate_lee_gate_head_y_entorno_declarado() {
     temporal_vacio(&mundo);
     matar_grok_falso(&mundo);
 }
+
+/// After completing a world, a second `relay setup --yes` closes with
+/// exit 0, the `relay setup: ready` line and no `[pending]` row.
+#[test]
+fn setup_yes_tras_completar_exit_0_ready_sin_pending() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("relay setup: ready"), "{t}");
+    assert!(pendientes(&t).is_empty(), "{t}");
+}
