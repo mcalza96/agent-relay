@@ -6,7 +6,7 @@
 //! No languages here: adapters stay external commands (D6).
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,23 @@ use std::time::{Duration, Instant};
 use crate::Error;
 
 /// Variables the suite may inherit; everything else stays outside.
+/// On Windows the MSVC discovery also needs the install roots it reads
+/// to locate `vswhere` (`SystemRoot`, `ProgramData`, `ProgramFiles` and
+/// `ProgramFiles(x86)`): without them rustc never finds Visual Studio
+/// and falls back to Git Bash's GNU `link` on PATH.
+#[cfg(windows)]
+pub const ENTORNO_SUITE: &[&str] = &[
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SystemRoot",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+];
+#[cfg(not(windows))]
 pub const ENTORNO_SUITE: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE"];
 
 /// Timeout fallback in seconds when the caller passes none.
@@ -118,10 +135,21 @@ pub fn correr(
         .env_clear()
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let lista: BTreeSet<&str> = permitir.iter().map(String::as_str).collect();
+    // Windows environment names are case-insensitive: match the allowlist
+    // and the source map without regard to case there, exactly elsewhere.
+    let mismo_nombre = |a: &str, b: &str| -> bool {
+        #[cfg(windows)]
+        {
+            a.eq_ignore_ascii_case(b)
+        }
+        #[cfg(not(windows))]
+        {
+            a == b
+        }
+    };
     for nombre in ENTORNO_SUITE {
-        if lista.contains(nombre) {
-            if let Some(valor) = entorno.get(*nombre) {
+        if permitir.iter().any(|p| mismo_nombre(p, nombre)) {
+            if let Some((_, valor)) = entorno.iter().find(|(k, _)| mismo_nombre(k, nombre)) {
                 comando.env(nombre, valor);
             }
         }

@@ -453,8 +453,12 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     // — a custom linker loses the MSVC library search paths rustc
     // otherwise discovers from the Visual Studio installation (registry),
     // and `rust-lld` only reads the `LIB` env the phase runner strips.
-    // With no pin, rustc's default MSVC discovery finds the real
-    // `link.exe` itself, ahead of Git Bash's GNU `link` on PATH.
+    // With no pin, rustc's MSVC discovery still needs the install roots
+    // to locate `vswhere`: the phase runner passes `ProgramFiles(x86)` /
+    // `ProgramFiles` on Windows (`ENTORNO_SUITE`), and only then does it
+    // find Visual Studio and the real `link.exe`. Without them it never
+    // finds VS and falls back to Git Bash's GNU `link` on PATH
+    // (`link: missing operand`).
     // Su propio HEAD: `quick` lee la config del árbol juzgado y, sin repo
     // propio, git subiría al checkout que contiene el tempdir.
     relay_core::testkit::repo::git::init(&app, ".agent-relay/proyecto.toml", &config).unwrap();

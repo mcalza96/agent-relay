@@ -70,6 +70,7 @@ fn normalized(entry: &str) -> String {
     // likewise), so both spellings fold to the MSYS one here.
     let lower = folded.to_lowercase();
     for (suffix, short) in [
+        ("/git/cmd", "/cmd"),
         ("/git/ucrt64/bin", "/ucrt64/bin"),
         ("/git/usr/bin", "/usr/bin"),
         ("/git/mingw64/bin", "/mingw64/bin"),

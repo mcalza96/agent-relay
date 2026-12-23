@@ -53,6 +53,85 @@ fn entorno_solo_permitido() {
     assert!(!corrida.salida.contains("PYTHONPATH"));
 }
 
+// On Windows the MSVC install roots reach the phase: rustc reads
+// `ProgramFiles(x86)` / `ProgramFiles` to locate `vswhere`, and without
+// them it falls back to Git Bash's GNU `link` (WIN-TESTS-ENTORNO). Names
+// match case-insensitively on both the allowlist and the source map;
+// `cmd` is only the probe that prints the phase environment.
+#[cfg(windows)]
+#[test]
+fn entorno_windows_pasa_las_variables_msvc() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let mut entorno = BTreeMap::new();
+    entorno.insert("pAtH".to_string(), "marca-path-0417".to_string());
+    entorno.insert(
+        "sYsTeMrOoT".to_string(),
+        "marca-systemroot-0417".to_string(),
+    );
+    entorno.insert(
+        "PROGRAMDATA".to_string(),
+        "marca-programdata-0417".to_string(),
+    );
+    entorno.insert(
+        "programfiles".to_string(),
+        "marca-programfiles-0417".to_string(),
+    );
+    entorno.insert(
+        "PrOgRaMfIlEs(x86)".to_string(),
+        "marca-programfiles-x86-0417".to_string(),
+    );
+    entorno.insert("SECRETO".to_string(), "marca-secreto-0417".to_string());
+    let cmd = std::env::var_os("ComSpec")
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".to_string());
+    let corrida = runner::correr(
+        &[cmd, "/c".to_string(), "set".to_string()],
+        &PathBuf::from(base.path()),
+        &entorno,
+        &[
+            "path".to_string(),
+            "systemroot".to_string(),
+            "programdata".to_string(),
+            "programfiles".to_string(),
+            "programfiles(x86)".to_string(),
+        ],
+        &BTreeMap::new(),
+        &tmp,
+        Some(30.0),
+    )
+    .expect("correr");
+    assert!(!corrida.expiro);
+    assert_eq!(corrida.codigo, Some(0), "{}", corrida.salida);
+    for marca in [
+        "marca-path-0417",
+        "marca-systemroot-0417",
+        "marca-programdata-0417",
+        "marca-programfiles-0417",
+        "marca-programfiles-x86-0417",
+    ] {
+        assert!(
+            corrida.salida.contains(marca),
+            "{marca} missing: {}",
+            corrida.salida
+        );
+    }
+    assert!(
+        !corrida.salida.contains("marca-secreto-0417"),
+        "{}",
+        corrida.salida
+    );
+    for nombre in [
+        "SystemRoot",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+    ] {
+        assert!(runner::ENTORNO_SUITE.contains(&nombre), "{nombre}");
+    }
+}
+
 // Criterion 2: two runs over distinct trees keep separate outputs.
 #[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
