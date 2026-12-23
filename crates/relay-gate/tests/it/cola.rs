@@ -854,16 +854,19 @@ fn lote_respeta_las_filas_por_delante() {
 /// read whole and a rewrite of the queue keeps it.
 #[test]
 fn an_old_row_with_a_base_is_read_whole_and_rewritten_as_it_was() {
+    let gestion = tempfile::tempdir().unwrap();
+    // Absolute on every platform: a relative `root` is resolved on read, and
+    // `/g/inbox` has no drive on Windows.
+    let root = gestion.path().join("inbox").display().to_string();
     let old = serde_json::json!({
         "id": "G-3289", "seq": 3289, "proyecto": "/p/app", "sha": "f1", "head": "h1",
         "pr": 1513, "tipo": "merge", "etapa": "merge", "clase": "mejora", "ticket": "T-1",
         "quien": "PM-x", "estado": "ok", "encolado_ts": 1_796_917_136.5, "reintentos": 0,
         "espera_main_sha": null, "espera_tests": [],
         "veredicto": {"estado": "ok", "detalle": "", "ts": 1_796_917_908.5},
-        "base": "m1", "fusion": "f1", "empujado": "f1", "root": "/g/inbox",
+        "base": "m1", "fusion": "f1", "empujado": "f1", "root": root,
         "origen": {"pr": 1513, "request_id": "T-1--PM-x--1"}
     });
-    let gestion = tempfile::tempdir().unwrap();
     let ruta = gestion.path().join(".sesiones").join(cola_io::COLA);
     std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
     std::fs::write(&ruta, format!("{old}\n")).unwrap();
