@@ -36,18 +36,21 @@ fn job<'a>(texto: &'a str, nombre: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn windows_runs_the_full_suite_and_macos_is_left_to_the_local_gate() {
+fn windows_runs_on_every_event_and_macos_only_in_the_daily_suite() {
     let texto = ci();
     let suite = job(&texto, "suite");
     assert!(
         suite.iter().any(|l| l.contains("windows-latest")),
         "Windows en la matriz de `suite`: {suite:?}"
     );
-    // macOS runs the full suite in the local gate before every merge; a
-    // hosted macOS job would only repeat it.
+    // Hosted macOS runners queue for long: only the daily run uses them.
     assert!(
-        !suite.iter().any(|l| l.contains("macos-latest")),
-        "macOS no se repite en CI: lo cubre el gate local: {suite:?}"
+        suite
+            .iter()
+            .filter(|l| l.contains("macos-latest"))
+            .all(|l| l.contains("github.event_name == 'schedule' &&"))
+            && suite.iter().any(|l| l.contains("macos-latest")),
+        "macOS runs only on schedule: {suite:?}"
     );
     assert!(
         suite
@@ -94,6 +97,21 @@ fn release_publishes_an_experimental_windows_package() {
     assert!(
         publicar.iter().any(|l| l.contains("build-windows")),
         "la release espera al trabajo de Windows: {publicar:?}"
+    );
+}
+
+/// Each main push tests only its own changes, so a waiting run that a newer
+/// push drops leaves them untested: main runs never share a group.
+#[test]
+fn main_pushes_never_share_a_concurrency_group() {
+    let texto = ci();
+    let grupo = texto
+        .lines()
+        .find(|l| l.trim_start().starts_with("group:"))
+        .expect("the workflow declares its group");
+    assert!(
+        grupo.contains("github.ref == 'refs/heads/main' &&") && grupo.contains("github.sha"),
+        "one group per main commit: {grupo}"
     );
 }
 
