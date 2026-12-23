@@ -572,6 +572,36 @@ impl Mundo for MundoReal<'_> {
             )
     }
 
+    fn trabajo_vivo(&self, entry: &Value, datos: &Value) -> bool {
+        // DEV-CAIDO-SE-REANUDA review: a resumed dev runs in the shared
+        // service with no process of its own, so `viveza_de` reads it
+        // dead while it delivers or works. A real `entregar` of the
+        // pedido in flight, or live work of its own turn under its
+        // worktree born after the attempt started, keeps the receipt
+        // even with the cut resume spent. Best effort like
+        // `recent_activity`: a missed process only fails to add this
+        // protection.
+        let campo = |clave: &str| {
+            texto_lleno(entry, clave)
+                .or_else(|| texto_lleno(datos, clave))
+                .unwrap_or("")
+        };
+        let id = campo("id");
+        let dev_pid = relay_engine::reacciones::proceso_dev(datos).map_or(0, |(pid, _)| pid);
+        if !id.is_empty() && relay_engine::recursos::delivery_in_flight(id, dev_pid) {
+            return true;
+        }
+        let dir = campo("directory");
+        let desde = relay_engine::stuck::started_of(entry, datos).unwrap_or(0.0) as u64;
+        !dir.is_empty()
+            && !relay_engine::recursos::trabajo_suelto_con(
+                Path::new(dir),
+                desde,
+                &relay_harness::auxiliares::es_auxiliar,
+            )
+            .is_empty()
+    }
+
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {
         Self::topes(proyecto).detenido_min * 60.0
     }

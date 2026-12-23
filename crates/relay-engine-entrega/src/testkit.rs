@@ -72,6 +72,8 @@ pub struct FakeWorld {
     pub work: bool,
     /// Answer of `recent_activity`.
     pub activity: bool,
+    /// Answer of `trabajo_vivo`.
+    pub live_work: bool,
     /// Answer of `reintentos_auto` (deaths already spent for the cause).
     pub auto_retries: u32,
     /// Answer of `gate_rojo`.
@@ -120,6 +122,7 @@ impl Default for FakeWorld {
             merged: BTreeSet::new(),
             work: false,
             activity: false,
+            live_work: false,
             auto_retries: 0,
             red: false,
             green: false,
@@ -229,6 +232,9 @@ impl Mundo for FakeWorld {
     }
     fn recent_activity(&self, _entry: &Value, _data: &Value) -> bool {
         self.activity
+    }
+    fn trabajo_vivo(&self, _entry: &Value, _data: &Value) -> bool {
+        self.live_work
     }
     fn reintentos_auto(&self, _ticket: &str, _causa: &str) -> u32 {
         self.auto_retries
