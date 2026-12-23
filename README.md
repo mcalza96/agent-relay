@@ -96,7 +96,7 @@ relay setup
 relay registrar --rol po
 ```
 
-`relay setup --yes` accepts every default. It finishes ready only when every check row is ready; otherwise, it names each pending row together with its fix and exits with a non-zero status. In interactive mode, it also offers to commit and push the files it has written, and it does so only if you type «sí». If you ran the setup inside an agent session, it registered that session as PO; otherwise, run `relay registrar --rol po` (as shown above). You can find the full detail in [`references/readme-detail.md`](references/readme-detail.md#set-up-register-the-po-and-launch-one-ticket).
+`relay setup --yes` accepts every default. It finishes ready only when every check row is ready; otherwise, it names each pending row together with its fix and exits with a non-zero status. In interactive mode, it also offers to commit and push the files it has written, and it does so only if you type «sí». If the push fails, the commit stays local and it prints the commands for opening a pull request with `gh pr create`. If you ran the setup inside an agent session, it registered that session as PO; otherwise, run `relay registrar --rol po` (as shown above). You can find the full detail in [`references/readme-detail.md`](references/readme-detail.md#set-up-register-the-po-and-launch-one-ticket).
 
 The demonstration warns you that it opens a real PR and spends model quota, and it asks for a typed «sí» first. The `--yes --demo` combination asks nothing, while `--yes` on its own never launches the demonstration:
 
