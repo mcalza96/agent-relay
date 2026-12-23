@@ -71,6 +71,13 @@ fn maquina(dir: &Path, tope: usize) -> (PathBuf, PathBuf, PathBuf) {
     .unwrap();
     let a = gestion(dir, "a-gestion");
     let b = gestion(dir, "b-gestion");
+    // Both registered repos carry their motor on: the arrival line only
+    // counts requests whose project would launch with a free slot.
+    for repo in ["a", "b"] {
+        let casa_repo = dir.join(repo).join(".agent-relay");
+        std::fs::create_dir_all(&casa_repo).unwrap();
+        std::fs::write(casa_repo.join("proyecto.toml"), "motor = true\n").unwrap();
+    }
     let registro: String = [("a", &a), ("b", &b)]
         .iter()
         .map(|(repo, g)| {
@@ -188,6 +195,59 @@ fn a_request_that_cannot_launch_does_not_hold_the_line() {
     .unwrap();
     let (pausada, motivo) = puede(&a, 5);
     assert!(pausada, "a paused project launches nothing: {motivo:?}");
+}
+
+/// A queued request of a project with its motor off never holds the
+/// line: the older request of that project does not stop the other
+/// project, and turning its motor on puts it back in line.
+#[test]
+fn a_project_with_the_motor_off_does_not_hold_the_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    let repo_a = tmp.path().join("a");
+    std::fs::write(
+        repo_a.join(".agent-relay/proyecto.toml"),
+        "gate = \"true\"\n",
+    )
+    .unwrap();
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&a, "A-1", 10, serde_json::json!({}));
+    encolar(&b, "B-1", 20, serde_json::json!({}));
+    let (pasa, motivo) = puede(&b, 5);
+    assert!(
+        pasa,
+        "a is older but its motor is off, so b launches: {motivo:?}"
+    );
+    std::fs::write(repo_a.join(".agent-relay/proyecto.toml"), "motor = true\n").unwrap();
+    let (espera, motivo) = puede(&b, 5);
+    assert!(!espera, "with a's motor on, b still waits: {motivo:?}");
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-1 de a"));
+}
+
+/// The asking project with its motor off still waits behind an older
+/// request of a project with its motor on: the motor filter drops only
+/// the others' requests, never the asker's own line.
+#[test]
+fn an_asker_with_the_motor_off_still_waits_for_an_older_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    let repo_a = tmp.path().join("a");
+    std::fs::write(
+        repo_a.join(".agent-relay/proyecto.toml"),
+        "gate = \"true\"\n",
+    )
+    .unwrap();
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&b, "B-1", 10, serde_json::json!({}));
+    encolar(&a, "A-1", 20, serde_json::json!({}));
+    let (espera, motivo) = puede(&a, 5);
+    assert!(
+        !espera,
+        "a asks with its motor off, but b arrived first: {motivo:?}"
+    );
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó B-1 de b"));
 }
 
 /// Opens a quiet-queue episode in `gestion` whose pedido `id` first

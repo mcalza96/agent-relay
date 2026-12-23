@@ -432,10 +432,7 @@ fn registrar_entrega_de_cola(fila: &Entrada, sha: &str) -> Result<(), String> {
 /// Tolerant read: the gate must not reject a checkout that already carries
 /// the judged head's newest keys (GATE-CONFIG-HEAD).
 fn motor_integra(project: &Path) -> bool {
-    relay_config::proyecto::leer_tolerante(project)
-        .ok()
-        .and_then(|c| c.motor)
-        .unwrap_or(false)
+    relay_config::motor_encendido(project)
 }
 
 /// `rojo` becomes `rojo-base` when every failure of the row already fails on

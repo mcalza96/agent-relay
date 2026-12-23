@@ -275,6 +275,82 @@ fn motor_pass_spawns_no_process_for_an_empty_queue() {
     );
 }
 
+/// Queues one launch request (a `.json` row) in `inbox`.
+fn encolar_lanzamiento(inbox: &std::path::Path, repo: &std::path::Path) {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
+    let datos = serde_json::json!({
+        "id": "synth-1--20261221000000-1", "ticket": "synth-1",
+        "status": "pending", "retry": false,
+        "project": repo.to_string_lossy(),
+    });
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.json', '2026-12-21T00:00:10Z')",
+        rusqlite::params!["synth-1--20261221000000-1", datos.to_string()],
+    )
+    .unwrap();
+    drop(base);
+}
+
+fn tick_log(inbox: &std::path::Path) -> String {
+    std::fs::read_to_string(
+        inbox
+            .join(".lanzar")
+            .join(relay_engine_base::lanzador::tick::TICK_LOG),
+    )
+    .unwrap_or_default()
+}
+
+/// With the motor off and a request queued, the pass launches nothing
+/// and the motivo lands in tick.log once per episode; a second pass
+/// with the same queue adds no line.
+#[test]
+fn motor_off_pass_logs_the_motivo_once_per_episode() {
+    let mundo = Mundo::nuevo();
+    std::fs::write(
+        mundo.repo.join(".agent-relay/proyecto.toml"),
+        "gate = \"true\"\n",
+    )
+    .unwrap();
+    encolar_lanzamiento(&mundo.inbox, &mundo.repo);
+    let salida = mundo.pasar();
+    assert!(salida.lineas.is_empty(), "the motor off launches nothing");
+    mundo.pasar();
+    let texto = tick_log(&mundo.inbox);
+    let lineas: Vec<&str> = texto
+        .lines()
+        .filter(|l| l.contains("motor apagado"))
+        .collect();
+    assert_eq!(lineas.len(), 1, "one motivo line per episode: {texto}");
+    assert!(lineas[0].contains("motor = true"), "{texto}");
+    assert!(
+        lineas[0].contains(
+            &mundo
+                .repo
+                .join(".agent-relay/proyecto.toml")
+                .display()
+                .to_string()
+        ),
+        "{texto}"
+    );
+}
+
+/// With the motor off and an empty queue, the pass writes nothing.
+#[test]
+fn motor_off_pass_with_an_empty_queue_logs_nothing() {
+    let mundo = Mundo::nuevo();
+    std::fs::write(
+        mundo.repo.join(".agent-relay/proyecto.toml"),
+        "gate = \"true\"\n",
+    )
+    .unwrap();
+    mundo.pasar();
+    let texto = tick_log(&mundo.inbox);
+    assert!(
+        !texto.contains("motor apagado"),
+        "an empty queue writes no motivo: {texto}"
+    );
+}
+
 /// An old receipt that still carries `espera_autorizacion` reads without
 /// error: the real pass runs every rule over it and leaves the key alone.
 #[test]

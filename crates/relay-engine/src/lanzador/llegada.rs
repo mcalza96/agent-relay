@@ -4,6 +4,7 @@
 //! own queue; before taking a slot it lets the older requests of the others
 //! go first, as many as there are free slots.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::elegir::{cola_pendiente, default_dev_harness, Candidato};
@@ -28,11 +29,26 @@ struct Esperando {
 /// others' `antes`, the individual pedidos whose own failure account
 /// (`tick::EpisodioQuieto::fallo_vencido`, judged in the asking pass)
 /// crossed the tope — and only those that would have counted there.
-fn esperando(gestion: &Path) -> Vec<Esperando> {
+///
+/// The motor-off filter applies only when listing the *other* projects
+/// (`filtrar_motor_apagado` set by [`turno`]): the asker's own list stays
+/// as it was before that filter existed, so a project with its motor off
+/// asking its own turn still waits behind an older request of another.
+fn esperando(gestion: &Path, filtrar_motor_apagado: bool) -> Vec<Esperando> {
     let inbox = gestion.join("inbox");
     if pausado(gestion) || relay_engine_base::despertar_cuota::pausa(&inbox).is_some() {
         return Vec::new();
     }
+    // The project of a request is the one it names, else the repo the
+    // registry pairs with this gestion. A request with neither keeps
+    // counting: no project is known to have its motor off.
+    let repo_registro = if filtrar_motor_apagado {
+        relay_core::entorno::agent_relay_dir()
+            .and_then(|casa| relay_config::repo_de_registro(gestion, &casa).map(PathBuf::from))
+    } else {
+        None
+    };
+    let mut motor: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let marcas = relay_engine_base::despertar_cuota::marcas(&inbox);
     let agotado = |c: &Candidato| {
         !marcas.is_empty()
@@ -43,6 +59,20 @@ fn esperando(gestion: &Path) -> Vec<Esperando> {
     };
     cola_pendiente(&inbox)
         .iter()
+        .filter(|c| {
+            !filtrar_motor_apagado || {
+                let proyecto = c
+                    .campo("project")
+                    .filter(|p| !p.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| repo_registro.clone());
+                proyecto.is_none_or(|p| {
+                    *motor
+                        .entry(p.clone())
+                        .or_insert_with(|| relay_config::motor_encendido(&p))
+                })
+            }
+        })
         .filter(|c| !crate::revisores::es_revision(&c.datos))
         .filter(|c| c.campo("status") != Some("blocked"))
         .filter(|c| !agotado(c))
@@ -75,7 +105,7 @@ fn esperando(gestion: &Path) -> Vec<Esperando> {
 /// refusal retries and wakes like a full machine.
 #[must_use]
 pub fn turno(yo: &Path, gestiones: &[PathBuf], libres: usize) -> Option<String> {
-    let propia = esperando(yo)
+    let propia = esperando(yo, false)
         .iter()
         .map(|e| e.llegada)
         .min_by(f64::total_cmp)?;
@@ -85,7 +115,7 @@ pub fn turno(yo: &Path, gestiones: &[PathBuf], libres: usize) -> Option<String> 
         let inbox = g.join("inbox");
         let ep = relay_engine_base::lanzador::tick::episodio_quieto(&inbox);
         let mut ya_avise = ep.as_ref().is_some_and(|e| e.avisado);
-        for e in esperando(g) {
+        for e in esperando(g, true) {
             if e.llegada >= propia {
                 continue;
             }

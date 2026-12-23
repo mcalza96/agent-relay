@@ -1064,10 +1064,27 @@ impl PasoMotor<'_> {
         let marca_gate = Instant::now();
         relay_engine_entrega::gate_respaldo::pasar(&gestion, &self.relay);
         let ms_gate = marca_gate.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-        let cfg = relay_config::leer(Path::new(repo)).ok();
-        if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
+        if !relay_config::motor_encendido(Path::new(repo)) {
+            // With requests queued the motivo lands in tick.log once per
+            // episode (the cola_quieta signature dedups it); an empty
+            // queue writes nothing.
+            use relay_engine_base::lanzador::tick::Omitido;
+            let motivo = relay_config::motivo_motor_apagado(Path::new(repo));
+            let omitidos: Vec<Omitido> = relay_engine::lanzador::elegir::cola_pendiente(inbox)
+                .iter()
+                .map(|c| {
+                    Omitido::new(
+                        c.campo("id").or_else(|| c.campo("ticket")).unwrap_or(""),
+                        motivo.clone(),
+                    )
+                })
+                .collect();
+            if !omitidos.is_empty() {
+                let _ = relay_engine_base::lanzador::tick::cola_quieta(inbox, &omitidos);
+            }
             return SalidaPaso::default();
         }
+        let cfg = relay_config::leer(Path::new(repo)).ok();
         let po = relay_config::po_que_mergea(repo);
         let base = relay_engine_base::receipt_base::base(inbox);
         let recibos = recibos_de_pasada(base.as_ref(), inbox, repo, alcance);
