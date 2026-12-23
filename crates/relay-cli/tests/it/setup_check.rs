@@ -552,3 +552,279 @@ fn check_registro_por_enlace_simb_cuenta_una_sola_vez() {
     assert_eq!(o.status.code(), Some(0), "{t}");
     assert!(t.contains("[ready] project-registered:"), "{t}");
 }
+
+/// Inbox of the world built by `completar` (`<repo>-gestion` sibling).
+fn inbox_de(mundo: &Mundo) -> PathBuf {
+    mundo.base.join("app-gestion").join("inbox")
+}
+
+/// The world's gate becomes `sh gate.sh` (the script committed with the
+/// config): the probe runs it in its clean temp tree, green or red as
+/// `cuerpo` says.
+fn fijar_gate(mundo: &Mundo, cuerpo: &str) {
+    std::fs::write(mundo.repo.join("gate.sh"), cuerpo).expect("gate.sh");
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    let config = config.replace("gate = \"cargo test\"", "gate = \"sh gate.sh\"");
+    assert!(config.contains("gate = \"sh gate.sh\""), "{config}");
+    std::fs::write(&ruta, &config).expect("escribe gate");
+    let o = relay(mundo, &["generar", mundo.repo.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "generar: {}", texto(&o));
+    let o = git(
+        mundo,
+        &[
+            "add",
+            "gate.sh",
+            ".agent-relay/proyecto.toml",
+            ".agent-relay/README.md",
+            ".agent-relay/ORG.md",
+            ".agent-relay/FLUJO.md",
+        ],
+    );
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "gate de prueba",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+}
+
+/// A PO session the wake can deliver to: a grok registry row and a fake
+/// `grok` binary that stays alive briefly (its pid is the busy proof).
+fn registrar_po_grok(mundo: &Mundo) {
+    let inbox = inbox_de(mundo);
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    std::fs::write(
+        inbox.join(".pm-sessions.json"),
+        r#"{"PO":{"harness":"grok","id":"0191aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee"}}"#,
+    )
+    .expect("pm-sessions");
+    let log = mundo.base.join("grok-llamadas.log");
+    let log_txt = log.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        &mundo.bin,
+        "grok",
+        &format!("#!/bin/sh\necho \"$@\" >> \"{log_txt}\"\nexec sleep 8\n"),
+        "@echo off\r\nexit 0\r\n",
+    );
+}
+
+/// Ends the fake grok wake still sleeping from a previous probe run,
+/// so a second `--probar` in the same world wakes a fresh one instead
+/// of finding the PO session busy.
+fn matar_grok_falso(mundo: &Mundo) {
+    let pid_ruta = inbox_de(mundo)
+        .join(".despertar")
+        .join("0191aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee.pid");
+    if let Ok(pid) = std::fs::read_to_string(&pid_ruta) {
+        let _ = std::process::Command::new("kill").arg(pid.trim()).output();
+    }
+}
+
+/// The harness double hangs (and leaves a marker proving it ran).
+fn opencode_colgado(mundo: &Mundo) -> PathBuf {
+    let marca = mundo.base.join("opencode-llamado");
+    let marca_txt = marca.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        &mundo.bin,
+        "opencode",
+        &format!("#!/bin/sh\ntouch \"{marca_txt}\"\nexec sleep 10\n"),
+        "@echo off\r\nexit 0\r\n",
+    );
+    marca
+}
+
+/// TMPDIR pinned inside the world, so the gate probe's temp tree is
+/// observable (and must be gone afterwards).
+fn env_tmp(mundo: &Mundo) -> (String, String) {
+    (
+        "TMPDIR".to_string(),
+        mundo.base.join("tmpdisco").to_string_lossy().into_owned(),
+    )
+}
+
+fn temporal_vacio(mundo: &Mundo) {
+    let tmp = mundo.base.join("tmpdisco");
+    let n = std::fs::read_dir(&tmp).expect("tmpdisco").count();
+    assert_eq!(n, 0, "la carpeta temporal del gate quedó en disco");
+}
+
+/// Something pending in `--check`: `--probar` stops there — no probe
+/// runs (the hanging harness double is never called), no token note,
+/// no test message.
+#[test]
+fn probar_con_check_pendiente_no_ejecuta_ninguna_prueba() {
+    let mundo = mundo(Some("WRITE"));
+    let marca = opencode_colgado(&mundo);
+    let tmp = env_tmp(&mundo);
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(!t.contains("] model:"), "sin fila de modelo: {t}");
+    assert!(!t.contains("] notice:"), "sin fila de aviso: {t}");
+    assert!(!t.contains("consumes tokens"), "sin nota de coste: {t}");
+    assert!(!marca.exists(), "el modelo no debió llamarse");
+    assert!(
+        !inbox_de(&mundo).join("PO.md").exists(),
+        "sin mensaje de prueba en el buzón"
+    );
+}
+
+/// Everything in order: the three probes pass in order after the check
+/// list, the cost note is said first, `--json` carries the same rows
+/// and codes, and the gate's temp tree is gone.
+#[test]
+fn probar_todo_en_orden_tres_ready_y_json_iguala() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\necho puerta verde\nexit 0\n");
+    registrar_po_grok(&mundo);
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("consumes tokens"), "nota de coste: {t}");
+    assert!(t.contains("compilation time"), "nota de coste: {t}");
+    assert_eq!(pendientes(&t).len(), 0, "{t}");
+    // The probe gate row is the one that passed on the clean tree (the
+    // check list carries its own earlier `gate` row).
+    let (pm, pg, pn) = (
+        t.find("[ready] model:").expect("fila model"),
+        t.find("passed on a clean tree").expect("fila gate"),
+        t.find("[ready] notice:").expect("fila notice"),
+    );
+    assert!(pm < pg && pg < pn, "orden modelo<gate<aviso: {t}");
+    temporal_vacio(&mundo);
+    matar_grok_falso(&mundo);
+
+    let oj = relay(
+        &mundo,
+        &["setup", "--probar", "--json", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let tj = String::from_utf8_lossy(&oj.stdout).into_owned();
+    assert_eq!(oj.status.code(), Some(0), "{tj}");
+    let json: serde_json::Value = serde_json::from_str(&tj).expect("json parses");
+    assert_eq!(json["next_step"], serde_json::Value::Null);
+    let filas_json = json["checks"].as_array().expect("checks");
+    assert_eq!(filas_json.len(), 19, "{tj}");
+    let ultimas: Vec<(&str, &str)> = filas_json[16..]
+        .iter()
+        .map(|c| {
+            (
+                c["id"].as_str().expect("id"),
+                c["status"].as_str().expect("status"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ultimas,
+        [("model", "ready"), ("gate", "ready"), ("notice", "ready")],
+        "{tj}"
+    );
+}
+
+/// Model double that never answers in time: only the model row falls;
+/// gate and notice still run and stay ready.
+#[test]
+fn probar_modelo_sin_respuesta_solo_marca_su_fila() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    registrar_po_grok(&mundo);
+    let marca = opencode_colgado(&mundo);
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1), ("AGENT_RELAY_PROBAR_TIMEOUT_S", "0.5")],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(marca.exists(), "el modelo debió intentarse: {t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] model:"), "{t}");
+    assert!(t.contains("did not answer within"), "{t}");
+    assert!(t.contains("[ready] gate:"), "{t}");
+    assert!(t.contains("[ready] notice:"), "{t}");
+}
+
+/// Red gate: only its row falls, naming the log path (the log holds the
+/// phase output), and the temp tree is removed even on red.
+#[test]
+fn probar_gate_rojo_muestra_log_y_no_deja_temporal() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\necho salida-gate-roja\nexit 3\n");
+    registrar_po_grok(&mundo);
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] gate:"), "{t}");
+    assert!(t.contains("gate is red"), "{t}");
+    assert!(t.contains("[ready] model:"), "{t}");
+    assert!(t.contains("[ready] notice:"), "{t}");
+    let resto = t.split("log: ").nth(1).expect("ruta de log");
+    let ruta_log = resto.split("; fix:").next().expect("fin de ruta").trim();
+    let log = std::fs::read_to_string(ruta_log)
+        .unwrap_or_else(|e| panic!("log legible en {ruta_log}: {e}\n{t}"));
+    assert!(log.contains("salida-gate-roja"), "log: {log}");
+    temporal_vacio(&mundo);
+}
+
+/// Notice with nowhere to land (no PO session registered): only the
+/// notice row falls; model and gate stay ready. The test message did
+/// reach the mailbox — what is missing is the recorded delivery.
+#[test]
+fn probar_aviso_sin_entregar_solo_marca_su_fila() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    let tmp = env_tmp(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--probar", mundo.repo.to_str().unwrap()],
+        &[("TMPDIR", &tmp.1)],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] notice:"), "{t}");
+    assert!(t.contains("was not delivered to the PO session"), "{t}");
+    assert!(t.contains("[ready] model:"), "{t}");
+    assert!(t.contains("[ready] gate:"), "{t}");
+    let buzon =
+        std::fs::read_to_string(inbox_de(&mundo).join("PO.md")).expect("mensaje en el buzón PO");
+    assert!(buzon.contains("Setup probe"), "{buzon}");
+    assert!(!buzon.contains("[encargo]"), "sin encargo abierto: {buzon}");
+}

@@ -99,7 +99,7 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "generar", uso: "generated tree (native): [proyecto]", grupo: Grupo::Diario },
     Comando { nombre: "quien", uso: "session mailbox (native): [cwd] [--sesion SID]", grupo: Grupo::Diario },
     Comando { nombre: "init", uso: "create a management directory (native, idempotent): <gestion>", grupo: Grupo::Diario },
-    Comando { nombre: "setup", uso: "guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR]", grupo: Grupo::Diario },
+    Comando { nombre: "setup", uso: "guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--json]", grupo: Grupo::Diario },
     Comando { nombre: "registrar", uso: "register this session (native): --rol <rol> [--harness H] [--sesion ID]", grupo: Grupo::Diario },
     Comando { nombre: "verificar", uso: "session gate (native): [proyecto]", grupo: Grupo::Interno },
 ];
