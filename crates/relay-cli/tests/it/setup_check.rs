@@ -1511,9 +1511,11 @@ fn simular_motor_demo(mundo: &Mundo, con_pr: bool) {
         while inicio.elapsed() < std::time::Duration::from_secs(90) {
             let estado_hilo = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
                 Ok(base) => base
+                    // Only the published .json row: encolar writes .delivery first, so matching it would stamp the PR before publication.
                     .prepare(
                         "SELECT id FROM recibos \
                          WHERE json_extract(datos, '$.ticket') = 'EXAMPLE-1' \
+                           AND sufijo = '.json' \
                          ORDER BY id DESC LIMIT 1",
                     )
                     .and_then(|mut consulta| {
