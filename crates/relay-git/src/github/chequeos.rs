@@ -192,14 +192,74 @@ fn ultima<'a>(corridas: &'a [Corrida], nombre: &str) -> Option<&'a Corrida> {
         .max_by(|a, b| a.inicio.cmp(&b.inicio))
 }
 
+/// First-parent commits of `main` the inherited-red probe may walk: the
+/// tip keeps running its checks for a while after each merge, so the
+/// last *finished* run usually sits a few commits back; the cap keeps
+/// the probe a short walk.
+const MAX_PASOS_HEREDADO: usize = 10;
+
+/// First parent of `sha` as the forge reports it (`commits/<sha>`); any
+/// read failure or odd body is `None` (the walk stops there).
+fn primer_padre(forge: &dyn GitHub, repo: &str, nombre: &str, sha: &str) -> Option<String> {
+    let crudo = forge
+        .api(repo, &format!("repos/{nombre}/commits/{sha}"))
+        .ok()?;
+    let cuerpo: Value = serde_json::from_str(&crudo).ok()?;
+    cuerpo
+        .get("parents")?
+        .as_array()?
+        .first()?
+        .get("sha")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Whether `chequeo` finished red on the last finished `main` run:
+/// walking first-parents from the tip `base` (at most
+/// [`MAX_PASOS_HEREDADO`] commits), the first commit whose run of the
+/// check has completed decides — red there is inherited, green there
+/// (or no completed run in the walk) is the row's own red.
+fn heredado_de_main(
+    forge: &dyn GitHub,
+    repo: &str,
+    nombre: &str,
+    base: &str,
+    head: &str,
+    chequeo: &str,
+) -> bool {
+    let mut sha = base.to_string();
+    for _ in 0..MAX_PASOS_HEREDADO {
+        if sha == head {
+            return false;
+        }
+        match corridas(forge, repo, nombre, &sha) {
+            Ok(del_sha) => {
+                if let Some(m) = ultima(&del_sha, chequeo) {
+                    match m.veredicto() {
+                        Veredicto::Rojo => return true,
+                        Veredicto::Verde => return false,
+                        Veredicto::Corriendo => {}
+                    }
+                }
+            }
+            Err(_) => return false,
+        }
+        match primer_padre(forge, repo, nombre, &sha) {
+            Some(padre) if padre != sha => sha = padre,
+            _ => break,
+        }
+    }
+    false
+}
+
 /// Whether the wait already expired at `ahora` (`desde` is its first stamp).
 fn vencio(desde: Option<f64>, espera_min: u64, ahora: f64) -> bool {
     desde.is_some_and(|d| ahora - d >= espera_min.max(1) as f64 * 60.0)
 }
 
-/// One head to decide over: the required checks, the `main` sha whose
-/// last run decides an inherited red, and the wait bounds (`desde` is
-/// the first waiting stamp, `ahora` the current time, epoch seconds).
+/// One head to decide over: the required checks, the `main` tip sha the
+/// inherited-red walk starts from, and the wait bounds (`desde` is the
+/// first waiting stamp, `ahora` the current time, epoch seconds).
 pub struct Consulta<'a> {
     pub head: &'a str,
     pub base: &'a str,
@@ -237,7 +297,6 @@ pub fn decision(forge: &dyn GitHub, repo: &str, q: &Consulta) -> DecisionCi {
         Ok(c) => c,
         Err(_) => return sin_respuesta(primero),
     };
-    let mut base_cache: Option<Result<Vec<Corrida>, String>> = None;
     for chequeo in checks {
         match ultima(&del_head, chequeo) {
             None => {
@@ -249,18 +308,17 @@ pub fn decision(forge: &dyn GitHub, repo: &str, q: &Consulta) -> DecisionCi {
             Some(c) if c.veredicto() == Veredicto::Verde => {}
             Some(c) => {
                 // Red on the head: inherited only when the same check also
-                // finished red on the last `main` run.
-                if !base.is_empty() && base != head {
-                    let de_main =
-                        base_cache.get_or_insert_with(|| corridas(forge, repo, &nombre, base));
-                    if let Ok(main) = de_main {
-                        if ultima(main, chequeo).is_some_and(|m| m.veredicto() == Veredicto::Rojo) {
-                            return DecisionCi::Heredado {
-                                chequeo: chequeo.clone(),
-                                url: c.url.clone(),
-                            };
-                        }
-                    }
+                // finished red on the last finished `main` run (the tip
+                // may still be running after a merge; see
+                // `heredado_de_main`).
+                if !base.is_empty()
+                    && base != head
+                    && heredado_de_main(forge, repo, &nombre, base, head, chequeo)
+                {
+                    return DecisionCi::Heredado {
+                        chequeo: chequeo.clone(),
+                        url: c.url.clone(),
+                    };
                 }
                 return DecisionCi::Rojo {
                     chequeo: chequeo.clone(),
@@ -292,6 +350,7 @@ mod tests {
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const MAIN: &str = "2222222222222222222222222222222222222222";
+    const PREV: &str = "3333333333333333333333333333333333333333";
     const AHORA: f64 = 1_800_000_000.0;
 
     fn corrida(nombre: &str, estado: &str, conclusion: Option<&str>) -> Value {
@@ -313,6 +372,27 @@ mod tests {
                 Ok(cuerpo),
             );
         }
+        forge
+    }
+
+    /// Head red, `main` tip still running, and the tip's first parent
+    /// finished with `prev_conclusion`: the walk decides on the parent.
+    fn forja_con_paseo(prev_conclusion: &str) -> FakeGitHub {
+        let mut forge = forja_con(
+            vec![corrida("demo", "completed", Some("failure"))],
+            vec![corrida("demo", "in_progress", None)],
+        );
+        let cuerpo_prev =
+            serde_json::json!({"check_runs": [corrida("demo", "completed", Some(prev_conclusion))]})
+                .to_string();
+        forge.responses.insert(
+            format!("api repos/o/a/commits/{PREV}/check-runs?per_page=100"),
+            Ok(cuerpo_prev),
+        );
+        forge.responses.insert(
+            format!("api repos/o/a/commits/{MAIN}"),
+            Ok(serde_json::json!({"parents": [{"sha": PREV}]}).to_string()),
+        );
         forge
     }
 
@@ -420,6 +500,22 @@ mod tests {
         );
         assert!(d.sigue());
         assert!(d.motivo().is_some_and(|m| m.contains("heredado")));
+    }
+
+    #[test]
+    fn punta_corriendo_y_anterior_rojo_es_heredado() {
+        let forge = forja_con_paseo("failure");
+        let d = decide(&forge, &["demo"], None);
+        assert!(matches!(d, DecisionCi::Heredado { ref chequeo, .. } if chequeo == "demo"));
+        assert!(d.sigue());
+    }
+
+    #[test]
+    fn punta_corriendo_y_anterior_verde_es_rojo_propio() {
+        let forge = forja_con_paseo("success");
+        let d = decide(&forge, &["demo"], None);
+        assert!(matches!(d, DecisionCi::Rojo { ref chequeo, .. } if chequeo == "demo"));
+        assert!(!d.sigue());
     }
 
     #[test]

@@ -612,7 +612,9 @@ fn cerrar(
 /// Give a claimed merge row back to the queue unclaimed (MERGE-ESPERA-CI):
 /// `encolado` again, owner fields released and due after the poll, so
 /// other rows advance and this one is only re-read when its checks may
-/// have moved. The row's `ci_*` fields stay: they carry the wait.
+/// have moved. The row's `ci_*` fields stay: they carry the wait. Its
+/// `encolado_ts` also stays: the queue orders by it, and `no_antes_de`
+/// alone already makes the other rows advance.
 fn diferir_espera_ci(gestion: &Path, fila: &Entrada, detalle: &str) -> Result<(), String> {
     let ahora = relay_core::entorno::epoch_now();
     cola_io::con_bloqueo(gestion, || {
@@ -621,7 +623,6 @@ fn diferir_espera_ci(gestion: &Path, fila: &Entrada, detalle: &str) -> Result<()
             return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
         };
         f.estado = "encolado".to_string();
-        f.encolado_ts = ahora;
         for campo in relay_core::proceso::CAMPOS_DUENO {
             f.resto.remove(campo);
         }
@@ -2034,6 +2035,68 @@ mod tests {
             .expect("queda diferida hasta la próxima pasada");
         assert!(no_antes > relay_core::entorno::epoch_now());
         assert!(!buzon_con_aviso(&root), "esperar no avisa a nadie");
+    }
+
+    #[test]
+    fn diferir_espera_ci_conserva_el_encolado_ts_y_el_turno() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
+        let falsas = Falsas {
+            forja: FakeGitHub::default().with(
+                "api repos/o/a/pulls/7",
+                Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+            ),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: (
+                "esperando-ci".to_string(),
+                "espera el chequeo de CI `demo-ci`".to_string(),
+            ),
+        };
+        let id_a = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue a")
+        .fila
+        .id;
+        let id_b = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue b")
+        .fila
+        .id;
+        // Same class, fixed enqueue stamps: A first, B after.
+        cola_io::con_bloqueo(&gestion, || {
+            let mut filas = cola_io::leer(&gestion).expect("queue reads");
+            for (id, ts) in [(&id_a, 1000.0), (&id_b, 2000.0)] {
+                filas
+                    .iter_mut()
+                    .find(|p| &p.id == id)
+                    .expect("row")
+                    .encolado_ts = ts;
+            }
+            cola_io::escribir(&gestion, &filas).expect("queue writes");
+            Ok(())
+        })
+        .expect("rewrite");
+        ejecutar_una(&gestion, &id_a, &falsas, None, Path::new("/fake/tool")).expect("worker runs");
+        let filas = cola_io::leer(&gestion).expect("queue reads");
+        let a = filas.iter().find(|p| p.id == id_a).expect("row a");
+        assert_eq!(a.estado, "encolado");
+        assert_eq!(a.encolado_ts, 1000.0, "esperar no falsea la espera medida");
+        assert_eq!(
+            relay_gate::cola::orden_por_defecto(&filas)[0],
+            id_a,
+            "la fila que esperó sale antes que la de su clase encolada después"
+        );
     }
 
     #[test]
