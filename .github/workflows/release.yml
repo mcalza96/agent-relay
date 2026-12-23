@@ -1,9 +1,13 @@
+# Rehearsal before tagging: gh workflow run release.yml --ref <branch>
+# builds and packages every platform and installs the Linux/Windows
+# packages with the real installers; it never publishes (see `release`).
 name: Release
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -17,13 +21,18 @@ jobs:
       - name: fail when the tag version differs from Cargo.toml
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
           version=$(awk '/^\[workspace\.package\]/{found=1} found && /^version =/{gsub(/"/, ""); print $3; exit}' Cargo.toml)
-          echo "tag: $tag, Cargo.toml: $version"
+          echo "Cargo.toml: $version"
           if [ -z "$version" ]; then
             echo "::error::no version found under [workspace.package] in Cargo.toml"
             exit 1
           fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "manual rehearsal: no tag to compare; Cargo.toml version is $version"
+            exit 0
+          fi
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag: $tag, Cargo.toml: $version"
           if [ "$tag" != "$version" ]; then
             echo "::error::tag v$tag does not match Cargo.toml version $version"
             exit 1
@@ -74,6 +83,22 @@ jobs:
           sha256sum relay-linux-x86_64 > relay-linux-x86_64.sha256
       - name: release package tarball
         run: ./relay-linux-x86_64 dist build --repo . --salida . --binario ./relay-linux-x86_64 --plataforma linux-x86_64
+      - name: rehearsal install with the real installer
+        run: |
+          set -euo pipefail
+          version=$(awk '/^\[workspace\.package\]/{found=1} found && /^version =/{gsub(/"/, ""); print $3; exit}' Cargo.toml)
+          echo "Cargo.toml version: $version"
+          base=$(mktemp -d)
+          home=$(mktemp -d)
+          mkdir -p "$base/download/v$version"
+          cp relay-linux-x86_64.tar.gz relay-linux-x86_64.tar.gz.sha256 "$base/download/v$version/"
+          HOME="$home" RELAY_RELEASE_BASE="file://$base" RELAY_VERSION="$version" sh ./install.sh
+          installed=$("$home/.agents/skills/agent-relay/bin/relay" --version)
+          echo "installed relay: $installed"
+          case "$installed" in
+            *"$version"*) ;;
+            *) echo "installed version does not match Cargo.toml $version"; exit 1 ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: relay-linux-x86_64
@@ -105,6 +130,29 @@ jobs:
       - name: release package tarball
         shell: bash
         run: ./target/release/relay.exe dist build --repo . --salida . --binario ./target/release/relay.exe --plataforma windows-x86_64
+      - name: rehearsal install with the real installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargo = Get-Content -LiteralPath Cargo.toml -Raw
+          $version = [regex]::Match($cargo, '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $version) { throw 'no version found under [workspace.package] in Cargo.toml' }
+          Write-Host "Cargo.toml version: $version"
+          $stageRoot = Join-Path $env:RUNNER_TEMP 'relay-rehearsal-base'
+          $downloadDir = Join-Path $stageRoot "download\v$version"
+          New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
+          Copy-Item -LiteralPath relay-windows-x86_64.tar.gz -Destination $downloadDir
+          Copy-Item -LiteralPath relay-windows-x86_64.tar.gz.sha256 -Destination $downloadDir
+          $rehearsalHome = Join-Path $env:RUNNER_TEMP 'relay-rehearsal-home'
+          New-Item -ItemType Directory -Force -Path $rehearsalHome | Out-Null
+          $env:USERPROFILE = $rehearsalHome
+          $env:RELAY_RELEASE_BASE = 'file://' + ($stageRoot -replace '\\', '/')
+          $env:RELAY_VERSION = $version
+          $env:RELAY_SKIP_PATH_UPDATE = '1'
+          & .\install.ps1
+          $installedExe = Join-Path $rehearsalHome '.agents\skills\agent-relay\bin\relay.exe'
+          $installed = (& $installedExe --version | Select-Object -First 1).Trim()
+          Write-Host "installed relay: $installed"
+          if ($installed -notlike "*$version*") { throw "installed version does not match Cargo.toml $version" }
       - uses: actions/upload-artifact@v4
         with:
           name: relay-windows-x86_64
@@ -116,6 +164,7 @@ jobs:
 
   release:
     name: publish GitHub release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     needs: [build-macos, build-linux, build-windows]
     steps:
