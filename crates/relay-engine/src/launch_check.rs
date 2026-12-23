@@ -49,22 +49,21 @@ pub fn cites_exception(text: &str) -> bool {
 }
 
 /// Why a row holds its own launch: the «NO lanzar» mark or the first unmet
-/// `espera:`, unless the row cites an owner exception. The one rule behind
-/// both `lanzables` and `relay inbox lanzar`.
+/// `espera:`. The one rule behind both `lanzables` and `relay inbox lanzar`.
 #[must_use]
 pub fn row_hold(cells: &str, waits: &[Espera]) -> Option<Motivo> {
-    let hold = if sin_lanzar(cells) {
-        Motivo::NoLanzar
-    } else {
-        let detalle = espera(waits).0.into_iter().next()?;
-        Motivo::Espera { detalle }
-    };
-    (!cites_exception(cells)).then_some(hold)
+    if sin_lanzar(cells) {
+        return Some(Motivo::NoLanzar);
+    }
+    let detalle = espera(waits).0.into_iter().next()?;
+    Some(Motivo::Espera { detalle })
 }
 
 /// The refusal of a new order for a `ticket` whose row holds its launch
-/// ([`row_hold`]); `None` without a row. Only enqueueing asks: an order
-/// already queued is never refused by a note added later.
+/// ([`row_hold`]); `None` without a row, or when the row cites an owner
+/// exception. Only a launch by hand reads the exception: a held row often
+/// cites the very decision that holds it, so the motor never takes it. An
+/// order already queued is never refused by a note added later.
 #[must_use]
 pub fn held_refusal(gestion: &Path, ticket: &str) -> Option<String> {
     let rows = board_rows(gestion);
@@ -74,7 +73,11 @@ pub fn held_refusal(gestion: &Path, ticket: &str) -> Option<String> {
     let now = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let now = minutos_de_instante(now.as_str());
     let hold = own.find_map(|(_, _, cells)| {
-        row_hold(&cells.join(" "), &view.resolve_waits(cell(cells, 2), now).0)
+        let text = cells.join(" ");
+        if cites_exception(&text) {
+            return None;
+        }
+        row_hold(&text, &view.resolve_waits(cell(cells, 2), now).0)
     })?;
     let remove = match hold {
         Motivo::NoLanzar => "la marca",

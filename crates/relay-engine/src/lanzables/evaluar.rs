@@ -97,8 +97,7 @@ pub struct Fila {
 /// The query: every candidate with its launch motive (`None` = launchable).
 ///
 /// The order of checks: «NO lanzar», open request, previous part, deps,
-/// `espera:`. An owner exception cited in the row lifts the first and the
-/// last ([`row_hold`]). The quota applies last, over the launchable rows;
+/// `espera:`. The quota applies last, over the launchable rows;
 /// any quota reason starting with `sin cupo` reads exactly `sin cupo`
 /// (the fair-share text survives intact).
 #[must_use]

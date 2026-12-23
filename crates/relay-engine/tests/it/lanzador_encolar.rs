@@ -613,15 +613,26 @@ fn board(m: &Mundo, ticket: &str, depends: &str, note: &str) -> PathBuf {
 }
 
 /// LANZAR-RESPETA-ESPERA: a launch by hand and `lanzables` answer the same
-/// for a held row, and an owner exception cited in it lifts the hold.
+/// for a held row. An owner exception cited in it lets a launch by hand
+/// through; the motor still leaves the row alone.
 #[test]
 fn a_held_row_refuses_the_launch_as_lanzables_does() {
-    for (depends, note, hold) in [
-        ("—", "NO lanzar", Some("marca «NO lanzar»")),
-        ("espera: merge:#12", "—", Some("espera: merge:#12")),
-        ("—", "NO lanzar; [decisión-dueño] M-7", None),
-        ("espera: merge:#12", "decisiones/ya.md", None),
-        ("—", "—", None),
+    for (depends, note, hold, exception) in [
+        ("—", "NO lanzar", Some("marca «NO lanzar»"), false),
+        ("espera: merge:#12", "—", Some("espera: merge:#12"), false),
+        (
+            "—",
+            "NO lanzar; [decisión-dueño] M-7",
+            Some("marca «NO lanzar»"),
+            true,
+        ),
+        (
+            "espera: merge:#12",
+            "decisiones/ya.md",
+            Some("espera: merge:#12"),
+            true,
+        ),
+        ("—", "—", None, false),
     ] {
         let m = mundo();
         let gestion = board(&m, "T-1", depends, note);
@@ -636,7 +647,7 @@ fn a_held_row_refuses_the_launch_as_lanzables_does() {
         assert_eq!(rows[0].espera_ajena, hold.is_some(), "{depends} | {note}");
 
         let launched = encolar(&pedido(&m, m.prompt.to_str().unwrap(), false, None), &Caido);
-        match hold {
+        match hold.filter(|_| !exception) {
             Some(reason) => {
                 let err = launched.unwrap_err();
                 assert!(err.contains(reason) && err.contains("quita la"), "{err}");
