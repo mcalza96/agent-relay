@@ -235,7 +235,20 @@ pub(crate) fn estado_proyectado(root: &Path, id: &str) -> Option<relay_core::est
 /// projection) ask; a `Devuelto` nobody relaunches does not hold its
 /// ticket here.
 pub(crate) fn pedido_bloqueado_en_proyeccion(root: &Path, ids: &[String]) -> Option<String> {
-    let base = relay_engine_base::receipt_base::base(root)?;
+    let base = relay_engine_base::receipt_base::base(root);
+    pedido_bloqueado_con_base(base.as_ref(), root, ids)
+}
+
+/// [`pedido_bloqueado_en_proyeccion`] over a base connection the caller
+/// already opened: a gather asks it per candidate ticket and must not
+/// reopen (and re-migrate-check) the store every time
+/// (LANZAR-CPU-PERFIL).
+pub(crate) fn pedido_bloqueado_con_base(
+    base: Option<&rusqlite::Connection>,
+    root: &Path,
+    ids: &[String],
+) -> Option<String> {
+    let base = base?;
     for id in ids {
         let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) else {
             continue;
@@ -257,11 +270,89 @@ pub(crate) fn pedido_bloqueado_en_proyeccion(root: &Path, ids: &[String]) -> Opt
     None
 }
 
-/// First open request for a ticket over queue files then the log.
-pub(crate) fn pedido_para_ticket(
+/// Per-ticket indexes of one gather for [`pedido_para_ticket_idx`]:
+/// queue entries and resolved records by ticket, the queue state by
+/// request id and every id of a ticket in scan order. Built once per
+/// gather instead of scanning the whole queue and log per candidate
+/// ticket (LANZAR-CPU-PERFIL).
+pub(crate) struct IndicesPedido<'a> {
+    cola_por_ticket: BTreeMap<String, Vec<&'a relay_log::QueueEntry>>,
+    estado_por_pid: BTreeMap<&'a str, &'a str>,
+    registros_por_ticket: BTreeMap<String, Vec<&'a EntradaCola>>,
+    ids_por_ticket: BTreeMap<String, Vec<String>>,
+}
+
+impl<'a> IndicesPedido<'a> {
+    pub(crate) fn armar(
+        cola: &'a [relay_log::QueueEntry],
+        estados: &'a (Vec<EntradaCola>, Vec<EntradaCola>),
+    ) -> Self {
+        let mut cola_por_ticket: BTreeMap<String, Vec<&relay_log::QueueEntry>> = BTreeMap::new();
+        for entrada in cola {
+            if let Some(t) = entrada.data.get("ticket").and_then(|v| v.as_str()) {
+                cola_por_ticket
+                    .entry(t.to_string())
+                    .or_default()
+                    .push(entrada);
+            }
+        }
+        let mut estado_por_pid: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut ids_por_ticket: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for e in &estados.0 {
+            estado_por_pid
+                .entry(e.id.as_str())
+                .or_insert(e.estado.as_str());
+            if let Some(t) = e.ticket.as_deref() {
+                ids_por_ticket
+                    .entry(t.to_string())
+                    .or_default()
+                    .push(e.id.clone());
+            }
+        }
+        let mut registros_por_ticket: BTreeMap<String, Vec<&EntradaCola>> = BTreeMap::new();
+        for e in &estados.1 {
+            if let Some(t) = e.ticket.as_deref() {
+                registros_por_ticket
+                    .entry(t.to_string())
+                    .or_default()
+                    .push(e);
+                ids_por_ticket
+                    .entry(t.to_string())
+                    .or_default()
+                    .push(e.id.clone());
+            }
+        }
+        Self {
+            cola_por_ticket,
+            estado_por_pid,
+            registros_por_ticket,
+            ids_por_ticket,
+        }
+    }
+}
+
+impl<'a> IndicesPedido<'a> {
+    /// A live request without a delivery for `ticket` over the indexed
+    /// log records: `entregas_ids` is the set of delivered request ids of
+    /// the ticket, precomputed by the gather over every receipt once.
+    pub(crate) fn en_vuelo(&self, ticket: &str, entregas_ids: &BTreeSet<String>) -> bool {
+        self.registros_por_ticket
+            .get(ticket)
+            .is_some_and(|registros| {
+                registros.iter().any(|e| {
+                    !entregas_ids.contains(e.id.as_str())
+                        && relay_engine_base::cola_lanzar::VIVOS.contains(&e.estado.as_str())
+                })
+            })
+    }
+}
+
+/// First open request for a ticket over queue files then the log, over
+/// the gather's [`IndicesPedido`] and its one base connection.
+pub(crate) fn pedido_para_ticket_idx(
     root: &Path,
-    cola: &[relay_log::QueueEntry],
-    estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
+    base: Option<&rusqlite::Connection>,
+    indices: &IndicesPedido,
     ticket: &str,
     esperando: &BTreeSet<String>,
 ) -> Option<String> {
@@ -271,52 +362,57 @@ pub(crate) fn pedido_para_ticket(
         sufijo(relay_core::estado::Estado::Trabajando),
         sufijo(relay_core::estado::Estado::Detenido),
     ];
-    for entrada in cola {
-        if !abiertos.contains(&entrada.suffix.as_str()) {
-            continue;
-        }
-        let datos = &entrada.data;
-        if datos.get("ticket").and_then(|v| v.as_str()) != Some(ticket) {
-            continue;
-        }
-        let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-            || {
-                entrada
-                    .name
-                    .strip_suffix(&entrada.suffix)
-                    .unwrap_or(&entrada.name)
-                    .to_string()
-            },
-            str::to_string,
-        );
-        // An order queued behind its predecessor is not an open request of
-        // the board: its real wait is the dependency (DEPENDIENTE-SE-LANZA-SOLO).
-        if esperando.contains(&pid) {
-            continue;
-        }
-        let estado = estados
-            .0
-            .iter()
-            .find(|e| e.id == pid)
-            .map_or("encolado", |e| e.estado.as_str());
-        if relay_engine_base::cola_lanzar::abierto(estado, false) {
-            return Some(pid);
+    if let Some(entradas) = indices.cola_por_ticket.get(ticket) {
+        for entrada in entradas {
+            if !abiertos.contains(&entrada.suffix.as_str()) {
+                continue;
+            }
+            let datos = &entrada.data;
+            let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+                || {
+                    entrada
+                        .name
+                        .strip_suffix(&entrada.suffix)
+                        .unwrap_or(&entrada.name)
+                        .to_string()
+                },
+                str::to_string,
+            );
+            // An order queued behind its predecessor is not an open request of
+            // the board: its real wait is the dependency (DEPENDIENTE-SE-LANZA-SOLO).
+            if esperando.contains(&pid) {
+                continue;
+            }
+            let estado = indices
+                .estado_por_pid
+                .get(pid.as_str())
+                .copied()
+                .unwrap_or("encolado");
+            if relay_engine_base::cola_lanzar::abierto(estado, false) {
+                return Some(pid);
+            }
         }
     }
-    if let Some(id) = relay_engine_base::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
-    {
-        return Some(id);
+    if let Some(registros) = indices.registros_por_ticket.get(ticket) {
+        for e in registros {
+            if relay_engine_base::cola_lanzar::abierto(&e.estado, false) {
+                return Some(e.id.clone());
+            }
+        }
     }
     // The receipt of a parked order reads terminal (`superseded`), so the
     // file-visible states above miss it: the stored projection decides.
-    let ids: Vec<String> = estados
-        .0
-        .iter()
-        .chain(estados.1.iter())
-        .filter(|e| e.ticket.as_deref() == Some(ticket) && !esperando.contains(&e.id))
-        .map(|e| e.id.clone())
-        .collect();
-    pedido_bloqueado_en_proyeccion(root, &ids)
+    let ids: Vec<String> = indices
+        .ids_por_ticket
+        .get(ticket)
+        .map(|ids| {
+            ids.iter()
+                .filter(|id| !esperando.contains(id.as_str()))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    pedido_bloqueado_con_base(base, root, &ids)
 }
 
 /// Merged PR numbers from closed receipts.

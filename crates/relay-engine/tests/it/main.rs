@@ -54,6 +54,7 @@ mod lanzador_mapa_area;
 mod lanzador_reintento_cupo;
 mod lanzador_tick;
 mod lanzador_vigia;
+mod lanzar_cpu_perfil;
 mod launch_check;
 mod mantencion;
 mod mapa_compactacion;

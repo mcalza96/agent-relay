@@ -140,6 +140,23 @@ impl CacheDiffs {
         recordar(&self.0.reunion, huella, calcular)
     }
 
+    /// Seeds the pass's gather with one already computed under `huella`
+    /// (LANZAR-CPU-PERFIL): the caller that resolved liveness itself read
+    /// every file the plain gather reads. An entry already remembered
+    /// under the same `huella` stands (first writer wins); a stale entry
+    /// under another fingerprint is replaced.
+    pub(crate) fn sembrar_reunion(
+        &self,
+        huella: u64,
+        reunion: &std::rc::Rc<crate::proyeccion::armar::Reunion>,
+    ) {
+        let mut celda = self.0.reunion.borrow_mut();
+        if celda.as_ref().is_some_and(|(h, _)| *h == huella) {
+            return;
+        }
+        *celda = Some((huella, std::rc::Rc::clone(reunion)));
+    }
+
     /// The order map of the pass while `huella` holds (see [`recordar`]).
     pub(crate) fn orden(
         &self,

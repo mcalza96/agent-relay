@@ -12,9 +12,9 @@ use relay_engine_base::proyeccion::status::{celda, estado_escrito, tickets_de_st
 use crate::proyeccion::cupo::cupo_de;
 use crate::proyeccion::diffs::Diffs;
 use crate::proyeccion::recibos::{
-    estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket,
+    estados_cola, pedido_para_ticket_idx, prs_mergeadas, recibos_por_ticket, IndicesPedido,
 };
-use crate::proyeccion::tickets::{derivacion, siguiente_parte, Derivacion};
+use crate::proyeccion::tickets::{derivacion_de, siguiente_parte_de, Derivacion};
 use relay_core::status_table::board_rows;
 use serde_json::Value;
 
@@ -65,7 +65,18 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
             return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs));
         }
     }
-    std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs))
+    let reunion = std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs));
+    // One gather per pass (LANZAR-CPU-PERFIL): a caller that resolved the
+    // liveness states itself still seeds the pass, so the file-visible
+    // readers of the same corrida (the launch check's wait) reuse this
+    // gather instead of re-reading every receipt. The fingerprint decides
+    // reuse at each read, so a write in between (an enqueue) gathers again;
+    // an existing entry under the same fingerprint is kept.
+    if let Some(pasada) = crate::proyeccion::CacheDiffs::en_pasada(entrada.gestion) {
+        let huella = relay_engine_base::proyeccion::huella::entradas(entrada.gestion);
+        pasada.sembrar_reunion(huella, &reunion);
+    }
+    reunion
 }
 
 /// The launch view of `gestion` for one reader: the pass's shared gather
@@ -186,6 +197,36 @@ fn reunir<D: Diffs>(
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
     let decisiones = relay_engine_base::contexto::decisiones_tomadas(gestion);
+    // Receipts indexed by ticket once (LANZAR-CPU-PERFIL): the derivation,
+    // in-flight and next-part questions read their ticket's receipts only,
+    // instead of scanning every receipt per board ticket. The delivered
+    // ids keep the old union rule (receipt ticket or id prefix).
+    let mut recibos_del_ticket: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
+    let mut entregas_ids_por_ticket: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (pid, datos) in &recibos {
+        let de_campo = datos.get("ticket").and_then(Value::as_str);
+        let de_prefijo = relay_core::ticket_id::ticket_de_pedido(pid);
+        if let Some(t) = de_campo.or(de_prefijo.as_deref()) {
+            recibos_del_ticket
+                .entry(t.to_string())
+                .or_default()
+                .push((pid, datos));
+        }
+        if !relay_log::consultas::es_sin_entrega(
+            datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+        ) {
+            for t in [de_campo, de_prefijo.as_deref()] {
+                if let Some(t) = t {
+                    entregas_ids_por_ticket
+                        .entry(t.to_string())
+                        .or_default()
+                        .insert(pid.clone());
+                }
+            }
+        }
+    }
+    let indices_pedido = IndicesPedido::armar(&cola, &estados);
+    let base_proyeccion = relay_engine_base::receipt_base::base(&root);
     // A pending order behind open predecessors is neither an open request
     // nor work in progress: the board keeps reading its dependency
     // (DEPENDIENTE-SE-LANZA-SOLO) through the same check the launch uses.
@@ -233,7 +274,11 @@ fn reunir<D: Diffs>(
         .collect();
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
-        let d = derivacion(ticket, &recibos, diffs, gestion, &esperando);
+        let propios: &[(&String, &Value)] = recibos_del_ticket
+            .get(ticket)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let d = derivacion_de(ticket, propios, diffs, gestion, &esperando);
         if d == Derivacion::Cerrada {
             cerrados.insert(ticket.clone());
         }
@@ -258,15 +303,27 @@ fn reunir<D: Diffs>(
         }
         // A live request without a delivery keeps the ticket out even when
         // its row still reads `pending`.
-        if en_vuelo(&estados.1, &recibos, ticket) {
+        let sin_entregas: BTreeSet<String> = BTreeSet::new();
+        let ids_entrega = entregas_ids_por_ticket.get(ticket).unwrap_or(&sin_entregas);
+        if indices_pedido.en_vuelo(ticket, ids_entrega) {
             continue;
         }
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
-        let pedido = pedido_para_ticket(&root, &cola, &estados, ticket, &esperando);
+        let pedido = pedido_para_ticket_idx(
+            &root,
+            base_proyeccion.as_ref(),
+            &indices_pedido,
+            ticket,
+            &esperando,
+        );
         let (espera, avisar) =
             resolver_espera(&depende, &cerrados, &conocidos, &merges, &decisiones, None);
-        let parte_anterior = siguiente_parte(gestion, ticket, &recibos, diffs)
+        let propios_vals: Vec<&Value> = recibos_del_ticket
+            .get(ticket)
+            .map(|v| v.iter().map(|(_, d)| *d).collect())
+            .unwrap_or_default();
+        let parte_anterior = siguiente_parte_de(gestion, ticket, &propios_vals, diffs)
             .filter(|(_, anterior, _)| !anterior)
             .map(|(siguiente, _, _)| siguiente);
         candidatos.push(crate::lanzables::Candidato {
@@ -289,10 +346,14 @@ fn reunir<D: Diffs>(
     // Another open order, or a return whose rework is on its way, still
     // carries the ticket: nothing for the supervisor to decide. An order
     // waiting on its own predecessor counts as open here.
+    let nadie: BTreeSet<String> = BTreeSet::new();
     let discarded = discarded_tickets(&recibos)
         .into_iter()
         .filter(|t| por_ticket.contains_key(t) && !cerrados.contains(t))
-        .filter(|t| pedido_para_ticket(&root, &cola, &estados, t, &BTreeSet::new()).is_none())
+        .filter(|t| {
+            pedido_para_ticket_idx(&root, base_proyeccion.as_ref(), &indices_pedido, t, &nadie)
+                .is_none()
+        })
         .collect();
     Reunion {
         proyeccion: Proyeccion {
@@ -345,39 +406,6 @@ fn discarded_tickets(recibos: &BTreeMap<String, Value>) -> BTreeSet<String> {
         .into_iter()
         .filter(|(_, (_, estado))| matches!(*estado, "discarded" | "superseded"))
         .map(|(ticket, _)| ticket.to_string())
-        .collect()
-}
-
-/// A live request without a delivery for `ticket`: only caller-resolved
-/// states exclude here; the file-visible subset never invents liveness.
-fn en_vuelo(
-    registros: &[relay_engine_base::cola_lanzar::EntradaCola],
-    recibos: &BTreeMap<String, serde_json::Value>,
-    ticket: &str,
-) -> bool {
-    let entregas = entregas_ids(recibos, ticket);
-    registros.iter().any(|e| {
-        e.ticket.as_deref() == Some(ticket)
-            && !entregas.contains(e.id.as_str())
-            && relay_engine_base::cola_lanzar::VIVOS.contains(&e.estado.as_str())
-    })
-}
-
-/// Ids with a delivery for `ticket` (receipt ticket or id-prefix match),
-/// except the no-delivery ones.
-fn entregas_ids<'a>(
-    recibos: &'a BTreeMap<String, serde_json::Value>,
-    ticket: &str,
-) -> BTreeSet<&'a str> {
-    recibos
-        .iter()
-        .filter(|(pid, d)| {
-            !relay_log::consultas::es_sin_entrega(
-                d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
-            ) && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                || relay_core::ticket_id::ticket_de_pedido(pid).as_deref() == Some(ticket))
-        })
-        .map(|(pid, _)| pid.as_str())
         .collect()
 }
 
@@ -568,15 +596,21 @@ mod tests {
         std::fs::write(d.join("T-9.md"), t).unwrap();
         let p = g.path();
         let v: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        let next = |r: &BTreeMap<String, serde_json::Value>| siguiente_parte(p, "T-9", r, &S);
-        assert_eq!(next(&v), Some(("p1".into(), true, Vec::new())));
+        let next = |r: &BTreeMap<String, serde_json::Value>, ticket: &str| {
+            let entregas: Vec<&serde_json::Value> = r
+                .values()
+                .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
+                .collect();
+            siguiente_parte_de(p, ticket, &entregas, &S)
+        };
+        assert_eq!(next(&v, "T-9"), Some(("p1".into(), true, Vec::new())));
         let mut u = BTreeMap::new();
         u.insert(
             "r1".to_string(),
             serde_json::json!({"ticket": "T-9", "status": "delivered"}),
         );
-        assert_eq!(next(&u), Some(("p2".into(), false, Vec::new())));
-        assert_eq!(siguiente_parte(p, "OTRO", &u, &S), None);
+        assert_eq!(next(&u, "T-9"), Some(("p2".into(), false, Vec::new())));
+        assert_eq!(next(&u, "OTRO"), None);
     }
 
     /// A discarded review round is not the ticket's latest attempt: it
