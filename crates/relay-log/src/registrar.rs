@@ -1,6 +1,6 @@
 //! Escritor unico: `registrar` y el latido reservado del check.
 //!
-//! `registrar` abre `BEGIN IMMEDIATE`, lee la proyeccion, valida `--esperado`
+//! `registrar` abre `BEGIN IMMEDIATE`, lee la proyeccion, valida `--expected`
 //! y aplica la tabla pura. Ante rechazo (o foto vieja) devuelve el error sin
 //! commitear: la transaccion cae y no queda ninguna fila nueva.
 
