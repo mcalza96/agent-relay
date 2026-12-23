@@ -95,7 +95,9 @@ fn install_plan_covers_both_plist_actions() {
 }
 
 /// WIN-SERVICIO: the plist `motor install` writes on macOS is byte for
-/// byte the one it wrote before the service spec existed.
+/// byte the one it wrote before the service spec existed, plus
+/// `AbandonProcessGroup` (REINICIO-MOTOR-NO-MATA-DEVS): a motor restart
+/// must not kill the devs and watchers the motor spawned.
 #[test]
 fn plist_is_byte_for_byte_the_old_one() {
     let esperado = concat!(
@@ -122,6 +124,8 @@ fn plist_is_byte_for_byte_the_old_one() {
         "\t<key>KeepAlive</key>\n",
         "\t<true/>\n",
         "\t<key>RunAtLoad</key>\n",
+        "\t<true/>\n",
+        "\t<key>AbandonProcessGroup</key>\n",
         "\t<true/>\n",
         "</dict>\n",
         "</plist>\n",
