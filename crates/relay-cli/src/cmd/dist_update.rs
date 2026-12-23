@@ -293,6 +293,16 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
             );
             0
         }
+        Ok(update::ResultadoActualizacion::SinPaqueteEnUltima { tag, version }) => {
+            let paquete = update::paquete_objetivo().unwrap_or_else(|_| "a package".to_string());
+            println!(
+                "update: the latest release {tag} ({version}) has no package for this \
+                 system ({paquete}) yet; keeping the installed version at {}; \
+                 nothing changed",
+                skill.display()
+            );
+            0
+        }
         Ok(update::ResultadoActualizacion::Actualizado(informe)) => {
             println!(
                 "update: {} is now {} ({})",

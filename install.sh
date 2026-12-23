@@ -6,7 +6,10 @@
 # POSIX sh, no sudo, no gh, no token. Everything lives in main(),
 # invoked on the last line, so a truncated download is a parse error
 # and executes nothing. Pin a version with RELAY_VERSION (e.g. 0.3.0;
-# a leading v is tolerated). The release base URL can be overridden
+# a leading v is tolerated): a pinned version without a package for
+# this system fails rather than installing a different version, while
+# unpinned installs fall back to the newest version that has one.
+# The release base URL can be overridden
 # with RELAY_RELEASE_BASE (used by the tests to serve a fake release).
 # On Windows (experimental) the PowerShell installer does the install.
 
@@ -39,6 +42,60 @@ main() {
     die() {
         printf 'install.sh: %s\n' "$1" >&2
         exit 1
+    }
+
+    # Version tags (`vX.Y.Z`) from stdin, newest first.
+    ordena_versiones() {
+        awk '{ tag = $0; v = tag; sub(/^v/, "", v); print v "\t" tag }' \
+            | sort -t. -k1,1nr -k2,2nr -k3,3nr -k4,4nr -k5,5nr \
+            | awk -F '\t' '{ print $2 }'
+    }
+
+    # Candidate tags for the fallback below, newest first: every `v*`
+    # folder of a local mirror, the stable releases carrying $pkg on
+    # GitHub, or the version folders a plain HTTP listing exposes.
+    candidatos_con_paquete() {
+        case "$base" in
+            file://*)
+                espejo="${base#file://}"
+                for d in "$espejo"/download/v*; do
+                    [ -d "$d" ] || continue
+                    printf '%s\n' "${d##*/}"
+                done | ordena_versiones
+                ;;
+            https://github.com/*)
+                repo="${base#https://github.com/}"
+                repo="${repo%/}"
+                repo="${repo%/releases}"
+                curl -fsSL -H 'Accept: application/vnd.github+json' \
+                    "https://api.github.com/repos/$repo/releases?per_page=100" 2>/dev/null \
+                | awk -v pkg="$pkg" '
+                    /"tag_name":/ {
+                        tag = $0
+                        sub(/.*"tag_name": "/, "", tag)
+                        sub(/".*/, "", tag)
+                        saltar = 0
+                        ultimo = ""
+                    }
+                    /"draft": true/ { saltar = 1 }
+                    /"prerelease": true/ { saltar = 1 }
+                    /"name": / {
+                        nombre = $0
+                        sub(/.*"name": "/, "", nombre)
+                        sub(/".*/, "", nombre)
+                        if (!saltar && nombre == pkg && tag != "" && tag != ultimo) {
+                            print tag
+                            ultimo = tag
+                        }
+                    }'
+                ;;
+            *)
+                curl -fsSL "$base/download/" 2>/dev/null \
+                    | grep -o 'v[0-9][0-9.]*[0-9]' \
+                    | sort -u \
+                    | ordena_versiones
+                ;;
+        esac
     }
 
     command -v curl >/dev/null 2>&1 || die "curl is required but was not found in PATH"
@@ -104,17 +161,37 @@ main() {
     # installing the folder again makes it resolve.
 
     # --- download + checksum (before touching anything) ---------------
+    # A release is published per system, so the latest one may carry no
+    # package for this system yet. Unpinned, the install then says so
+    # and takes the most recent version that does carry $pkg; pinned
+    # with RELAY_VERSION it fails instead (the version never changes).
     base="${RELAY_RELEASE_BASE:-https://github.com/mcalza96/agent-relay/releases}"
+    tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/relay-install.XXXXXX")
+
     if [ -n "${RELAY_VERSION:-}" ]; then
         version="${RELAY_VERSION#v}"
         url="$base/download/v$version/$pkg"
-    else
+        curl -fsSL -o "$tmp_root/$pkg" "$url" \
+            || die "RELAY_VERSION pins v$version, which has no package for this system ($pkg): download failed for $url; refusing to change the pinned version, nothing was installed (unset RELAY_VERSION to install the latest version that does carry $pkg)"
+        curl -fsSL -o "$tmp_root/$pkg.sha256" "$url.sha256" \
+            || die "RELAY_VERSION pins v$version, which has no complete package for this system ($pkg + .sha256): download failed for $url.sha256; refusing to change the pinned version, nothing was installed"
+    elif curl -fsSL -o "$tmp_root/$pkg" "$base/latest/download/$pkg"; then
         url="$base/latest/download/$pkg"
+        curl -fsSL -o "$tmp_root/$pkg.sha256" "$url.sha256" || die "download failed: $url.sha256"
+    else
+        printf 'install.sh: the latest release has no package for this system (%s); looking for the most recent version that does\n' "$pkg" >&2
+        url=""
+        for tag in $(candidatos_con_paquete); do
+            [ -n "$tag" ] || continue
+            if curl -fsSL -o "$tmp_root/$pkg" "$base/download/$tag/$pkg" \
+                && curl -fsSL -o "$tmp_root/$pkg.sha256" "$base/download/$tag/$pkg.sha256"; then
+                url="$base/download/$tag/$pkg"
+                printf 'install.sh: the most recent version with a package for this system is %s; installing that version instead of the latest\n' "$tag" >&2
+                break
+            fi
+        done
+        [ -n "$url" ] || die "no published version carries a package for this system ($pkg): the latest release has none and no earlier version does either; nothing was installed"
     fi
-
-    tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/relay-install.XXXXXX")
-    curl -fsSL -o "$tmp_root/$pkg" "$url" || die "download failed: $url"
-    curl -fsSL -o "$tmp_root/$pkg.sha256" "$url.sha256" || die "download failed: $url.sha256"
 
     expected=$(awk '{print $1; exit}' "$tmp_root/$pkg.sha256")
     if command -v sha256sum >/dev/null 2>&1; then

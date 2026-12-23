@@ -135,6 +135,70 @@ fn release_job_publishes_only_from_a_version_tag() {
 }
 
 #[test]
+fn release_publishes_without_waiting_for_macos() {
+    let texto = release();
+    let publicar = job(&texto, "release");
+    assert!(
+        publicar
+            .iter()
+            .any(|l| l.contains("needs:") && l.contains("build-linux")),
+        "la release espera a Linux: {publicar:?}"
+    );
+    assert!(
+        publicar
+            .iter()
+            .any(|l| l.contains("needs:") && l.contains("build-windows")),
+        "Windows sigue en las dependencias (opcional, como hoy): {publicar:?}"
+    );
+    assert!(
+        !publicar.iter().any(|l| l.contains("build-macos")),
+        "la release ya no espera a build-macos: {publicar:?}"
+    );
+    assert!(
+        !publicar.iter().any(|l| l.contains("relay-macos-universal")),
+        "la release ya no publica los assets de macOS: {publicar:?}"
+    );
+}
+
+#[test]
+fn macos_package_is_added_by_a_separate_tag_only_job() {
+    let texto = release();
+    let agregar = job(&texto, "release-macos");
+    assert!(!agregar.is_empty(), "existe el trabajo release-macos");
+    assert!(
+        agregar.iter().any(|l| {
+            l.contains("if:")
+                && l.contains("github.event_name == 'push'")
+                && l.contains("startsWith(github.ref, 'refs/tags/v')")
+        }),
+        "el trabajo de macOS solo corre con un tag v* desde push: {agregar:?}"
+    );
+    assert!(
+        agregar
+            .iter()
+            .any(|l| l.contains("needs:") && l.contains("build-macos")),
+        "corre cuando build-macos termina: {agregar:?}"
+    );
+    assert!(
+        agregar
+            .iter()
+            .any(|l| l.contains("softprops/action-gh-release")),
+        "agrega los archivos a la versión ya publicada: {agregar:?}"
+    );
+    for esperado in [
+        "dist/relay-macos-universal",
+        "dist/relay-macos-universal.sha256",
+        "dist/relay-macos-universal.tar.gz",
+        "dist/relay-macos-universal.tar.gz.sha256",
+    ] {
+        assert!(
+            agregar.iter().any(|l| l.contains(esperado)),
+            "publica {esperado}: {agregar:?}"
+        );
+    }
+}
+
+#[test]
 fn version_check_passes_a_manual_rehearsal_without_a_tag() {
     let texto = release();
     let check = job(&texto, "version-check");

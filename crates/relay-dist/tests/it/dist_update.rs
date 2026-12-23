@@ -593,6 +593,40 @@ fn update_on_windows_fails_before_writing_and_names_install_ps1() {
 }
 
 #[test]
+fn update_keeps_installed_when_latest_has_no_package_for_this_system() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join("skill");
+    skill_instalada(&skill, "0.1.0");
+    let antes = arbol(&skill);
+    // The latest release exists (newer tag) but carries no package for
+    // this system: only other-platform/invented assets are scripted, so
+    // any package download attempt would fail the fake forge.
+    let cuerpo = serde_json::json!({
+        "tag_name": "v9.9.9",
+        "assets": [
+            {"name": "relay-otra-plataforma.tar.gz", "url": "https://api.test/assets/otra"},
+        ],
+    });
+    let forge = FakeForge::default().con_http(
+        &format!("{API}/repos/{RELEASES}/releases/latest"),
+        "application/vnd.github+json",
+        &serde_json::to_vec(&cuerpo).expect("json"),
+    );
+    let resultado = update::actualiza(&forge, RELEASES, API, &skill, None);
+    assert_eq!(
+        resultado,
+        Ok(update::ResultadoActualizacion::SinPaqueteEnUltima {
+            tag: "v9.9.9".to_string(),
+            version: "9.9.9".to_string(),
+        }),
+        "sin paquete en la última conserva lo instalado, sin error de descarga"
+    );
+    assert_eq!(arbol(&skill), antes, "la carpeta instalada queda intacta");
+    assert!(!tmp.path().join("skill.anterior").exists());
+    assert!(!tmp.path().join("skill.nuevo").exists());
+}
+
+#[test]
 fn tabla_resto_sin_binario() {
     assert_eq!(update::activo_para("freebsd", "x86_64"), None);
     assert_eq!(update::activo_para("linux", "arm"), None);
