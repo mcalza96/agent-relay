@@ -3309,6 +3309,17 @@ fn insertar_raiz(texto: &str, lineas: &[String]) -> String {
     resultado
 }
 
+/// The one line setup prints for a config it just created declaring
+/// `[revisores]`: on, spending model quota, and where they are turned
+/// off. An existing config gets no such line (nothing is added either).
+fn aviso_revisores_nuevos(config_era_nueva: bool) -> Option<&'static str> {
+    config_era_nueva.then_some(
+        "relay setup: reviewers on (2 lenses: inverso, comportamiento); each review \
+         spends model quota — delete the [revisores] table in \
+         .agent-relay/proyecto.toml to turn them off",
+    )
+}
+
 /// Writes the minimal config when absent and completes only the keys
 /// still missing when present: an existing line is never rewritten.
 fn completar_config_minima(
@@ -3340,11 +3351,26 @@ fn completar_config_minima(
         ));
         if let Some(modelo) = &respuestas.modelo {
             texto.push_str(&format!("modelo = {}\n", toml_texto(modelo)));
+            // With a model given for the dev, the reviewer declares the
+            // same harness and model instead of falling back to the dev
+            // harness with no model (`harness_modelo_revisor`).
+            texto.push_str(&format!(
+                "\n[roles.revisor]\nharness = {}\nmodelo = {}\n",
+                toml_texto(&respuestas.harness),
+                toml_texto(modelo)
+            ));
         }
+        // A fresh project is born with the two advisory reviewers on:
+        // `decide` is not written, so it stays at its default `off`.
+        texto.push_str(
+            "\n# Cada revisión gasta cupo del modelo; borra esta tabla para apagar los revisores.\n\
+             [revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n",
+        );
         relay_config::proyecto::desde_texto_tolerante(&texto, &ruta).map_err(|e| {
             format!(
                 "generated {} does not parse ({e}); nothing was written — create it \
-                 manually with `gestion`, `gate`, `motor = true` and a `[roles.dev]` harness/modelo",
+                 manually with `gestion`, `gate`, `motor = true`, a `[roles.dev]` \
+                 harness/modelo and a `[revisores]` table",
                 ruta.display()
             )
         })?;
@@ -3995,6 +4021,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             Err(motivo) => return paso_fallido("resolve management", 1, &motivo),
         };
     let antes = estado_git(&proyecto);
+    let config_era_nueva = !proyecto.join(".agent-relay/proyecto.toml").is_file();
 
     let codigo = super::init::run(&[gestion.to_string_lossy().into_owned()]);
     if codigo != 0 {
@@ -4013,6 +4040,9 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         "relay setup: management at {}; minimal config ready",
         gestion.display()
     );
+    if let Some(aviso) = aviso_revisores_nuevos(config_era_nueva) {
+        println!("{aviso}");
+    }
 
     let codigo = super::generar::run(&[proyecto.to_string_lossy().into_owned()]);
     if codigo != 0 {
@@ -5272,6 +5302,146 @@ mod pruebas {
         let texto2 =
             std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("relee2");
         assert_eq!(texto2, conservada);
+    }
+
+    /// SETUP-REVISORES points 1-2: a fresh config declares `[revisores]`
+    /// with `n = 2` and the two lenses, writes no `decide` (it reads back
+    /// as the default `off`), and the comment next to the table says each
+    /// review spends model quota and deleting the table turns them off.
+    #[test]
+    fn config_nueva_declara_dos_revisores_que_solo_opinan() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        completar_config_minima(
+            proyecto,
+            &Respuestas {
+                gate: "cargo test".to_string(),
+                harness: "opencode".to_string(),
+                modelo: None,
+            },
+            None,
+            &Existente::default(),
+        )
+        .expect("crea");
+        let texto =
+            std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("lee");
+        let comentario =
+            "# Cada revisión gasta cupo del modelo; borra esta tabla para apagar los revisores.";
+        assert!(texto.contains(comentario), "{texto}");
+        assert!(
+            texto.find(comentario).expect("comentario") < texto.find("[revisores]").expect("tabla"),
+            "{texto}"
+        );
+        assert!(!texto.contains("decide ="), "{texto}");
+        let cfg = relay_config::proyecto::leer(proyecto).expect("la config nueva se lee");
+        let rev = cfg.revisores.expect("[revisores] declared");
+        assert_eq!(rev.n, 2, "{texto}");
+        let dos = vec!["inverso".to_string(), "comportamiento".to_string()];
+        assert_eq!(rev.lentes, dos);
+        assert_eq!(rev.vigentes(), dos);
+        assert_eq!(rev.decide, relay_config::proyecto::Decide::Off);
+        assert!(rev.decide.is_off(), "{texto}");
+    }
+
+    /// SETUP-REVISORES point 3: with a model given for the dev, the fresh
+    /// config declares `[roles.revisor]` with the same harness and model;
+    /// without a model there is no `[roles.revisor]`, so the reviewer
+    /// falls back to the dev harness and no model.
+    #[test]
+    fn config_nueva_con_modelo_declara_revisor_como_el_dev_y_sin_modelo_no() {
+        let con_modelo = |modelo: Option<&str>| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let proyecto = dir.path().to_path_buf();
+            completar_config_minima(
+                &proyecto,
+                &Respuestas {
+                    gate: "cargo test".to_string(),
+                    harness: "opencode".to_string(),
+                    modelo: modelo.map(str::to_string),
+                },
+                None,
+                &Existente::default(),
+            )
+            .expect("crea");
+            let texto =
+                std::fs::read_to_string(proyecto.join(".agent-relay/proyecto.toml")).expect("lee");
+            let cfg = relay_config::proyecto::leer(&proyecto).expect("se lee");
+            (dir, texto, cfg)
+        };
+
+        let (_dir, texto, cfg) = con_modelo(Some("m1"));
+        assert!(texto.contains("[roles.revisor]"), "{texto}");
+        let roles = cfg.roles_vigentes();
+        assert_eq!(
+            relay_config::roles::harness(&roles, "revisor"),
+            relay_config::roles::harness(&roles, "dev"),
+            "{texto}"
+        );
+        assert_eq!(
+            relay_config::roles::modelo(&roles, "revisor"),
+            relay_config::roles::modelo(&roles, "dev"),
+            "{texto}"
+        );
+        assert_eq!(
+            relay_config::roles::harness(&roles, "revisor"),
+            Some("opencode")
+        );
+        assert_eq!(relay_config::roles::modelo(&roles, "revisor"), Some("m1"));
+
+        let (_dir, texto, cfg) = con_modelo(None);
+        assert!(!texto.contains("[roles.revisor]"), "{texto}");
+        let roles = cfg.roles_vigentes();
+        assert_eq!(
+            relay_config::roles::harness(&roles, "revisor"),
+            None,
+            "{texto}"
+        );
+        assert_eq!(
+            relay_config::roles::modelo(&roles, "revisor"),
+            None,
+            "{texto}"
+        );
+        assert_eq!(
+            relay_config::roles::harness(&roles, "dev"),
+            Some("opencode"),
+            "{texto}"
+        );
+        assert_eq!(relay_config::roles::modelo(&roles, "dev"), None, "{texto}");
+    }
+
+    /// SETUP-REVISORES points 4-5: only a config setup just created gets
+    /// the one-line reviewers notice; an existing config without
+    /// `[revisores]` stays byte for byte, with no table added.
+    #[test]
+    fn aviso_de_revisores_solo_en_config_nueva_y_existente_queda_intacta() {
+        let aviso = aviso_revisores_nuevos(true).expect("una config nueva avisa");
+        assert!(aviso.contains("reviewers on"), "{aviso}");
+        assert!(aviso.contains("spends model quota"), "{aviso}");
+        assert!(aviso.contains("[revisores]"), "{aviso}");
+        assert_eq!(aviso_revisores_nuevos(false), None);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        let ruta = proyecto.join(".agent-relay/proyecto.toml");
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        let conservada = "skill_min = \"0.10.0\"\ngestion = \"/tmp/otra\"\ngate = \"make check\"\n\
+            motor = true\n\n[roles.dev]\nharness = \"claude\"\nmodelo = \"m2\"\n";
+        std::fs::write(&ruta, conservada).expect("escribe");
+        let existente = leer_existente(proyecto).expect("lee");
+        completar_config_minima(
+            proyecto,
+            &Respuestas {
+                gate: "cargo test".to_string(),
+                harness: "opencode".to_string(),
+                modelo: Some("m1".to_string()),
+            },
+            None,
+            &existente,
+        )
+        .expect("conserva");
+        let texto = std::fs::read_to_string(&ruta).expect("relee");
+        assert_eq!(texto, conservada);
+        assert!(!texto.contains("[revisores]"), "{texto}");
     }
 
     /// SETUP-ENCIENDE-MOTOR point 1: a fresh config is born with
