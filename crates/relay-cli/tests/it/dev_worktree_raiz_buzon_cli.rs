@@ -2,7 +2,7 @@
 //! llega al registro único en vez de leer un registro vacío.
 //!
 //! - `revisar <id> ok --root <gestion>` sobre un pedido cuyo recibo nombra
-//!   al PM se acepta (antes: `PM dueño ()`).
+//!   al PM se acepta (antes: `no es el dueño ()`).
 //! - `reubicar <gestion> --pedido <id>` encuentra el lanzamiento único
 //!   (antes: `sin lanzamiento único`).
 //! - Un root que no es buzón ni gestión con uno falla con
@@ -57,7 +57,7 @@ fn revisar_con_root_gestion_llega_al_registro_unico() {
         Some(&gestion),
     );
     assert_eq!(code, 0, "{err}");
-    assert!(!err.contains("PM dueño"), "{err}");
+    assert!(!err.contains("no es el dueño"), "{err}");
     assert!(out.contains(ID), "{out}");
 }
 

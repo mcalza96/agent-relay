@@ -235,7 +235,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `relay trinquete` | Ratchet for a red trunk: only the known failures may fail, and their list only shrinks (DoD 2) |
 | `scripts/hooks/pre-push` | Refuses a push whose commit does not build in a clean worktree |
 | `relay focus` | Prints the supervisor's anchors (project and epic) for a session-start hook, flags what lets an objective drift |
-| `relay inbox` | Sends, reads, acks and checks the role mailboxes; `pending --titulo/--sesion` for a per-turn hook (own mailbox only) |
+| `relay inbox` | Sends, reads, acks and checks the role mailboxes |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
 | `relay dev_worktree` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
 | `adapters/opencode/inbox.js` | Plugin: own unread mail in every session turn; wakes idle sessions on new mail; it launches no processes |

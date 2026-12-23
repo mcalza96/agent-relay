@@ -66,7 +66,7 @@ lleva al final la marca `{clase:<clase>}` para poder medir el buzón por clase.
 
 | Clase | Destino | Modo |
 |---|---|---|
-| `firma` | los roles que firman esa PR (`aprobaciones.politica`) | `buzon-despierta` |
+| `firma` | los roles que firman esa PR (con UI, `merge_autoriza`, por defecto `po`; sin UI, `tecnica`) | `buzon-despierta` |
 | `autorizacion` | rol `tecnica` | `buzon-despierta` |
 | `decision` | rol `po` | `buzon-despierta` |
 | `al-dueno` | asistente del dueño | `buzon-despierta` |
@@ -110,8 +110,6 @@ Nothing trims a `STATUS.md` or a focus file on its own; `relay focus archivar` m
   read as the other keys; without it the default is the buzón declared for the
   `po` role (`claude` in today's config), so nothing breaks. The code never
   falls back to the technical buzón.
-- `check` warns the assistant when an `[al-dueño]` goes more than 10 min
-  without a `[decisión-dueño]` citing its M-NNN. One notice per message.
 - When the assistant wakes on an `[al-dueño]`, the wake carries the explicit
   instruction: take the question to the owner now through its harness direct
   channel, with the M-NNN and the options. The core only sets the priority and
@@ -136,11 +134,10 @@ UI siguen con doble firma; el asistente del dueño sigue siendo el buzón del PO
   proyecto (`[roles.tecnica]`), como hasta ahora; el núcleo no nombra harness ni
   modelo.
 - Un buzón declarado para un rol con sesión (`po`, `tecnica`) cuenta como
-  gestionado (`pm_sessions.managed` → `roles.es_buzon_gestionado`): se despierta,
-  recibe `skill_al_dia` y participa en el reparto por clase. Un buzón técnico no
+  gestionado (`pm_sessions.managed` → `roles.es_buzon_gestionado`): se despierta
+  y participa en el reparto por clase. Un buzón técnico no
   lanza ni recibe tickets: solo firma.
-- El ruteo con clase `firma` entrega a los buzones de
-  `aprobaciones.politica`: sin UI solo a `tecnica`; con UI a `po` y `tecnica`.
+- El ruteo con clase `firma`: sin UI solo a `tecnica`; con UI a los roles de `merge_autoriza`.
   La constancia al PO sin UI es clase `estado` (`consultable`): no escribe fila
   en su buzón ni lo despierta.
 - Línea base antes/después del paso operativo, solo lectura:
@@ -155,7 +152,7 @@ UI siguen con doble firma; el asistente del dueño sigue siendo el buzón del PO
 
 No dev and no mailbox session uses a human-question tool (`question` in opencode,
 `AskUserQuestion` in Claude Code, or the harness equivalent): they ask by
-mailbox. A dev writes `relay inbox send <inbox> --to <su buzón> --from
+mailbox. A dev writes `relay inbox send <inbox> --to PO --from
 dev-<ticket> "[bloqueo] <question>"` and ends the turn; the answer comes by
 mailbox and the wake wakes it. A session does the same toward the PO. Waiting for a
 long command is not a question either: it already runs in the background

@@ -192,6 +192,6 @@ fn a_moved_head_refuses_the_record() {
     let f = forja(&c.head);
     assert_eq!(
         registrar_sin_preview(&c.root, "T-1", Some(7), &GitCli, &f).unwrap_err(),
-        "el head del PR cambió; el PM debe registrar-pr tras revisarlo"
+        "el head del PR cambió; repite registrar-pr tras revisarlo"
     );
 }

@@ -595,7 +595,7 @@ pub fn duenos(fila: &Value) -> Duenos {
     }
 }
 
-/// Where the proof that a process tree is gone comes from./// Where the proof that a process tree is gone comes from./// Where the proof that a process tree is gone comes from.
+/// Where the proof that a process tree is gone comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fuente {
     /// The tree exited while we watched it, after the soft signal.

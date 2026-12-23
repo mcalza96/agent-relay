@@ -123,7 +123,7 @@ fn el_retry_tras_un_devuelve_trae_la_seccion_con_el_motivo_literal() {
     assert!(p.contains("T-9--PM-x--viejo"), "{p}");
     assert!(
         p.contains(
-            "Si al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] a tu PM."
+            "Si al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] al supervisor."
         ),
         "{p}"
     );
@@ -177,7 +177,7 @@ fn el_pedido_nuevo_sin_retry_trae_la_seccion_con_el_motivo_literal() {
     assert!(p.contains("T-9--PM-x--viejo"), "{p}");
     assert!(
         p.contains(
-            "Si al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] a tu PM."
+            "Si al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] al supervisor."
         ),
         "{p}"
     );

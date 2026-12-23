@@ -1,10 +1,9 @@
 # GATE-TS · ejemplo del contrato del gate para un proyecto TypeScript + vitest.
 # Enmienda 2 + 19:4x: GATE-TS es el dueño único de esta plantilla y GATE-PRESETS
 # la consume. Costos declara las mismas claves en su configuración. Cero código
-# en agent-relay: solo claves que lee `scripts/dw/contrato.py`.
+# en agent-relay.
 
 # `completa`: una fase cronometrada por comando (typegen, tsc, build, vitest).
-# La lista va en UNA línea: `gestion.gate()` la reconoce con un regex por línea.
 gate = ["npx typegen", "npx tsc --noEmit --incremental", "npm run build", "npx vitest run --reporter=junit --outputFile=reports/junit.xml"]
 
 # `resultados`: el JUnit de vitest, con un `testcase` por archivo. La fila del

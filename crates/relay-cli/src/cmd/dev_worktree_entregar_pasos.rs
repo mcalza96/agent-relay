@@ -37,7 +37,7 @@ pub(crate) fn fase_rapida_roja(
 }
 /// Receipt note when the dev session's harness record cannot be read: the
 /// delivery proceeds (an unmeasurable session never fails closed) and the
-/// PM sees it as `mapas: sin registro`.
+/// supervisor sees it as `mapas: sin registro`.
 pub(crate) const SIN_REGISTRO: &str = "sin registro";
 /// Destination of a delivery without a line (same ref as the gate runner).
 pub(crate) const MAIN: &str = "refs/remotes/origin/main";
@@ -91,7 +91,7 @@ fn bloque_mapa(entry: &Value, id: &str) -> String {
     relay_engine_lanzador::mapa::bloque_del_reporte(texto_reporte.as_deref(), cfg.as_ref())
 }
 
-/// The notice `[listo]` to the owning PM; a failed send stays loud.
+/// The notice `[listo]` to the supervisor; a failed send stays loud.
 pub(crate) fn avisar_listo(
     root: &Path,
     entry: &Value,
@@ -119,11 +119,11 @@ pub(crate) fn avisar_listo(
     };
     relay_avisos::envio::enviar(root, &envio, &entorno)
         .map(|_| ())
-        .map_err(|e| format!("delivery without [listo] notice to the PM: {e}"))
+        .map_err(|e| format!("delivery without [listo] notice to the supervisor: {e}"))
 }
 
-/// Best-effort PM notice for a refused delivery (REWORK-BASE-MAIN): the
-/// owning PM learns the rule, the pedido, the commit and the expected
+/// Best-effort notice for a refused delivery (REWORK-BASE-MAIN): the
+/// supervisor learns the rule, the pedido, the commit and the expected
 /// base, so a refusal never ends in the old silent-Caido. A broken
 /// notice only warns on stderr; the refusal stands as returned.
 pub(crate) fn avisar_rechazo(root: &Path, id: &str, commit: &str, motivo: &str) {
@@ -167,7 +167,7 @@ pub(crate) fn avisar_rechazo(root: &Path, id: &str, commit: &str, motivo: &str) 
         relay: relay_core::entorno::exe_actual(),
     };
     if let Err(e) = relay_avisos::envio::enviar(root, &envio, &entorno) {
-        eprintln!("entregar: PM notice for the refused delivery failed ({e}); the refusal stands");
+        eprintln!("entregar: notice to the supervisor for the refused delivery failed ({e}); the refusal stands");
     }
 }
 
@@ -644,7 +644,7 @@ pub(crate) fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result
     // A queued gate writes no receipt here; the
     // gate worker projects `en_gate` on success.
     Ok(json!({"id": id, "status": "gate-encolado", "sha": sha,
-              "gate_pedido": fila.id, "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}))
+              "gate_pedido": fila.id, "siguiente": "termina el turno; el veredicto del gate llega solo"}))
 }
 
 /// Tail of `entregar`: idempotent SHA, duplicate warning, then the cached
@@ -807,7 +807,7 @@ pub(crate) fn registrar_entrega(
     }
     // ENTREGA-USO-MAPAS: the receipt is the last writer of a delivery, so the
     // check runs here too (the lanes run it earlier for `--revisar`); an
-    // unreadable harness record travels as a note the PM can see.
+    // unreadable harness record travels as a note the supervisor can see.
     let project = PathBuf::from(texto(entry, "project"));
     let nota_mapas = if project.as_os_str().is_empty() {
         None
@@ -841,7 +841,7 @@ pub(crate) fn registrar_entrega(
     }
     let foto = relay_log::receipt_at(root, id);
     if let Err(e) = avisar_listo(root, entry, id, sha, nombre_puerta) {
-        eprintln!("entregar: [listo] notice to the PM failed ({e}); delivery not recorded");
+        eprintln!("entregar: [listo] notice to the supervisor failed ({e}); delivery not recorded");
         return Err(e);
     }
     let vigente = recibo_escritor::actualizar(

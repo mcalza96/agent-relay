@@ -1,7 +1,5 @@
-//! RUST-60 stage 3: the request checks of `dev_worktree entregar`, ported
-//! from `worktree/delivery.py` (`pedido_vivo`, `_validar_entrega`) and
-//! the marker check of `core/worktree_marker.py`. Messages keep the Python wording:
-//! devs read them in the delivery refusal and the Python tests pin them.
+//! The request checks of `dev_worktree entregar` and the worktree marker
+//! check. Devs read their messages in the delivery refusal.
 
 #![forbid(unsafe_code)]
 
@@ -47,7 +45,7 @@ pub fn live_entry(entry: Value) -> Result<Value, String> {
     if coincide {
         Ok(entry)
     } else {
-        Err("[regla:pedido-vivo] metadata no coincide con el lanzamiento: trabaja en el worktree del pedido o pide a tu PM que lo relance".to_string())
+        Err("[regla:pedido-vivo] metadata no coincide con el lanzamiento: trabaja en el worktree del pedido o pide al supervisor que lo relance".to_string())
     }
 }
 
@@ -118,7 +116,7 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
 ///
 /// `Err` is a refusal that stops at once (the request or the commit is not
 /// this delivery's); `Ok((entry, sha, errors, avisos))` lists every failed
-/// rule (`avisos` stays empty for the owning PM).
+/// rule (`avisos` stays empty).
 ///
 /// Before the gate the dev worktree heals itself with the project's
 /// `[retoque] comandos` (the same commands the motor runs on a mechanical

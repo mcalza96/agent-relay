@@ -895,7 +895,7 @@ impl EventoRevision<'_> {
     }
 }
 
-/// Summary of one decided round for the PM notice: each lens, its findings
+/// Summary of one decided round for the supervisor's notice: each lens, its findings
 /// and what the combined verdict did.
 fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &str) -> String {
     let corto = head.get(..12).unwrap_or(head);
@@ -1581,7 +1581,7 @@ fn decidir(
     if let Err(e) = relay_avisos::envio::enviar(root, &envio, entorno) {
         // The decision is already recorded; a notice that cannot go out is
         // said and does not undo it.
-        eprintln!("revisor: aviso al PM no enviado: {e}");
+        eprintln!("revisor: aviso al supervisor no enviado: {e}");
     }
     Ok(())
 }
@@ -1940,7 +1940,7 @@ fn leer_ultimo_tramo(ruta: &Path) -> Option<String> {
 }
 
 /// Records one review result entry: the event and, when the round closed,
-/// the PM notice.
+/// the supervisor's notice.
 fn recibir(
     root: &Path,
     entry: &Value,

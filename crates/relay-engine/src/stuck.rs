@@ -3,7 +3,7 @@
 // Every transitory receipt (`encolado`, `lanzado`, `en_gate`) carries an
 // owner-wide deadline. Past it without progress the receipt leaves limbo on
 // its own (to `descartado` with reason `atascado: <state> <timeout>`) and the
-// PM gets one notice naming it. The row keeps deriving from receipts, so
+// supervisor gets one notice naming it. The row keeps deriving from receipts, so
 // dependents unblock with no human.
 //
 // The deadline lives here and nowhere else: a single constant feeds every
@@ -18,7 +18,7 @@
 // (DEV-MUERTO-PRONTO, DEV-INTERRUMPIDO-CAIDO): a `lanzado` whose dev is
 // already dead only waits the short [`DEAD_DEV_GRACE_S`] grace, then moves
 // to `Caido` by event (status [`CAIDO_STATUS`]) instead of a discard: one
-// with work on disk is never discarded and the PM gets one `[encargo]`
+// with work on disk is never discarded and the supervisor gets one `[encargo]`
 // naming the rescued path, a clean tree follows the normal sweep notice.
 #![forbid(unsafe_code)]
 
@@ -57,7 +57,7 @@ pub fn cap_reason(cap_s: f64) -> String {
 pub const RECENT_ACTIVITY_S: f64 = 1_800.0;
 
 /// Mark on a `lanzado` receipt whose dead dev left work on disk: its one
-/// `[encargo]` to the PM already went out (DEV-MUERTO-PRONTO), so later
+/// `[encargo]` already went out (DEV-MUERTO-PRONTO), so later
 /// sweeps stay silent.
 pub const MARCA_DEV_MUERTO: &str = "dev_muerto";
 
@@ -127,14 +127,6 @@ pub fn muertes_previas<'a>(
         .count() as u32
 }
 
-/// The argv of one automatic `--retry` relaunch: the same CLI a person
-/// runs, with every flag `encolar` refuses to do without under launchd
-/// (cwd `/`): `--repo` from the dead attempt's `project` (without it
-/// `validar` rejects the enqueue), `--harness`/`--modelo` when the dead
-/// attempt carried them (without `--modelo` the retry silently falls back
-/// to `[roles.dev]`), and the closed `--causa`. Empty optional fields are
-/// omitted, so callers that cannot launch (no prompt, no project) pass
-/// nothing here at all and take the notice path instead.
 /// The dead attempt's own launch fields a retry inherits: its prompt, its
 /// project (the `--repo`), and its harness/model when it was launched
 /// with them. Empty fields are omitted from the argv (see
@@ -147,6 +139,14 @@ pub struct Relanzamiento<'a> {
     pub modelo: &'a str,
 }
 
+/// The argv of one automatic `--retry` relaunch: the same CLI a person
+/// runs, with every flag `encolar` refuses to do without under launchd
+/// (cwd `/`): `--repo` from the dead attempt's `project` (without it
+/// `validar` rejects the enqueue), `--harness`/`--modelo` when the dead
+/// attempt carried them (without `--modelo` the retry silently falls back
+/// to `[roles.dev]`), and the closed `--causa`. Empty optional fields are
+/// omitted, so callers that cannot launch (no prompt, no project) pass
+/// nothing here at all and take the notice path instead.
 #[must_use]
 pub fn argv_reintento(
     inbox: &Path,
@@ -299,7 +299,7 @@ pub struct Input<'a> {
     /// Whether the request's worktree holds work on disk — commits past
     /// its base neither pushed nor integrated, or uncommitted changes.
     /// It no longer keeps a dead `lanzado`: such a receipt still moves to
-    /// `Caido`, only the PM notice differs (`[encargo]` naming the rescued
+    /// `Caido`, only the notice differs (`[encargo]` naming the rescued
     /// path instead of the plain `Caido` notice).
     pub work_on_disk: bool,
     /// Whether a queue file still sustains the pedido (only gates
@@ -339,7 +339,7 @@ pub struct Input<'a> {
 /// receipt; a dead end past the deadline does not. A live dev owns its
 /// `lanzado` only up to the per-attempt cap ([`Input::attempt_cap_s`]).
 /// A dead `lanzado` past the grace, or a live one past the cap, leaves to
-/// `Caido`, with or without work on disk (the work only changes the PM
+/// `Caido`, with or without work on disk (the work only changes the
 /// notice to an `[encargo]`).
 #[must_use]
 pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
@@ -357,7 +357,7 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     let entregado_a_cola = input.gate_live || input.gate_verdict == Some(GateVerdict::Green);
     // ROJO-NO-ES-CAIDO: a `lanzado` whose delivery the gate judged red is
     // a delivered dev awaiting rework, not a dead one. The red verdict
-    // already opened the PM's obligation; `Caido` ("lanzado sin dev")
+    // already opened its obligation; `Caido` ("lanzado sin dev")
     // would only misname it and send a second, wrong notice.
     if name == "lanzado" && (entregado_a_cola || input.gate_verdict == Some(GateVerdict::Red)) {
         return None;
@@ -371,7 +371,7 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     let sin_dev = name == "lanzado" && !input.session_alive;
     // DEV-VIDA-INTENTO point 4: a live `lanzado` is no longer kept forever;
     // past the per-attempt cap without signs of life it fails like a dead
-    // one, so its slot frees and the PM hears it.
+    // one, so its slot frees and the supervisor hears it.
     if name == "lanzado" && input.session_alive {
         return (input.now - started > input.attempt_cap_s)
             .then(|| cap_reason(input.attempt_cap_s));
@@ -455,10 +455,10 @@ pub fn started_of(entry: &Value, receipt: &Value) -> Option<f64> {
         .or_else(|| crate::reglas::epoch(entry.get("created")))
 }
 
-/// One notice to the PM for a swept receipt: names the receipt, its state and
+/// One notice for a swept receipt: names the receipt, its state and
 /// its reason.
 #[must_use]
-pub fn notice(ticket: &str, id: &str, state: &str, reason: &str) -> String {
+pub fn notice(ticket: &str, id: &str, state: &str, reason: &str, inbox: &Path) -> String {
     let plazo = if state == "lanzado" {
         DEAD_DEV_GRACE_S
     } else {
@@ -466,12 +466,13 @@ pub fn notice(ticket: &str, id: &str, state: &str, reason: &str) -> String {
     };
     format!(
         "[stuck] {ticket}: {id} stuck in {state} past {}s with no progress; discarded ({reason}). \
-         Relaunch with `relay inbox lanzar --ticket {ticket} --retry` if still wanted.",
-        plazo as u64
+         Relaunch with `relay inbox lanzar {} --ticket {ticket} --retry` if still wanted.",
+        plazo as u64,
+        inbox.display(),
     )
 }
 
-/// One `[encargo]` to the PM for a `lanzado` whose dev died with work on
+/// One `[encargo]` for a `lanzado` whose dev died with work on
 /// disk (DEV-MUERTO-PRONTO, DEV-INTERRUMPIDO-CAIDO): names the ticket, the
 /// pedido and the rescued path (directory and branch) so relaunching is one
 /// command. The receipt already moved to `Caido` by event; the mark
@@ -500,7 +501,7 @@ pub fn dead_dev_notice(
     )
 }
 
-/// One notice to the PM for a `lanzado` whose dead dev left a clean tree:
+/// One notice for a `lanzado` whose dead dev left a clean tree:
 /// the pedido is now `Caido` (status `sin_entrega`), and the usual sweep
 /// cleanup applies to its worktree. Like [`notice`], one per receipt (the
 /// `atascado:` reason keeps later sweeps silent through
@@ -598,7 +599,7 @@ mod pruebas {
     fn los_avisos_no_dictan_la_causa_del_pm() {
         let en = Path::new("/g/inbox");
         for texto in [
-            notice("T", "P", "lanzado", "atascado: lanzado 600s"),
+            notice("T", "P", "lanzado", "atascado: lanzado 600s", en),
             caido_notice("T", "P", "atascado: lanzado 600s", en),
             dead_dev_notice("T", "P", "/w", "dev/P", en),
         ] {

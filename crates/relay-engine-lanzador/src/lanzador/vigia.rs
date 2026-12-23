@@ -404,7 +404,7 @@ impl Vigia {
             let texto = "[reanudar] Tu turno quedó cerrado esperando un aviso y tu \
                  trabajo en segundo plano ya terminó. Lee la salida de ese trabajo \
                  y sigue: entrega con dev_worktree entregar o escribe [bloqueo] \
-                 a tu PM si falta algo.";
+                 al supervisor si falta algo.";
             if o.reanudar(texto) {
                 self.despertado_silencio = true;
                 self.herramienta_al_despertar = o.ultima_herramienta();
@@ -501,7 +501,7 @@ impl Vigia {
             "[reanudar] Tu turno terminó con trabajo en segundo plano vivo: {}. \
              No cierres el turno esperándolo: su resultado llega a esta sesión al \
              terminar. Si lo necesitas ahora, córrelo en primer plano. Cuando lo \
-             tengas, entrega con dev_worktree entregar o escribe [bloqueo] a tu PM.",
+             tengas, entrega con dev_worktree entregar o escribe [bloqueo] al supervisor.",
             comandos.join("; ")
         );
         if o.reanudar(&texto) {

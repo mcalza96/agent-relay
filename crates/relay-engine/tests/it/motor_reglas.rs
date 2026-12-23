@@ -289,9 +289,7 @@ fn seguimiento_recuerda_al_pm_y_luego_escala_al_po() {
     );
     assert_eq!(e.avisos.len(), 2);
     assert_eq!(e.avisos[1].0, "claude", "escala al PO");
-    assert!(e.avisos[1]
-        .2
-        .contains("sin acción del PM tras recordatorio"));
+    assert!(e.avisos[1].2.contains("sin acción tras recordatorio"));
     let (_, e) = correr(mundo(), uno("r1", Value::Null), ent, AHORA + 5.0 * TOPE, e);
     assert_eq!(e.avisos.len(), 2, "nunca se repite");
 }

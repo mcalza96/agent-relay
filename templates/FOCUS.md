@@ -5,7 +5,7 @@
 
 Read the anchor whole at the start of every session, after every compaction, and before every
 ticket, verdict, or closing plan. Every directive is the PO's words. The project file is
-shared by every PM; an epic file is written only by that epic's PM. See `references/focus-log.md`.
+shared by every epic; only the supervisor writes focus files. See `references/focus-log.md`.
 
 ## Objective
 
@@ -33,7 +33,7 @@ States: `active`, `paused`, `closed (YYYY-MM-DD)`. An epic's objective lives in 
 
 ## Open questions to the human
 
-- <contradiction or ambiguity the PM asked about; nothing changes until it is answered>
+- <contradiction or ambiguity the supervisor asked about; nothing changes until it is answered>
 
 ## Archived
 

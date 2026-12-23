@@ -26,7 +26,6 @@ epic; `references/focus-log.md`).
   `relay status alta <raíz> <ID> --titulo "..." --pm <buzón> [--depende "..."]`: it writes
   `pending` with today's date, rejects an ID that already has a row in any STATUS (or has no
   ticket file), and commits through `gestion.commitear` like `marcar`.
-- Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
   `pending`/`in progress`/`reported`/`closed` se derivan de los recibos y de `origin/main`; a mano
   `relay status marcar <raíz> TICKET` solo para `deferred`, `dropped` y `returned`.
@@ -116,10 +115,10 @@ Al relanzar, el recibo `delivered` del intento anterior pasa a `superseded` con
 queda en disco hasta que se retire; si su PR ya se mergeó, se cierra con `cerrar` como cualquier otra entrega.
 
 El supervisor encola devs con `relay inbox lanzar inbox/ --ticket CAL-n --prompt <ruta> --repo <aplicación>` en
-`inbox/.lanzar/`; el plugin del servicio los lanza con `opencode run --title "dev <ticket>"`.
-`inbox/.lanzar/log` guarda la trazabilidad (buzón, ticket, session, prompt); el título `dev <ticket>`
-permite a `relay medir` distinguir devs de otras sesiones. Tope: 10 devs en la máquina, sin tope por buzón
-(`[topes] devs_maquina`), en cola FIFO. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira inbox/.lanzar/log` (D-285). No toques `inbox/.lanzar/` a mano.
+`inbox/.lanzar/`; el motor los lanza en el harness del proyecto.
+`relay db pedido <pedido> --inbox inbox/` muestra la trazabilidad del pedido; el título `dev <ticket>`
+permite a `relay medir` distinguir devs de otras sesiones. Tope por máquina en `[topes] devs_maquina`,
+con cola FIFO. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes` con el pedido abierto (D-285). No toques `inbox/.lanzar/` a mano.
 
 ## Worktree temporal y cierre verificado
 

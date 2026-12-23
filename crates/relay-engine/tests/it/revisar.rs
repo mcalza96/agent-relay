@@ -34,7 +34,10 @@ fn sin_revision_no_bloquea_y_devuelve_vigente_si() {
     // test_devuelve_de_commit_anterior_no_bloquea_la_entrega_nueva.
     assert!(frenos(&[recibo("P-1", SHA, None)]).is_empty());
     let freno = frenos(&[recibo("P-1", SHA, Some(revision("devuelve", SHA)))]);
-    assert_eq!(freno, vec!["el PM devolvió el pedido P-1: faltó evidencia"]);
+    assert_eq!(
+        freno,
+        vec!["el supervisor devolvió el pedido P-1: faltó evidencia"]
+    );
     let vieja = recibo("P-1", SHA_NUEVO, Some(revision("devuelve", SHA)));
     assert!(frenos(&[vieja]).is_empty());
 }
@@ -81,7 +84,7 @@ fn solo_el_pm_dueno_o_el_po_revisan() {
     let err = autorizar("dev-1", Some("PM-x"), "PO", false, "P-1").unwrap_err();
     assert!(err.contains("no puede revisar"), "{err}");
     let err = autorizar("PM-otro", Some("PM-x"), "PO", true, "P-1").unwrap_err();
-    assert!(err.contains("no es el PM dueño de P-1"), "{err}");
+    assert!(err.contains("no es el dueño de P-1"), "{err}");
 }
 
 #[test]
@@ -184,7 +187,10 @@ fn frenos_sobre_nombra_pedido_y_motivo() {
          "revision": {"veredicto": "devuelve", "commit": SHA, "motivo": "m"}}),
         json!({"id": "P-2", "commit": SHA, "revision": {"veredicto": "ok", "commit": SHA}}),
     ]);
-    assert_eq!(salida, vec!["el PM devolvió el pedido P-1: m".to_string()]);
+    assert_eq!(
+        salida,
+        vec!["el supervisor devolvió el pedido P-1: m".to_string()]
+    );
 }
 
 #[test]

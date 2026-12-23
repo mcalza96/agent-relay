@@ -569,7 +569,7 @@ fn an_infra_interruption_notices_once() {
         .unwrap();
     assert_eq!(
         t,
-        "[aviso] interrumpido por infraestructura, reintentado: sin-resultados: junit vacío; sin firma ni devolución al PM"
+        "[aviso] interrumpido por infraestructura, reintentado: sin-resultados: junit vacío; sin firma ni devolución"
     );
     assert!(alarma_infra_interrumpida(&root, &fila, "otra", &entorno())
         .unwrap()

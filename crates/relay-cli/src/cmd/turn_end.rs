@@ -202,7 +202,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
 /// records (`.lanzar`, `.delivery`) never vote alone: a stale `.delivery`
 /// outlives the discard it shadows (DESCARTE-CIERRA-RECIBO), so a
 /// discarded request with a `lanzado` delivery still pushes. A `delivered` or
-/// `blocked` row waits on the PM, so it never counts as running work.
+/// `blocked` row waits on its owner, so it never counts as running work.
 /// COMPROMISO-DEV-VIVO: a `lanzado` row only counts while its session still
 /// runs (the same liveness the launcher and the motor use for
 /// `sin-dev-vivo`), and a queued launcher order only counts inside its

@@ -1,6 +1,6 @@
 //! `relay presupuesto <gestion> [--dias N] [--ahora RFC3339] [--json]`.
 //!
-//! Tokens per dev intento (p50/p95 delivered vs fallen) and per PM per day,
+//! Tokens per dev intento (p50/p95 delivered vs fallen) and per mailbox per day,
 //! read from the harness stores. Read-only: it writes nothing.
 #![forbid(unsafe_code)]
 

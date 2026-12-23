@@ -270,11 +270,10 @@ fn pasos(inbox: &Path, desde: i64, hasta: i64) -> Vec<FilaPaso> {
 // ── 1b. Tramos de PR ────────────────────────────────────────────────────
 
 /// Puntos del recorrido de una PR, en el orden en que el núcleo los registra:
-/// entrega del dev, revisión del PM (`ARevision`, el paso tipado que escribe
+/// entrega del dev, paso a revisión (`ARevision`, el paso tipado que escribe
 /// `registrar-pr`), registro de la PR (`PrAbierta`), firma del PO, encolado del
 /// drenador, inicio y fin de la corrida de merge del gate, y merge del motor.
 /// Cada tramo une dos consecutivos y queda vacío si falta cualquiera de los dos.
-/// `revisar ok` no deja evento propio: no se estima.
 const PUNTOS: [&str; 8] = [
     "entrega",
     "revisión",

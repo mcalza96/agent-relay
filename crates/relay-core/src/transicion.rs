@@ -71,9 +71,9 @@ pub enum Rechazo {
     #[error("transicion invalida: {evento} en estado {estado}")]
     TransicionInvalida { estado: String, evento: String },
     /// La cadena de intentos llego al tope de fallos (DEV-VIDA-INTENTO
-    /// punto 3): no se relanza solo; el PM decide con el aviso delante.
+    /// punto 3): no se relanza solo; el supervisor decide con el aviso delante.
     #[error(
-        "cortacircuito: el pedido acumula {fallos} intentos fallidos; no se relanza solo, el PM decide"
+        "cortacircuito: el pedido acumula {fallos} intentos fallidos; no se relanza solo, el supervisor decide"
     )]
     Cortacircuito { fallos: usize },
 }
@@ -197,7 +197,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             | Estado::Approved { .. }
             | Estado::EnColaMerge => pr::abrir_pr(p, *pr, head),
             // REUBICAR-TRAS-ROJO-MERGE: a PR returned by the merge gate whose
-            // head now conflicts with main is moved onto main by the PM
+            // head now conflicts with main is moved onto main by hand
             // (`reubicar`) and re-registered on the same PR with a new head;
             // the old signature falls. The table opens the door (same PR
             // only, `con_pr`); `reubicar` demands that the return came from
@@ -243,8 +243,8 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         Evento::EncoladaMerge { .. } => match p.estado() {
             Estado::Approved { .. } | Estado::EnColaMerge => pr::encolar(p),
             // MERGE-REENCOLAR-MISMO-HEAD: el rojo del gate de merge devuelve
-            // el pedido, pero el head sigue firmado y verde en entrega; el PM
-            // o el PO lo reencolan sobre el mismo head por el camino
+            // el pedido, pero el head sigue firmado y verde en entrega; el
+            // supervisor lo reencola sobre el mismo head por el camino
             // existente (`mergear --pr N`, o `revisar ok` de nuevo). La tabla
             // abre la puerta; las condiciones (mismo head firmado, entrega
             // verde, origen merge, actor y tope) las exige `encolar_merge`.
@@ -553,7 +553,7 @@ fn escalar(p: &Pedido, class: EscalationClass) -> Result<Transicion, Rechazo> {
 
 fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {
     // DEV-VIDA-INTENTO point 3: the third failed attempt opens the circuit;
-    // the PM decides from the notice instead of the system relaunching.
+    // the supervisor decides from the notice instead of the system relaunching.
     if p.fallos() >= TOPE_FALLOS {
         return Err(Rechazo::Cortacircuito { fallos: p.fallos() });
     }

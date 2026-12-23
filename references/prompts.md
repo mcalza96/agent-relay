@@ -56,7 +56,7 @@ prompt points to, the dev does not know it.
     a `## Criterios` section in the report: one row per point,
     `point | what implements it (file::symbol) | covering test (file::name)`, or
     `fuera: <reason>` for a point deliberately left out. `entregar` refuses a missing row or a
-    cited file/test that is not in the delivered commit. The supervisor signs with `revisar ok`
+    cited file/test that is not in the delivered commit. The supervisor signs with `aprobar`
     against that table: `fuera:` rows and cited tests first, before any other evidence.
 
 Template: `templates/PROMPT.md`.
@@ -81,7 +81,7 @@ En su lugar:
 
 1. Escribe el prompt del dev en `epic-*/prompts/<ticket>-dev.md` (como antes).
 2. Encola el pedido sin bloquearse: `relay inbox lanzar inbox/ --ticket CAL-n --prompt <ruta> --repo <aplicación>`.
-   Esto crea `inbox/.lanzar/<id>.json` y vuelve al instante con el id de la petición. Si el mismo ticket ya está en cola, tomado (`.claim`) o con dev vivo, `lanzar` rechaza el segundo pedido y dice `en cola, no reintentes, mira inbox/.lanzar/log` (candado D-285). No toques `inbox/.lanzar/` a mano (rm/mv/cp): deja que el lanzador lo gestione.
+   Esto crea `inbox/.lanzar/<id>.json` y vuelve al instante con el id de la petición. Si el mismo ticket ya está en cola, tomado (`.claim`) o con dev vivo, `lanzar` rechaza el segundo pedido y dice `en cola, no reintentes` con el pedido abierto (candado D-285). No toques `inbox/.lanzar/` a mano (rm/mv/cp): deja que el lanzador lo gestione.
 3. El lanzador del binario `relay` toma `inbox/.lanzar/` (al encolar y en cada pasada del motor)
    y arranca al dev en el harness del proyecto (`[roles.dev] harness` en `.agent-relay/proyecto.toml`),
    en un worktree temporal propio desde main que ya compila con la caché del proyecto. El supervisor no

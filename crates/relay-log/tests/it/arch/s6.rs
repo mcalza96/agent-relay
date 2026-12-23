@@ -17,13 +17,6 @@
 //! `relay-log` is either a reappearing reader/writer or a stale pointer, so
 //! this test is exact-equality like `arch_receipts.rs`: a new hit fails, and
 //! a drained allowlist entry fails too, so the list only shrinks.
-//!
-//! Allowlist (every entry is a known keep, not IO):
-//!
-//! 1. User-facing pointers, not reads: `encolar.rs` names `inbox/.lanzar/log`
-//!    in the "queue is busy, retry" message the dev sees. The path is frozen
-//!    but still inspectable; pointing the dev at a live command instead is a
-//!    message-polish ticket, not S6 scope.
 
 const PATTERNS: [&str; 4] = [
     "aprobaciones.jsonl",
@@ -32,12 +25,8 @@ const PATTERNS: [&str; 4] = [
     "join(\"log\")",
 ];
 
-/// Files with production-code hits today, grouped as in the module doc.
-/// Equality is exact: add nothing here without shrinking it elsewhere.
-const ALLOWLIST: &[&str] = &[
-    // 1. user-facing pointers (message text, never file IO).
-    "crates/relay-engine/src/lanzador/encolar.rs",
-];
+/// Files with production-code hits today: none.
+const ALLOWLIST: &[&str] = &[];
 
 #[test]
 fn no_new_retired_file_io_outside_relay_log() {

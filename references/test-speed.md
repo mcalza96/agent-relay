@@ -7,13 +7,8 @@ are a process tool, not a nicety.
 
 Test time must not grow with every bug. The rule is enforced in code, not in prose:
 
-- **Unit by default.** A unit test launches no real process (git, node, CLI). The guard in
-  `scripts/tests/__init__.py` fails a unit test the moment it tries. Only a class or method marked
-  `@integracion` (`scripts/tests/integracion.py`) may launch processes, and it should say which real
-  behavior it verifies (ancestry, merges, worktrees).
-- **Grandfathered list only shrinks.** The classes that already launched processes when the rule
-  arrived are in `scripts/tests/procesos_permitidos.txt`. When one is marked or moved to doubles,
-  delete its line and lower `TOPE_PERMITIDOS` in `test_protocolo_tests.py`. Never add a line.
+- **Unit by default.** A unit test launches no real process (git, node, CLI). A test that does is an
+  integration test, and says which real behavior it verifies (ancestry, merges, worktrees).
 - **Regression locks are born unit.** A new lock goes into its module's test file, with doubles,
   unless the bug lives in git's own behavior.
 - **Where each layer runs:**
