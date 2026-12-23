@@ -19,3 +19,5 @@ scripts/inbox/
 /.cargo/config.toml
 # MAPA-MCVIEW-ACTIVO: caché local de mcview.
 .mcview/
+# Local codegraph index.
+/.codegraph/
