@@ -4,10 +4,12 @@
 //!
 //! - No auto-repair: a stale row is rejected and the session re-registers
 //!   with `relay registrar --rol <rol>`.
-//! - Identity comes from `AGENT_RELAY_SESION` only.
+//! - Identity comes from [`resolver_sesion`]: the explicit option, then
+//!   `AGENT_RELAY_SESION`, then each adapter's declared session variables.
 //! - The liveness probe is the archived mark plus the one owner,
 //!   `relay_engine::reacciones::viveza_de` (through `sesion_viva_con`).
 
+use crate::args::{posicional, tomar};
 use relay_core::entorno::{Entorno, Sistema};
 use std::path::{Path, PathBuf};
 
@@ -39,6 +41,69 @@ pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<Pa
         }
     }
     Ok(relay_config::gestion_declarada(proyecto))
+}
+
+/// The adapters that declare a session variable who may be calling:
+/// the project's own first (a project-local declaration wins over the
+/// checkout's by name), then the tool checkout's (`raiz_repo`), then the
+/// installed skill's beside this binary. Union, deduplicated by name; a
+/// missing folder simply contributes nothing.
+pub(crate) fn adapters_de(proyecto: &Path) -> Vec<relay_engine_base::firmante::Adapter> {
+    let mut dirs: Vec<PathBuf> = vec![proyecto.join("adapters")];
+    if let Some(raiz) = relay_core::raiz::raiz_repo() {
+        dirs.push(raiz.join("adapters"));
+    }
+    if let Some(skill) = relay_core::entorno::exe_real().and_then(|exe| {
+        exe.parent()
+            .and_then(|bin| bin.parent())
+            .map(Path::to_path_buf)
+    }) {
+        dirs.push(skill.join("adapters"));
+    }
+    let mut salida: Vec<relay_engine_base::firmante::Adapter> = Vec::new();
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        for adapter in relay_engine_base::firmante::adapters(&dir) {
+            if !salida.iter().any(|a| a.nombre == adapter.nombre) {
+                salida.push(adapter);
+            }
+        }
+    }
+    salida
+}
+
+/// The session and harness of whoever calls: the explicit option first,
+/// then `AGENT_RELAY_SESION`, then the `variables_sesion` each adapter in
+/// `soportados` declares. The harness follows the same chain
+/// (`--harness`, `AGENT_RELAY_HARNESS`, the adapter that declared the
+/// session variable present). `None` when no session is recognizable:
+/// callers never invent one. The single resolver behind `registrar`,
+/// `verificar`, `quien` and `setup`.
+pub(crate) fn resolver_sesion(
+    sistema: &impl Entorno,
+    explicita: Option<&str>,
+    harness_explicito: Option<&str>,
+    soportados: &[relay_engine_base::firmante::Adapter],
+) -> Option<(String, Option<String>)> {
+    let limpia = |valor: Option<String>| {
+        valor
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string())
+    };
+    let del_adapter = soportados.iter().find_map(|adapter| {
+        adapter.variables_sesion.iter().find_map(|variable| {
+            limpia(sistema.var(variable)).map(|sid| (sid, adapter.nombre.clone()))
+        })
+    });
+    let sesion = limpia(explicita.map(str::to_string))
+        .or_else(|| limpia(sistema.var("AGENT_RELAY_SESION")))
+        .or_else(|| del_adapter.as_ref().map(|(sid, _)| sid.clone()))?;
+    let harness = limpia(harness_explicito.map(str::to_string))
+        .or_else(|| limpia(sistema.var("AGENT_RELAY_HARNESS")))
+        .or_else(|| del_adapter.map(|(_, nombre)| nombre));
+    Some((sesion, harness))
 }
 
 /// The three generated files, like `arbol_generado::ARCHIVOS_GENERADOS`.
@@ -235,7 +300,7 @@ fn rechazo(mensaje: &str) -> i32 {
 /// Gate over `args`; `sistema` is injected for tests.
 pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        eprintln!("uso: relay verificar [proyecto]");
+        eprintln!("uso: relay verificar [proyecto] [--sesion SID]");
         return 2;
     }
     match evaluar(args, sistema) {
@@ -260,10 +325,7 @@ pub(crate) fn evaluar_silencioso(args: &[String], sistema: &impl Entorno) -> Res
 }
 
 fn evaluar_con(args: &[String], sistema: &impl Entorno, anunciar: bool) -> Result<(), String> {
-    let partida = args
-        .first()
-        .filter(|a| !a.starts_with('-'))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    let partida = posicional(args, &["--sesion"]).map_or_else(|| PathBuf::from("."), PathBuf::from);
     let Some(arbol) = arbol_vigente(&partida) else {
         if anunciar {
             println!("OK: sesión registrada con `.agent-relay/` vigente");
@@ -300,13 +362,17 @@ fn evaluar_con(args: &[String], sistema: &impl Entorno, anunciar: bool) -> Resul
         }
         return Ok(());
     }
-    let sesion = sistema
-        .var("AGENT_RELAY_SESION")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let soportados = adapters_de(&arbol);
+    let sesion = resolver_sesion(
+        sistema,
+        tomar(args, "--sesion").as_deref(),
+        None,
+        &soportados,
+    )
+    .map(|(sesion, _)| sesion);
     let Some(sesion) = sesion else {
         return Err(format!(
-            "no session detected (declare AGENT_RELAY_SESION): {pasos}"
+            "no session detected (declare AGENT_RELAY_SESION or run inside your agent session): {pasos}"
         ));
     };
     let mias: Vec<&Fila> = filas
@@ -521,6 +587,27 @@ mod pruebas {
         let env = entorno(&db, "ses_ociosa");
         let arg = proyecto.path().to_string_lossy().into_owned();
         assert_eq!(ejecutar(&[arg], &env), 0);
+    }
+
+    /// SESION-PO-SE-DETECTA 1: with only an adapter's own session
+    /// variable set (no `AGENT_RELAY_SESION`), verificar recognizes the
+    /// registered session, whichever adapter declares the variable.
+    #[test]
+    fn verificar_reconoce_la_sesion_de_cada_adapter_sin_agent_relay_sesion() {
+        for variable in [
+            "CLAUDE_CODE_SESSION_ID",
+            "OPENCODE_SESSION_ID",
+            "GROK_SESSION_ID",
+            "FICTICIO_SESSION_ID",
+        ] {
+            let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_ociosa");
+            let env = falso(&[
+                (variable, "ses_ociosa"),
+                ("OPENCODE_DB", db.to_str().expect("utf8")),
+            ]);
+            let arg = proyecto.path().to_string_lossy().into_owned();
+            assert_eq!(ejecutar(&[arg], &env), 0, "{variable}");
+        }
     }
 
     /// The exception is only for an idle row that exists: a session the
