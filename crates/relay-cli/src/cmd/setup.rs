@@ -1562,12 +1562,11 @@ fn probar_modelo(
     let arranque = Arranque {
         binario: &binario,
         titulo: "relay setup --probar: model probe",
-        perfil: None,
-        expected: None,
         buzon: "",
         modelo,
         directorio: None,
         herramientas: &[],
+        ..Default::default()
     };
     let limite = limite_modelo(sistema);
     let mut argv = match adaptador.comando(&arranque) {
