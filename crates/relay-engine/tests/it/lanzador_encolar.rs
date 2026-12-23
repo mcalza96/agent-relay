@@ -893,3 +893,98 @@ fn si_la_anotacion_falla_no_queda_fila_tomable() {
         cola(&m.root, ".json")
     );
 }
+
+/// Stored-projection legacy spelling of `id` (`None` without a row).
+fn proyeccion_legacy(root: &Path, id: &str) -> Option<String> {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    relay_log::proyeccion::leer(&base, &pid)
+        .unwrap()
+        .map(|p| relay_log::proyectar_recibo::estado_legacy(p.estado()).to_string())
+}
+
+/// REWORK-NO-CAE-POR-REVISOR: a predecessor whose reviewer finished between
+/// the snapshot and its retirement — stored projection already
+/// `Descartado`, raw receipt still reading the pre-race state the snapshot
+/// armed the list with — counts as retired: the retry enqueues, exactly one
+/// queue row stands, and the new order is `Encolado` (never `Caido` nor
+/// `Escalated`). Without the tolerance the retirement write's refusal
+/// (`el recibo está en «descartado»`) sinks the published retry.
+#[test]
+fn un_predecesor_ya_final_al_retirar_no_hunde_el_rework() {
+    use relay_request::recibo_escritor::{actualizar, Cambio};
+    let m = mundo();
+    let rev = "REV-T-1--20261223--08ccc969baa4--inverso";
+    launched_alive(&m, rev);
+    // The reviewer finishes: the receipt is discarded for real — raw row
+    // and stored projection both land `Descartado`.
+    let mut datos = serde_json::Map::new();
+    datos.insert("motivo".into(), json!("revisión cerrada"));
+    actualizar(
+        &m.root,
+        rev,
+        &Cambio {
+            a: Some("descartado".into()),
+            datos,
+            ..Cambio::default()
+        },
+        "revisar-test",
+    )
+    .unwrap();
+    assert_eq!(
+        proyeccion_legacy(&m.root, rev).as_deref(),
+        Some("descartado"),
+        "el revisor terminó antes del retiro"
+    );
+    // The race snapshot: what the list-building and the retirement's first
+    // read saw before the discard landed — the raw row still reads the
+    // pre-race `lanzado` while the projection already stands final.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    base.execute(
+        "UPDATE recibos SET datos = json_replace(datos, '$.status', 'lanzado') \
+         WHERE json_extract(datos, '$.id') = ?1",
+        [rev],
+    )
+    .unwrap();
+    drop(base);
+
+    let p = m.prompt.to_str().unwrap();
+    let nuevo = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido)
+        .expect("un predecesor ya final cuenta como retirado");
+    assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
+    assert_eq!(fila(&m.root, &nuevo)["status"], "encolado");
+    assert_eq!(
+        proyeccion_legacy(&m.root, rev).as_deref(),
+        Some("descartado"),
+        "el predecesor queda Descartado, sin Caido ni Escalated"
+    );
+}
+
+/// REWORK-NO-CAE-POR-REVISOR (punto 3): a retirement failure whose
+/// predecessor is not final stays an error exactly as before — here the
+/// projected `Mergeado` (not terminal) refuses the `Devuelto` its delivery
+/// selects, and the launch fails instead of swallowing the refusal.
+#[test]
+fn un_fallo_distinto_al_retirar_sigue_siendo_error() {
+    let m = mundo();
+    let rev = "REV-T-1--20261223--08ccc969baa4--inverso";
+    launched_alive(&m, rev);
+    // Park the projection at `Mergeado`: delivered, so the retirement
+    // selects `superseded`, but `Devuelto` from `Mergeado` is invalid and
+    // `Mergeado` is not a final state.
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let maquina: relay_core::estado::Pedido = serde_json::from_value(json!({
+        "id": rev, "ticket": "T-1", "rama": format!("dev/{rev}"), "pr": null,
+        "intentos": [], "estado": "Mergeado",
+    }))
+    .unwrap();
+    let tx = base.transaction().unwrap();
+    relay_log::proyeccion::guardar(&tx, &maquina, "2026-12-22T00:00:00Z").unwrap();
+    tx.commit().unwrap();
+    drop(base);
+    assert_eq!(proyeccion_legacy(&m.root, rev).as_deref(), Some("mergeado"));
+
+    let p = m.prompt.to_str().unwrap();
+    let err = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap_err();
+    assert!(err.contains("failed"), "{err}");
+}
