@@ -596,13 +596,14 @@ fn punta_del_intento(root: &Path, ticket: &str, log: &[Value]) -> Option<String>
 /// The pre-enqueue checks that do not depend on the turn, with the
 /// launcher's own functions: the board verdict of
 /// [`crate::launch_check::rechazo_de_pedido`] (an open predecessor waits
-/// in the launcher; it does not refuse the enqueue) and the base checks
-/// of [`crate::lanzador::comprobar::Reales`] against the locally known
-/// `origin/main` (a generated entry not yet committed there refuses here
-/// instead of after the id was handed out). Without a resolvable
-/// `origin/main` the files check cannot judge and does not refuse, as
-/// the launch itself retries its preparation then. A retry that names
-/// the commit it resumes at checks its base at prepare instead.
+/// in the launcher; it does not refuse the enqueue) and, only for a new
+/// request, the base checks of [`crate::lanzador::comprobar::Reales`]
+/// against fresh `origin/main` (`main_fresco`, as the launcher does: a
+/// generated entry not yet committed there refuses here instead of
+/// after the id was handed out). A failed fetch cannot judge and does
+/// not refuse, as the launch itself retries its preparation then. A
+/// retry or rework may run over the previous branch instead of `main`,
+/// so its files check stays with the launcher's `prepare`.
 pub fn comprobar_previo(q: &Pedido) -> Result<(), String> {
     // The retry-cause gate first, as in `encolar`: its refusal is the
     // exact usage, ahead of every validation below.
@@ -619,21 +620,13 @@ pub fn comprobar_previo(q: &Pedido) -> Result<(), String> {
             }
         }
     }
-    if q.retry_sha.is_none_or(|s| s.is_empty()) {
-        let main = relay_git::arbol::Git::correr(
-            &relay_git::arbol::GitCli,
-            &project,
-            &["rev-parse", "refs/remotes/origin/main^{commit}"],
-        )
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-        if let Some(main) = main {
-            use crate::lanzador::preparar::Comprobaciones;
-            let reales = crate::lanzador::comprobar::Reales {
-                root: &root,
-                git: &relay_git::arbol::GitCli,
-            };
+    if !retry {
+        use crate::lanzador::preparar::Comprobaciones;
+        let reales = crate::lanzador::comprobar::Reales {
+            root: &root,
+            git: &relay_git::arbol::GitCli,
+        };
+        if let Ok(main) = reales.main_fresco(&project) {
             reales.validar_base(&project, &main, &main)?;
         }
     }

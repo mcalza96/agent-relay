@@ -249,21 +249,27 @@ impl MundoLanzar {
     }
 
     fn encolar_synth2(&self) -> (i32, String, String) {
+        self.encolar_con(&[])
+    }
+
+    fn encolar_con(&self, extra: &[&str]) -> (i32, String, String) {
         let project = self.project();
+        let mut args = vec![
+            "inbox",
+            "lanzar",
+            self.root.to_str().expect("root"),
+            "--ticket",
+            "SYNTH-2",
+            "--prompt",
+            self.prompt.to_str().expect("prompt"),
+            "--repo",
+            project.to_str().expect("project"),
+        ];
+        args.extend_from_slice(extra);
         let out = relay_core::testkit::bin::relay!()
             .env("AGENT_RELAY_SKILL", &self.skill)
             .env_remove("AGENT_RELAY_SELF_HOSTED")
-            .args([
-                "inbox",
-                "lanzar",
-                self.root.to_str().expect("root"),
-                "--ticket",
-                "SYNTH-2",
-                "--prompt",
-                self.prompt.to_str().expect("prompt"),
-                "--repo",
-                project.to_str().expect("project"),
-            ])
+            .args(&args)
             .output()
             .expect("relay runs");
         (
@@ -347,4 +353,49 @@ fn lanzar_sin_fila_del_tablero_falla_y_no_encola() {
         "no encola nada: {:?}",
         m.encolados()
     );
+}
+
+/// El archivo ya está en el `main` remoto pero la referencia local
+/// `origin/main` está atrasada: el pre-chequeo refresca con
+/// `main_fresco` (como el lanzador) y `inbox lanzar` encola.
+#[test]
+fn lanzar_con_el_generado_en_el_main_remoto_y_la_ref_local_atrasada_encola() {
+    let mut m = MundoLanzar::nuevo();
+    m.repo.write(SIN_SUBIR, &m.guard_contenido).expect("guard");
+    m.repo.commit("guard commiteado").expect("commit");
+    m.repo
+        .git(&["push", "-q", "origin", "main"])
+        .expect("push a origin");
+    let previa = m.repo.git(&["rev-parse", "HEAD^"]).expect("previa");
+    m.repo
+        .git(&["update-ref", "refs/remotes/origin/main", previa.trim()])
+        .expect("ref local atrasada");
+
+    let (code, out, err) = m.encolar_synth2();
+    assert_eq!(code, 0, "lanzar encola: stdout={out} stderr={err}");
+    assert!(out.contains("SYNTH-2--"), "devuelve el id encolado:\n{out}");
+}
+
+/// Un `--retry` puede correr sobre la rama anterior, no sobre `main`:
+/// con el archivo solo en esa rama, el pre-chequeo no lo juzga contra
+/// `main` (queda para el lanzador) y `inbox lanzar` encola.
+#[test]
+fn lanzar_retry_con_el_generado_solo_en_la_rama_heredada_encola() {
+    let mut m = MundoLanzar::nuevo();
+    m.repo
+        .git(&["checkout", "-q", "-b", "rama-synth-2"])
+        .expect("rama heredada");
+    m.repo
+        .write(SIN_SUBIR, &m.guard_contenido)
+        .expect("guard en la rama");
+    m.repo
+        .commit("guard en la rama")
+        .expect("commit en la rama");
+    m.repo
+        .git(&["checkout", "-q", "main"])
+        .expect("vuelta a main");
+
+    let (code, out, err) = m.encolar_con(&["--retry", "--causa", "bug-flujo"]);
+    assert_eq!(code, 0, "el retry encola: stdout={out} stderr={err}");
+    assert!(out.contains("SYNTH-2--"), "devuelve el id encolado:\n{out}");
 }
