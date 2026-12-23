@@ -215,7 +215,7 @@ fn install_happy_path_publishes_the_new_binary_atomically() {
 fn install_mid_failure_leaves_no_half_binary() {
     let tmp = skill_dir();
     let skill = tmp.path();
-    let destino = skill.join("bin").join("relay");
+    let destino = relay_core::fs::ruta_programa_instalado(skill);
     std::fs::create_dir_all(destino.parent().expect("parent")).expect("bin dir");
     std::fs::write(&destino, "viejo-binario").expect("old binary");
     // The build output never arrives: the copy fails before any rename.
