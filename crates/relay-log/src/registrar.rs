@@ -350,10 +350,7 @@ pub fn registrar(
     // left the row on its old status and the reconciler re-decided that
     // receipt every pass (2026-12-16, mcview: `Descartado` events over
     // `sin_entrega` rows).
-    // DEVOLUCION-ANULADA restates it too: the queued rework row goes back
-    // to the PR it had (`registrado`, `.delivery`), leaving the queue.
     if matches!(transicion.nuevo_pedido().estado(), Estado::Descartado)
-        || matches!(evento, Evento::DevolucionAnulada { .. })
         || matches!(vigente.estado(), Estado::Devuelto)
             && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
     {

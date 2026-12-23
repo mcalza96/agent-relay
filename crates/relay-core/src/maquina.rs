@@ -249,14 +249,6 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             actor: actor.clone(),
             en: en.clone(),
         },
-        Evento::DevolucionAnulada {
-            pedido: pedido.clone(),
-            intento: intento.clone(),
-            head: head.clone(),
-            motivo: "anulada".to_string(),
-            actor: actor.clone(),
-            en: en.clone(),
-        },
         Evento::CierreHistorico {
             pedido: pedido.clone(),
             estado: Estado::Devuelto,

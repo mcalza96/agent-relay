@@ -24,7 +24,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 - Escalated
 - Descartado
 
-## Events (18)
+## Events (17)
 
 - Lanzado
 - Arrancado
@@ -41,7 +41,6 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 - Descartado
 - Escalated
 - Reintentado
-- DevolucionAnulada
 - CierreHistorico
 - GateTerminado
 
@@ -49,23 +48,23 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 
 `x` means the motor accepts the event in that state; `-` means it rejects it.
 
-| state | Lanzado | Arrancado | Entregado | ARevision | PrAbierta | Approved | EncoladaMerge | Mergeada | Cerrado | Detenido | Caido | Devuelto | Descartado | Escalated | Reintentado | DevolucionAnulada | CierreHistorico | GateTerminado |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - | - | - | - |
-| Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | - | - | x | - |
-| Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | - | - | x | - |
-| Entregado | - | x | x | x | - | x | - | - | x | x | x | x | x | - | - | - | x | - |
-| EnRevision | - | - | - | - | x | x | - | - | x | x | - | x | x | - | - | - | x | - |
-| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | x | - | - | x | - |
-| Approved | - | - | - | - | x | x | x | - | x | - | - | x | x | - | - | - | x | - |
-| EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | - | - | x | x |
-| Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | - | - | x | x |
-| Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - | - | - | - |
-| Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | - | x | - | x | - |
-| Caido | - | - | x | - | - | - | - | - | - | - | - | - | x | x | x | - | x | - |
-| Devuelto | - | - | - | - | x | - | x | x | - | - | - | - | x | x | x | - | - | - |
-| Escalated | - | - | - | - | - | x | - | - | - | - | - | x | x | - | - | - | x | - |
-| Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
+| state | Lanzado | Arrancado | Entregado | ARevision | PrAbierta | Approved | EncoladaMerge | Mergeada | Cerrado | Detenido | Caido | Devuelto | Descartado | Escalated | Reintentado | CierreHistorico | GateTerminado |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - | - | - |
+| Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | - | x | - |
+| Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | - | x | - |
+| Entregado | - | x | x | x | - | x | - | - | x | x | x | x | x | - | - | x | - |
+| EnRevision | - | - | - | - | x | x | - | - | x | x | - | x | x | - | - | x | - |
+| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | x | - | x | - |
+| Approved | - | - | - | - | x | x | x | - | x | - | - | x | x | - | - | x | - |
+| EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | - | x | x |
+| Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | - | x | x |
+| Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - | - | - |
+| Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | - | x | x | - |
+| Caido | - | - | x | - | - | - | - | - | - | - | - | - | x | x | x | x | - |
+| Devuelto | - | - | - | - | x | - | x | x | - | - | - | - | x | x | x | - | - |
+| Escalated | - | - | - | - | - | x | - | - | - | - | - | x | x | - | - | x | - |
+| Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 
 ## Red gate
 
