@@ -85,7 +85,23 @@ Each application declares itself in two files under `.agent-relay/`:
 | File | Versioned | Holds |
 |---|---|---|
 | `proyecto.toml` | yes, commit it | everything the flow reads: `gate`, `[roles.*]` (e.g. `[roles.dev] harness = "opencode"`), `[resources.cache]`, `[resources.heavy]`, `[topes]` |
-| `local.toml` | no | only this machine's install data (paths, the owner's mailbox) |
+| `local.toml` | no | this machine's install data (paths, the owner's mailbox) and the machine keys below |
+
+`local.toml` wins over `proyecto.toml` for these keys only; any other key that `proyecto.toml` also
+declares is ignored with a warning (`relay generar` refuses it):
+
+- `[roles.<role>]` `harness`, `modelo`, `superficie`; `modelo_claude`
+- `[entorno_dev]` `CARGO_BUILD_JOBS`
+- `[resources.cache]` `dir` and `env` (per variable; never `PATH`, `HOME` or `GATE_*`)
+- `[estado]` `piloto`
+- `[topes]` `reglas_entrega_s`
+- `[gate_entorno]` `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`: the gate children's caps; only
+  `local.toml` may carry this table
+
+Only the main checkout needs the file: its worktrees, the delivery gate and the merge gate read these
+keys from there, per project. Gate phases, JUnit, signature, rules and gate caps come from the commit.
+A variable written inside a gate phase still wins there. With no value
+anywhere, the tool's default applies.
 
 A role or a cache declared only in `local.toml` is invisible to the generated tree and to other
 machines. After editing `proyecto.toml`, run `relay generar <app>` and commit `proyecto.toml`

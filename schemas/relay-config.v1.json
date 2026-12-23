@@ -5,8 +5,11 @@
       "description": "`[resources.cache]`: one shared compiled-dependency cache per project.\n\nThe project declares the cache directory and the environment every\nprocess of the project runs with. The core only creates `dir`, expands\n`{dir}` in the values and injects the result; it never shares outputs.",
       "properties": {
         "dir": {
-          "description": "Cache directory; a leading `~` expands to the home directory.",
-          "type": "string"
+          "description": "Cache directory; a leading `~` expands to the home directory. A\nproject may leave it to each machine's `local.toml`: without any the\ncache fails open (no env, one warning).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "env": {
           "additionalProperties": {
@@ -37,9 +40,6 @@
           ]
         }
       },
-      "required": [
-        "dir"
-      ],
       "type": "object"
     },
     "CompromisoCfg": {
@@ -258,6 +258,25 @@
       "required": [
         "dueno"
       ],
+      "type": "object"
+    },
+    "GateEntornoCfg": {
+      "additionalProperties": false,
+      "description": "`[gate_entorno]`: resource caps of the gate children on this machine.\nOnly `local.toml` may carry it, and only with these variables.",
+      "properties": {
+        "CARGO_BUILD_JOBS": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "NEXTEST_TEST_THREADS": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "GateTestsCfg": {
@@ -599,6 +618,17 @@
               "type": "null"
             }
           ]
+        },
+        "gate_entorno": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GateEntornoCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[gate_entorno]` of this machine's `local.toml`: resource caps of the\ngate children, over what the project declares for them."
         },
         "gate_entrega": {
           "anyOf": [
