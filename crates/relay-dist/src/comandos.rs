@@ -73,7 +73,6 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "sesiones", uso: "session registry (native): show <inbox> [--json]", grupo: Grupo::Interno },
     Comando { nombre: "wake", uso: "manual wake (native): <inbox> <buzon> | --pm", grupo: Grupo::Diario },
     Comando { nombre: "skill_al_dia", uso: "installed skill freshness (native): <buzon> [--forzar]", grupo: Grupo::Diario },
-    Comando { nombre: "archivar", uso: "archive (native)", grupo: Grupo::Interno },
     Comando { nombre: "away", uso: "away mode (native)", grupo: Grupo::Diario },
     Comando { nombre: "borde", uso: "inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]", grupo: Grupo::Interno },
     Comando { nombre: "build", uso: "dist alias (native)", grupo: Grupo::Diario },

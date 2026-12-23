@@ -367,8 +367,8 @@ pub fn retomar_vencidos(
     vencidos
 }
 
-/// Tail window for the last-wake scan: the log grows unbounded, the decision
-/// cost stays constant.
+/// Tail window for the last-wake scan: the decision cost stays constant
+/// whatever the log size.
 pub const COLA_BYTES: usize = 256 * 1024;
 
 /// `<root>/.wakes.log`.
@@ -377,7 +377,7 @@ pub fn ruta_log(root: &Path) -> PathBuf {
     root.join(".wakes.log")
 }
 
-/// Append one decision line, under an exclusive lock.
+/// Append one decision line, rotating the log when due.
 pub fn registrar(
     root: &Path,
     pm: &str,
@@ -385,14 +385,11 @@ pub fn registrar(
     ahora: f64,
     desplazamiento_s: i64,
 ) -> std::io::Result<()> {
-    use std::io::{Seek, SeekFrom, Write};
-    // Read+write (an append-only handle cannot lock on Windows), then
-    // seek to the end so the line still appends.
-    let mut archivo = relay_core::fs::lock_path(&ruta_log(root))?;
-    archivo.seek(SeekFrom::End(0))?;
-    let salida = writeln!(archivo, "{} {pm} {que}", estampa(ahora, desplazamiento_s));
-    relay_core::fs::release(&archivo)?;
-    salida
+    relay_core::rotation::append_line(
+        &ruta_log(root),
+        &format!("{} {pm} {que}", estampa(ahora, desplazamiento_s)),
+        &relay_core::rotation::MAILBOX_LOG,
+    )
 }
 
 /// `2026-12-06 14:11 -0300` from epoch seconds and a zone offset in seconds.
@@ -473,12 +470,8 @@ pub fn cola_log(contenido: &[u8]) -> &[u8] {
     &contenido[inicio.min(contenido.len())..]
 }
 
-/// Raw log bytes (`[]` when the mailbox never woke).
-fn leer_bytes_log(root: &Path) -> Vec<u8> {
-    std::fs::read(ruta_log(root)).unwrap_or_default()
-}
-
-/// Whole log text (`""` when the mailbox never woke).
+/// Whole log text, rotated generation included (`""` when the mailbox
+/// never woke).
 pub fn leer_log(root: &Path) -> String {
-    String::from_utf8_lossy(&leer_bytes_log(root)).into_owned()
+    relay_core::rotation::read_all(&ruta_log(root))
 }

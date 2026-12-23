@@ -24,6 +24,9 @@ pub enum Puerta {
     /// No verdict, by infrastructure (timeout, no results, git, the event
     /// store): F is not pushed and the PR is not returned.
     Tope(String),
+    /// The merge veto withdrew a row of F between two phases, with the
+    /// veto's own reason: no verdict, and the row is not retried.
+    Retirada(String),
 }
 
 /// How the chain ended.
@@ -90,7 +93,7 @@ pub trait Mundo {
     /// `fila <id> retirada: …` reason withdraws the row without merging.
     /// It is read before spending a gate and again just before the push,
     /// so a return recorded before the turn never runs the suite and one
-    /// arriving during the gate still stops the push. A read failure must
+    /// arriving during the last phase still stops the push. A read failure must
     /// surface as `Some`: fail closed. `None` merges.
     fn veto(&self) -> Option<String>;
     /// Write these fields into the queue row of the chain, if any.
@@ -177,6 +180,7 @@ pub fn fusionar(
                 }
                 Puerta::Rojo(detalle) => return Ok(Fin::Rojo(detalle)),
                 Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
+                Puerta::Retirada(detalle) => return Err(ChainError::Replaced(detalle)),
             }
         }
         if let Some(e) = head_cambiado(m, p.head, n) {
@@ -235,7 +239,7 @@ fn arbol_de(git: &dyn Git, project: &Path, rev: &str) -> Option<String> {
 /// What the result means is [`relay_gate::delivery::Verdict`]'s, the same
 /// reading the delivery lane uses.
 pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
-    use relay_gate::delivery::{full, FullRequest, Verdict};
+    use relay_gate::delivery::{full_con_retiro, FullRequest, Verdict};
     let req = FullRequest {
         project: g.project.to_path_buf(),
         gestion: g.gestion.to_path_buf(),
@@ -253,10 +257,21 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
     };
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
-    let (outcome, row) = match full(&req, &cli, g.tool) {
+    let retiro = std::cell::RefCell::new(None);
+    let retirada = || {
+        let detalle = (g.retirada)();
+        retiro.borrow_mut().clone_from(&detalle);
+        detalle
+    };
+    let (outcome, row) = match full_con_retiro(&req, &cli, g.tool, &retirada) {
         Ok(report) => (Ok(report.outcome), report.row),
         Err(e) => (Err(e), serde_json::Map::new()),
     };
+    // Kept apart from the outcome: a cut run whose book row could not be
+    // written is still a withdrawal, not infrastructure to retry.
+    if let Some(detalle) = retiro.take() {
+        return Puerta::Retirada(detalle);
+    }
     match Verdict::of(outcome) {
         Verdict::Green => {
             // A green F ends an inherited-red commitment only with this
@@ -428,6 +443,9 @@ pub struct PuertaMerge<'a> {
     pub lote: Option<relay_gate::delivery::Lote>,
     /// Queue wait in seconds the book row carries (0.0 outside the queue).
     pub espera_s: f64,
+    /// Asked before every phase: `Some` with the veto's reason ends the
+    /// gate there (`merge_veto::veto_firme`).
+    pub retirada: &'a dyn Fn() -> Option<String>,
 }
 
 #[cfg(test)]
@@ -457,6 +475,7 @@ mod tests {
             candados_ok: None,
             lote: None,
             espera_s: 0.0,
+            retirada: &|| None,
         };
         sync_inherited_reds(&g, BASE, &[TEST.into()], &[TEST.into()], &[], false, true);
         // `ruta_db` takes the inbox root: the commitment must land in

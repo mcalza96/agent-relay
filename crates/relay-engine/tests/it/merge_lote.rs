@@ -98,7 +98,14 @@ impl Falso {
 }
 
 impl MundoLote for Falso {
-    fn puerta(&self, _numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
+    fn puerta(
+        &self,
+        _numero: u64,
+        fusion: &str,
+        base: &str,
+        origen: &str,
+        _: &[(u64, &str)],
+    ) -> Puerta {
         *self.llamadas.borrow_mut() += 1;
         self.bases.borrow_mut().push(base.to_string());
         self.origenes.borrow_mut().push(origen.to_string());
@@ -283,8 +290,15 @@ fn a_vetoed_member_is_withdrawn_and_the_next_is_gated_over_main() {
 fn a_batch_without_a_green_gate_pushes_nothing_and_returns_nobody() {
     struct Fixed(Falso, fn(String) -> Puerta);
     impl MundoLote for Fixed {
-        fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
-            let _ = self.0.puerta(numero, fusion, base, origen);
+        fn puerta(
+            &self,
+            numero: u64,
+            fusion: &str,
+            base: &str,
+            origen: &str,
+            vivos: &[(u64, &str)],
+        ) -> Puerta {
+            let _ = self.0.puerta(numero, fusion, base, origen, vivos);
             (self.1)("FAIL: b\nmore".to_string())
         }
         fn head_actual(&self, _: u64) -> Option<String> {

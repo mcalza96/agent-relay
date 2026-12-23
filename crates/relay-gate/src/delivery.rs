@@ -229,6 +229,10 @@ pub const EMPTY_SELECTION: &str = "seleccion-vacia";
 /// the queue does not retry it (`cola_reintento` reads this motive).
 pub const PR_MERGEADA: &str = "pr-mergeada";
 
+/// Motive of a full run aborted because its merge row was withdrawn
+/// mid-run: infrastructure, never a verdict.
+pub const FILA_RETIRADA: &str = "fila-retirada";
+
 /// Detail of a run aborted at a phase boundary because PR `pr` is no
 /// longer open: names the PR, like every other gate refusal.
 #[must_use]
@@ -643,9 +647,9 @@ pub fn run_phases(
 
 /// [`run_phases`] with a cutoff asked before every phase, never inside
 /// one: `antes_de_fase` answers `Some(detail)` to abort the run there
-/// with that detail in [`PhasesRun::cancelled`] (GATE-CANCELA-MERGEADA:
-/// the full gate asks it whether its PR is still open). `None` runs the
-/// phase. A run with no phases never asks.
+/// with that detail in [`PhasesRun::cancelled`] (the full gate asks it
+/// whether its PR is still open and its merge row still stands). `None`
+/// runs the phase. A run with no phases never asks.
 #[allow(clippy::too_many_arguments)]
 pub fn run_phases_con_corte(
     phases: &[String],
@@ -1342,9 +1346,9 @@ fn classify(
     incremental: bool,
 ) -> (&'static str, Outcome, Value) {
     if let Some(detalle) = &run.cancelled {
-        // Aborted at a phase boundary because its PR is gone: infra like
-        // a timeout (a book `tope`, never a verdict); the row motive
-        // names it (`pr-mergeada`) and the queue does not retry it.
+        // Aborted at a phase boundary because its PR is gone or its row
+        // was withdrawn: infra like a timeout (a book `tope`, never a
+        // verdict); the row motive names which and nothing retries it.
         return (
             "tope",
             Outcome::Timeout {
@@ -2222,6 +2226,7 @@ pub fn inherit_red_phase(
     summary: Option<&Summary>,
     base: Option<&str>,
     git: &dyn relay_git::arbol::Git,
+    corte: &dyn Fn() -> Option<String>,
 ) -> Result<Option<String>, Error> {
     let Some(base) = base.filter(|b| !b.is_empty()) else {
         return Ok(None);
@@ -2276,7 +2281,7 @@ pub fn inherit_red_phase(
         run.signaled = false;
         return Ok(Some(phase));
     }
-    let after = crate::tree::run(
+    let after = crate::tree::run_con_corte(
         &crate::tree::Setup {
             phases: rest.to_vec(),
             junit: Vec::new(),
@@ -2285,12 +2290,14 @@ pub fn inherit_red_phase(
         },
         git,
         true,
+        corte,
     )?;
     run.output.push_str(&after.run.output);
     run.timings.extend(after.run.timings);
     run.code = after.run.code;
     run.timed_out = after.run.timed_out;
     run.signaled = after.run.signaled;
+    run.cancelled = after.run.cancelled;
     Ok(Some(phase))
 }
 
@@ -2302,6 +2309,18 @@ pub fn full(
     req: &FullRequest,
     git: &dyn relay_git::arbol::Git,
     tool: &Path,
+) -> Result<Report, Error> {
+    full_con_retiro(req, git, tool, &|| None)
+}
+
+/// [`full`] for a merge row: `retirada` is asked before every phase, once
+/// the slot is held, and `Some(detail)` ends the run there without a verdict
+/// ([`FILA_RETIRADA`]). The caller owns the rule; this crate knows no orders.
+pub fn full_con_retiro(
+    req: &FullRequest,
+    git: &dyn relay_git::arbol::Git,
+    tool: &Path,
+    retirada: &dyn Fn() -> Option<String>,
 ) -> Result<Report, Error> {
     let tip = git
         .correr(
@@ -2534,6 +2553,9 @@ pub fn full(
         disco: req.disco,
     };
     let started = std::time::Instant::now();
+    // GATE-CANCELA-MERGEADA: before each phase the run asks whether the PR
+    // it judges is still open and its row still stands.
+    let corte = || crate::tree::corte_pr(&req.project, req.pr).or_else(retirada);
     let crate::tree::Ran {
         mut run,
         summary,
@@ -2542,17 +2564,22 @@ pub fn full(
         warnings: warnings_run,
         seeded,
     } = if in_place {
-        // GATE-CANCELA-MERGEADA: before each phase the run asks whether
-        // the PR it judges is still open; merged or closed aborts there.
-        crate::tree::in_place_con_pr(&setup, true, req.pr)?
+        crate::tree::in_place_con_corte(&setup, true, &corte)?
     } else {
-        crate::tree::run_con_pr(&setup, git, true, req.pr)?
+        crate::tree::run_con_corte(&setup, git, true, &corte)?
     };
     let inherited = if in_place {
         None
     } else {
         let base = gate_base.clone().or(padre);
-        inherit_red_phase(&setup, &mut run, summary.as_ref(), base.as_deref(), git)?
+        inherit_red_phase(
+            &setup,
+            &mut run,
+            summary.as_ref(),
+            base.as_deref(),
+            git,
+            &corte,
+        )?
     };
     let warnings: Vec<String> = maquina.warnings.into_iter().chain(warnings_run).collect();
     for warning in &warnings {
@@ -2608,8 +2635,13 @@ pub fn full(
     }
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
-    } else if run.cancelled.is_some() {
-        row.insert("motivo".to_string(), Value::from(PR_MERGEADA));
+    } else if let Some(detalle) = &run.cancelled {
+        let motivo = if detalle.starts_with(PR_MERGEADA) {
+            PR_MERGEADA
+        } else {
+            FILA_RETIRADA
+        };
+        row.insert("motivo".to_string(), Value::from(motivo));
     }
     // SLOT-WAIT: the queue wait plus every heavy slot this run waited for,
     // so the panel and the metrics show the gate time lost to slots.

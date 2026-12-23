@@ -50,7 +50,6 @@ fn corre(nombre: &str, args: &[&str], tmp: &Path) -> (i32, String, String) {
 /// Every name the Python baseline knew, `motor` included.
 fn comandos() -> Vec<&'static str> {
     vec![
-        "archivar",
         "away",
         "barrido",
         "barrido_maquina",
@@ -102,7 +101,6 @@ fn codigos_de_help_no_cambian() {
     // `--help` never executes and always exits 0 (single dispatch);
     // only the removed names keep the clap error code 2.
     insta::assert_snapshot!(texto, @"
-    archivar 0
     away 0
     barrido 2
     barrido_maquina 2

@@ -23,8 +23,8 @@ pub fn devoluciones(root: &Path, sha: &str, ahora_epoch: f64) -> Vec<(String, St
         return Vec::new();
     }
     let vivo_min = relay_engine::avisos_real::config_de(root).topes.pm_vivo_min;
-    let wakes = std::fs::read(root.join(".wakes.log")).unwrap_or_default();
-    let cola = relay_engine_servicio::despertar::cola_log(&wakes);
+    let wakes = relay_engine_servicio::despertar::leer_log(root);
+    let cola = relay_engine_servicio::despertar::cola_log(wakes.as_bytes());
     let mut salida = Vec::new();
     for (pid, datos) in recibos_de(root) {
         let toca = datos.get("pr_head").and_then(|v| v.as_str()) == Some(sha)

@@ -18,7 +18,6 @@ pub mod ancla_check;
 pub mod ancla_mapa;
 /// Resolución de rutas y config del foco (RUST-ANCLA).
 pub mod ancla_ruta;
-pub mod archivar;
 pub mod derivar;
 pub mod escribir;
 pub mod filas;

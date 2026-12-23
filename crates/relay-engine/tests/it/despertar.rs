@@ -331,6 +331,30 @@ fn log_ids_ultimo_y_registro() {
     );
 }
 
+/// The wake that trips the size cap rotates the log; the ids announced
+/// before it still count, so nobody is woken twice for one message.
+#[test]
+fn a_rotated_log_still_answers_what_was_announced() {
+    let casa = tempdir();
+    let root = casa.path();
+    let log = relay_engine_servicio::despertar::ruta_log(root);
+    let mut old = vec![b'x'; relay_core::rotation::MAILBOX_LOG.max_bytes as usize];
+    old.extend_from_slice(b"\n2026-12-06 14:11 +0000 PM-x woke ses-1 for M-1\n");
+    std::fs::write(&log, old).expect("old log");
+    registrar(root, "PM-x", "busy: ses-1", 1_100.0, 0).expect("log");
+    let live = std::fs::read_to_string(&log).expect("live");
+    assert_eq!(live.lines().count(), 1, "{live}");
+    let text = leer_log(root);
+    assert_eq!(
+        ids_anunciados(&text, "PM-x", "ses-1"),
+        HashSet::from(["M-1".to_string()])
+    );
+    assert_eq!(
+        ultimo_despertar(cola_log(text.as_bytes()), "PM-x"),
+        parsear_estampa("2026-12-06 14:11 +0000")
+    );
+}
+
 // Quota: the nucleus decides, the mailbox file and the send stay out.
 #[test]
 fn cuota_atender_crea_una_sola_marca_y_avisa() {

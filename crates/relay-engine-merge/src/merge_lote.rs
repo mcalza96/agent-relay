@@ -14,7 +14,9 @@
 //!   one that lands.
 //! - **Red, or no verdict** ([`Puerta::Rojo`], [`Puerta::Tope`]): nothing is
 //!   pushed, no PR is returned, the batch ends in an error and the caller
-//!   takes the single path, where each PR proves alone. When a single PR
+//!   takes the single path, where each PR proves alone. A member withdrawn
+//!   between two phases ([`Puerta::Retirada`]) ends the batch the same way:
+//!   Fn carries its commits and could no longer be pushed. When a single PR
 //!   survived the chain, its red is its own and closes it here.
 //!
 //! No second implementation: the chain reuses `fusion`, the row runner's
@@ -27,8 +29,8 @@
 //! member is withdrawn with its `fila <id> retirada: …` reason, builds no
 //! F and gates nothing, so the members behind it are tested over the base
 //! (main), never over the withdrawn member. The veto is asked again per
-//! surviving member just before the push, covering a return that arrives
-//! during the gate.
+//! surviving member between the phases of the gate and just before the push,
+//! covering a return that arrives during the gate.
 
 use relay_core::texto::primera_linea;
 use relay_git::arbol::Git;
@@ -59,8 +61,16 @@ pub struct Miembro<'a> {
 pub trait MundoLote {
     /// Gate Fi (the fusion over `base` that completes `numero`'s PR).
     /// `origen` is the main the batch was built from: the gate selects its
-    /// tests and checks the gate keys over `origen..fusion`.
-    fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta;
+    /// tests and checks the gate keys over `origen..fusion`. `vivos` are the
+    /// `(PR, row)` pairs F carries: one withdrawn between phases ends the run.
+    fn puerta(
+        &self,
+        numero: u64,
+        fusion: &str,
+        base: &str,
+        origen: &str,
+        vivos: &[(u64, &str)],
+    ) -> Puerta;
     /// Current forge head of `numero`; `None` skips the moved-head check.
     fn head_actual(&self, numero: u64) -> Option<String>;
     /// The merge veto over one member's row (`merge_veto::veto_merge`):
@@ -161,12 +171,17 @@ pub fn fusionar_lote(
         });
     };
     let previa = ultima.checked_sub(1).map_or(&base, |i| &fusiones[i]);
+    let vivos: Vec<(u64, &str)> = activos
+        .iter()
+        .map(|&i| (miembros[i].numero, miembros[i].fila))
+        .collect();
     // One gate run over Fn.
     match m.puerta(
         miembros[activos[ultima]].numero,
         &fusiones[ultima],
         previa,
         &base,
+        &vivos,
     ) {
         Puerta::Verde => {
             let error = empujar_lote(
@@ -196,7 +211,9 @@ pub fn fusionar_lote(
                 error: None,
             })
         }
-        Puerta::Rojo(detalle) | Puerta::Tope(detalle) => Err(primera_linea(&detalle, "rojo")),
+        Puerta::Rojo(detalle) | Puerta::Tope(detalle) | Puerta::Retirada(detalle) => {
+            Err(primera_linea(&detalle, "rojo"))
+        }
     }
 }
 

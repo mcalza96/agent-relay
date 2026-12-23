@@ -26,7 +26,6 @@ const PATTERNS: &[(&str, &[&str])] = &[
     (
         "\".sesiones",
         &[
-            "crates/relay-board/src/archivar.rs",
             "crates/relay-cli/src/cmd/away.rs",
             "crates/relay-cli/src/cmd/panel_live.rs",
             "crates/relay-cli/src/cmd/verificar.rs",

@@ -866,6 +866,13 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             reporte.acciones.push((id, accion));
         }
         ms_alarmas += marca_plazos.elapsed();
+        // The logs the JS adapters append to cannot rotate themselves.
+        for log in [".bloqueos.log", ".turn-end.log"] {
+            let _ = relay_core::rotation::rotate_if_due(
+                &raiz.join(log),
+                &relay_core::rotation::MAILBOX_LOG,
+            );
+        }
         // Machine-load sample: one row per minute for `relay pulso`.
         relay_engine_lanzador::carga_pase::muestrear(Path::new(&entrada.gestion), ahora);
         *reporte.ms_proyecto.entry(nombre).or_default() += ms_totales(marca_proyecto.elapsed());

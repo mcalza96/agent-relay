@@ -82,15 +82,14 @@ clase cuando el remitente está en `inbox.SISTEMA`; la CLI de un agente no cambi
 
 ## The mailbox stays short
 
-The sweep runs `relay archivar` (D-283). Read rows older than 48 hours move to
-`inbox/archivo/<mailbox>-AAAA-MM.md`; unread rows never move. `send` numbers past the highest id
-of the live file and of the mailbox's archive files, so an id is never handed out twice, even after
-a restore. Lines of `.wakes.log` older than 7 days move to `inbox/archivo/wakes-AAAA-MM.log`.
-El archivado manual de tableros mueve filas `closed` a `STATUS-archivo.md`, conserva las cinco
-más recientes y mueve directivas `executed`/`superseded` debajo de `## Archived`.
-STATUS y focus se compactan solo manualmente con `relay archivar <repo> --tableros`, sin editores activos. El barrido no los reescribe (decisión del dueño, 2026-11-06).
+The motor deletes read messages older than 7 days; unread ones stay. An id is never handed out
+twice, not even after its message is gone.
 
-It moves and never deletes; whoever commits a `STATUS.md` or focus file commits its archive too.
+The mailbox logs (`.wakes.log`, `.vigilante-turnos.log`, `.bloqueos.log`, `.turn-end.log`) rotate
+at 8 MB to `<log>.1`, which replaces the previous one: to read further back by hand, open both.
+
+Nothing trims a `STATUS.md` or a focus file on its own; `relay focus archivar` moves the
+`executed`/`superseded` directives under `## Archived`.
 
 ## When a session writes
 

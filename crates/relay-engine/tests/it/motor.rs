@@ -172,6 +172,33 @@ impl relay_core::wake::SleepHold for HoldFalso {
     }
 }
 
+/// The pass rotates the logs the JS adapters write once over the cap; a
+/// paused project keeps its own untouched.
+#[test]
+fn the_pass_rotates_adapter_logs_except_in_a_paused_project() {
+    let c = Casa::nueva(2);
+    let registro = c.casa.join("proyectos.toml");
+    let mut toml = std::fs::read_to_string(&registro).unwrap();
+    toml.push_str(&format!(
+        "[[pausado]]\ngestion = '{}'\n",
+        c.gestion(1).display()
+    ));
+    std::fs::write(&registro, toml).unwrap();
+    let cap = relay_core::rotation::MAILBOX_LOG.max_bytes;
+    let log = |i: usize, name: &str| c.gestion(i).join("inbox").join(name);
+    for i in 0..2 {
+        let full = std::fs::File::create(log(i, ".bloqueos.log")).unwrap();
+        full.set_len(cap).unwrap();
+        std::fs::write(log(i, ".turn-end.log"), "small\n").unwrap();
+    }
+    c.pasar(1_000_000.0, &mut Graba::default());
+    let kept = std::fs::metadata(log(0, ".bloqueos.log.1")).unwrap();
+    assert_eq!(kept.len(), cap);
+    assert!(!log(0, ".bloqueos.log").exists());
+    assert!(!log(0, ".turn-end.log.1").exists());
+    assert!(!log(1, ".bloqueos.log.1").exists());
+}
+
 #[test]
 fn tick_atiende_todos_los_proyectos() {
     let casa = Casa::nueva(2);

@@ -6,15 +6,23 @@
 //! 2. A `Devuelto` order whose head is in main repairs to `Mergeada` with
 //!    the repair note; without the head in main it stays `Devuelto` and no
 //!    `Mergeada` is recorded.
+//! 3. The same return during the first phase of a running gate stops it
+//!    before the second, alone and in a batch; a failed read does not.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
-use relay_core::testkit::repo::Repo;
+use relay_core::testkit::repo::{Builder, Repo};
+use relay_engine_merge::merge_cadena::{
+    fusionar, puerta_completa, ChainError, Fin, Mundo, Paso, Puerta, PuertaMerge,
+};
+use relay_engine_merge::merge_lote::{fusionar_lote, DestinoMiembro, Miembro, MundoLote};
 use relay_engine_merge::merge_veto::{
-    registrar_mergeada_tras_devolucion, veto_pedidos, NOTA_INTEGRADO_TRAS_DEVOLUCION,
+    registrar_mergeada_tras_devolucion, veto_firme, veto_merge, veto_pedidos,
+    NOTA_INTEGRADO_TRAS_DEVOLUCION,
 };
 use relay_git::arbol::GitCli;
+use relay_git::fusion::VistaPr;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -378,4 +386,287 @@ fn mergeada_tras_devolucion_cierra_el_recibo_y_saca_el_ticket_de_lanzables() {
             .any(|f| f.ticket == "T"),
         "mergeado: T fuera de lanzables"
     );
+}
+
+fn devolver(root: &Path, pedido: &str) {
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    relay_log::registrar(
+        &mut base,
+        &Evento::Devuelto {
+            pedido: PedidoId::nuevo(pedido).unwrap(),
+            motivo: "m".to_string(),
+            actor: Actor::nuevo(PO).unwrap(),
+            en: Instante::nuevo(T2).unwrap(),
+            cause: None,
+        },
+        &format!("veto/{pedido}#devuelto"),
+        None,
+    )
+    .unwrap();
+}
+
+const PASS: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="a"/></testsuite>"#;
+
+/// Orders `T-<n>` queued for merge as rows `G-<n>` of PR `n`, over a project
+/// whose gate has two phases: the first leaves a green JUnit, the second
+/// leaves the file `segunda`.
+struct Cola {
+    repo: Repo,
+    out: tempfile::TempDir,
+    main: String,
+    heads: Vec<String>,
+    /// The order returned while the first phase runs.
+    devuelve: Option<&'static str>,
+}
+
+impl Cola {
+    fn nueva(prs: u64, devuelve: Option<&'static str>) -> Self {
+        let out = tempfile::tempdir().unwrap();
+        let config = format!(
+            "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml && echo 1 >> {}\", \"echo 2 >> {}\"]\n\
+             junit = \"r/a.xml\"\n",
+            relay_core::testkit::bin::shell_path(&out.path().join("primera")),
+            relay_core::testkit::bin::shell_path(&out.path().join("segunda")),
+        );
+        let mut repo =
+            Repo::with(Builder::new().config(&config).file("fx/pass.xml", PASS)).unwrap();
+        relay_gate::arbol_generado::escribir_vigente(repo.app()).unwrap();
+        let main = repo.commit("vigente").unwrap().trim().to_string();
+        repo.git(&["push", "-q", "origin", "main"]).unwrap();
+        let mut c = Self {
+            repo,
+            out,
+            main,
+            heads: Vec::new(),
+            devuelve,
+        };
+        std::fs::create_dir_all(c.root()).unwrap();
+        let mut filas = Vec::new();
+        for n in 1..=prs {
+            c.repo
+                .git(&["checkout", "-q", "--detach", &c.main])
+                .unwrap();
+            c.repo.write(&format!("{n}.txt"), "x\n").unwrap();
+            let head = c.repo.commit("pr").unwrap().trim().to_string();
+            sembrar(&c.root(), &format!("T-{n}"), &head, false, c.repo.app());
+            filas.push(
+                serde_json::from_value(json!({
+                    "id": format!("G-{n}"), "seq": n, "proyecto": "/p", "tipo": "merge",
+                    "head": head, "pr": n, "estado": "corriendo", "encolado_ts": 1.0,
+                    "request_id": format!("T-{n}"),
+                }))
+                .unwrap(),
+            );
+            c.heads.push(head);
+        }
+        relay_gate::cola_io::escribir(&c.gestion(), &filas).unwrap();
+        c
+    }
+
+    fn gestion(&self) -> PathBuf {
+        self.out.path().join("gestion")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.gestion().join("inbox")
+    }
+
+    fn corrio(&self, fase: &str) -> bool {
+        self.out.path().join(fase).exists()
+    }
+
+    fn main_remoto(&self) -> String {
+        let linea = self.repo.git(&["ls-remote", "origin", "refs/heads/main"]);
+        linea.unwrap().split('\t').next().unwrap().to_string()
+    }
+
+    fn gate(&self, n: u64, fusion: &str, base: &str, vivos: &[(u64, &str)]) -> Puerta {
+        let retirada = || {
+            if let Some(pedido) = self.devuelve.filter(|_| self.corrio("primera")) {
+                if estado(&self.root(), pedido) == "EnColaMerge" {
+                    devolver(&self.root(), pedido);
+                }
+            }
+            vivos
+                .iter()
+                .find_map(|(pr, fila)| veto_firme(&self.root(), &self.gestion(), *pr, fila))
+        };
+        let gate = PuertaMerge {
+            project: self.repo.app(),
+            gestion: &self.gestion(),
+            tool: Path::new("/no/tool"),
+            numero: n,
+            ticket: None,
+            candados_ok: None,
+            lote: None,
+            espera_s: 0.0,
+            retirada: &retirada,
+        };
+        puerta_completa(&gate, fusion, base, None)
+    }
+
+    fn sola(&self, n: u64) -> Result<Fin, ChainError> {
+        let paso = Paso {
+            project: self.repo.app(),
+            gestion: &self.gestion(),
+            numero: n,
+            head: &self.heads[n as usize - 1],
+            vista: &VistaPr::default(),
+        };
+        fusionar(&GitCli, &paso, self.main_remoto(), &Sola(self, n))
+    }
+
+    fn lote(&self) -> Result<Vec<DestinoMiembro>, String> {
+        let vista = VistaPr::default();
+        let filas: Vec<String> = (1..=self.heads.len()).map(|n| format!("G-{n}")).collect();
+        let miembros: Vec<Miembro> = filas
+            .iter()
+            .zip(&self.heads)
+            .zip(1..)
+            .map(|((fila, head), numero)| Miembro {
+                fila,
+                numero,
+                head,
+                vista: &vista,
+            })
+            .collect();
+        fusionar_lote(
+            &GitCli,
+            self.repo.app(),
+            &self.gestion(),
+            self.main_remoto(),
+            &miembros,
+            self,
+        )
+        .map(|s| s.miembros)
+    }
+
+    /// `(resultado, motivo)` of every gate run in the book.
+    fn libro(&self) -> Vec<(String, String)> {
+        relay_log::gate::rows_for(&self.gestion())
+            .iter()
+            .map(|f| {
+                let campo = |k: &str| f.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                (campo("resultado"), campo("motivo"))
+            })
+            .collect()
+    }
+}
+
+struct Sola<'a>(&'a Cola, u64);
+
+impl Mundo for Sola<'_> {
+    fn puerta(&self, fusion: &str, base: &str, _: Option<&str>) -> Puerta {
+        let fila = format!("G-{}", self.1);
+        self.0.gate(self.1, fusion, base, &[(self.1, &fila)])
+    }
+    fn head_actual(&self) -> Option<String> {
+        None
+    }
+    fn veto(&self) -> Option<String> {
+        self.0.veto_de(self.1, &format!("G-{}", self.1))
+    }
+    fn publicar(&self, _: serde_json::Value) {}
+}
+
+impl MundoLote for Cola {
+    fn puerta(&self, n: u64, f: &str, base: &str, _: &str, vivos: &[(u64, &str)]) -> Puerta {
+        self.gate(n, f, base, vivos)
+    }
+    fn head_actual(&self, _: u64) -> Option<String> {
+        None
+    }
+    fn veto_de(&self, n: u64, fila: &str) -> Option<String> {
+        veto_merge(&self.root(), &self.gestion(), n, Some(fila))
+    }
+    fn publicar(&self, _: &str, _: serde_json::Value) {}
+}
+
+/// The cut gate withdraws the row with the veto's own detail and leaves no
+/// verdict: the same tree, asked for by a standing order, runs every phase.
+#[test]
+fn a_return_during_the_first_phase_stops_the_gate_before_the_second() {
+    let mut c = Cola::nueva(1, Some("T-1"));
+    let fin = c.sola(1);
+    assert_eq!(
+        fin,
+        Err(ChainError::Replaced(format!(
+            "fila G-1 retirada: pedido Devuelto por {PO} a las {T2}"
+        )))
+    );
+    assert!(c.corrio("primera") && !c.corrio("segunda"));
+    assert_eq!(c.main_remoto(), c.main);
+    assert_eq!(c.libro(), [("tope".into(), "fila-retirada".into())]);
+
+    let fusion = c.repo.git(&["rev-parse", &c.heads[0]]).unwrap();
+    c.devuelve = None;
+    let otra = c.gate(1, fusion.trim(), &c.main, &[]);
+    assert_eq!(otra, Puerta::Verde);
+    assert!(c.corrio("segunda"), "the cut run proved nothing");
+}
+
+#[test]
+fn a_standing_order_runs_every_phase_and_merges() {
+    let c = Cola::nueva(1, None);
+    let Ok(Fin::Empujado(f)) = c.sola(1) else {
+        panic!("a standing order merges")
+    };
+    assert!(c.corrio("segunda"));
+    assert_eq!(c.main_remoto(), f);
+}
+
+/// Fn carries the returned PR, so finishing its gate proves nothing that
+/// can be pushed: the batch ends and the other PR merges alone.
+#[test]
+fn a_return_inside_a_batch_ends_it_and_the_rest_merge_alone() {
+    let c = Cola::nueva(2, Some("T-1"));
+    let lote = c.lote();
+    assert!(
+        lote.as_ref()
+            .is_err_and(|e| e.contains("fila G-1 retirada: pedido Devuelto")),
+        "{lote:?}"
+    );
+    assert!(!c.corrio("segunda"));
+    assert_eq!(c.main_remoto(), c.main);
+    let sola = c.sola(2);
+    assert!(matches!(sola, Ok(Fin::Empujado(_))), "{sola:?}");
+}
+
+/// A member withdrawn before the chain is not in Fn and does not end it.
+#[test]
+fn a_member_left_out_of_the_batch_does_not_stop_its_gate() {
+    let c = Cola::nueva(2, None);
+    devolver(&c.root(), "T-1");
+    let lote = c.lote().unwrap();
+    assert!(matches!(lote[0], DestinoMiembro::Retirado { .. }));
+    assert!(matches!(lote[1], DestinoMiembro::Fusionado { .. }));
+    assert!(c.corrio("segunda"));
+}
+
+/// A withdrawal founded on a failed read stops the push, never a running
+/// gate.
+#[test]
+fn a_failed_read_does_not_stop_a_running_gate() {
+    let c = Cola::nueva(1, None);
+    let (root, gestion) = (c.root(), c.gestion());
+    let veto = || {
+        (
+            veto_firme(&root, &gestion, 1, "G-1"),
+            veto_merge(&root, &gestion, 1, Some("G-1")),
+        )
+    };
+    let db = relay_log::ruta_db(&root);
+    let base = rusqlite::Connection::open(&db).unwrap();
+    base.execute_batch("ALTER TABLE eventos RENAME COLUMN actor TO otro;")
+        .unwrap();
+    drop(base);
+    let (firme, final_) = veto();
+    assert_eq!(firme, None);
+    assert!(final_.is_some_and(|d| d.contains("sin último evento")));
+
+    for resto in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{resto}", db.display()));
+    }
+    std::fs::write(&db, "not a database").unwrap();
+    assert_eq!(veto().0, None);
 }

@@ -70,6 +70,7 @@ fn judge(c: &Case) -> Puerta {
         candados_ok: None,
         lote: None,
         espera_s: 0.0,
+        retirada: &|| None,
     };
     puerta_completa(&gate, &c.fusion, &c.base, None)
 }
@@ -210,6 +211,7 @@ impl Prs {
             candados_ok: None,
             lote,
             espera_s: 0.0,
+            retirada: &|| None,
         };
         puerta_completa(&gate, fusion, base, None)
     }
@@ -258,7 +260,14 @@ impl Prs {
 }
 
 impl MundoLote for Prs {
-    fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
+    fn puerta(
+        &self,
+        numero: u64,
+        fusion: &str,
+        base: &str,
+        origen: &str,
+        _: &[(u64, &str)],
+    ) -> Puerta {
         let lote = Lote {
             origen: origen.to_string(),
             sellos: std::collections::BTreeMap::new(),

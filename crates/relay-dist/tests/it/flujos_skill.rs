@@ -312,6 +312,34 @@ fn equipo_nuevo_is_only_a_pointer_to_the_quick_start() {
     );
 }
 
+/// ONBOARDING-AGENTE point 3: the setup row in «When to run what» carries
+/// the agent route (`--yes` → `--check` → `--probar`, ending on `main`)
+/// and points at the README Quick start without repeating its text; the
+/// skill stays under 200 lines.
+#[test]
+fn skill_setup_row_carries_the_agent_route_to_the_readme() {
+    let skill = skill();
+    verificar_corta_y_en_ingles(&skill);
+    let fila = skill
+        .lines()
+        .find(|l| l.contains("Set up a fresh project end to end"))
+        .expect("setup row");
+    let mut desde = 0;
+    for token in [
+        "relay setup --yes",
+        "relay setup --check",
+        "relay setup --probar",
+        "`main`",
+        "README.md#quick-start",
+        "`human`",
+    ] {
+        let pos = fila[desde..]
+            .find(token)
+            .unwrap_or_else(|| panic!("setup row missing or out of order: {token}"));
+        desde += pos + token.len();
+    }
+}
+
 /// ONBOARDING-README point 5: the Signature step, rule 11 and the heavy-slot
 /// row describe what the motor does — a unanimous round outside the `[firma]`
 /// zones with no deleted assertions approves alone (`source: reviewers`), the
