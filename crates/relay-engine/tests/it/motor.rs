@@ -242,6 +242,52 @@ fn alarma_silencio_una_vez_y_otra_al_volver() {
 }
 
 #[test]
+fn proyecto_nuevo_sin_latido_no_alama_en_las_dos_primeras_pasadas() {
+    let casa = Casa::nueva(1);
+    let mut graba = Graba::default();
+    // No latido.json yet: there is no previous heartbeat to compare
+    // against, so neither pass may warn, and the file gets written.
+    casa.pasar(1_000_000.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 0, "{:?}", graba.avisos);
+    let latido = casa
+        .gestion(0)
+        .join(".sesiones")
+        .join("motor")
+        .join("latido.json");
+    assert!(latido.exists(), "first pass writes the heartbeat");
+    casa.pasar(1_000_060.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 0, "{:?}", graba.avisos);
+}
+
+#[test]
+fn latido_viejo_escrito_avisa_una_vez() {
+    let casa = Casa::nueva(1);
+    let estado = casa.gestion(0).join(".sesiones").join("motor");
+    std::fs::create_dir_all(&estado).expect("estado");
+    std::fs::write(
+        estado.join("latido.json"),
+        serde_json::json!({"ts": 1_000_000.0 - 31.0 * 60.0}).to_string(),
+    )
+    .expect("latido viejo");
+    let mut graba = Graba::default();
+    casa.pasar(1_000_000.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 1, "{:?}", graba.avisos);
+    assert_eq!(graba.avisos[0].1, "motor-sin-latido");
+}
+
+#[test]
+fn latido_ilegible_cuenta_como_silencio() {
+    let casa = Casa::nueva(1);
+    let estado = casa.gestion(0).join(".sesiones").join("motor");
+    std::fs::create_dir_all(&estado).expect("estado");
+    std::fs::write(estado.join("latido.json"), "esto no es json").expect("latido ilegible");
+    let mut graba = Graba::default();
+    casa.pasar(1_000_000.0, &mut graba);
+    assert_eq!(graba.avisos.len(), 1, "{:?}", graba.avisos);
+    assert_eq!(graba.avisos[0].1, "motor-sin-latido");
+}
+
+#[test]
 fn plazo_vence_y_escala_una_vez_entre_reinicios() {
     let casa = Casa::nueva(1);
     let dir = casa.gestion(0).join(".sesiones").join(".consumidores");

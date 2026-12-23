@@ -33,6 +33,7 @@
     { "id": "signature-queue", "from": "signature", "to": "merge_queue" },
     { "id": "queue-main", "from": "merge_queue", "to": "main_branch", "route": "drop", "fromSide": "bottom", "toSide": "top" },
     { "id": "lenses-rework", "from": "lenses", "to": "rework", "role": "return", "variant": "dashed" },
+    { "id": "gate-rework", "from": "gate", "to": "rework", "role": "return", "variant": "dashed" },
     { "id": "rework-dev", "from": "rework", "to": "dev", "role": "return", "variant": "dashed" }
   ],
   "cards": [
@@ -48,7 +49,8 @@
       "dot": "rose",
       "title": "Rejection",
       "items": [
-        "A blocking lens finding does not return the request: the supervisor reads it and decides, then the motor arms the rework under the same request id with a new one-shot dev"
+        "A blocking lens finding does not return the request: the supervisor reads it and decides, then the motor arms the rework under the same request id with a new one-shot dev",
+        "A red gate run also arms rework under the same request id with a new one-shot dev"
       ]
     }
   ]

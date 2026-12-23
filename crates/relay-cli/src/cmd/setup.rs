@@ -377,6 +377,28 @@ fn permiso_para_subir(permiso: &str) -> bool {
     matches!(permiso, "WRITE" | "ADMIN" | "MAINTAIN")
 }
 
+/// The exact fix the `git-identity` row names when git has no usable
+/// author/committer identity: both global `git config` commands, with
+/// example values only — setup never invents or writes an identity.
+fn arreglo_identidad_git() -> String {
+    "set your git identity with your own values (examples): \
+     `git config --global user.name \"Your Name\"` and \
+     `git config --global user.email \"you@example.com\"`, \
+     then re-run `relay setup --check`"
+        .to_string()
+}
+
+/// Whether git resolves both identities in `proyecto`: `git var
+/// GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` both exit 0.
+/// Decided on exit codes only, never on git's localized output
+/// text, and the identity text is discarded here — global, local
+/// and environment identities all count, and none is ever shown.
+fn identidad_git_ok(proyecto: &Path) -> bool {
+    ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]
+        .iter()
+        .all(|var| correr_git(proyecto, &["var", var]).is_ok_and(|s| s.status.success()))
+}
+
 /// Reads `origin` and, for a github.com one, asks `gh` who we are
 /// there. Read-only: `git config --get` and `gh repo view --json`.
 fn remoto_leido(proyecto: &Path) -> LecturaRemoto {
@@ -682,6 +704,13 @@ struct LecturaCheck {
     po: Result<(), String>,
     sesion_en_curso: bool,
     maquina: LecturaMaquina,
+    /// Whether git resolves an author and a committer identity in
+    /// this project (`git var GIT_AUTHOR_IDENT` and
+    /// `git var GIT_COMMITTER_IDENT` both succeed). Only the verdict
+    /// is kept: the identity text itself is discarded at the probe,
+    /// so no row, text or `--json` output can ever show the name or
+    /// the email it read.
+    identidad_git: bool,
 }
 
 /// The `disk` row: free space where the worktrees live against the
@@ -971,6 +1000,33 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
         None => empujar(
             fila_ready("git-repo", "project is inside a git work tree".to_string()),
             vec!["git"],
+        ),
+    }
+    // git-identity (blocked by git-repo: without a work tree there is
+    // no project identity to probe). The row never shows the name or
+    // the email git resolved — only that both identities resolve.
+    match lectura.identidad_git {
+        true => empujar(
+            fila_ready(
+                "git-identity",
+                "git author and committer identity are configured \
+                 (the name and email are not shown)"
+                    .to_string(),
+            ),
+            vec!["git-repo"],
+        ),
+        false => empujar(
+            fila(
+                "git-identity",
+                EstadoCheck::Pending,
+                "git identity is not configured for this project: \
+                 `git var GIT_AUTHOR_IDENT` or `git var GIT_COMMITTER_IDENT` \
+                 does not succeed (the name and email are not shown)"
+                    .to_string(),
+                arreglo_identidad_git(),
+                "human",
+            ),
+            vec!["git-repo"],
         ),
     }
     // gh-session
@@ -1711,6 +1767,7 @@ fn filas_de_check(
         sesion_en_curso: super::verificar::resolver_sesion(sistema, None, None, soportados)
             .is_some(),
         maquina: lectura_maquina(proyecto, &casa, opciones),
+        identidad_git: identidad_git_ok(proyecto),
     };
     filas_check(&lectura)
 }
@@ -3093,6 +3150,58 @@ fn clave_relativa(proyecto: &Path, destino: &Path) -> String {
     }
 }
 
+/// Flags whose value contradicts a key already declared in
+/// `proyecto.toml`: setup never rewrites a declared line, so a
+/// differing `--gate`/`--harness`/`--modelo` would otherwise be
+/// silently dropped and the run would finish with a config the
+/// caller did not ask for. One message per conflict, naming the
+/// flag, both values, the file and the key to edit; an equal
+/// value, or a key the config does not declare, is no conflict
+/// (the flag then fills the missing key as today). `--modelo ""`
+/// declares "no model" and contradicts a declared modelo the
+/// same way.
+fn opciones_en_conflicto(
+    opciones: &Opciones,
+    existente: &Existente,
+    proyecto: &Path,
+) -> Vec<String> {
+    let ruta = proyecto.join(".agent-relay/proyecto.toml");
+    let ruta = ruta.display();
+    let mut conflictos = Vec::new();
+    if let (Some(flag), Some(declarado)) = (&opciones.gate, &existente.gate) {
+        let unico = existente.gate_comandos.len() == 1 && existente.gate_comandos[0] == *flag;
+        if flag != declarado && !unico {
+            conflictos.push(format!(
+                "`--gate {flag}` conflicts with the gate already declared in {ruta} \
+                 (`gate = \"{declarado}\"`): edit `gate` in {ruta} or drop `--gate`, \
+                 then re-run `relay setup`"
+            ));
+        }
+    }
+    if let (Some(flag), Some(declarado)) = (&opciones.harness, &existente.harness_dev) {
+        if flag != declarado {
+            conflictos.push(format!(
+                "`--harness {flag}` conflicts with the harness already declared in {ruta} \
+                 (`[roles.dev] harness = \"{declarado}\"`): edit `harness` under \
+                 `[roles.dev]` in {ruta} or drop `--harness`, then re-run `relay setup`"
+            ));
+        }
+    }
+    if opciones.modelo_declarado {
+        if let Some(declarado) = &existente.modelo_dev {
+            let flag = opciones.modelo.as_deref().unwrap_or("");
+            if flag != declarado {
+                conflictos.push(format!(
+                    "`--modelo \"{flag}\"` conflicts with the model already declared in {ruta} \
+                     (`[roles.dev] modelo = \"{declarado}\"`): edit `modelo` under \
+                     `[roles.dev]` in {ruta} or drop `--modelo`, then re-run `relay setup`"
+                ));
+            }
+        }
+    }
+    conflictos
+}
+
 /// Management root and the `gestion` config value to write for it, when
 /// it still has to be declared: `--gestion`, the declared one (env or
 /// config), else the `<project>-gestion` sibling by default. An explicit
@@ -3608,14 +3717,31 @@ fn guardar_y_subir(proyecto: &Path, archivos: &[String], rama: &str) -> Resultad
 /// `interactivo`) or with nothing to save it asks nothing and returns
 /// `None`; only a typed «sí» commits and pushes. With no current
 /// branch (detached HEAD) there is no destination to name: it asks
-/// nothing, commits nothing, lists the files and says why.
+/// nothing, commits nothing, lists the files and says why. Without a
+/// git identity (`identidad_ok` false, the `git-identity` row
+/// pending) it likewise asks nothing and commits nothing: the commit
+/// could only fail («Please tell me who you are»), so it names the
+/// identity fix instead.
 fn ofrecer_subida(
     proyecto: &Path,
     archivos: &[String],
     interactivo: bool,
+    identidad_ok: bool,
     pedir: &mut dyn FnMut(&str) -> String,
 ) -> Option<ResultadoSubida> {
     if !interactivo || archivos.is_empty() {
+        return None;
+    }
+    if !identidad_ok {
+        println!("relay setup: files to commit:");
+        for ruta in archivos {
+            println!("  {ruta}");
+        }
+        println!(
+            "relay setup: nothing is saved or uploaded because git identity \
+             is missing; fix: {}",
+            arreglo_identidad_git()
+        );
         return None;
     }
     let Some(rama) = rama_actual(proyecto) else {
@@ -3824,6 +3950,13 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             );
         }
     };
+    let conflictos = opciones_en_conflicto(&opciones, &existente, &proyecto);
+    if !conflictos.is_empty() {
+        for conflicto in &conflictos {
+            eprintln!("relay setup: {conflicto}");
+        }
+        return 1;
+    }
     let base = BaseRespuestas {
         gate: opciones.gate.clone().or_else(|| existente.gate.clone()),
         harness: opciones
@@ -4023,7 +4156,13 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     // terminal, only a typed «sí» commits exactly these files and
     // pushes. With `--yes` or without a terminal `interactivo` is
     // false and nothing is asked or uploaded — the list above is all.
-    let _subida = ofrecer_subida(&proyecto, &para_commit, interactivo, &mut pedir);
+    let _subida = ofrecer_subida(
+        &proyecto,
+        &para_commit,
+        interactivo,
+        identidad_git_ok(&proyecto),
+        &mut pedir,
+    );
     if let Some(mensaje) = &rechazo_verificar {
         return paso_fallido("verificar", 1, &primer_arreglo_verificar(mensaje));
     }
@@ -4157,6 +4296,7 @@ mod pruebas {
                 arreglo_motor_sin_systemd: "run the motor loop in the foreground: `relay motor`"
                     .to_string(),
             },
+            identidad_git: true,
         }
     }
 
@@ -4187,6 +4327,7 @@ mod pruebas {
             [
                 "git",
                 "git-repo",
+                "git-identity",
                 "gh-session",
                 "harness",
                 "github-remote",
@@ -4217,6 +4358,10 @@ mod pruebas {
         assert!(por_id(&filas, "git-repo")
             .observado
             .contains("blocked by `git`"));
+        assert_eq!(por_id(&filas, "git-identity").bloqueado_por, ["git-repo"]);
+        assert!(por_id(&filas, "git-identity")
+            .observado
+            .contains("blocked by `git-repo`"));
         assert_eq!(
             por_id(&filas, "github-remote").bloqueado_por,
             ["git-repo", "gh-session"]
@@ -4259,6 +4404,71 @@ mod pruebas {
         assert_eq!(
             json["checks"].as_array().expect("checks").len(),
             filas.len()
+        );
+    }
+
+    /// SETUP-IDENTIDAD-GIT 2: without identity the row is pending,
+    /// actor `human`, and its fix shows both `git config --global`
+    /// commands with example values — and no other row falls.
+    #[test]
+    fn check_identidad_git_ausente_pendiente_human_muestra_los_dos_comandos() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.identidad_git = false;
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "git-identity");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert_eq!(fila.actor, "human", "{fila:?}");
+        assert!(
+            fila.bloqueado_por.is_empty(),
+            "git-repo is ready, so nothing blocks it: {fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains("git config --global user.name"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains("git config --global user.email"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains("Your Name") && fila.arreglo.contains("you@example.com"),
+            "example values are shown: {fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "git-identity")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "only its row falls: {filas:?}"
+        );
+        // The fix the row names is the one the upload offer names.
+        assert_eq!(fila.arreglo, arreglo_identidad_git());
+    }
+
+    /// SETUP-IDENTIDAD-GIT 4: with the identity row pending the
+    /// closing offer never asks, never commits and names the fix.
+    #[test]
+    fn ofrecer_subida_sin_identidad_no_pregunta_no_commitea_y_nombra_el_arreglo() {
+        let (_dir, repo, _bare) = repo_para_subida();
+        std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
+        let antes = git_ok(&repo, &["rev-parse", "HEAD"]);
+        let archivos = vec!["de-setup.txt".to_string()];
+        let resultado = ofrecer_subida(&repo, &archivos, true, false, &mut |_: &str| -> String {
+            panic!("sin identidad no se pregunta «guardar y subir»")
+        });
+        assert_eq!(resultado, None);
+        assert_eq!(git_ok(&repo, &["rev-parse", "HEAD"]), antes);
+        assert!(
+            git_ok(&repo, &["status", "--porcelain"]).contains("de-setup.txt"),
+            "el archivo queda sin commitear"
+        );
+        let arreglo = arreglo_identidad_git();
+        assert!(
+            arreglo.contains("git config --global user.name")
+                && arreglo.contains("git config --global user.email"),
+            "el arreglo nombrado es el de la fila: {arreglo}"
         );
     }
 
@@ -5432,6 +5642,167 @@ mod pruebas {
     }
 
     #[test]
+    fn opcion_en_conflicto_harness_distinto_no_toca_el_archivo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        let ruta = proyecto.join(".agent-relay/proyecto.toml");
+        let original =
+            "gate = \"make check-uno\"\n\n[roles.dev]\nharness = \"harness-alfa\"\nmodelo = \"modelo-uno\"\n";
+        std::fs::write(&ruta, original).expect("escribe");
+        let existente = leer_existente(proyecto).expect("lee");
+        let opciones =
+            parsear(&["--harness".to_string(), "harness-beta".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        let motivo = &conflictos[0];
+        assert!(motivo.contains("--harness"), "{motivo}");
+        assert!(motivo.contains("harness-beta"), "{motivo}");
+        assert!(motivo.contains("harness-alfa"), "{motivo}");
+        assert!(motivo.contains("proyecto.toml"), "{motivo}");
+        assert!(motivo.contains("[roles.dev]"), "{motivo}");
+        assert_eq!(
+            std::fs::read_to_string(&ruta).expect("relee"),
+            original,
+            "nada se escribio"
+        );
+    }
+
+    #[test]
+    fn opcion_en_conflicto_modelo_y_gate_distintos() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gate: Some("make check-uno".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            harness_dev: Some("harness-alfa".to_string()),
+            modelo_dev: Some("modelo-uno".to_string()),
+            gestion: None,
+            motor: None,
+        };
+        let opciones = parsear(&["--modelo".to_string(), "modelo-dos".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        let motivo = &conflictos[0];
+        assert!(motivo.contains("--modelo"), "{motivo}");
+        assert!(motivo.contains("modelo-dos"), "{motivo}");
+        assert!(motivo.contains("modelo-uno"), "{motivo}");
+        assert!(motivo.contains("proyecto.toml"), "{motivo}");
+        assert!(motivo.contains("[roles.dev]"), "{motivo}");
+
+        let opciones =
+            parsear(&["--gate".to_string(), "make check-dos".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        let motivo = &conflictos[0];
+        assert!(motivo.contains("--gate"), "{motivo}");
+        assert!(motivo.contains("make check-dos"), "{motivo}");
+        assert!(motivo.contains("make check-uno"), "{motivo}");
+        assert!(motivo.contains("proyecto.toml"), "{motivo}");
+        assert!(motivo.contains("`gate`"), "{motivo}");
+
+        // `--modelo ""` declara sin modelo: contradice un modelo declarado.
+        let opciones = parsear(&["--modelo".to_string(), "".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        assert!(conflictos[0].contains("modelo-uno"), "{}", conflictos[0]);
+    }
+
+    #[test]
+    fn opcion_en_conflicto_varios_se_nombran_juntos() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gate: Some("make check-uno".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            harness_dev: Some("harness-alfa".to_string()),
+            modelo_dev: Some("modelo-uno".to_string()),
+            gestion: None,
+            motor: None,
+        };
+        let opciones = parsear(&[
+            "--harness".to_string(),
+            "harness-beta".to_string(),
+            "--modelo".to_string(),
+            "modelo-dos".to_string(),
+            "--gate".to_string(),
+            "make check-dos".to_string(),
+        ])
+        .expect("flags");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 3, "{conflictos:?}");
+        let todos = conflictos.join("\n");
+        for nombrado in [
+            "--harness",
+            "harness-beta",
+            "harness-alfa",
+            "--modelo",
+            "modelo-dos",
+            "modelo-uno",
+            "--gate",
+            "make check-dos",
+            "make check-uno",
+        ] {
+            assert!(todos.contains(nombrado), "{todos}");
+        }
+    }
+
+    #[test]
+    fn opcion_en_conflicto_igual_o_ausente_no_conflicta() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gate: Some("make check-uno".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            harness_dev: Some("harness-alfa".to_string()),
+            modelo_dev: Some("modelo-uno".to_string()),
+            gestion: None,
+            motor: None,
+        };
+        let iguales = parsear(&[
+            "--gate".to_string(),
+            "make check-uno".to_string(),
+            "--harness".to_string(),
+            "harness-alfa".to_string(),
+            "--modelo".to_string(),
+            "modelo-uno".to_string(),
+        ])
+        .expect("flags iguales");
+        assert!(
+            opciones_en_conflicto(&iguales, &existente, proyecto).is_empty(),
+            "un valor igual al declarado no conflicta"
+        );
+        // Una gate declarada como lista de un comando es ese comando.
+        let en_lista = Existente {
+            gate: Some("[\"make check-uno\"]".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            ..Existente::default()
+        };
+        let flag_gate =
+            parsear(&["--gate".to_string(), "make check-uno".to_string()]).expect("flag");
+        assert!(
+            opciones_en_conflicto(&flag_gate, &en_lista, proyecto).is_empty(),
+            "la lista de un comando es el mismo valor"
+        );
+        // Sin clave declarada, el flag rellena como hoy.
+        let flags = parsear(&[
+            "--gate".to_string(),
+            "make check-dos".to_string(),
+            "--harness".to_string(),
+            "harness-beta".to_string(),
+            "--modelo".to_string(),
+            "modelo-dos".to_string(),
+        ])
+        .expect("flags");
+        assert!(
+            opciones_en_conflicto(&flags, &Existente::default(), proyecto).is_empty(),
+            "sin clave declarada no hay conflicto"
+        );
+        let sin_modelo = parsear(&["--modelo".to_string(), "".to_string()]).expect("flag");
+        assert!(
+            opciones_en_conflicto(&sin_modelo, &Existente::default(), proyecto).is_empty(),
+            "`--modelo \"\"` sin modelo declarado no conflicta"
+        );
+    }
+
+    #[test]
     fn cabecera_con_comentario_no_duplica_la_tabla_del_rol() {
         let dir = tempfile::tempdir().expect("tempdir");
         let proyecto = dir.path();
@@ -5780,7 +6151,7 @@ mod pruebas {
         std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
         let antes = git_ok(&repo, &["rev-parse", "HEAD"]);
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, false, &mut |_: &str| -> String {
+        let resultado = ofrecer_subida(&repo, &archivos, false, true, &mut |_: &str| -> String {
             panic!("sin terminal (o con --yes) no se pregunta")
         });
         assert_eq!(resultado, None);
@@ -5801,7 +6172,7 @@ mod pruebas {
         // Enter vacío («no») y «no» escrito no crean commit.
         for respuesta in ["\n", "no\n"] {
             let mut preguntas: Vec<String> = Vec::new();
-            let resultado = ofrecer_subida(&repo, &archivos, true, &mut |pregunta: &str| {
+            let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |pregunta: &str| {
                 preguntas.push(pregunta.to_string());
                 respuesta.to_string()
             });
@@ -5817,7 +6188,7 @@ mod pruebas {
 
         // Solo un «sí» escrito commitea y sube.
         let mut preguntas: Vec<String> = Vec::new();
-        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |pregunta: &str| {
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |pregunta: &str| {
             preguntas.push(pregunta.to_string());
             "sí\n".to_string()
         });
@@ -5838,7 +6209,9 @@ mod pruebas {
         git_ok(&repo, &["add", "--", "preparado.txt"]);
         std::fs::write(repo.join("suelto.txt"), "sin preparar\n").expect("suelto");
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         assert!(matches!(resultado, Some(ResultadoSubida::Subido(_))));
 
         let en_el_commit = git_ok(&repo, &["show", "--name-only", "--format=", "HEAD"]);
@@ -5878,7 +6251,9 @@ mod pruebas {
 
         std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         let sha = git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
         match &resultado {
             Some(ResultadoSubida::RechazadoPush(sha_push, motivo)) => {
@@ -5914,7 +6289,7 @@ mod pruebas {
         std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
         let antes = git_ok(&repo, &["rev-parse", "HEAD"]);
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |_: &str| -> String {
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| -> String {
             panic!("sin rama actual no se pregunta")
         });
         assert_eq!(resultado, None);
@@ -5947,7 +6322,9 @@ mod pruebas {
         assert_eq!(previos, vec!["README.md".to_string()]);
         assert_eq!(limpios, vec!["de-setup.txt".to_string()]);
 
-        let resultado = ofrecer_subida(&repo, &limpios, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &limpios, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         assert!(matches!(resultado, Some(ResultadoSubida::Subido(_))));
         let en_el_commit = git_ok(&repo, &["show", "--name-only", "--format=", "HEAD"]);
         assert!(en_el_commit.contains("de-setup.txt"), "{en_el_commit}");
@@ -5996,7 +6373,9 @@ mod pruebas {
 
         std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
         let archivos = vec!["de-setup.txt".to_string()];
-        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |_: &str| "sí\n".to_string());
+        let resultado = ofrecer_subida(&repo, &archivos, true, true, &mut |_: &str| {
+            "sí\n".to_string()
+        });
         let sha = git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
         assert!(
             matches!(resultado, Some(ResultadoSubida::RechazadoPush(_, _))),

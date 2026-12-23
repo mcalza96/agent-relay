@@ -265,13 +265,20 @@ fn trabajo_pendiente(validas: &[&relay_config::EntradaRegistro]) -> bool {
     })
 }
 
-/// Last heartbeat epoch, or 0 without one.
-fn ultimo_latido(estado: &Path) -> f64 {
-    let texto = std::fs::read_to_string(estado.join("latido.json")).unwrap_or_default();
-    serde_json::from_str::<serde_json::Value>(&texto)
-        .ok()
-        .and_then(|v| v.get("ts")?.as_f64())
-        .unwrap_or(0.0)
+/// Last heartbeat epoch: `None` when there is no `latido.json` at all
+/// (a newly registered project has nothing to compare against), `0.0`
+/// when the file exists but is unreadable (that still counts as silence).
+fn ultimo_latido(estado: &Path) -> Option<f64> {
+    match std::fs::read_to_string(estado.join("latido.json")) {
+        Ok(texto) => Some(
+            serde_json::from_str::<serde_json::Value>(&texto)
+                .ok()
+                .and_then(|v| v.get("ts")?.as_f64())
+                .unwrap_or(0.0),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(0.0),
+    }
 }
 
 /// Whether the silence alarm is open.
@@ -710,8 +717,12 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         let marca_alarmas = Instant::now();
         let previo = ultimo_latido(&estado);
         let min = latido_min(&entrada.repo, sin_latido_min);
-        let callado = ahora - previo > min as f64 * 60.0;
-        if callado {
+        // No previous heartbeat (new project): nothing to compare
+        // against, so this pass writes the first heartbeat silently.
+        let callado = previo.is_some_and(|p| ahora - p > min as f64 * 60.0);
+        if previo.is_none() {
+            // fall through: no silence alarm and no recovery notice
+        } else if callado {
             if !alarma_abierta(&estado) {
                 avisos.avisar(
                     &raiz,
