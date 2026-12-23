@@ -202,9 +202,33 @@ fn muerta(sistema: &impl Entorno, raiz: &Path, fila: &Fila, archivadas: &[String
     puerto.estado(sesion_viva) != Some("inactiva")
 }
 
+/// Whether a rejection cause is about this session (no session detected,
+/// not registered, or a stale registration hash) — the only causes the
+/// caller fixes by registering again. `relay setup` reuses this exact
+/// classification for its own first-fix line.
+pub(crate) fn es_causa_de_sesion(mensaje: &str) -> bool {
+    mensaje.contains("no registrada")
+        || mensaje.contains("no session detected")
+        || mensaje.contains("hash viejo")
+}
+
+/// The printed rejection: a cause unrelated to the session is not fixed
+/// by registering, so it remits to `relay setup --check` — the first
+/// pending row there names the actual fix.
+fn mensaje_rechazo(mensaje: &str) -> String {
+    if es_causa_de_sesion(mensaje) {
+        mensaje.to_string()
+    } else {
+        format!(
+            "{mensaje}; this is not a session problem: run `relay setup --check` \
+             and fix its first pending row"
+        )
+    }
+}
+
 /// Rejection with the context the hook needs.
 fn rechazo(mensaje: &str) -> i32 {
-    eprintln!("relay verificar: {mensaje}");
+    eprintln!("relay verificar: {}", mensaje_rechazo(mensaje));
     1
 }
 
@@ -473,6 +497,19 @@ mod pruebas {
             ("AGENT_RELAY_SESION", sesion),
             ("OPENCODE_DB", db.to_str().expect("utf8")),
         ])
+    }
+
+    /// ONBOARDING-AGENTE point 4: a rejection unrelated to the session
+    /// remits to `relay setup --check`; a session cause does not.
+    #[test]
+    fn rechazo_ajeno_a_la_sesion_remite_a_setup_check() {
+        let ajeno = mensaje_rechazo("sin `.agent-relay/` vigente: hazlo");
+        assert!(ajeno.contains("relay setup --check"), "{ajeno}");
+        let skill = mensaje_rechazo("skill 0.0.1 is older than skill_min 9.0.0");
+        assert!(skill.contains("relay setup --check"), "{skill}");
+        let sesion = mensaje_rechazo("sesión no registrada: hazlo");
+        assert!(!sesion.contains("relay setup --check"), "{sesion}");
+        assert_eq!(sesion, "sesión no registrada: hazlo");
     }
 
     /// A supervisor at rest: the row is registered, the store keeps it

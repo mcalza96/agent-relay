@@ -2669,10 +2669,7 @@ fn paso_fallido(paso: &str, codigo: i32, primer_arreglo: &str) -> i32 {
 /// already printed): registration causes go back to `registrar`; any
 /// other cause remits to the fix verificar itself named.
 fn primer_arreglo_verificar(mensaje: &str) -> String {
-    if mensaje.contains("no registrada")
-        || mensaje.contains("no session detected")
-        || mensaje.contains("hash viejo")
-    {
+    if super::verificar::es_causa_de_sesion(mensaje) {
         "run `relay registrar --rol po` from the project inside your agent session, \
          then re-run `relay verificar`"
             .to_string()

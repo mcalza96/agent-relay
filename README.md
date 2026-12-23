@@ -91,20 +91,36 @@ These are checked in code (architecture tests in the gate), not by review:
 
 ## Quick start
 
+```text
+For an agent — paste this: install Agent Relay for this operating system.
+On macOS/Linux:
+curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh
+On Windows (PowerShell):
+irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex
+Then, in the target project, run `relay setup --yes` and then
+`relay setup --check`. Fix the first pending row it names and re-run
+`relay setup --check` until none remain, then run `relay setup --probar`.
+Open your agent session in the project and follow
+https://github.com/mcalza96/agent-relay#quick-start to register it as PO,
+write and launch the example ticket EXAMPLE-1 there, and stop when
+EXAMPLE-1 is `closed` with its commit on `main`.
+Do not start sessions for the person or install programs without their
+permission: when a pending row's actor is `human`, stop and ask for exactly
+that step, and never set a gate to `true` to move forward.
+```
+
 From an empty machine to your first integrated ticket, in order. Each step shows the
 command to run and what you should see.
 
 ### 1. Requirements
 
-- macOS, or Linux on `x86_64`; Windows on `x86_64` is experimental (see step 2).
-- `git`, and your project inside a git repository.
-- `gh` (the GitHub CLI), installed and logged in: run `gh auth login` if it is not.
-- A supported agent harness on your `PATH` (see `adapters/` — for example opencode or
-  Claude Code).
-- For the Unix installer in step 2: `curl`, `tar` and a SHA-256 tool (`sha256sum` or `shasum`); the Windows installer uses the `tar` that ships with Windows. On Windows, Git for Windows must be installed (relay uses its `sh`).
-
-`relay setup` (step 3) checks these and names the fix for each missing one; it never
-installs programs for you.
+`relay setup --check` (in step 3, after installing) names every requirement —
+macOS or Linux on `x86_64` (Windows on `x86_64` is experimental; see step 2), `git`
+in a repository, `gh` installed and logged in, and a supported harness on your
+`PATH` (see `adapters/`) — and the fix for each missing one; it never installs
+programs for you. Before installing, note that the macOS and Linux installer
+uses `curl`, `tar` and `sha256sum` or `shasum`, and on Windows Git for Windows
+is required.
 
 ### 2. Install `relay`
 
@@ -135,12 +151,9 @@ cd /path/to/project
 relay setup
 ```
 
-You should see `relay setup: management at <project>-gestion; minimal config ready`, then
-`relay setup: files to commit (no commit made):` followed by the files it created — commit
-those yourself; setup never commits. It creates the management directory (by default the
-`<project>-gestion` sibling), writes the minimal `.agent-relay/proyecto.toml`, generates
-the project tree, installs the entries and the motor, and ends with
-`relay setup: ready. Next step: open your agent session ...`. Running it again changes
+`relay setup --yes` takes every default. You should see it end with
+`relay setup: ready. Next step: open your agent session ...`. It never commits (it
+lists the files to commit — commit those yourself), and running it again changes
 nothing.
 
 ### 4. Open the PO session and register it
@@ -218,19 +231,18 @@ package install, and use `relay update` from then on.
 
 ## If something fails
 
-Start with the session gate, in the project:
+Start with the setup check, in the project:
 
 ```sh
-relay verificar
+relay setup --check
 ```
 
-It names the first problem it finds and the command that fixes it. Fix that one thing,
-re-run `relay verificar`, and continue from there. Two other checks cover the cases it
-does not:
+It names the first pending row, its fix and who can do it (`agent` or `human`). Fix
+that row, re-run `relay setup --check`, and continue from there. The session gate is
+one of its rows: when `relay verificar` rejects for a session cause it names
+`relay registrar --rol <rol>`; when it rejects for something else, its message sends
+you back to `relay setup --check`.
 
-- **Setup named a missing requirement or stopped at a step.** Fix what it named, then run
-  `relay setup /path/to/project` again — it is repeatable and changes nothing on a second
-  run.
 - **The project entries or the Claude plugin look wrong.** Run
   `relay install /path/to/project --check`. You should see `plugin buzon-relay: instalado`,
   or the first problem and the command that fixes it. If Claude Code refuses the
