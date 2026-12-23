@@ -441,6 +441,53 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
     abiertas
 }
 
+/// One request refused at launch, as the blocked receipt records it: its
+/// ticket, the recorded motive and the fix (`aviso::arreglo`).
+pub struct RechazoVisible {
+    pub ticket: String,
+    pub pedido: String,
+    pub motivo: String,
+    pub arreglo: String,
+}
+
+/// Requests refused at launch and not yet relaunched or discarded: the
+/// receipts still `blocked` with their recorded `error`, read from the
+/// existing record. A relaunch supersedes the blocked receipt and a
+/// discard closes it, so both stop answering here on their own.
+#[must_use]
+pub fn rechazados(root: &Path) -> Vec<RechazoVisible> {
+    relay_log::receipts_at(root)
+        .into_iter()
+        .filter_map(|(pid, datos)| {
+            let status = datos.get("status").and_then(Value::as_str).unwrap_or("");
+            if relay_log::consultas::normalizar(status) != "blocked" {
+                return None;
+            }
+            let motivo = datos
+                .get("error")
+                .and_then(Value::as_str)
+                .filter(|e| !e.is_empty())?;
+            let ticket = datos
+                .get("ticket")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .map_or_else(
+                    || crate::launch_check::ticket_of(&pid, None),
+                    str::to_string,
+                );
+            if ticket.is_empty() {
+                return None;
+            }
+            Some(RechazoVisible {
+                ticket,
+                pedido: pid,
+                motivo: motivo.to_string(),
+                arreglo: crate::lanzador::aviso::arreglo(root, &datos),
+            })
+        })
+        .collect()
+}
+
 /// The boards read once for every dependency question of a pass: the live
 /// rows by ticket and the closed set (`closed` rows plus archived tickets).
 /// The motor asks for each launched attempt; reading every STATUS per

@@ -11,5 +11,8 @@ pub mod recibos;
 pub mod tickets;
 
 pub use armar::vista;
-pub use armar::{entregas_abiertas, lanzables, leer, Dependencias, Entrada, EntregaAbierta};
+pub use armar::{
+    entregas_abiertas, lanzables, leer, rechazados, Dependencias, Entrada, EntregaAbierta,
+    RechazoVisible,
+};
 pub use diffs::{CacheDiffs, CliDiffs, Diffs, Pasada};

@@ -66,6 +66,7 @@ pub fn foto(payload: &Value) -> Value {
     let tz = payload.get("tz_offset_s").and_then(num).unwrap_or(0.0);
     json!({
         "merges_hoy": merges_ventana(payload, hoy, ahora),
+        "rechazados": payload.get("rechazados").cloned().unwrap_or_else(|| json!([])),
         "ahora": {
             "carga": super::carga::carga(payload, ahora, tz),
             "atascos": super::carga::atascos(payload, ahora),

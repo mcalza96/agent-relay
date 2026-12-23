@@ -215,6 +215,16 @@ pub fn run(args: &[String]) -> i32 {
     // hands the dev a declared `gate` command; the queueing below is
     // unchanged either way.
     avisar_si_el_prompt_pide_la_suite(prompt, flags.get("--repo").map(String::as_str));
+    // Before enqueueing, the checks that do not depend on the turn (board
+    // row, files not yet uploaded) with the launcher's own functions: a
+    // refusal here says its motive and enqueues nothing.
+    if let Err(e) = relay_engine::lanzador::encolar::comprobar_previo(&q) {
+        if e == relay_log::launch_usage() {
+            return crate::salida::uso(&e);
+        }
+        eprintln!("error: {e}");
+        return 2;
+    }
     let puerto = PuertoHarness::new(&real, Opencode::del_entorno(&Sistema));
     match encolar(&q, &puerto) {
         Ok(id) => {

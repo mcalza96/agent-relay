@@ -593,6 +593,76 @@ fn punta_del_intento(root: &Path, ticket: &str, log: &[Value]) -> Option<String>
         .filter(|t| !t.is_empty())
 }
 
+/// The pre-enqueue checks that do not depend on the turn, with the
+/// launcher's own functions: the board verdict of
+/// [`crate::launch_check::rechazo_de_pedido`] (an open predecessor waits
+/// in the launcher; it does not refuse the enqueue) and the base checks
+/// of [`crate::lanzador::comprobar::Reales`] against the locally known
+/// `origin/main` (a generated entry not yet committed there refuses here
+/// instead of after the id was handed out). Without a resolvable
+/// `origin/main` the files check cannot judge and does not refuse, as
+/// the launch itself retries its preparation then. A retry that names
+/// the commit it resumes at checks its base at prepare instead.
+pub fn comprobar_previo(q: &Pedido) -> Result<(), String> {
+    // The retry-cause gate first, as in `encolar`: its refusal is the
+    // exact usage, ahead of every validation below.
+    causa_resuelta(q, q.retry || q.rework.is_some())?;
+    let (_prompt, project) = validar(q)?;
+    let root = real(q.root);
+    let retry = q.retry || q.rework.is_some();
+    if let Some(gestion) = root.parent() {
+        if let Some(r) =
+            crate::launch_check::rechazo_de_pedido(gestion, q.ticket, Some(q.ticket), retry)
+        {
+            if !matches!(r, crate::launch_check::Rechazo::Abiertos { .. }) {
+                return Err(r.mensaje(q.ticket));
+            }
+        }
+    }
+    if q.retry_sha.is_none_or(|s| s.is_empty()) {
+        let main = relay_git::arbol::Git::correr(
+            &relay_git::arbol::GitCli,
+            &project,
+            &["rev-parse", "refs/remotes/origin/main^{commit}"],
+        )
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+        if let Some(main) = main {
+            use crate::lanzador::preparar::Comprobaciones;
+            let reales = crate::lanzador::comprobar::Reales {
+                root: &root,
+                git: &relay_git::arbol::GitCli,
+            };
+            reales.validar_base(&project, &main, &main)?;
+        }
+    }
+    Ok(())
+}
+
+/// The closed cause of a retry (see [`encolar`]): the explicit `--causa`
+/// when it parses, else the inherited or derived one; the exact usage
+/// when a retry has none to count. Resolved before any validation, so
+/// `comprobar_previo` asks the same gate in the same order.
+fn causa_resuelta(q: &Pedido, retry: bool) -> Result<Option<String>, String> {
+    let derivada: Option<String> = if retry && q.cause.is_none() {
+        causa_heredada(q.root, q.ticket).or_else(|| causa_del_predecesor(q.root, q.ticket))
+    } else {
+        None
+    };
+    if !retry {
+        return Ok(None);
+    }
+    Ok(match q.cause.and_then(relay_log::parse_revision_cause) {
+        Some(cause) => Some(cause.to_string()),
+        None => match derivada.as_deref() {
+            Some(causa) => Some(causa.to_string()),
+            None if q.rework.is_some() => None,
+            None => return Err(relay_log::launch_usage()),
+        },
+    })
+}
+
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // A retry relaunches with a closed cause (RETRY-CAUSA-REVISION): the
@@ -605,23 +675,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // cause may be absent (the supervisor's return is free text): the order
     // keeps its id, so nothing is superseded and no cause is demanded.
     let retry = q.retry || q.rework.is_some();
-    let derivada: Option<String> = if retry && q.cause.is_none() {
-        causa_heredada(q.root, q.ticket).or_else(|| causa_del_predecesor(q.root, q.ticket))
-    } else {
-        None
-    };
-    let cause = if retry {
-        match q.cause.and_then(relay_log::parse_revision_cause) {
-            Some(cause) => Some(cause),
-            None => match derivada.as_deref() {
-                Some(causa) => Some(causa),
-                None if q.rework.is_some() => None,
-                None => return Err(relay_log::launch_usage()),
-            },
-        }
-    } else {
-        None
-    };
+    let cause = causa_resuelta(q, retry)?;
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
     // Read before the queue lock (it gathers the board), reported after the
@@ -826,10 +880,10 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         (uniq, data, bloqueados, supersedables, conservados)
     };
     for pid in bloqueados {
-        superseder(&root, &pid, &uniq, cause)?;
+        superseder(&root, &pid, &uniq, cause.as_deref())?;
     }
     for pid in &supersedables {
-        superseder(&root, pid, &uniq, cause)?;
+        superseder(&root, pid, &uniq, cause.as_deref())?;
     }
     if !conservados.is_empty() {
         let aviso = json!({
