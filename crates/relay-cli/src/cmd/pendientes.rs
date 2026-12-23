@@ -314,6 +314,11 @@ pub fn estado(args: &[String]) -> i32 {
     let (devs, tope_devs) = lane(relay_engine_base::cupo::Tipo::Dev);
     let (revisores, tope_revisores) = lane(relay_engine_base::cupo::Tipo::Revisor);
     println!("cupo: devs {devs}/{tope_devs} · revisores {revisores}/{tope_revisores}");
+    // MERGE-ESPERA-CI: a merge row waiting on a forge check says so, with
+    // the PR and the check it waits on.
+    for linea in lineas_espera_ci(&gestion) {
+        println!("{linea}");
+    }
     // MAPA-PREPARAR §4: the technical role sees, after its section,
     // one `Mapa: <listo> falta (<motivo>)` line per map tool still
     // missing after the last attempt. The project is the one named
@@ -341,6 +346,34 @@ pub fn estado(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+/// One line per queued merge row waiting on a forge check
+/// (`PR #<n> espera el chequeo <name>`), from the row's own `ci_espera`.
+fn lineas_espera_ci(gestion: &Path) -> Vec<String> {
+    relay_gate::cola_io::leer(gestion)
+        .unwrap_or_default()
+        .iter()
+        .filter(|f| f.tipo == "merge" && matches!(f.estado.as_str(), "encolado" | "corriendo"))
+        .filter_map(|f| {
+            let chequeo = f
+                .resto
+                .get("ci_espera")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())?;
+            let pr =
+                f.pr.map(|n| n.to_string())
+                    .or_else(|| {
+                        f.resto
+                            .get("origen")
+                            .and_then(|o| o.get("pr"))
+                            .and_then(serde_json::Value::as_u64)
+                            .map(|n| n.to_string())
+                    })
+                    .unwrap_or_else(|| "?".to_string());
+            Some(format!("PR #{pr} espera el chequeo {chequeo}"))
+        })
+        .collect()
 }
 
 fn uso_estado() -> i32 {
@@ -392,4 +425,59 @@ fn estado_json(gestion: &Path) -> String {
         }));
     }
     serde_json::json!({"tickets": tickets}).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use relay_gate::cola::Entrada;
+
+    fn fila(id: &str, pr: u64, estado: &str, extra: serde_json::Value) -> Entrada {
+        let mut valor = serde_json::json!({
+            "id": id, "seq": pr, "tipo": "merge", "pr": pr,
+            "estado": estado, "encolado_ts": 1.0,
+        });
+        valor
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(valor).unwrap()
+    }
+
+    #[test]
+    fn estado_nombra_la_pr_que_espera_el_chequeo() {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+        let filas = vec![
+            fila(
+                "G-1",
+                11,
+                "encolado",
+                serde_json::json!({"ci_espera": "demo-ci"}),
+            ),
+            fila("G-2", 12, "encolado", serde_json::json!({})),
+            fila(
+                "G-3",
+                13,
+                "rojo",
+                serde_json::json!({"ci_espera": "demo-ci"}),
+            ),
+            fila(
+                "G-4",
+                14,
+                "encolado",
+                serde_json::json!({"ci_espera": null}),
+            ),
+        ];
+        relay_gate::cola_io::con_bloqueo(&gestion, || {
+            relay_gate::cola_io::escribir(&gestion, &filas)
+        })
+        .unwrap();
+        assert_eq!(
+            lineas_espera_ci(&gestion),
+            ["PR #11 espera el chequeo demo-ci"]
+        );
+    }
 }

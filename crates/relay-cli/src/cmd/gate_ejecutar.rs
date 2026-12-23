@@ -33,6 +33,10 @@ use std::path::{Path, PathBuf};
 
 const USO: &str = "uso: relay gate_cola ejecutar <gestion> <id>";
 
+/// How long a merge row deferred for a running forge check stays
+/// unclaimed before the queue looks at it again (MERGE-ESPERA-CI).
+const ESPERA_CI_POLL_S: f64 = 60.0;
+
 fn texto(fila: &Entrada, clave: &str) -> Option<String> {
     fila.resto
         .get(clave)
@@ -608,6 +612,35 @@ fn cerrar(
     )
 }
 
+/// Give a claimed merge row back to the queue unclaimed (MERGE-ESPERA-CI):
+/// `encolado` again, owner fields released and due after the poll, so
+/// other rows advance and this one is only re-read when its checks may
+/// have moved. The row's `ci_*` fields stay: they carry the wait.
+fn diferir_espera_ci(gestion: &Path, fila: &Entrada, detalle: &str) -> Result<(), String> {
+    let ahora = relay_core::entorno::epoch_now();
+    cola_io::con_bloqueo(gestion, || {
+        let mut filas = cola_io::leer(gestion)?;
+        let Some(f) = filas.iter_mut().find(|p| p.id == fila.id) else {
+            return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
+        };
+        f.estado = "encolado".to_string();
+        f.encolado_ts = ahora;
+        for campo in relay_core::proceso::CAMPOS_DUENO {
+            f.resto.remove(campo);
+        }
+        f.resto.remove("inicio");
+        f.resto.remove("inicio_ts");
+        f.resto.insert("detalle".into(), json!(detalle));
+        f.resto.insert(
+            cola_reintento::NO_ANTES_DE.into(),
+            json!(ahora + ESPERA_CI_POLL_S),
+        );
+        cola_io::escribir(gestion, &filas)?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// Run one claimed row through the queue: claim, gate, verdict, close.
 pub(crate) fn ejecutar_una(
     gestion: &Path,
@@ -666,6 +699,19 @@ pub(crate) fn ejecutar_una(
             format!("tipo de gate desconocido: {otro:?}"),
         ),
     };
+    // MERGE-ESPERA-CI: a check still running (or the forge not answering)
+    // is no verdict: the row goes back to `encolado` unclaimed, due again
+    // after the poll, and the next rows advance. No verdict is recorded
+    // and no notice fires.
+    if fila.tipo == "merge" && estado == "esperando-ci" {
+        if let Err(e) = diferir_espera_ci(gestion, &fila, &detalle) {
+            eprintln!("gate_cola ejecutar: diferir espera de CI: {e}");
+        }
+        if let Some(relay) = relay {
+            relay_engine_entrega::merge_encolar::despertar_drenador(gestion, relay);
+        }
+        return Ok(("encolado".to_string(), detalle));
+    }
     let salida = cerrar(gestion, &fila, &estado, &detalle, inicio_ts, relay, tool);
     // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test notice pass
     // below resolves git touches for the failing tests; the next gate
@@ -1946,6 +1992,51 @@ mod tests {
             Some("ok")
         );
         assert!(buzon_con_aviso(&root), "the green merge notifies a mailbox");
+    }
+
+    #[test]
+    fn una_fila_que_espera_ci_vuelve_a_la_cola_sin_veredicto() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
+        let falsas = Falsas {
+            forja: FakeGitHub::default().with(
+                "api repos/o/a/pulls/7",
+                Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+            ),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: (
+                "esperando-ci".to_string(),
+                "espera el chequeo de CI `demo-ci`".to_string(),
+            ),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, detalle) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "encolado");
+        assert!(detalle.contains("demo-ci"));
+        let fila = fila(&gestion, &id);
+        assert_eq!(fila.estado, "encolado", "la fila espera, no terminó");
+        assert!(fila.veredicto.is_none(), "esperar no es un veredicto");
+        assert!(fila.resto.get("dueno").is_none(), "sin ocupar el turno");
+        let no_antes = fila
+            .resto
+            .get(cola_reintento::NO_ANTES_DE)
+            .and_then(Value::as_f64)
+            .expect("queda diferida hasta la próxima pasada");
+        assert!(no_antes > relay_core::entorno::epoch_now());
+        assert!(!buzon_con_aviso(&root), "esperar no avisa a nadie");
     }
 
     #[test]

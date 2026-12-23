@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 use relay_engine_entrega::merge_encolar::{es_away, todos_encolados};
-use relay_engine_motor::cola_puertas::{root_of, Place};
+use relay_engine_motor::cola_puertas::{anotar_ci, decidir_ci, root_of, Place};
 use relay_gate::cola::{head_de, Entrada};
 use relay_gate::{cola_reintento, delivery};
 use relay_git::arbol::{Git, GitCli};
@@ -43,6 +43,7 @@ impl Admission<'_> {
             && self.place.veto(pr, &fila.id).is_none()
             && self.gate_keys_allowed(fila, head)
             && self.open_at(pr, head)
+            && self.ci_pasa(fila, head)
     }
 
     /// The approval the row was queued on. An away row stands on the owner's
@@ -72,6 +73,24 @@ impl Admission<'_> {
                 delivery::rechazo_candado_pr(&GitCli, project, self.base, head, seal),
                 Ok(None)
             )
+    }
+
+    /// The one forge-check decision (MERGE-ESPERA-CI), asked last like the
+    /// forge itself: a waiting or red row never joins the batch (its own
+    /// turn decides it in the single path); green, inherited red and an
+    /// expired wait join, with the motive recorded on the row.
+    fn ci_pasa(&self, fila: &Entrada, head: &str) -> bool {
+        let desde = fila.resto.get("ci_espera_desde").and_then(Value::as_f64);
+        let decision = decidir_ci(
+            self.forge,
+            &self.place.project,
+            head,
+            self.base,
+            desde,
+            self.now,
+        );
+        anotar_ci(self.place, fila, &decision, self.now);
+        decision.sigue()
     }
 
     fn open_at(&self, pr: u64, head: &str) -> bool {
@@ -263,6 +282,39 @@ mod tests {
             .unwrap();
         }
 
+        /// Declare `[merge_ci]` requiring `demo-ci` on a new base commit.
+        fn activar_ci(&mut self) {
+            let project = self.place.project.clone();
+            self.base = git::commit_file(
+                &project,
+                CONFIG,
+                "gate = [\"true\"]\n[merge_ci]\nchecks = [\"demo-ci\"]\n",
+                "ci",
+            )
+            .unwrap();
+        }
+
+        /// The forge reports one `demo-ci` run on `sha`.
+        fn forge_ci(&mut self, sha: &str, estado: &str, conclusion: Option<&str>) {
+            let runs = json!([{
+                "name": "demo-ci", "status": estado, "conclusion": conclusion,
+                "html_url": "https://forge.example/runs/demo-ci",
+                "started_at": "2026-12-23T00:00:00Z",
+            }]);
+            self.forge.responses.insert(
+                format!("api repos/o/a/commits/{sha}/check-runs?per_page=100"),
+                Ok(json!({"check_runs": runs}).to_string()),
+            );
+        }
+
+        fn fila_en_cola(&self, id: &str) -> Entrada {
+            relay_gate::cola_io::leer(&self.place.gestion)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.id == id)
+                .unwrap()
+        }
+
         /// The batch the row `lider` leads, `later` seconds after [`NOW`].
         fn batch(&self, lider: &str, later: f64) -> Vec<String> {
             let admission = Admission {
@@ -386,5 +438,89 @@ mod tests {
         let good = w.approved_pr(6, ApprovalSource::Supervisor);
         assert_eq!(w.batch(&signed, 0.0), [signed.clone(), good.clone()]);
         assert_eq!(w.batch(&signed, 61.0), [signed, waiting, good]);
+    }
+
+    /// A row whose check is still running stays out of the batch and the
+    /// next green row joins instead; the wait is stamped on its row.
+    #[test]
+    fn una_fila_que_espera_ci_queda_fuera_y_la_siguiente_entra() {
+        let mut w = World::new();
+        w.activar_ci();
+        let lider = w.approved_pr(1, ApprovalSource::Supervisor);
+        let h1 = w.filas[0].head.clone().unwrap();
+        let espera = w.approved_pr(2, ApprovalSource::Supervisor);
+        let h2 = w.filas[1].head.clone().unwrap();
+        let sigue = w.approved_pr(3, ApprovalSource::Supervisor);
+        let h3 = w.filas[2].head.clone().unwrap();
+        w.forge_ci(&h1, "completed", Some("success"));
+        w.forge_ci(&h2, "in_progress", None);
+        w.forge_ci(&h3, "completed", Some("success"));
+        assert_eq!(w.batch(&lider, 0.0), [lider.clone(), sigue]);
+        let fila = w.fila_en_cola(&espera);
+        assert_eq!(
+            fila.resto.get("ci_espera").and_then(Value::as_str),
+            Some("demo-ci")
+        );
+        assert_eq!(
+            fila.resto.get("ci_espera_desde").and_then(Value::as_f64),
+            Some(NOW)
+        );
+        assert!(
+            w.batch(&espera, 0.0).is_empty(),
+            "el que espera no encabeza lote"
+        );
+    }
+
+    /// A red check never joins the batch; the same red on `main` is
+    /// inherited and the row joins with the motive recorded.
+    #[test]
+    fn un_rojo_queda_fuera_y_el_heredado_entra() {
+        let mut w = World::new();
+        w.activar_ci();
+        let base = w.base.clone();
+        let lider = w.approved_pr(1, ApprovalSource::Supervisor);
+        let h1 = w.filas[0].head.clone().unwrap();
+        let rojo = w.approved_pr(2, ApprovalSource::Supervisor);
+        let h2 = w.filas[1].head.clone().unwrap();
+        w.forge_ci(&h1, "completed", Some("success"));
+        w.forge_ci(&h2, "completed", Some("failure"));
+        w.forge_ci(&base, "completed", Some("success"));
+        assert_eq!(
+            w.batch(&lider, 0.0),
+            std::slice::from_ref(&lider),
+            "{rojo} no entra"
+        );
+        w.forge_ci(&base, "completed", Some("failure"));
+        assert_eq!(w.batch(&lider, 0.0), [lider.clone(), rojo.clone()]);
+        let fila = w.fila_en_cola(&rojo);
+        assert!(fila
+            .resto
+            .get("ci_motivo")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.contains("heredado")));
+    }
+
+    /// An expired wait joins the batch with the motive recorded.
+    #[test]
+    fn una_espera_vencida_entra_al_lote() {
+        let mut w = World::new();
+        w.activar_ci();
+        let lider = w.approved_pr(1, ApprovalSource::Supervisor);
+        let h1 = w.filas[0].head.clone().unwrap();
+        let vencida = w.approved_pr(2, ApprovalSource::Supervisor);
+        let h2 = w.filas[1].head.clone().unwrap();
+        w.filas[1]
+            .resto
+            .insert("ci_espera_desde".into(), json!(NOW - 46.0 * 60.0));
+        cola_io_write(&w.place.gestion, &w.filas);
+        w.forge_ci(&h1, "completed", Some("success"));
+        w.forge_ci(&h2, "in_progress", None);
+        assert_eq!(w.batch(&lider, 0.0), [lider, vencida.clone()]);
+        let fila = w.fila_en_cola(&vencida);
+        assert!(fila
+            .resto
+            .get("ci_motivo")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.contains("vencida")));
     }
 }

@@ -670,6 +670,34 @@ impl SupervisorCfg {
     }
 }
 
+/// `[merge_ci]`: forge checks a merge row must see green on its exact head
+/// before the local gate runs (MERGE-ESPERA-CI). Absent (or with no check
+/// named) nothing changes: no forge read, no wait.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MergeCiCfg {
+    /// Names of the required forge checks, exact as the forge reports them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+    /// Maximum wait in minutes for a running or absent check (45 when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_min: Option<u64>,
+}
+
+impl MergeCiCfg {
+    /// Whether any check is required at all.
+    #[must_use]
+    pub fn activa(&self) -> bool {
+        !self.checks.is_empty()
+    }
+
+    /// The effective wait cap in minutes: the declared one, else 45.
+    #[must_use]
+    pub fn espera_min_efectiva(&self) -> u64 {
+        self.wait_min.unwrap_or(45)
+    }
+}
+
 /// `[retoque]`: mechanical fix-up the PM runs in the request's worktree
 /// (`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic
 /// shell commands plus the gate phases those commands heal (the launcher
@@ -865,6 +893,10 @@ pub struct ProyectoConfig {
     /// (`retocar` refuses naming the section).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retoque: Option<RetoqueCfg>,
+    /// `[merge_ci]`: forge checks required green on a merge row's exact
+    /// head before its gate runs; absent changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_ci: Option<MergeCiCfg>,
     /// `[suite-dev]`: full suite refused in dev sessions; absent changes nothing.
     #[serde(default, rename = "suite-dev", skip_serializing_if = "Option::is_none")]
     pub suite_dev: Option<SuiteDevCfg>,
@@ -943,6 +975,7 @@ impl Default for ProyectoConfig {
             fallos_conocidos: None,
             resources: None,
             retoque: None,
+            merge_ci: None,
             suite_dev: None,
             tests: None,
             lectura: None,

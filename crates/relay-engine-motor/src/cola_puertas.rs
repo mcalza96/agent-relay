@@ -29,6 +29,11 @@ pub enum RowOutcome {
     Interrupted(String),
     Replaced(String),
     Error(String),
+    /// The required forge checks of the head are still running or absent
+    /// (or the forge is not answering): the row waits without spending
+    /// its gate and without holding its turn; the queue runner gives it
+    /// back to `encolado` with a due time instead of closing it.
+    Waiting(String),
 }
 
 impl RowOutcome {
@@ -41,6 +46,7 @@ impl RowOutcome {
             RowOutcome::Interrupted(d) => ("interrumpido", d),
             RowOutcome::Replaced(d) => ("reemplazado", d),
             RowOutcome::Error(d) => ("error", d),
+            RowOutcome::Waiting(d) => ("esperando-ci", d),
         };
         (state.to_string(), detail)
     }
@@ -163,10 +169,97 @@ pub fn classify_outside(pr: u64, view: &relay_git::github::pulls::Vista) -> Opti
 
 /// The row's state when the forge sees PR `pr` already finished; a read
 /// failure is not that (the chain runs and checks the head itself).
-fn outside_queue(project: &Path, pr: u64) -> Option<OutsideQueue> {
+fn outside_queue(forge: &dyn relay_core::GitHub, project: &Path, pr: u64) -> Option<OutsideQueue> {
     let repo = project.to_str()?;
-    let view = relay_git::github::pulls::vista(&relay_git::github::GhCli, repo, pr).ok()?;
+    let view = relay_git::github::pulls::vista(forge, repo, pr).ok()?;
     classify_outside(pr, &view)
+}
+
+/// The one forge-check decision of a merge row (MERGE-ESPERA-CI), shared by
+/// the single path ([`fusion`]) and the batch admission
+/// (`relay-cli`'s `lote_admision`): the project's `[merge_ci]` key read
+/// tolerantly (a checkout carrying newer keys never blocks the gate),
+/// absent or without checks stays [`DecisionCi::SinClave`] and the forge
+/// is not consulted. `desde` is the row's first waiting stamp.
+pub fn decidir_ci(
+    forge: &dyn relay_core::GitHub,
+    project: &Path,
+    head: &str,
+    base: &str,
+    desde: Option<f64>,
+    ahora: f64,
+) -> relay_git::github::chequeos::DecisionCi {
+    use relay_git::github::chequeos::DecisionCi;
+    let Some(cfg) = relay_config::proyecto::leer_tolerante(project)
+        .ok()
+        .and_then(|c| c.merge_ci)
+        .filter(|c| c.activa())
+    else {
+        return DecisionCi::SinClave;
+    };
+    relay_git::github::chequeos::decision(
+        forge,
+        &project.to_string_lossy(),
+        &relay_git::github::chequeos::Consulta {
+            head,
+            base,
+            checks: &cfg.checks,
+            espera_min: cfg.espera_min_efectiva(),
+            desde,
+            ahora,
+        },
+    )
+}
+
+/// Records a [`DecisionCi`] on the row: who it waits on and since when, or
+/// the motive of a row that continued anyway. A green or keyless row that
+/// was waiting has the wait cleared; a red row keeps its detail only.
+pub fn anotar_ci(
+    place: &Place,
+    fila: &Entrada,
+    decision: &relay_git::github::chequeos::DecisionCi,
+    ahora: f64,
+) {
+    use relay_git::github::chequeos::DecisionCi;
+    match decision {
+        DecisionCi::Esperando { chequeo } | DecisionCi::ForjaSinRespuesta { chequeo } => {
+            let mut campos = serde_json::json!({"ci_espera": chequeo});
+            if fila
+                .resto
+                .get("ci_espera_desde")
+                .and_then(Value::as_f64)
+                .is_none()
+            {
+                campos["ci_espera_desde"] = serde_json::json!(ahora);
+            }
+            place.publish(&fila.id, campos);
+        }
+        DecisionCi::Heredado { .. }
+        | DecisionCi::Vencido { .. }
+        | DecisionCi::ForjaSinRespuestaVencida { .. } => {
+            place.publish(
+                &fila.id,
+                serde_json::json!({
+                    "ci_motivo": decision.motivo(),
+                    "ci_espera": null,
+                    "ci_espera_desde": null,
+                }),
+            );
+        }
+        DecisionCi::Verde | DecisionCi::SinClave => {
+            if fila.resto.get("ci_espera").is_some_and(|v| !v.is_null()) {
+                place.publish(
+                    &fila.id,
+                    serde_json::json!({
+                        "ci_espera": null,
+                        "ci_espera_desde": null,
+                        "ci_motivo": null,
+                    }),
+                );
+            }
+        }
+        DecisionCi::Rojo { .. } => {}
+    }
 }
 
 /// Where a merge runs: the project, its management and the skill tree
@@ -359,6 +452,16 @@ fn receipt_line(valor: Value) -> String {
 
 /// One claimed merge row.
 pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
+    fusion_con(&relay_git::github::GhCli, tool, gestion, fila)
+}
+
+/// [`fusion`] over an injected forge (production: `gh`; tests: a double).
+fn fusion_con(
+    forge: &dyn relay_core::GitHub,
+    tool: &Path,
+    gestion: &Path,
+    fila: &Entrada,
+) -> RowOutcome {
     let (root, pr, head) = match (
         root_of(fila),
         fila.pr,
@@ -372,7 +475,7 @@ pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
     // would push an empty merge onto main. A merged PR still owes its
     // close, and this row is its queue turn: the same close the push
     // path runs, without a gate.
-    if let Some(outside) = outside_queue(&project, pr) {
+    if let Some(outside) = outside_queue(forge, &project, pr) {
         return match outside {
             OutsideQueue::Merged(merge) => {
                 // A hand merge lives on the forge first: its commit may
@@ -412,6 +515,33 @@ pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
             Err(e) => return fetch_outcome(&e.to_string()),
         },
     };
+    // MERGE-ESPERA-CI: before spending the gate, the required forge
+    // checks of this exact head decide — the same function the batch
+    // admission consults. A waiting row spends nothing and holds no
+    // turn; a red check returns the PR like a merge red; an inherited
+    // red or an expired wait continues with its motive on the row.
+    let ahora = relay_core::entorno::epoch_now();
+    let desde = fila.resto.get("ci_espera_desde").and_then(Value::as_f64);
+    let decision = decidir_ci(forge, &project, &head, &base, desde, ahora);
+    anotar_ci(&place, fila, &decision, ahora);
+    let mut nota_ci: Option<String> = None;
+    match &decision {
+        relay_git::github::chequeos::DecisionCi::Rojo { .. } => {
+            let _ = typed_verdict(&root, pr, &head, false);
+            return RowOutcome::Red(first_line(&decision.motivo().unwrap_or_default()));
+        }
+        relay_git::github::chequeos::DecisionCi::Esperando { .. }
+        | relay_git::github::chequeos::DecisionCi::ForjaSinRespuesta { .. } => {
+            return RowOutcome::Waiting(first_line(&decision.motivo().unwrap_or_default()));
+        }
+        relay_git::github::chequeos::DecisionCi::Heredado { .. }
+        | relay_git::github::chequeos::DecisionCi::Vencido { .. }
+        | relay_git::github::chequeos::DecisionCi::ForjaSinRespuestaVencida { .. } => {
+            nota_ci = decision.motivo();
+        }
+        relay_git::github::chequeos::DecisionCi::SinClave
+        | relay_git::github::chequeos::DecisionCi::Verde => {}
+    }
     let mundo = MergeWorld {
         place,
         numero: pr,
@@ -471,10 +601,11 @@ pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
             // never inside the lane. A merge never lands silently; the
             // fusion names the run when the close leaves no record of
             // its own.
-            RowOutcome::Ok(if detalle.is_empty() {
-                format!("F {pushed}")
-            } else {
-                detalle
+            RowOutcome::Ok(match (nota_ci, detalle.is_empty()) {
+                (Some(nota), true) => format!("{nota}; F {pushed}"),
+                (Some(nota), false) => format!("{nota}; {detalle}"),
+                (None, true) => format!("F {pushed}"),
+                (None, false) => detalle,
             })
         }
         Err(e) => RowOutcome::Error(first_line(&e)),
@@ -503,6 +634,10 @@ mod tests {
         assert_eq!(
             RowOutcome::Error("d".into()).row(),
             ("error".into(), "d".into())
+        );
+        assert_eq!(
+            RowOutcome::Waiting("d".into()).row(),
+            ("esperando-ci".into(), "d".into())
         );
     }
 
@@ -557,5 +692,140 @@ mod tests {
         ));
         // Open: the chain runs its gate.
         assert_eq!(classify_outside(1599, &vista(true, false, None)), None);
+    }
+
+    /// A project with `[merge_ci]` requiring `demo-ci`, one PR branch and
+    /// its queued merge row in the cola file.
+    struct MundoCi {
+        _tmp: tempfile::TempDir,
+        project: PathBuf,
+        gestion: PathBuf,
+        base: String,
+        head: String,
+        fila: Entrada,
+    }
+
+    fn mundo_ci() -> MundoCi {
+        use relay_core::testkit::git;
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("app");
+        let gestion = tmp.path().join("gestion");
+        let root = gestion.join("inbox");
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        git::init(&project, "f.txt", "base\n").unwrap();
+        std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+        let base = git::commit_file(
+            &project,
+            ".agent-relay/proyecto.toml",
+            "gate = [\"true\"]\n[merge_ci]\nchecks = [\"demo-ci\"]\nwait_min = 45\n",
+            "config",
+        )
+        .unwrap();
+        relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+        git::branch(&project, "pr-8").unwrap();
+        let head = git::commit_file(&project, "8.txt", "x\n", "change").unwrap();
+        git::checkout(&project, "main").unwrap();
+        let fila: Entrada = serde_json::from_value(serde_json::json!({
+            "id": "G-8", "seq": 8, "tipo": "merge", "pr": 8, "head": head,
+            "estado": "corriendo", "encolado_ts": 1.0,
+            "project": project, "root": root, "base": base,
+            "origen": {"request_id": "T-8", "pr": 8},
+        }))
+        .unwrap();
+        cola_io::con_bloqueo(&gestion, || {
+            cola_io::escribir(&gestion, std::slice::from_ref(&fila))
+        })
+        .unwrap();
+        MundoCi {
+            _tmp: tmp,
+            project,
+            gestion,
+            base,
+            head,
+            fila,
+        }
+    }
+
+    fn forja_ci(
+        mundo: &MundoCi,
+        en_head: Value,
+        en_main: Value,
+    ) -> relay_core::testkit::github::FakeGitHub {
+        let mut forge =
+            relay_core::testkit::github::FakeGitHub::default().with("repo view", Ok("o/a"));
+        for (sha, runs) in [(&mundo.head, en_head), (&mundo.base, en_main)] {
+            forge.responses.insert(
+                format!("api repos/o/a/commits/{sha}/check-runs?per_page=100"),
+                Ok(serde_json::json!({"check_runs": runs}).to_string()),
+            );
+        }
+        forge
+    }
+
+    fn corrida_ci(estado: &str, conclusion: Option<&str>) -> Value {
+        serde_json::json!({
+            "name": "demo-ci", "status": estado, "conclusion": conclusion,
+            "html_url": "https://forge.example/runs/demo-ci",
+            "started_at": "2026-12-23T00:00:00Z",
+        })
+    }
+
+    fn main_queda_en(mundo: &MundoCi, esperado: &str) {
+        let salida = std::process::Command::new("git")
+            .args(["-C", mundo.project.to_str().unwrap(), "rev-parse", "main"])
+            .output()
+            .unwrap();
+        assert!(salida.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&salida.stdout).trim(),
+            esperado,
+            "el gate no se gastó: main no se movió"
+        );
+    }
+
+    #[test]
+    fn un_chequeo_corriendo_espera_sin_gastar_el_gate() {
+        let mundo = mundo_ci();
+        let forge = forja_ci(
+            &mundo,
+            serde_json::json!([corrida_ci("in_progress", None)]),
+            serde_json::json!([]),
+        );
+        let salida = fusion_con(&forge, &mundo.project, &mundo.gestion, &mundo.fila);
+        assert!(
+            matches!(&salida, RowOutcome::Waiting(d) if d.contains("demo-ci")),
+            "{salida:?}"
+        );
+        let fila = cola_io::leer(&mundo.gestion)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.id == "G-8")
+            .unwrap();
+        assert_eq!(
+            fila.resto.get("ci_espera").and_then(Value::as_str),
+            Some("demo-ci")
+        );
+        assert!(fila
+            .resto
+            .get("ci_espera_desde")
+            .and_then(Value::as_f64)
+            .is_some());
+        main_queda_en(&mundo, &mundo.base);
+    }
+
+    #[test]
+    fn un_chequeo_rojo_vuelve_como_rojo_de_merge() {
+        let mundo = mundo_ci();
+        let forge = forja_ci(
+            &mundo,
+            serde_json::json!([corrida_ci("completed", Some("failure"))]),
+            serde_json::json!([corrida_ci("completed", Some("success"))]),
+        );
+        let salida = fusion_con(&forge, &mundo.project, &mundo.gestion, &mundo.fila);
+        assert!(
+            matches!(&salida, RowOutcome::Red(d) if d.contains("demo-ci") && d.contains("runs/demo-ci")),
+            "{salida:?}"
+        );
+        main_queda_en(&mundo, &mundo.base);
     }
 }
