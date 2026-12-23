@@ -1,11 +1,8 @@
-//! Phase 2 and the red-base lane of native `entregar` (RUST-ENTREGAR-NATIVO):
-//! `completar` (receipt write, `[listo]` notice, supersede) and
-//! `base_red.entregar_heredando` (receipt with `rojo_base` when the whole red
-//! already fails on main). Same split as `relay_engine_motor::cierre_pasos`.
+//! Phase 2 of native `entregar` (RUST-ENTREGAR-NATIVO): `completar` (receipt
+//! write, `[listo]` notice, supersede). Same split as `relay_engine_motor::cierre_pasos`.
 
 #![forbid(unsafe_code)]
 
-use relay_core::entorno::Reloj as _;
 use relay_core::json::texto;
 use relay_engine::delivery::{self};
 use relay_engine::recursos::{on_delivered, on_terminal};
@@ -339,157 +336,6 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
     }
 }
 
-/// The base the red attributes to: what main had, not the previous attempt.
-/// Not [`relay_git::base_de_trabajo`] alone: it prefers main itself when the
-/// head merges onto it cleanly (the red is attributed to today's main), and
-/// only falls back to the merge base.
-fn base_de_main(git: &dyn Git, project: &Path, sha: &str, base: Option<&str>) -> Option<String> {
-    let hallada = git
-        .correr(
-            project,
-            &["merge-tree", "--write-tree", "--no-messages", MAIN, sha],
-        )
-        .ok()
-        .and_then(|_| {
-            git.correr(project, &["rev-parse", MAIN])
-                .ok()
-                .map(|s| s.trim().to_string())
-        })
-        .or_else(|| relay_git::base_de_trabajo(git, project, MAIN, sha))
-        .filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
-    hallada.or_else(|| base.map(str::to_string))
-}
-
-/// Tests of a red detail (`runner.tests_del_detalle`): at most three.
-fn tests_del_detalle(detalle: &str) -> Vec<String> {
-    detalle
-        .split("tests fallidos:")
-        .nth(1)
-        .unwrap_or("")
-        .split(',')
-        .filter_map(|n| {
-            let n = n.trim().replace(" > ", ".");
-            (!n.is_empty()).then_some(n)
-        })
-        .take(3)
-        .collect()
-}
-
-/// Receipt with `rojo_base` when the whole red already fails on main, else
-/// `None` (`base_red.entregar_heredando`, native through `heredado`).
-/// `registrar` records the delivery (worktree `completar` or the
-/// queued-request registrar); the annotation on top is identical.
-pub(crate) fn rojo_de_base(
-    root: &Path,
-    id: &str,
-    entry: &Value,
-    sha: &str,
-    detalle: &str,
-    fallos: &[String],
-) -> Result<Option<Value>, String> {
-    rojo_de_base_con(root, id, entry, sha, detalle, fallos, &|puerta| {
-        completar(root, id, sha, puerta)
-    })
-}
-
-/// `rojo_de_base` with a caller-provided delivery recorder (RETRY-CON-DEV-VIVO:
-///
-/// the queued-request lane records through its own registrar).
-pub(crate) fn rojo_de_base_con(
-    root: &Path,
-    id: &str,
-    entry: &Value,
-    sha: &str,
-    detalle: &str,
-    fallos: &[String],
-    registrar: &dyn Fn(&str) -> Result<Value, String>,
-) -> Result<Option<Value>, String> {
-    let project = PathBuf::from(texto(entry, "project"));
-    let gestion = relay_config::gestion_declarada(&project);
-    // ROJO-DEL-FLUJO, before the base run (a book read, no tests): a red
-    // other tickets' dev runs share while main is green is not this dev's;
-    // the delivery goes on and the merge gate's full suite judges it.
-    if let Some(flujo) = relay_gate::evidencia::rojo_del_flujo(
-        &relay_log::gate::rows_resumen_for(&gestion),
-        texto(entry, "ticket"),
-        fallos,
-    ) {
-        let puerta_txt = format!(
-            "rojo del flujo (otros tickets fallan igual, main verde): {}",
-            flujo.join(", ")
-        );
-        registrar(&puerta_txt)?;
-        let mut datos = Map::new();
-        datos.insert("rojo_flujo".into(), json!({"tests": flujo}));
-        datos.insert("preexistente".into(), Value::String(puerta_txt));
-        return Ok(Some(recibo_escritor::actualizar(
-            root,
-            id,
-            &Cambio {
-                a: None,
-                datos,
-                ..Cambio::default()
-            },
-            "relay-cli",
-        )?));
-    }
-    let base = {
-        let b = texto(entry, "base");
-        (!b.is_empty()).then_some(b)
-    };
-    let mut pruebas: Vec<String> = fallos.to_vec();
-    if pruebas.is_empty() {
-        pruebas = tests_del_detalle(detalle);
-    }
-    if pruebas.is_empty() || base.is_none() {
-        return Ok(None);
-    }
-    let tool = crate::raiz::raiz_repo().unwrap_or_else(|| project.clone());
-    let pedido = match relay_gate::heredado::pedido(
-        &project,
-        &gestion,
-        &tool,
-        &base_de_main(&GitCli, &project, sha, base).unwrap_or_default(),
-        &pruebas,
-        relay_gate::tree::Disco::Maquina,
-    ) {
-        Ok(p) => p,
-        Err(_) => return Ok(None),
-    };
-    if pedido.base.is_empty() {
-        return Ok(None);
-    }
-    let en_base = relay_gate::heredado::fallan_en_base(&pedido, &GitCli);
-    let heredados = relay_gate::heredado::heredados(&pruebas, en_base.as_ref());
-    let Some(heredados) = heredados else {
-        return Ok(None);
-    };
-    let puerta_txt = format!("gate rojo heredado de la base: {}", heredados.join(", "));
-    registrar(&puerta_txt)?;
-    let mut datos = Map::new();
-    datos.insert(
-        "rojo_base".into(),
-        json!({"tests": heredados, "base": pedido.base}),
-    );
-    datos.insert(
-        "preexistente".into(),
-        Value::String(format!(
-            "rojo heredado de la base: {}",
-            heredados.join(", ")
-        )),
-    );
-    Ok(Some(recibo_escritor::actualizar(
-        root,
-        id,
-        &Cambio {
-            a: None,
-            datos,
-            ..Cambio::default()
-        },
-        "relay-cli",
-    )?))
-}
-
 /// Refuses a delivery when another live session works in this worktree: its
 /// uncommitted writes, or commits it lands here, would reach the receipt.
 /// Liveness is `reacciones::viveza_de`'s answer (via `sesion_viva_con`): a
@@ -739,8 +585,8 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
 }
 
 /// `dir` when it is the delivered commit's checkout (mcview reads the
-/// working tree): the queued lane has no worktree, and a moved HEAD would
-/// map another tree.
+/// working tree): a retired worktree has none, and a moved HEAD would map
+/// another tree.
 fn worktree_en_el_commit(git: &dyn Git, dir: &str, sha: &str) -> Option<String> {
     let dir = Path::new(dir);
     if !dir.is_dir() {
@@ -795,17 +641,14 @@ pub(crate) fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result
     let gestion = relay_config::gestion_declarada(Path::new(texto(entry, "project")));
     let relay = relay_core::entorno::exe_actual().ok_or_else(|| "no current exe".to_string())?;
     let fila = encolar_entrega(root, &gestion, id, entry, sha, &relay)?;
-    // Parity with `delivery.deliver`: the queued lane writes no receipt; the
+    // A queued gate writes no receipt here; the
     // gate worker projects `en_gate` on success.
     Ok(json!({"id": id, "status": "gate-encolado", "sha": sha,
               "gate_pedido": fila.id, "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}))
 }
 
-/// Shared tail of both delivery lanes (normal `entregar` and RETRY-CON-DEV-VIVO
-/// `entregar --pedido <encolado> --commit <sha>`): idempotent SHA, duplicate
-/// warning, cached-green/inline full gate or queued gate. `registrar`
-/// records the delivery (worktree `completar` or the queued-request
-/// registrar); the gate enqueue is identical for both.
+/// Tail of `entregar`: idempotent SHA, duplicate warning, then the cached
+/// green recorded by [`completar`] or the queued gate.
 /// (Lives here so `dev_worktree_entregar.rs` stays under the 400-line cap.)
 pub(crate) fn remate_entrega(
     root: &Path,
@@ -813,7 +656,6 @@ pub(crate) fn remate_entrega(
     entry: &Value,
     sha: &str,
     regate: Option<&str>,
-    registrar: &dyn Fn(&str) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let project = PathBuf::from(texto(entry, "project"));
     let gestion = relay_config::gestion_declarada(&project);
@@ -822,7 +664,7 @@ pub(crate) fn remate_entrega(
         return Ok(previo);
     }
     // MAPA-DUPLICADOS-ENTREGA / GEMELOS-ANTES-DE-ENTREGAR: the single run,
-    // before enqueue/complete so both lanes carry it; never in `--revisar`
+    // before enqueue/complete so both paths carry it; never in `--revisar`
     // (handled above).
     // BUROCRACIA-DEV (dueño 2026-12-21): twins and callers without an answer
     // warn; the report carries the section and the lenses judge it.
@@ -887,25 +729,9 @@ pub(crate) fn remate_entrega(
                     print!("{}", rep.output);
                     match rep.outcome {
                         puerta::Outcome::Ok => {}
-                        puerta::Outcome::Red { failures, detail } => {
-                            if let Some(recibo) = rojo_de_base_con(
-                                root, id, entry, sha, &detail, &failures, registrar,
-                            )? {
-                                return Ok(recibo);
-                            }
-                            return Err(format!(
-                            "[regla:gate-entrega] entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
-                             Corrige y repite la entrega. {detail}",
-                            &sha[..sha.len().min(12)]
-                        ));
-                        }
-                        puerta::Outcome::Timeout { detail }
+                        puerta::Outcome::Red { detail, .. }
+                        | puerta::Outcome::Timeout { detail }
                         | puerta::Outcome::NoResults { detail } => {
-                            if let Some(recibo) =
-                                rojo_de_base_con(root, id, entry, sha, &detail, &[], registrar)?
-                            {
-                                return Ok(recibo);
-                            }
                             return Err(format!(
                             "[regla:gate-entrega] entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
                              Corrige y repite la entrega. {detail}",
@@ -917,23 +743,9 @@ pub(crate) fn remate_entrega(
                 Err(e) => return Err(e.to_string()),
             }
         }
-        return registrar("gate verde");
+        return completar(root, id, sha, "gate verde");
     }
     encolar(root, id, entry, sha)
-}
-
-/// How a recorded delivery retires its origin (RETRY-CON-DEV-VIVO): the
-/// worktree lane owns a launch record; the queued-request lane owns a
-/// pending queue file that must leave the queue, so no dev launches for it.
-pub(crate) enum Retiro {
-    /// The launch record owns the request (normal `entregar`).
-    Lanzado,
-    /// `entregar --pedido <encolado> --commit <sha>`: `ruta_cola` is the
-    /// pending queue file, removed after the delivered write, whose
-    /// explicit `.delivery` route moves the row out of the queue. A launch
-    /// record found at write time means a dev already claimed the order,
-    /// and the delivery is refused.
-    Encolado { ruta_cola: PathBuf },
 }
 
 /// Phase 2: revalidates the HEAD under the launch lock and writes the
@@ -977,57 +789,18 @@ pub(crate) fn completar(
             return Ok(previo);
         }
     }
-    registrar_entrega(root, id, &entry, &sha, nombre_puerta, Retiro::Lanzado)
-}
-
-/// Seeds the launch history of a queued request that never launched
-/// (RETRY-CON-DEV-VIVO): the importer walks genesis to `Entregado`
-/// (Lanzado + Arrancado + Entregado, fill-ins for the unknown
-/// session/attempt) so the live delivered write below lands as the
-/// payload restatement the machine demands (CONS-MAQUINA R2, the same
-/// seed-then-stamp the launcher runs at launch). No-op when a projection
-/// already exists (a dev claimed the order after the queue check, refused
-/// by the caller).
-fn sembrar_encolado(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<(), String> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
-    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    if relay_log::proyeccion::leer(&base, &pid)
-        .map_err(|e| e.to_string())?
-        .is_some()
-    {
-        return Ok(());
-    }
-    let mut doc = entry.as_object().cloned().unwrap_or_default();
-    doc.insert("status".into(), Value::String("delivered".into()));
-    doc.insert("commit".into(), Value::String(sha.to_string()));
-    let ahora = relay_core::entorno::Sistema.ahora();
-    let ahora_txt = ahora.as_str().to_string();
-    relay_log::importar_recibo(
-        &mut base,
-        root,
-        &pid,
-        &Value::Object(doc),
-        &ahora_txt,
-        "relay-cli",
-        &format!("entregar-encolado.siembra/{id}"),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    registrar_entrega(root, id, &entry, &sha, nombre_puerta)
 }
 
 /// Records a validated delivery: `[listo]` notice, `delivered` receipt,
-/// resource release and supersede of previous attempts. Shared by the
-/// worktree lane (`completar`, `Retiro::Lanzado`) and the queued-request
-/// lane (`entregar --pedido <encolado> --commit <sha>`,
-/// `Retiro::Encolado`), whose entry is the queue document plus its
-/// resolved base.
+/// resource release and supersede of previous attempts. Shared by
+/// `completar` and the gate worker (`gate_ejecutar`).
 pub(crate) fn registrar_entrega(
     root: &Path,
     id: &str,
     entry: &Value,
     sha: &str,
     nombre_puerta: &str,
-    retiro: Retiro,
 ) -> Result<Value, String> {
     if let Some(previo) = delivery::prior(root, id, sha)? {
         return Ok(previo);
@@ -1071,61 +844,17 @@ pub(crate) fn registrar_entrega(
         eprintln!("entregar: [listo] notice to the PM failed ({e}); delivery not recorded");
         return Err(e);
     }
-    let vigente = match retiro {
-        Retiro::Lanzado => recibo_escritor::actualizar(
-            root,
-            id,
-            &Cambio {
-                a: Some("delivered".into()),
-                datos: campos,
-                esperado: foto,
-                ..Cambio::default()
-            },
-            "relay-cli",
-        )?,
-        Retiro::Encolado { ruta_cola } => {
-            // A dev claimed the order after the queue check: deliver from
-            // its worktree instead of recording over a live attempt.
-            if relay_log::launches_at(root)
-                .iter()
-                .any(|e| texto(e, "id") == id)
-            {
-                return Err(format!(
-                    "[regla:pedido-encolado] el pedido {id} ya salió de la cola hacia un dev; entrega desde su worktree con `entregar --pedido {id} --commit {sha}`"
-                ));
-            }
-            let estado = foto
-                .as_ref()
-                .and_then(|d| d.get("status"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if !matches!(
-                relay_log::consultas::normalizar(estado),
-                "encolado" | "pending"
-            ) {
-                return Err(format!(
-                    "[regla:pedido-encolado] el pedido {id} cambió a «{estado}» mientras se validaba; repite `entregar --pedido {id} --commit {sha}`"
-                ));
-            }
-            let ruta = relay_log::live_receipt_path(root, id);
-            sembrar_encolado(root, id, entry, sha)?;
-            let hecho = recibo_escritor::actualizar(
-                root,
-                id,
-                &Cambio {
-                    a: Some("delivered".into()),
-                    datos: campos,
-                    ruta: Some(ruta),
-                    ..Cambio::default()
-                },
-                "relay-cli",
-            )?;
-            // The row already left the queue (explicit `.delivery` route);
-            // retiring the pending file leaves no origin a dev could claim.
-            std::fs::remove_file(&ruta_cola).map_err(|e| e.to_string())?;
-            hecho
-        }
-    };
+    let vigente = recibo_escritor::actualizar(
+        root,
+        id,
+        &Cambio {
+            a: Some("delivered".into()),
+            datos: campos,
+            esperado: foto,
+            ..Cambio::default()
+        },
+        "relay-cli",
+    )?;
     tras_entregado(root, id, entry);
     Ok(vigente)
 }

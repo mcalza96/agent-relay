@@ -90,7 +90,6 @@ declares is ignored with a warning (`relay generar` refuses it):
 - `[entorno_dev]` `CARGO_BUILD_JOBS`
 - `[resources.cache]` `dir` and `env` (per variable; never `PATH`, `HOME` or `GATE_*`)
 - `[estado]` `piloto`
-- `[topes]` `reglas_entrega_s`
 - `[gate_entorno]` `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`: the gate children's caps; only
   `local.toml` may carry this table
 

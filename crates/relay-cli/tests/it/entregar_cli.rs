@@ -411,7 +411,7 @@ impl Mundo {
     }
 
     fn contador(&self) -> usize {
-        std::fs::read_to_string(self.base.join("contador-reglas"))
+        std::fs::read_to_string(self.base.join("contador-fase"))
             .unwrap_or_default()
             .lines()
             .filter(|l| !l.trim().is_empty())
@@ -447,31 +447,34 @@ fn native_entregar_revisar_stamps_the_tree_verdict() -> Result<(), String> {
     Ok(())
 }
 
-/// Un `entregar` real del mismo árbol reusa el veredicto sin correr las
-/// reglas de nuevo; un árbol distinto las corre (ENTREGAR-UNA-VEZ).
+/// Un `entregar` real del mismo árbol reusa el veredicto sin correr la fase
+/// rápida de nuevo; un árbol distinto la corre (ENTREGAR-UNA-VEZ). The phase
+/// counts only inside the dev's worktree: the queue worker runs it too, in
+/// its own tree.
 #[test]
 fn revisar_green_real_entregar_reuses_the_verdict() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     m.recibo_lanzado()?;
-    let contador = m.base.join("contador-reglas");
     std::fs::write(
-        m.app.join(".agent-relay").join("proyecto.toml"),
+        m.dir.join(".agent-relay").join("proyecto.toml"),
         format!(
-            "gate_entrega = [\"exit 1\"]\ngate_reglas = \"echo regla >> '{}'\"\n",
-            escaped_path(&contador)
+            "gate_entrega = [{{cmd = \"if [ . -ef '{}' ]; then echo fase >> '{}'; fi\", quick = true}}, \"exit 1\"]\n",
+            escaped_path(&m.dir),
+            escaped_path(&m.base.join("contador-fase"))
         ),
     )
     .map_err(|e| e.to_string())?;
-    let sha = m.tip.clone();
+    correr(&m.dir, "git", &["commit", "-qam", "fase"])?;
+    let sha = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 0, "{out}{err}");
-    assert_eq!(m.contador(), 1, "revisar corre las reglas una vez");
+    assert_eq!(m.contador(), 1, "revisar corre la fase una vez");
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha]);
     assert_eq!(rc, 0, "{out}{err}");
     let entregado: Value =
         serde_json::from_str(out.trim()).map_err(|e| format!("entregar: {e}"))?;
     assert_eq!(entregado["status"], json!("gate-encolado"), "{entregado}");
-    assert_eq!(m.contador(), 1, "el mismo árbol no reevalúa las reglas");
+    assert_eq!(m.contador(), 1, "el mismo árbol no repite la fase");
     std::fs::write(m.dir.join("otra.txt"), "o\n").map_err(|e| e.to_string())?;
     correr(&m.dir, "git", &["add", "otra.txt"])?;
     correr(&m.dir, "git", &["commit", "-q", "-m", "otra"])?;
@@ -479,11 +482,7 @@ fn revisar_green_real_entregar_reuses_the_verdict() -> Result<(), String> {
     assert_ne!(m.arbol(&nuevo), m.arbol(&sha), "otro árbol");
     let (rc, out, err) = m.entregar(ID, &["--commit", &nuevo]);
     assert_eq!(rc, 0, "{out}{err}");
-    assert_eq!(
-        m.contador(),
-        2,
-        "un árbol distinto corre las reglas de nuevo"
-    );
+    assert_eq!(m.contador(), 2, "un árbol distinto corre la fase de nuevo");
     Ok(())
 }
 

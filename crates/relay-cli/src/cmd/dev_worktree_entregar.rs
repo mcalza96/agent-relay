@@ -1,7 +1,6 @@
 //! `relay dev_worktree entregar <root> --pedido ID --commit SHA [--regate MOTIVO] [--revisar] [--probar] [--completo]`
 //! (RUST-ENTREGAR-NATIVO): native port of `worktree/delivery.py::deliver`
-//! (+ `completar`, + the `base_red` red-base lane). Every check runs
-//! in-process through relay-engine/gate/request; nothing shells to Python.
+//! (+ `completar`). Every check runs in-process through relay-engine/gate/request; nothing shells to Python.
 //!
 //! Intentional deviations from the Python step (also listed in the ticket
 //! report): the AST frontera reconcile (`_conciliar_frontera`) has no native
@@ -82,31 +81,19 @@ fn entregar(
     probar: bool,
 ) -> Result<Value, String> {
     // ENTREGAR-RECHAZA-ESCALADO: before the rules and before any gate
-    // enqueue (both lanes share this entry), an escalated order refuses.
+    // enqueue, an escalated order refuses.
     if let Some(rechazo) = escalated_refusal(root, id, commit) {
         return Err(rechazo);
     }
     let git = GitCli;
     let entry = match entrada(root, id, &git) {
         Ok(e) => delivery::live_entry(e)?,
-        // RETRY-CON-DEV-VIVO: a queued request has no launch record and no
-        // worktree yet, but the commit already exists on a branch of the
-        // ticket. Route only when the order actually sits in the launcher
-        // queue (pending `.json` file); unknown ids keep the refusal the
-        // worktree lane always gave.
         Err(e)
-            if e == "pedido sin lanzamiento único registrado"
-                || e == "pedido sin worktree administrado verificable" =>
+            if probar
+                && (e == "pedido sin lanzamiento único registrado"
+                    || e == "pedido sin worktree administrado verificable") =>
         {
-            if probar {
-                return Err("[regla:probar-worktree] --probar corre en el worktree del dev: no hay worktree que probar para este pedido".to_string());
-            }
-            if relay_log::queue_entry_at(root, id).is_some_and(|q| q.suffix == ".json") {
-                return crate::dev_worktree_entregar_encolado::entregar_encolado(
-                    root, id, commit, regate, revisar,
-                );
-            }
-            return Err(format!("[regla:pedido-vivo] {e}"));
+            return Err("[regla:probar-worktree] --probar corre en el worktree del dev: no hay worktree que probar para este pedido".to_string());
         }
         Err(e) => return Err(format!("[regla:pedido-vivo] {e}")),
     };
@@ -139,51 +126,20 @@ fn entregar(
     {
         return Err(rechazo);
     }
-    // Cheap checks first (ENTREGA-SIN-REPETIR-SUITE): rules (prefirma,
-    // gate_reglas) before any test, so a cheap rejection answers in seconds.
+    // Cheap checks first (ENTREGA-SIN-REPETIR-SUITE): the presign runs before
+    // any test, so a cheap rejection answers in seconds.
     let base = texto(&entry, "base").to_string();
-    let dir_texto = texto(&entry, "directory").to_string();
-    let dir_ref = if dir_texto.is_empty() {
-        &project
-    } else {
-        Path::new(&dir_texto)
-    };
-    let reglas = if veredicto {
-        Reglas::Pasa { avisos: Vec::new() }
-    } else {
-        reglas(&project, &base, &sha, Some(dir_ref))?
-    };
-    let (avisos, rechazo) = match reglas {
-        Reglas::Pasa { avisos } => (avisos, None),
-        Reglas::Expiro { avisos, tope_s } => {
-            for aviso in &avisos {
-                println!("{aviso}");
-            }
-            // FLUJO-ENTREGA-UN-PROCESO: a timeout is not a verdict and
-            // nothing else re-runs the rules (the motor is opt-in per
-            // project): the dev repeats, like the queued-request lane.
-            return Err(format!(
-                "[regla:gate-reglas] entrega no verificada: reglas excedieron el tope de {tope_s} s bajo carga; \
-                 repite `entregar --pedido {id} --commit {sha}`"
-            ));
+    if !veredicto {
+        let (avisos, rechazo) = match reglas(&project, &base, &sha)? {
+            Reglas::Pasa { avisos } => (avisos, None),
+            Reglas::Rechazo { motivo, avisos } => (avisos, Some(motivo)),
+        };
+        for aviso in &avisos {
+            println!("{aviso}");
         }
-        Reglas::Rechazo {
-            motivo,
-            fallos,
-            avisos,
-        } => (avisos, Some((motivo, fallos))),
-    };
-    for aviso in &avisos {
-        println!("{aviso}");
-    }
-    if let Some((refusal, fallos)) = rechazo {
-        if revisar || fallos.is_empty() {
-            return Err(refusal);
+        if let Some(motivo) = rechazo {
+            return Err(motivo);
         }
-        if let Some(recibo) = pasos::rojo_de_base(root, id, &entry, &sha, &refusal, &fallos)? {
-            return Ok(recibo);
-        }
-        return Err(refusal);
     }
     // CAUSAS-Y-DESCARTE (Agregado 2026-12-20): an analysis-only order
     // delivers an empty commit whose report lives in the gestion. With no
@@ -233,9 +189,7 @@ fn entregar(
     if probar {
         return crate::dev_worktree_entregar_probar::probar(id, &entry, &sha, &tree);
     }
-    pasos::remate_entrega(root, id, &entry, &sha, regate, &|puerta| {
-        pasos::completar(root, id, &sha, puerta)
-    })
+    pasos::remate_entrega(root, id, &entry, &sha, regate)
 }
 
 /// `args` start at `entregar`.

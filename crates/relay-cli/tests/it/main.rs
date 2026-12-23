@@ -29,7 +29,6 @@ mod dist_cli;
 mod encargo_obligacion;
 mod entregar_cli;
 mod entregar_duplicados;
-mod entregar_encolado;
 mod estado_cli;
 mod estado_rapido;
 mod flag_sin_valor;

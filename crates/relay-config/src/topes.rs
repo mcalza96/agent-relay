@@ -48,7 +48,6 @@ pub struct Topes {
     pub job_tope_ms: f64,
     pub detenido_min: f64,
     pub gate_tope_s: f64,
-    pub reglas_entrega_s: f64,
     pub aviso_ventana_s: f64,
     pub ventana_wake_s: f64,
     pub dp_atasco_min: f64,
@@ -90,7 +89,6 @@ impl Default for Topes {
             job_tope_ms: 1800000.0,
             detenido_min: 30.0,
             gate_tope_s: 900.0,
-            reglas_entrega_s: 120.0,
             aviso_ventana_s: 120.0,
             ventana_wake_s: 300.0,
             dp_atasco_min: 15.0,
@@ -121,7 +119,6 @@ pub const CLAVES: &[&str] = &[
     "job_tope_ms",
     "detenido_min",
     "gate_tope_s",
-    "reglas_entrega_s",
     "aviso_ventana_s",
     "ventana_wake_s",
     "dp_atasco_min",
@@ -177,7 +174,6 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, job_tope_ms);
         tope!(mapa, salida, detenido_min);
         tope!(mapa, salida, gate_tope_s);
-        tope!(mapa, salida, reglas_entrega_s);
         tope!(mapa, salida, aviso_ventana_s);
         tope!(mapa, salida, ventana_wake_s);
         tope!(mapa, salida, dp_atasco_min);
@@ -235,7 +231,6 @@ impl Serialize for Topes {
         campo!(job_tope_ms);
         campo!(detenido_min);
         campo!(gate_tope_s);
-        campo!(reglas_entrega_s);
         campo!(aviso_ventana_s);
         campo!(ventana_wake_s);
         campo!(dp_atasco_min);

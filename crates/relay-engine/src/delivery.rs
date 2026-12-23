@@ -269,13 +269,20 @@ pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String>
         Some(Value::String(c)) if c.is_empty() => Ok(None),
         Some(Value::String(c)) if c == sha => Ok(Some(old)),
         Some(Value::String(_)) if !previa_viva(inbox, id, &old) => Ok(None),
-        Some(Value::String(c)) => {
-            let corto: String = c.chars().take(12).collect();
+        Some(entregado) => {
+            let corto: String = entregado
+                .as_str()
+                .map(|c| format!(" ({})", c.chars().take(12).collect::<String>()))
+                .unwrap_or_default();
+            let ticket = Some(text(&old, "ticket")).filter(|t| !t.is_empty());
             Err(format!(
-                "[regla:entrega-unica] el pedido ya tiene otro commit entregado ({corto}); para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
+                "[regla:entrega-unica] the order already delivered another commit{corto}; to keep \
+                 commit {sha} open a new order: `relay inbox lanzar {} --ticket {} \
+                 --prompt <prompt> --retry {sha} --causa <causa>`",
+                inbox.display(),
+                ticket.unwrap_or("<ticket>"),
             ))
         }
-        Some(_) => Err("[regla:entrega-unica] el pedido ya tiene otro commit entregado; para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`".to_string()),
     }
 }
 

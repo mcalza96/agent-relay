@@ -607,12 +607,6 @@
           ],
           "description": "Phases appended at the end of a merge selection that replaces the\nfull suite over the merge (both the green-base and the over-F\npaths): same shape as `gate` (one command or a list). Absent: a\nreplacing selection runs only its declared phases, as before.\nThey never run at delivery nor alongside the full suite."
         },
-        "gate_reglas": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "gate_tests": {
           "anyOf": [
             {
@@ -841,7 +835,6 @@
             "pr_quieta_min": 30,
             "pt_fallos_max": 0,
             "pt_test_max_s": 10,
-            "reglas_entrega_s": 120,
             "relay_procesos_alarma": 200,
             "tmp_huerfano_h": 6,
             "ventana_wake_s": 300,
@@ -1239,10 +1232,6 @@
           "format": "double",
           "type": "number"
         },
-        "reglas_entrega_s": {
-          "format": "double",
-          "type": "number"
-        },
         "relay_procesos_alarma": {
           "format": "double",
           "type": "number"
@@ -1267,7 +1256,6 @@
         "job_tope_ms",
         "detenido_min",
         "gate_tope_s",
-        "reglas_entrega_s",
         "aviso_ventana_s",
         "ventana_wake_s",
         "dp_atasco_min",

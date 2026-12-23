@@ -780,8 +780,6 @@ pub struct ProyectoConfig {
     /// `[seleccion]`: what `{seleccion}` expands to in `gate_entrega`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seleccion: Option<SeleccionCfg>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gate_reglas: Option<String>,
     /// Tree checks `registrar-pr` runs over the head (e.g. frontera): a red
     /// one does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,
     /// `RELAY_CANDADOS_OK`.
@@ -925,7 +923,6 @@ impl Default for ProyectoConfig {
             gate_fusion: None,
             tests_arbol: Vec::new(),
             seleccion: None,
-            gate_reglas: None,
             checks_registro: Vec::new(),
             junit: Vec::new(),
             skill_min: None,

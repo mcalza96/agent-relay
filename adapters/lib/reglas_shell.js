@@ -459,8 +459,8 @@ export function enforceCopiaRepo(root, event) {
   throw new Error(
     "bloqueado: copia-repo. Cada copia del repositorio recompila todo desde cero y le quita CPU " +
     "al gate de los demás. Trabaja en tu worktree. Para leer otra versión usa " +
-    "`git show <sha>:<ruta>` o `git diff <base>..HEAD`; los rojos de la base ya vienen en tu recibo " +
-    "(`rojo_base`). Si de verdad necesitas otro árbol, pídeselo a tu PM."
+    "`git show <sha>:<ruta>` o `git diff <base>..HEAD`. " +
+    "Si de verdad necesitas otro árbol, pídeselo a tu PM."
   );
 }
 
