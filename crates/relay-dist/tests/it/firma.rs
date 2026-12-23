@@ -194,7 +194,7 @@ fn install_happy_path_publishes_the_new_binary_atomically() {
     let source = skill.join("nuevo");
     std::fs::write(&source, "nuevo-binario").expect("source");
     let destino = firma::install(&source, skill).expect("install");
-    assert_eq!(destino, skill.join("bin").join("relay"));
+    assert_eq!(destino, relay_core::fs::ruta_programa_instalado(skill));
     assert_eq!(std::fs::read(&destino).expect("read"), b"nuevo-binario");
     assert!(
         !destino.with_extension("tmp").exists(),

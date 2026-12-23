@@ -51,7 +51,8 @@ fn virgulilla_en_valor_expande_a_home() {
     // paralelo; lo que importa es que `~` dejó de ser literal.
     let valor = env.get("CARGO_TARGET_DIR").expect("tiene la clave");
     assert!(
-        valor.ends_with(".cache/agent-relay/p/target") && !valor.starts_with('~'),
+        std::path::Path::new(valor).ends_with(std::path::Path::new(".cache/agent-relay/p/target"))
+            && !valor.starts_with('~'),
         "{valor}"
     );
 }

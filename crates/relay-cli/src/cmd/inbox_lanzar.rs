@@ -299,8 +299,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         assert_eq!(relay_instalado(&dir), None);
-        std::fs::write(dir.join("bin/relay"), "").unwrap();
-        assert_eq!(relay_instalado(&dir), Some(dir.join("bin/relay")));
+        let instalado = relay_core::fs::ruta_programa_instalado(&dir);
+        std::fs::write(&instalado, "").unwrap();
+        assert_eq!(relay_instalado(&dir), Some(instalado));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
