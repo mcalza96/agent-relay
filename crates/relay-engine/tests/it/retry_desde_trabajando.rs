@@ -284,9 +284,8 @@ fn retry_sobre_pr_abierta() {
 }
 
 /// ENTREGA-LIBERA-TARGET: a `--retry` relaunch over a delivered predecessor
-/// frees its declared `target/` in the same effect (`on_superseded` is the
-/// terminal effect, so the worktree retirement itself stays covered by the
-/// `on_terminal` guards).
+/// frees its declared `target/` in the same effect (`on_terminal`,
+/// whose guards already cover the worktree retirement itself).
 #[test]
 fn retry_sobre_entregado_libera_target() {
     let m = mundo();

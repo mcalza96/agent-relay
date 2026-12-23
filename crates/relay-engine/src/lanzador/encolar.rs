@@ -334,7 +334,7 @@ pub fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> R
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
     let puerto = crate::recursos::puerto_real(root);
-    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli, Some(&puerto));
+    crate::recursos::on_terminal(root, pid, &relay_git::arbol::GitCli, Some(&puerto));
     Ok(())
 }
 
