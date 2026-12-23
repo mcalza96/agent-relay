@@ -755,3 +755,31 @@ fn setup_docs_describen_el_si_interactivo_y_no_que_nunca_commitea() {
     }
     assert!(readme.contains("gh pr create"), "README: {readme}");
 }
+
+/// SETUP-REVISORES point 6: the README says a setup-created config
+/// declares `[revisores]` with the two advisory lenses, spending quota
+/// per review and turned off by deleting the table.
+#[test]
+fn readme_menciona_los_revisores_que_setup_declara() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("workspace root");
+    let readme = std::fs::read_to_string(raiz.join("README.md")).expect("README");
+    assert!(
+        readme.contains("[revisores]"),
+        "README nombra [revisores]: {readme}"
+    );
+    assert!(
+        readme.contains("only advise"),
+        "README dice que solo opinan: {readme}"
+    );
+    assert!(
+        readme.contains("spends model quota"),
+        "README dice el gasto de cupo: {readme}"
+    );
+    assert!(
+        readme.contains("deleting that table turns the reviewers off"),
+        "README dice dónde se apagan: {readme}"
+    );
+}
