@@ -20,7 +20,7 @@ pub const FUENTE: &str = file!();
 
 /// Dotted paths `local.toml` may set over `proyecto.toml`; `*` is one level
 /// and a listed table admits its entries.
-pub const LOCAL_KEYS: [&str; 11] = [
+pub const LOCAL_KEYS: [&str; 12] = [
     "roles.*.harness",
     "roles.*.modelo",
     "roles.*.superficie",
@@ -28,6 +28,7 @@ pub const LOCAL_KEYS: [&str; 11] = [
     "entorno_dev.CARGO_BUILD_JOBS",
     "resources.cache.dir",
     "resources.cache.env",
+    "resources.seed_build_dirs",
     "estado.piloto",
     "estado.en_sitio",
     "gate_entorno.CARGO_BUILD_JOBS",
