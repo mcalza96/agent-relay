@@ -71,6 +71,28 @@ fn servicio_double(bin: &Path, estado: &Path) {
 /// a real gate) and doubles for `gh` and the harness. `gh repo view`
 /// answers `permiso` (the viewer permission) when given.
 fn mundo(permiso: Option<&str>) -> Mundo {
+    mundo_con(permiso, false)
+}
+
+/// Linux-only variant: the `systemctl` double answers every `--user`
+/// call with the no-bus failure of a machine without a systemd user
+/// session (some WSL and containers).
+#[cfg(target_os = "linux")]
+fn servicio_double_sin_sesion(bin: &Path, estado: &Path) {
+    let estado_txt = estado.to_string_lossy().into_owned();
+    relay_core::testkit::bin::write_double(
+        bin,
+        "systemctl",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> \"{estado_txt}/calls.log\"\n\
+             echo 'Failed to connect to bus: No such file or directory' >&2\nexit 1\n"
+        ),
+        "@echo off\r\nexit 1\r\n",
+    );
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn mundo_con(permiso: Option<&str>, sin_systemd: bool) -> Mundo {
     let tmp = tempfile::tempdir().expect("tempdir");
     let base = relay_core::fs::canonical(tmp.path()).expect("canonical");
     let home = base.join("home");
@@ -132,7 +154,17 @@ fn mundo(permiso: Option<&str>) -> Mundo {
         "#!/bin/sh\necho ok\nexit 0\n",
         "@echo off\r\nexit 0\r\n",
     );
-    servicio_double(&bin, &estado);
+    #[cfg(target_os = "linux")]
+    if sin_systemd {
+        servicio_double_sin_sesion(&bin, &estado);
+    } else {
+        servicio_double(&bin, &estado);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = sin_systemd;
+        servicio_double(&bin, &estado);
+    }
     Mundo {
         _tmp: tmp,
         base,
@@ -207,16 +239,32 @@ fn foto(raiz: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// Pushes local `main` to the world's origin (a local bare repo, so
+/// `origin/main` exists without any network): the state the
+/// `config-committed` row demands of every versioned file.
+fn subir(mundo: &Mundo) {
+    let o = git(mundo, &["push", "origin", "main"]);
+    assert!(o.status.success(), "git push: {}", texto(&o));
+}
+
 /// Drives a world to complete with the real `relay setup --yes`, then
-/// (optionally) a github.com `origin`, and commits the config file
-/// setup left: the state `--check` must call ready across the board.
+/// (optionally) a github.com `origin` backed by a local bare repo,
+/// and commits and pushes everything setup left: the state
+/// `--check` must call ready across the board. The setup run itself
+/// now ends non-zero (its closing rows are still pending: nothing
+/// committed or pushed yet), so only its files-to-commit list is
+/// asserted here.
 fn completar(mundo: &Mundo, con_remoto: bool) {
     let o = relay(
         mundo,
         &["setup", "--yes", mundo.repo.to_str().unwrap()],
         &[],
     );
-    assert!(o.status.success(), "setup --yes: {}", texto(&o));
+    let t = texto(&o);
+    assert!(
+        t.contains("files to commit"),
+        "setup steps ran (closing may pend): {t}"
+    );
     // The motor service double installed and started the service, but
     // no pass ever ran: leave a recent-pass mark, as a tick writes.
     let motor_dir = mundo.home.join(".agent-relay/motor");
@@ -230,6 +278,16 @@ fn completar(mundo: &Mundo, con_remoto: bool) {
         format!("{{\"ts\": {ahora}}}"),
     )
     .expect("ultimo.json");
+    // Local bare origin: pushes land there, and `origin/main` reads
+    // back from it. With `con_remoto`, `origin` keeps the github.com
+    // URL (so the github-remote row can be ready) and an
+    // `url.insteadOf` rewrite sends the push to the bare repo.
+    let bare = mundo.base.join("origin.git");
+    let o = std::process::Command::new(git_real())
+        .args(["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()])
+        .output()
+        .expect("git init bare");
+    assert!(o.status.success(), "bare origin: {}", texto(&o));
     if con_remoto {
         let o = git(
             mundo,
@@ -241,18 +299,21 @@ fn completar(mundo: &Mundo, con_remoto: bool) {
             ],
         );
         assert!(o.status.success(), "remote add: {}", texto(&o));
+        let o = git(
+            mundo,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", bare.display()),
+                "https://github.com/example/app.git",
+            ],
+        );
+        assert!(o.status.success(), "insteadOf: {}", texto(&o));
+    } else {
+        let o = git(mundo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        assert!(o.status.success(), "remote add: {}", texto(&o));
     }
-    let o = git(
-        mundo,
-        &[
-            "add",
-            ".agent-relay/proyecto.toml",
-            ".agent-relay/README.md",
-            ".agent-relay/ORG.md",
-            ".agent-relay/FLUJO.md",
-        ],
-    );
-    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(mundo, &["add", "-A"]);
+    assert!(o.status.success(), "git add -A: {}", texto(&o));
     let o = git(
         mundo,
         &[
@@ -267,6 +328,7 @@ fn completar(mundo: &Mundo, con_remoto: bool) {
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
+    subir(mundo);
 }
 
 fn pendientes(texto: &str) -> Vec<String> {
@@ -407,6 +469,7 @@ fn check_gate_true_solo_marca_el_gate() {
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
+    subir(&mundo);
 
     let o = relay(
         &mundo,
@@ -460,6 +523,7 @@ fn check_gate_lista_true_solo_marca_el_gate() {
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
+    subir(&mundo);
 
     let o = relay(
         &mundo,
@@ -474,7 +538,9 @@ fn check_gate_lista_true_solo_marca_el_gate() {
     assert!(t.contains("gate is `true`, which proves nothing"), "{t}");
 }
 
-/// Remote absent in an otherwise complete project: only its row.
+/// Non-GitHub remote in an otherwise complete project (a local bare
+/// `origin`, pushed to, so `config-committed` can be ready): only
+/// the github-remote row falls.
 #[test]
 fn check_remoto_ausente_solo_marca_su_fila() {
     let mundo = mundo(Some("WRITE"));
@@ -489,7 +555,7 @@ fn check_remoto_ausente_solo_marca_su_fila() {
     let pend = pendientes(&t);
     assert_eq!(pend.len(), 1, "{t}");
     assert!(pend[0].contains("[pending] github-remote:"), "{t}");
-    assert!(t.contains("no `origin` remote configured"), "{t}");
+    assert!(t.contains("not a github.com remote"), "{t}");
 }
 
 /// Config file dirty (a comment nobody committed; the parsed config
@@ -546,6 +612,110 @@ fn check_org_sin_commit_solo_marca_su_fila() {
         t.contains("git add .agent-relay/proyecto.toml .agent-relay/FLUJO.md .agent-relay/ORG.md .agent-relay/README.md"),
         "{t}"
     );
+}
+
+/// SETUP-LISTA-COMPLETA 2 (origin/main): a config file committed
+/// locally but not pushed keeps `config-committed` pending, naming
+/// the file as not in `origin/main` — the launcher validates the
+/// remote main, not local HEAD. Nothing else changes (a comment), so
+/// it is the only pending row.
+#[test]
+fn check_config_committed_sin_subir_a_origin_main_queda_pendiente_y_lo_nombra() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let ruta = mundo.repo.join(".agent-relay/proyecto.toml");
+    let config = std::fs::read_to_string(&ruta).expect("config");
+    std::fs::write(&ruta, format!("{config}\n# una nota commiteada sin subir\n"))
+        .expect("escribe");
+    let o = git(&mundo, &["add", ".agent-relay/proyecto.toml"]);
+    assert!(o.status.success(), "git add: {}", texto(&o));
+    let o = git(
+        &mundo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "nota sin subir",
+        ],
+    );
+    assert!(o.status.success(), "git commit: {}", texto(&o));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] config-committed:"), "{t}");
+    assert!(
+        pend[0].contains(".agent-relay/proyecto.toml (not in origin/main)"),
+        "{t}"
+    );
+    assert!(t.contains("git push origin main"), "{t}");
+}
+
+/// SETUP-LISTA-COMPLETA 2 (launcher files): a canonical entry out of
+/// git (`AGENTS.md` removed from the index, content untouched and
+/// current on disk) keeps `config-committed` pending naming it, and
+/// its fix adds it and pushes — the same files the launcher demands.
+#[test]
+fn check_config_committed_cubre_las_entradas_que_exige_el_lanzador() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let o = git(&mundo, &["rm", "--cached", "-q", "AGENTS.md"]);
+    assert!(o.status.success(), "git rm --cached: {}", texto(&o));
+
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let pend = pendientes(&t);
+    assert_eq!(pend.len(), 1, "{t}");
+    assert!(pend[0].contains("[pending] config-committed:"), "{t}");
+    assert!(pend[0].contains("AGENTS.md (not tracked by git)"), "{t}");
+    assert!(t.contains("git add"), "{t}");
+    assert!(t.contains("AGENTS.md"), "{t}");
+    assert!(t.contains("git push origin main"), "{t}");
+}
+
+/// SETUP-LISTA-COMPLETA 3: with a `systemctl` double and no user
+/// session, the `motor` row says there is no user systemd (in those
+/// words) and its fix names the foreground loop instead of repeating
+/// the service-install command that just failed.
+#[cfg(target_os = "linux")]
+#[test]
+fn check_motor_sin_systemd_usuario_lo_dice_y_no_repite_instalar() {
+    let mundo = mundo_con(Some("WRITE"), true);
+    let o = relay(
+        &mundo,
+        &["setup", "--check", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let fila_motor = t
+        .lines()
+        .find(|l| l.contains(" motor:"))
+        .expect("motor row");
+    assert!(fila_motor.contains("[pending] motor:"), "{t}");
+    assert!(fila_motor.contains("no user systemd"), "{t}");
+    assert!(fila_motor.contains("sin systemd de usuario"), "{t}");
+    let arreglo = fila_motor
+        .split("fix: ")
+        .nth(1)
+        .expect("motor fix");
+    assert!(!arreglo.contains("instalar"), "{t}");
+    assert!(arreglo.contains("`relay motor`"), "{t}");
 }
 
 /// Registered through a symlink spelling of the same folder: one
@@ -619,6 +789,7 @@ fn fijar_gate(mundo: &Mundo, cuerpo: &str) {
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
+    subir(mundo);
 }
 
 /// A PO session the wake can deliver to: a grok registry row and a fake
@@ -739,6 +910,7 @@ fn fijar_harness_dev_claude(mundo: &Mundo) {
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
+    subir(mundo);
 }
 
 /// Ends the fake grok wake still sleeping from a previous probe run,
@@ -1145,6 +1317,7 @@ fn probar_gate_lee_gate_head_y_entorno_declarado() {
         ],
     );
     assert!(o.status.success(), "git commit: {}", texto(&o));
+    subir(&mundo);
     registrar_po_grok(&mundo);
     let tmp = env_tmp(&mundo);
 

@@ -500,6 +500,35 @@ pub fn estado_servicio(spec: &ServiceSpec) -> EstadoServicio {
     }
 }
 
+/// Whether this Linux machine has no reachable systemd user session
+/// (some WSL and container setups): `systemctl --user` cannot connect
+/// to the user manager there, so installing the motor service through
+/// it can only fail the same way again. Read-only probe
+/// (`show-environment` over a captured, discarded output — `--check`
+/// prints nothing but its rows); `false` off Linux, where the notion
+/// does not apply. A missing `systemctl` also counts as no session.
+#[must_use]
+pub fn sin_sesion_systemd_usuario() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        match std::process::Command::new("systemctl")
+            .arg("--user")
+            .arg("show-environment")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+        {
+            Ok(estado) => !estado.success(),
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The plist path of `spec` under `home`'s LaunchAgents.
 #[cfg(target_os = "macos")]
 fn plist_path(home: &Path, spec: &ServiceSpec) -> PathBuf {

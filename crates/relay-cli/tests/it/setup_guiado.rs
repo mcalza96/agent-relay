@@ -206,10 +206,21 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
         &[],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    // SETUP-LISTA-COMPLETA 1: the closing verdict is the `--check`
+    // board — with no remote, nothing committed/pushed, no
+    // supervisor and no motor pass yet, the run ends pending (never
+    // `ready`) even though every step above ran.
+    assert!(!o.status.success(), "{t}");
+    assert!(!t.contains("relay setup: ready"), "{t}");
+    assert!(t.contains("[pending] github-remote:"), "{t}");
+    assert!(t.contains("[pending] po-session:"), "{t}");
+    assert!(t.contains("[pending] config-committed:"), "{t}");
     assert!(t.contains("not inside an agent session"), "{t}");
     assert!(t.contains("relay registrar --rol po"), "{t}");
-    assert!(!t.contains("PO session"), "no fake PO registration: {t}");
+    assert!(
+        !t.contains("PO session ses"),
+        "no fake PO registration: {t}"
+    );
 
     let gestion = mundo.base.join("app-gestion");
     assert!(
@@ -270,7 +281,8 @@ fn setup_de_vacio_a_verificar_y_segunda_corrida_sin_cambios() {
         &[],
     );
     let t2 = texto(&o2);
-    assert!(o2.status.success(), "{t2}");
+    assert!(!o2.status.success(), "{t2}");
+    assert!(!t2.contains("relay setup: ready"), "{t2}");
     assert!(t2.contains("files to commit: none"), "{t2}");
     assert_eq!(foto(&mundo.repo), antes, "second run changed files");
     assert!(
@@ -315,7 +327,8 @@ fn setup_conserva_una_config_existente() {
         &[],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    assert!(!o.status.success(), "{t}");
+    assert!(!t.contains("relay setup: ready"), "{t}");
     assert_eq!(
         std::fs::read_to_string(mundo.repo.join(".agent-relay/proyecto.toml")).expect("relee"),
         config
@@ -388,7 +401,10 @@ fn setup_sin_terminal_falla_y_en_sesion_registra_al_po() {
         ],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    // PO registered and verificar green, but the closing board still
+    // pends (no remote/commit/push/motor pass): not `ready`, exit 1.
+    assert!(!o.status.success(), "{t}");
+    assert!(!t.contains("relay setup: ready"), "{t}");
     assert!(t.contains("ses-po-1"), "{t}");
     assert!(t.contains("registered"), "{t}");
     assert!(!t.contains("not inside an agent session"), "{t}");
@@ -413,7 +429,7 @@ fn setup_gestion_flag_queda_declarada_y_se_reusa() {
         &[],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    assert!(!o.status.success(), "{t}");
     assert!(
         mia.join("inbox/.relay/eventos.db").is_file(),
         "flag gestion created"
@@ -433,7 +449,7 @@ fn setup_gestion_flag_queda_declarada_y_se_reusa() {
         &[],
     );
     let t2 = texto(&o2);
-    assert!(o2.status.success(), "{t2}");
+    assert!(!o2.status.success(), "{t2}");
     assert!(
         !mundo.base.join("app-gestion").exists(),
         "second run without the flag still does not create the default sibling"
@@ -491,7 +507,7 @@ fn setup_gate_true_sin_deducir_avisa_y_con_layout_no() {
         &[],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    assert!(!o.status.success(), "{t}");
     let config =
         std::fs::read_to_string(mundo1.repo.join(".agent-relay/proyecto.toml")).expect("config");
     assert!(config.contains("gate = \"true\""), "{config}");
@@ -506,7 +522,7 @@ fn setup_gate_true_sin_deducir_avisa_y_con_layout_no() {
         &[],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    assert!(!o.status.success(), "{t}");
     let config =
         std::fs::read_to_string(mundo2.repo.join(".agent-relay/proyecto.toml")).expect("config");
     assert!(config.contains("gate = \"cargo test\""), "{config}");
@@ -556,7 +572,7 @@ fn setup_con_casa_flag_registra_en_esa_carpeta_de_maquina() {
         &[],
     );
     let t = texto(&o);
-    assert!(o.status.success(), "{t}");
+    assert!(!o.status.success(), "{t}");
     assert!(
         t.contains(&format!(
             "project registered in {}",
@@ -580,4 +596,36 @@ fn setup_con_casa_flag_registra_en_esa_carpeta_de_maquina() {
     let tt = texto(&tick);
     assert!(tick.status.success(), "{tt}");
     assert!(tt.contains("tick: 1 proyectos"), "{tt}");
+}
+
+/// SETUP-LISTA-COMPLETA 1: without a GitHub remote or a registered
+/// supervisor, `relay setup` does not say `ready`: it names the
+/// pending `--check` rows with their fixes and exits non-zero (the
+/// steps themselves still ran and installed everything).
+#[test]
+fn setup_sin_remoto_ni_supervisor_no_dice_listo_y_nombra_la_pendiente() {
+    let mundo = mundo(true);
+    let o = relay(
+        &mundo,
+        &["setup", "--yes", mundo.repo.to_str().unwrap()],
+        &[],
+    );
+    let t = texto(&o);
+    assert!(!o.status.success(), "{t}");
+    assert!(!t.contains("relay setup: ready"), "{t}");
+    let fila_remoto = t
+        .lines()
+        .find(|l| l.contains(" github-remote:"))
+        .expect("github-remote pending row named");
+    assert!(fila_remoto.contains("[pending]"), "{t}");
+    assert!(fila_remoto.contains("git remote add origin"), "{t}");
+    let fila_po = t
+        .lines()
+        .find(|l| l.contains(" po-session:"))
+        .expect("po-session pending row named");
+    assert!(fila_po.contains("relay registrar --rol po"), "{t}");
+    assert!(
+        mundo.repo.join(".agent-relay/proyecto.toml").is_file(),
+        "steps ran: {t}"
+    );
 }
