@@ -317,7 +317,7 @@ pub fn pr_abierta(project: &Path, pr: u64) -> Option<bool> {
 }
 
 /// The cutoff detail when PR `pr` (if any) is no longer open, naming it.
-fn corte_pr(project: &Path, pr: Option<u64>) -> Option<String> {
+pub(crate) fn corte_pr(project: &Path, pr: Option<u64>) -> Option<String> {
     let pr = pr?;
     (pr_abierta(project, pr) == Some(false)).then(|| motivo_pr_mergeada(pr))
 }
@@ -1994,18 +1994,17 @@ pub fn retire_orphans(project: &Path, git: &dyn Git, roots: &[PathBuf]) -> (usiz
 ///
 /// Errors are git or filesystem failures before running: nothing ran.
 pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
-    run_inner(setup, git, gate, None)
+    run_con_corte(setup, git, gate, &|| None)
 }
 
-/// [`run`] asked before each phase whether PR `pr` is still open
-/// (GATE-CANCELA-MERGEADA): merged or closed aborts the run at that
-/// phase boundary, with the motive in `run.cancelled`. `None` (a commit
-/// verification with no PR) never asks.
-pub fn run_con_pr(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
-    run_inner(setup, git, gate, pr)
-}
-
-fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
+/// [`run`] with a cutoff asked before each phase: `Some(detail)` aborts
+/// the run at that phase boundary, with the detail in `run.cancelled`.
+pub fn run_con_corte(
+    setup: &Setup,
+    git: &dyn Git,
+    gate: bool,
+    corte: &dyn Fn() -> Option<String>,
+) -> Result<Ran, Error> {
     sweep_orphan_trees(&setup.project, git);
     // Low disk trims before giving up (MAQUINA-DESPIERTA-DISCO): dead
     // trees already retired above, foreign skill-target profiles go next;
@@ -2096,8 +2095,6 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
                     .map(|p| from_tool(p, &tree, &setup.tool)),
             )
             .collect();
-        let proyecto = setup.project.clone();
-        let antes_de_fase = move || corte_pr(&proyecto, pr);
         let run = run_phases_con_corte(
             &phases,
             &tree,
@@ -2106,7 +2103,7 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
             &tmpdir,
             setup.timeout_s,
             gate,
-            &antes_de_fase,
+            corte,
         )?;
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
@@ -2139,19 +2136,17 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
 /// legacy `scripts/verificar-commit.sh <sha>` gate of projects that declare no
 /// `gate`. The declared JUnit is read from the project root.
 ///
-/// `gate` marks a gate phase run (see [`run`]); `pr` is the phase-boundary
-/// PR cutoff of [`run_con_pr`].
-pub fn in_place_con_pr(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
-    in_place_inner(setup, gate, pr)
-}
-
-fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
+/// `gate` marks a gate phase run (see [`run`]); `corte` is the
+/// phase-boundary cutoff of [`run_con_corte`].
+pub fn in_place_con_corte(
+    setup: &Setup,
+    gate: bool,
+    corte: &dyn Fn() -> Option<String>,
+) -> Result<Ran, Error> {
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
     let (env, extra) = entorno_de_fases(&setup.project, &setup.extra, &setup.project);
-    let proyecto = setup.project.clone();
-    let antes_de_fase = move || corte_pr(&proyecto, pr);
     let run = run_phases_con_corte(
         &setup.phases,
         &setup.project,
@@ -2160,7 +2155,7 @@ fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Err
         &tmpdir,
         setup.timeout_s,
         gate,
-        &antes_de_fase,
+        corte,
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;

@@ -180,6 +180,8 @@ pub struct Place {
 }
 
 impl Place {
+    /// `filas` are the `(PR, row)` pairs the fusion carries: the veto over
+    /// any of them ends the gate at the next phase boundary.
     pub fn gate(
         &self,
         numero: u64,
@@ -187,6 +189,7 @@ impl Place {
         espera_s: f64,
         (fusion, base, desde): (&str, &str, Option<&str>),
         lote: Option<relay_gate::delivery::Lote>,
+        filas: &[(u64, &str)],
     ) -> relay_engine_merge::merge_cadena::Puerta {
         let g = relay_engine_merge::merge_cadena::PuertaMerge {
             project: &self.project,
@@ -197,6 +200,11 @@ impl Place {
             candados_ok,
             lote,
             espera_s,
+            retirada: &|| {
+                filas.iter().find_map(|(pr, fila)| {
+                    relay_engine_merge::merge_veto::veto_firme(&self.root, &self.gestion, *pr, fila)
+                })
+            },
         };
         relay_engine_merge::merge_cadena::puerta_completa(&g, fusion, base, desde)
     }
@@ -254,6 +262,7 @@ impl relay_engine_merge::merge_cadena::Mundo for MergeWorld {
             self.espera_s,
             (fusion, base, desde),
             None,
+            &[(self.numero, &self.fila)],
         )
     }
 

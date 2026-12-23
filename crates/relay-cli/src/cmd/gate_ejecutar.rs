@@ -369,6 +369,7 @@ impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
         fusion: &str,
         base: &str,
         origen: &str,
+        vivos: &[(u64, &str)],
     ) -> relay_engine_merge::merge_cadena::Puerta {
         let candados_ok = self
             .sellos
@@ -384,8 +385,14 @@ impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
                 .collect(),
         };
         // The batch carries no per-row wait in `sellos`: 0.0.
-        self.lugar
-            .gate(numero, candados_ok, 0.0, (fusion, base, None), Some(lote))
+        self.lugar.gate(
+            numero,
+            candados_ok,
+            0.0,
+            (fusion, base, None),
+            Some(lote),
+            vivos,
+        )
     }
 
     fn head_actual(&self, numero: u64) -> Option<String> {
