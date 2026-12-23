@@ -2012,12 +2012,42 @@ fn skip_incremental_in_throwaway_target(extra: &mut BTreeMap<String, String>, tr
     }
 }
 
+/// Temporary directory this machine declares (`[resources] tmp_dir`), if
+/// any: [`relay_config::tmp_dir_maquina_en`] already requires it absolute
+/// and existing.
+fn tmp_dir_maquina() -> Option<PathBuf> {
+    relay_core::entorno::agent_relay_dir().and_then(|casa| relay_config::tmp_dir_maquina_en(&casa))
+}
+
+/// The short root of a `g-…` run tree named `name`: the machine-declared
+/// temp dir when the full root stays within the 60 chars [`temp_root`]
+/// allows and no ancestor of it carries `.git` or `.agent-relay` (a tree
+/// above would leak its project config into the phases, see
+/// [`DevRunTmp`]); otherwise [`relay_core::fs::short_temp_dir`] as always.
+fn raiz_corta(name: &str) -> PathBuf {
+    raiz_corta_en(name, tmp_dir_maquina().as_deref())
+}
+
+/// [`raiz_corta`] with the declared dir injected (tests).
+fn raiz_corta_en(name: &str, declarada: Option<&Path>) -> PathBuf {
+    if let Some(base) = declarada {
+        let candidate = base.join(name);
+        let fuera_de_arboles = base.ancestors().all(|ancestor| {
+            !ancestor.join(".git").exists() && !ancestor.join(".agent-relay").exists()
+        });
+        if candidate.as_os_str().len() <= 60 && fuera_de_arboles {
+            return candidate;
+        }
+    }
+    relay_core::fs::short_temp_dir().join(name)
+}
+
 /// A short temporary root: the warnings quote report paths (AVISOS-CORTOS).
 fn temp_root() -> PathBuf {
     let name = temp_name();
     let base = std::env::temp_dir().join(&name);
     if base.as_os_str().len() > 60 {
-        relay_core::fs::short_temp_dir().join(name)
+        raiz_corta(&name)
     } else {
         base
     }
@@ -2043,8 +2073,10 @@ fn temp_name() -> String {
 /// `.agent-relay/` config the code under test then found, so the dev
 /// selection went red on tests the gate passes (28 times on 2026-12-20).
 /// The gate's phases never see a tree above their temp dir; this gives the
-/// dev runs the same: a `g-*` root under the short system temp dir, never
-/// the caller's `TMPDIR`.
+/// dev runs the same: a `g-*` root under the short root [`raiz_corta`]
+/// decides (the machine-declared temp dir when it is short and outside
+/// every tree, else the short system temp dir), never the caller's
+/// `TMPDIR`.
 pub struct DevRunTmp {
     base: PathBuf,
     dir: PathBuf,
@@ -2056,7 +2088,7 @@ impl DevRunTmp {
     /// # Errors
     /// The IO error creating the directory.
     pub fn new() -> Result<Self, Error> {
-        let base = relay_core::fs::short_temp_dir().join(temp_name());
+        let base = raiz_corta(&temp_name());
         let dir = base.join("tmp");
         std::fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
         Ok(Self { base, dir })
@@ -2195,7 +2227,14 @@ fn retire_line(removed: usize, freed: u64) -> String {
 /// are never touched; the prune runs last.
 fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
     let registered = registered_worktrees(project, git);
-    let (removed, freed) = retire_in(&relay_core::fs::temp_roots(), &registered, project, git);
+    // The machine-declared temp dir too (TMP-DE-LA-MAQUINA): `g-*` roots
+    // born there ([`raiz_corta`]) are orphans of the same sweep; `retire_in`
+    // dedups it against `temp_roots` when both name the same place.
+    let mut roots = relay_core::fs::temp_roots();
+    if let Some(dir) = tmp_dir_maquina() {
+        roots.push(dir);
+    }
+    let (removed, freed) = retire_in(&roots, &registered, project, git);
     let _ = git.correr(project, &["worktree", "prune"]);
     crate::runner::anotar_en_vivo(&retire_line(removed, freed));
 }
@@ -2598,6 +2637,72 @@ mod tests {
         let project = Path::new("/x/app");
         assert_eq!(deposit_root(project), casa.join("worktrees/app/.deps-pool"));
         assert_eq!(deposit_root(project).parent(), warm_root(project).parent());
+    }
+
+    /// A short fixture dir straight under the short temp dir (no long
+    /// `tempfile` suffix), removed on drop: the 60-char budget of
+    /// [`raiz_corta_en`] leaves little room on some platforms.
+    struct FixtureCorto(PathBuf);
+
+    impl FixtureCorto {
+        fn new(tag: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path =
+                relay_core::fs::short_temp_dir().join(format!("{tag}{}-{}", std::process::id(), n));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for FixtureCorto {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn raiz_corta_uses_machine_tmp_dir_when_short_and_outside_trees() {
+        let root = FixtureCorto::new("t");
+        let declarada = root.path().join("t");
+        std::fs::create_dir_all(&declarada).unwrap();
+        let name = "g-1-1-1";
+        if declarada.join(name).as_os_str().len() > 60 {
+            // The platform temp base alone busts the budget; the branch is
+            // covered wherever the base is shorter.
+            return;
+        }
+        assert_eq!(raiz_corta_en(name, Some(&declarada)), declarada.join(name));
+    }
+
+    #[test]
+    fn raiz_corta_falls_back_to_short_temp_dir_when_long_or_in_a_tree() {
+        let name = "g-1-1-1";
+        let short = relay_core::fs::short_temp_dir().join(name);
+        // Undeclared: nothing changes.
+        assert_eq!(raiz_corta_en(name, None), short);
+        // Too long: the full `g-…` root passes the 60 chars.
+        let root = FixtureCorto::new("l");
+        let larga = root.path().join("a".repeat(30)).join("b".repeat(30));
+        std::fs::create_dir_all(&larga).unwrap();
+        assert!(larga.join(name).as_os_str().len() > 60);
+        assert_eq!(raiz_corta_en(name, Some(&larga)), short);
+        // Inside a git tree: an ancestor carries `.git`.
+        let repo = FixtureCorto::new("g");
+        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+        let en_repo = repo.path().join("t");
+        std::fs::create_dir_all(&en_repo).unwrap();
+        assert_eq!(raiz_corta_en(name, Some(&en_repo)), short);
+        // Inside a tree with relay config: an ancestor carries `.agent-relay`.
+        let proyecto = FixtureCorto::new("p");
+        std::fs::create_dir_all(proyecto.path().join(".agent-relay")).unwrap();
+        let en_proyecto = proyecto.path().join("t");
+        std::fs::create_dir_all(&en_proyecto).unwrap();
+        assert_eq!(raiz_corta_en(name, Some(&en_proyecto)), short);
     }
 
     #[test]
