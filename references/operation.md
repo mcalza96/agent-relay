@@ -59,6 +59,7 @@ o a devuelto, descartado o escalado. Un rework es un `Reintentado` con base prop
 relanza a mano. El rojo de merge y el conflicto vuelven como dev one-shot armado por el motor
 (`ROJO-MERGE-A-DEV`), y el veredicto devuelto también lo relanza el motor (`REWORK-POR-MOTOR`).
 Antes de la ronda 3 el pedido se reintenta; en la ronda 3 se escala.
+When a project declares `[merge_ci]` in `proyecto.toml`, a merge row first waits for its required forge checks on the exact head: a running or absent check defers the row without spending its gate, a red check returns the PR like a merge red, and a red already on `main` or an expired wait (45 minutes by default) merges anyway with the motive recorded on the row.
 
 **Entrega caída por infraestructura.** Si `entregar` falla igual en varios devs por algo ajeno a
 su código (regla, adaptador o gate), el PO arregla la causa y, para cada pedido con commit sin

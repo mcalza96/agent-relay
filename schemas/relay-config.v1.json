@@ -458,6 +458,29 @@
       },
       "type": "object"
     },
+    "MergeCiCfg": {
+      "additionalProperties": false,
+      "description": "`[merge_ci]`: forge checks a merge row must see green on its exact head\nbefore the local gate runs (MERGE-ESPERA-CI). Absent (or with no check\nnamed) nothing changes: no forge read, no wait.",
+      "properties": {
+        "checks": {
+          "description": "Names of the required forge checks, exact as the forge reports them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wait_min": {
+          "description": "Maximum wait in minutes for a running or absent check (45 when omitted).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PrepararCfg": {
       "additionalProperties": false,
       "description": "One `[mapa] preparar` entry (MAPA-PREPARAR): `listo` is a path\nrelative to the project whose existence means the tool is\ninitialized; `comando` (program plus argv, never a shell string)\nruns in the project only while `listo` is missing. The core names\nno tool: both strings come from config.",
@@ -667,6 +690,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "merge_ci": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MergeCiCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[merge_ci]`: forge checks required green on a merge row's exact\nhead before its gate runs; absent changes nothing."
         },
         "modelo_claude": {
           "description": "Model the claude adapter passes as `--model` (DEV-CLAUDE-MODELO).",

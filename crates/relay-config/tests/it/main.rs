@@ -11,6 +11,7 @@ mod esquema;
 mod lectura;
 mod local_keys;
 mod mapa_mcview_activo;
+mod merge_ci;
 mod modelo_dev;
 mod paridad;
 mod proyecto_propio;
