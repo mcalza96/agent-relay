@@ -145,6 +145,11 @@ pub struct Tick<'a> {
 /// same disk; walking a temp root of 15k entries on every tick does not.
 pub const TMP_BARRIDO_S: f64 = 600.0;
 
+/// GATE-LOGS-14-DIAS: age, in days, after which a gate log file in
+/// `gate-logs/` is deleted by the full pass. A named constant, not a
+/// config key.
+pub const GATE_LOGS_DIAS: i64 = 14;
+
 /// Whether the orphan sweep is due at `ahora`, and marks it done when it
 /// is (`<casa>/<estado>/tmp-huerfanos.json`). An unreadable mark is due.
 fn barrido_tmp_toca(casa: &Path, ahora: f64) -> bool {
@@ -202,6 +207,45 @@ fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> relay_engine::recursos::
 /// (AVISOS-SOLO-ACCION).
 fn informar_poda(salida: &relay_engine::recursos::PruneOutcome) -> Vec<String> {
     salida.lines.clone()
+}
+
+/// GATE-LOGS-14-DIAS: deletes the regular files of `gate-logs/` (the one
+/// shared join, [`relay_gate::delivery::ruta_log`]) whose modification
+/// time is older than [`GATE_LOGS_DIAS`] days at `ahora`. A missing
+/// folder reads as 0, as does any unreadable entry. Subdirectories and
+/// symlinks are never followed or removed, and a file that cannot be
+/// deleted is skipped without stopping the sweep. Returns how many
+/// files were deleted.
+fn borrar_gate_logs_viejos(gestion: &Path, ahora: f64) -> usize {
+    let dir = relay_gate::delivery::ruta_log(gestion, "");
+    let Ok(entradas) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let corte = ahora - GATE_LOGS_DIAS as f64 * 86_400.0;
+    let mut borrados = 0;
+    for entrada in entradas.flatten() {
+        let Ok(tipo) = entrada.file_type() else {
+            continue;
+        };
+        if !tipo.is_file() {
+            continue;
+        }
+        let camino = entrada.path();
+        let Ok(meta) = std::fs::symlink_metadata(&camino) else {
+            continue;
+        };
+        let Ok(modificado) = meta.modified() else {
+            continue;
+        };
+        let epoch = match modificado.duration_since(std::time::SystemTime::UNIX_EPOCH) {
+            Ok(d) => d.as_secs_f64(),
+            Err(e) => -e.duration().as_secs_f64(),
+        };
+        if epoch < corte && std::fs::remove_file(&camino).is_ok() {
+            borrados += 1;
+        }
+    }
+    borrados
 }
 
 /// Pending machine work while the sleep assertion holds
@@ -873,6 +917,10 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 &relay_core::rotation::MAILBOX_LOG,
             );
         }
+        // GATE-LOGS-14-DIAS: the full pass also deletes the gate logs
+        // older than GATE_LOGS_DIAS days. Only valid (unpaused) projects
+        // reach this point; the paused sweep below never touches them.
+        let _ = borrar_gate_logs_viejos(Path::new(&entrada.gestion), ahora);
         // Machine-load sample: one row per minute for `relay pulso`.
         relay_engine_lanzador::carga_pase::muestrear(Path::new(&entrada.gestion), ahora);
         *reporte.ms_proyecto.entry(nombre).or_default() += ms_totales(marca_proyecto.elapsed());
@@ -1369,6 +1417,163 @@ mod pasada_compartida {
             3,
             "outside the pass every read is fresh"
         );
+    }
+
+    fn registro_en(casa: &Path, repo: &Path, gestion: &Path, pausada: bool) {
+        let mut texto = format!(
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+            repo.display(),
+            gestion.display()
+        );
+        if pausada {
+            texto.push_str(&format!(
+                "\n[[pausado]]\ngestion = '{}'\n",
+                gestion.display()
+            ));
+        }
+        std::fs::write(casa.join("proyectos.toml"), texto).unwrap();
+    }
+
+    fn correr_tick(casa: &Path) -> super::ReporteTick {
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        tick(Tick {
+            casa,
+            ahora: AHORA as f64,
+            scheduled_wait_s: 60.0,
+            sin_latido_min: super::SIN_LATIDO_MIN,
+            drenar: true,
+            fuente: &fuente,
+            avisos: &mut SinAvisos,
+            relay_procesos: 0,
+            relay_umbral: super::RELAY_PROCESOS_ALARMA,
+            sleep_hold: None,
+            reconciliar: None,
+            motor: None,
+            tmp_roots: &[],
+        })
+    }
+
+    fn envejecer(ruta: &Path, dias_atras: i64) {
+        let cuando = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((AHORA - dias_atras * 86_400) as u64);
+        relay_core::fs::fijar_mtime(ruta, cuando).unwrap();
+    }
+
+    fn escribir_gate_log(gestion: &Path, nombre: &str, dias_atras: i64) -> PathBuf {
+        let ruta = relay_gate::delivery::ruta_log(gestion, nombre);
+        std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+        std::fs::write(&ruta, "log\n").unwrap();
+        envejecer(&ruta, dias_atras);
+        ruta
+    }
+
+    /// GATE-LOGS-14-DIAS point 1: the full pass deletes only the logs
+    /// older than the named 14-day constant; subdirectories, symlinks
+    /// and files outside `gate-logs/` stay.
+    #[test]
+    fn full_pass_deletes_gate_logs_older_than_14_days_only() {
+        assert_eq!(super::GATE_LOGS_DIAS, 14);
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo, gestion) = proyecto(tmp.path(), "a");
+        registro_en(&casa, &repo, &gestion, false);
+        let viejo = escribir_gate_log(&gestion, "viejo.log", 15);
+        let reciente = escribir_gate_log(&gestion, "reciente.log", 13);
+        let subcarpeta = relay_gate::delivery::ruta_log(&gestion, "subcarpeta");
+        std::fs::create_dir_all(&subcarpeta).unwrap();
+        envejecer(&subcarpeta, 15);
+        let fuera = gestion.join("fuera.log");
+        std::fs::write(&fuera, "fuera\n").unwrap();
+        envejecer(&fuera, 15);
+        #[cfg(unix)]
+        let (enlace, destino) = {
+            let destino = gestion.join("destino.log");
+            std::fs::write(&destino, "destino\n").unwrap();
+            envejecer(&destino, 15);
+            let enlace = relay_gate::delivery::ruta_log(&gestion, "enlace.log");
+            std::os::unix::fs::symlink(&destino, &enlace).unwrap();
+            (enlace, destino)
+        };
+        let _ = correr_tick(&casa);
+        assert!(!viejo.exists(), "15-day log deleted by the pass");
+        assert!(reciente.exists(), "13-day log kept by the pass");
+        assert!(subcarpeta.is_dir(), "subdirectory kept");
+        assert!(fuera.exists(), "file outside gate-logs kept");
+        #[cfg(unix)]
+        {
+            assert!(destino.exists(), "symlink target kept");
+            assert!(
+                std::fs::symlink_metadata(&enlace)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "symlink kept"
+            );
+        }
+    }
+
+    /// GATE-LOGS-14-DIAS point 2 (missing side): a gestion without the
+    /// folder passes without error and the sweep counts 0.
+    #[test]
+    fn a_gestion_without_gate_logs_folder_passes_without_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo, gestion) = proyecto(tmp.path(), "a");
+        registro_en(&casa, &repo, &gestion, false);
+        assert!(!relay_gate::delivery::ruta_log(&gestion, "").exists());
+        let reporte = correr_tick(&casa);
+        assert_eq!(reporte.motivo, "respaldo", "{reporte:?}");
+        assert_eq!(super::borrar_gate_logs_viejos(&gestion, AHORA as f64), 0);
+    }
+
+    /// GATE-LOGS-14-DIAS: a paused project deletes nothing.
+    #[test]
+    fn a_paused_project_deletes_no_gate_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo, gestion) = proyecto(tmp.path(), "a");
+        registro_en(&casa, &repo, &gestion, true);
+        let viejo = escribir_gate_log(&gestion, "viejo.log", 15);
+        let _ = correr_tick(&casa);
+        assert!(viejo.exists(), "paused project keeps its gate logs");
+    }
+
+    /// GATE-LOGS-14-DIAS point 4: a gate log that cannot be deleted
+    /// (read-only folder) does not stop the pass — the next project is
+    /// still swept in the same pass.
+    #[cfg(unix)]
+    #[test]
+    fn an_undeletable_gate_log_does_not_stop_the_full_pass() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let (repo_a, gestion_a) = proyecto(tmp.path(), "a");
+        let (repo_b, gestion_b) = proyecto(tmp.path(), "b");
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n\
+                 [[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+                repo_a.display(),
+                gestion_a.display(),
+                repo_b.display(),
+                gestion_b.display()
+            ),
+        )
+        .unwrap();
+        let bloqueado = escribir_gate_log(&gestion_a, "bloqueado.log", 15);
+        let dir_a = bloqueado.parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&dir_a, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let borrable = escribir_gate_log(&gestion_b, "viejo.log", 15);
+        let reporte = correr_tick(&casa);
+        std::fs::set_permissions(&dir_a, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(bloqueado.exists(), "undeletable log stays");
+        assert!(!borrable.exists(), "next project still swept");
+        assert_eq!(reporte.proyectos.len(), 2, "{reporte:?}");
     }
 }
 
