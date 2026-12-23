@@ -291,7 +291,7 @@ fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
         std::fs::create_dir_all(dir).expect("dir");
     }
     std::fs::write(skill.join("SKILL.md"), "# skill\n").expect("SKILL.md");
-    std::fs::write(skill.join("bin/relay"), "").expect("bin/relay");
+    std::fs::write(relay_core::fs::ruta_programa_instalado(&skill), "").expect("bin/relay");
     std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").expect("marketplace");
     let arg = repo.to_string_lossy().to_string();
     let env = [
@@ -345,7 +345,7 @@ fn install_check_fails_when_an_installed_plugin_is_behind() {
         std::fs::create_dir_all(dir).expect("dir");
     }
     std::fs::write(skill.join("SKILL.md"), "# skill\n").expect("SKILL.md");
-    std::fs::write(skill.join("bin/relay"), "").expect("bin/relay");
+    std::fs::write(relay_core::fs::ruta_programa_instalado(&skill), "").expect("bin/relay");
     std::fs::write(
         skill.join(".claude-plugin/marketplace.json"),
         r#"{"plugins": [{"name": "buzon-relay", "version": "0.3.2"}]}"#,

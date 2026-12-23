@@ -48,10 +48,10 @@ fn registrar_conserva_comentarios_otros_proyectos_y_pausas() {
     std::fs::create_dir_all(&otro_repo).expect("otro repo");
     let original = format!(
         "# mi registro, a mano\n\
-         [[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n\
+         [[proyecto]]\nrepo = {}\ngestion = {}\n\
          \n# pausa de prueba\n[[pausado]]\ngestion = \"/vieja\"\n",
-        otro_repo.display(),
-        gestion.display()
+        relay_core::testkit::repo::quoted_path(&otro_repo),
+        relay_core::testkit::repo::quoted_path(&gestion)
     );
     std::fs::write(&camino, &original).expect("fixture");
     let agregada =

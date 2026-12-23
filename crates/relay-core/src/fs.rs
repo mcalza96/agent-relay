@@ -766,7 +766,9 @@ fn program_candidates_with_pathext(name: &str, pathext: &str) -> Vec<String> {
     {
         return vec![name.to_string()];
     }
-    exts.iter().map(|ext| format!("{name}{ext}")).collect()
+    exts.iter()
+        .map(|ext| format!("{name}{}", ext.to_ascii_lowercase()))
+        .collect()
 }
 
 /// File names a bare `name` can resolve to: the name itself, except on
@@ -1151,10 +1153,10 @@ mod pruebas {
         assert_eq!(
             nombres,
             [
-                "util-sintetica.COM",
-                "util-sintetica.EXE",
-                "util-sintetica.BAT",
-                "util-sintetica.CMD"
+                "util-sintetica.com",
+                "util-sintetica.exe",
+                "util-sintetica.bat",
+                "util-sintetica.cmd"
             ],
             "the bare name never counts on Windows: only the PATHEXT spellings, in order"
         );
