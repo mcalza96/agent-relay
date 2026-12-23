@@ -599,7 +599,7 @@ pub fn veredicto_de(fila: &Entrada, inicio_ts: f64) -> Option<(String, String)> 
 // Terminal states live in [`cola_estado`](crate::cola_estado) so this file
 // stays under 400 lines; they are re-exported here for the old path.
 pub use crate::cola_estado::{
-    anotar_veredicto, esperar, retirar, reubicar, terminar, terminar_con_firma, Termino,
+    anotar_veredicto, esperar, retirar, terminar, terminar_con_firma, Termino,
 };
 
 #[cfg(test)]

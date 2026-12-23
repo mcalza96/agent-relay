@@ -198,29 +198,6 @@ pub fn retirar(pedidos: &mut Vec<Entrada>, root: Option<&str>, request_id: &str)
     ids
 }
 
-/// Relocate by fusion: new head and base, back to the line, no rejection.
-pub fn reubicar(
-    pedidos: &mut [Entrada],
-    id: &str,
-    nuevo_head: &str,
-    nueva_base: &str,
-) -> Option<usize> {
-    let i = pedidos.iter().position(|p| p.id == id)?;
-    if pedidos[i].tipo != "merge" {
-        return None;
-    }
-    pedidos[i].head = Some(nuevo_head.to_string());
-    pedidos[i]
-        .resto
-        .insert("head".to_string(), Value::String(nuevo_head.to_string()));
-    pedidos[i]
-        .resto
-        .insert("base".to_string(), Value::String(nueva_base.to_string()));
-    pedidos[i].estado = "encolado".to_string();
-    pedidos[i].veredicto = None;
-    Some(i)
-}
-
 /// Harvest: an `interrumpido` row with a registered book verdict for its exact
 /// tree takes the verdict, like a late `terminar` from the book (the verdict
 /// rules over the stale detail). A spent retry never hides it: the book is

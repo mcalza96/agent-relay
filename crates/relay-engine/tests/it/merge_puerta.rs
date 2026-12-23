@@ -4,7 +4,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::{Builder, Repo};
-use relay_engine_merge::merge_cadena::{puerta_completa, Puerta, PuertaMerge};
+use relay_engine_merge::merge_cadena::{
+    fusionar, puerta_completa, Fin, Mundo, Paso, Puerta, PuertaMerge,
+};
+use relay_engine_merge::merge_lote::{fusionar_lote, Miembro, MundoLote};
+use relay_gate::delivery::Lote;
+use relay_git::arbol::GitCli;
+use relay_git::fusion::VistaPr;
 use std::path::Path;
 
 const PASS: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="a"/></testsuite>"#;
@@ -157,4 +163,140 @@ fn a_refused_tree_is_red() {
     let unreadable = case(GREEN, &[(".agent-relay/proyecto.toml", "gate = [\n")]);
     let gate = judge(&unreadable);
     assert!(matches!(gate, Puerta::Rojo(_)), "{gate:?}");
+}
+
+/// Two PRs over one green `main`, judged by the real merge gate, in a batch
+/// or alone.
+struct TwoPrs {
+    repo: Repo,
+    gestion: tempfile::TempDir,
+    main: String,
+    heads: [String; 2],
+}
+
+impl TwoPrs {
+    /// PR 1 adds a file; PR 2 writes `second`.
+    fn new(second: (&str, &str)) -> Self {
+        let Case {
+            mut repo,
+            gestion,
+            base: main,
+            ..
+        } = case(GREEN, &[]);
+        let heads = [("one.txt", "1\n"), second].map(|(path, text)| {
+            repo.git(&["checkout", "-q", "--detach", &main]).unwrap();
+            repo.write(path, text).unwrap();
+            repo.commit(path).unwrap().trim().to_string()
+        });
+        repo.git(&["checkout", "-q", "--detach", &main]).unwrap();
+        Self {
+            repo,
+            gestion,
+            main,
+            heads,
+        }
+    }
+
+    fn gate(&self, numero: u64, fusion: &str, base: &str, lote: Option<Lote>) -> Puerta {
+        let gate = PuertaMerge {
+            project: self.repo.app(),
+            gestion: self.gestion.path(),
+            tool: Path::new("/no/tool"),
+            numero,
+            ticket: None,
+            candados_ok: None,
+            lote,
+            espera_s: 0.0,
+        };
+        puerta_completa(&gate, fusion, base, None)
+    }
+
+    fn remote_main(&self) -> String {
+        let line = self.repo.git(&["ls-remote", "origin", "refs/heads/main"]);
+        line.unwrap().split('\t').next().unwrap().to_string()
+    }
+
+    fn batch(&self) -> Result<relay_engine_merge::merge_lote::SalidaLote, String> {
+        let vista = VistaPr::default();
+        let miembros: Vec<Miembro> = [("G-1", 1), ("G-2", 2)]
+            .into_iter()
+            .zip(&self.heads)
+            .map(|((fila, numero), head)| Miembro {
+                fila,
+                numero,
+                head,
+                vista: &vista,
+            })
+            .collect();
+        fusionar_lote(
+            &GitCli,
+            self.repo.app(),
+            self.gestion.path(),
+            self.main.clone(),
+            &miembros,
+            self,
+        )
+    }
+
+    /// The single path of PR `numero` over the main of now.
+    fn alone(&self, numero: u64) -> Fin {
+        let paso = Paso {
+            project: self.repo.app(),
+            gestion: self.gestion.path(),
+            numero,
+            head: &self.heads[numero as usize - 1],
+            vista: &VistaPr::default(),
+        };
+        let world = Alone(self, numero);
+        fusionar(&GitCli, &paso, self.remote_main(), &world).unwrap()
+    }
+}
+
+impl MundoLote for TwoPrs {
+    fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
+        let lote = Lote {
+            origen: origen.to_string(),
+            sellos: std::collections::BTreeMap::new(),
+        };
+        self.gate(numero, fusion, base, Some(lote))
+    }
+    fn head_actual(&self, _: u64) -> Option<String> {
+        None
+    }
+    fn veto_de(&self, _: u64, _: &str) -> Option<String> {
+        None
+    }
+    fn publicar(&self, _: &str, _: serde_json::Value) {}
+}
+
+struct Alone<'a>(&'a TwoPrs, u64);
+
+impl Mundo for Alone<'_> {
+    fn puerta(&self, fusion: &str, base: &str, _: Option<&str>) -> Puerta {
+        self.0.gate(self.1, fusion, base, None)
+    }
+    fn head_actual(&self) -> Option<String> {
+        None
+    }
+    fn veto(&self) -> Option<String> {
+        None
+    }
+    fn publicar(&self, _: serde_json::Value) {}
+}
+
+/// A failing test in a batch of two charges nobody and moves nothing: each
+/// PR then proves alone, the green one enters and the red one is returned.
+#[test]
+fn a_batch_with_a_failing_test_leaves_each_pr_to_the_single_path() {
+    let prs = TwoPrs::new(("gate.sh", RED));
+    let batch = prs.batch();
+    assert!(batch.is_err(), "{batch:?}");
+    assert_eq!(prs.remote_main(), prs.main);
+    let Fin::Empujado(green) = prs.alone(1) else {
+        panic!("the green PR enters")
+    };
+    assert_eq!(prs.remote_main(), green);
+    let red = prs.alone(2);
+    assert!(matches!(red, Fin::Rojo(_)), "{red:?}");
+    assert_eq!(prs.remote_main(), green);
 }
