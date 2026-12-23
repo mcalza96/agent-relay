@@ -13,18 +13,17 @@ on:
     - cron: '0 6 * * *'
   workflow_dispatch:
 
-# A new push to the same ref cancels the run it supersedes: macOS hosted
-# runners are scarce, and a queued run nobody will read only delays others.
-# Every main commit keeps its own run.
+# A new push to a PR cancels the run it supersedes. Every main push keeps its
+# own run: it tests only what that push changed, and a group shared by main
+# would drop the waiting run, leaving its changes untested.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref == 'refs/heads/main' && format('{0}-{1}', github.event_name, github.sha) || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # WIN-CI-BLOQUEANTE: Windows is a mandatory check (no
-  # `continue-on-error`). macOS is not here: the local gate runs the full
-  # suite on macOS over the exact tree before every merge, so a hosted macOS
-  # run only repeated it (and queued 15-25 min for a runner).
+  # `continue-on-error`). macOS runs only in the daily full suite: hosted
+  # macOS runners queue for long, and no local gate covers macOS.
   suite:
     name: suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -32,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
