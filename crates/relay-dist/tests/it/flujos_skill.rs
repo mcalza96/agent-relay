@@ -312,6 +312,24 @@ fn equipo_nuevo_is_only_a_pointer_to_the_quick_start() {
     );
 }
 
+/// SETUP-ENCIENDE-MOTOR point 3: `references/operation.md` explains
+/// the `motor` key in English: what it does, and what happens
+/// without it.
+#[test]
+fn operation_explica_la_clave_motor() {
+    let operacion = std::fs::read_to_string(raiz().join("references/operation.md"))
+        .expect("references/operation.md");
+    assert!(
+        operacion
+            .contains("`motor = true` in `proyecto.toml` tells the motor to attend this project"),
+        "operation.md does not say what motor = true does"
+    );
+    assert!(
+        operacion.contains("Without it (absent or `motor = false`), the motor ignores the project"),
+        "operation.md does not say what happens without motor = true"
+    );
+}
+
 /// ONBOARDING-AGENTE point 3: the setup row in «When to run what» carries
 /// the agent route (`--yes` → `--check` → `--probar`, ending on `main`)
 /// and points at the README Quick start without repeating its text; the
