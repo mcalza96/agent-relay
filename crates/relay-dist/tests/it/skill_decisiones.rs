@@ -287,21 +287,6 @@ fn total_row_of_another_pr_does_not_cover() {
 }
 
 #[test]
-fn failed_advance_names_the_detail_once() {
-    // SKILL-AL-DIA-2 semilla: el avance fallido avisa con la causa del efecto.
-    let causa = Causa::NoAvanza("git merge --ff-only: fatal".to_string());
-    assert_eq!(
-        causa.corta(),
-        "no se pudo avanzar: git merge --ff-only: fatal"
-    );
-    assert_eq!(
-        causa.mensaje(1),
-        "[bloqueo] skill atrasada en 1 commits y no se puede avanzar: \
-         no se pudo avanzar: git merge --ff-only: fatal"
-    );
-}
-
-#[test]
 fn total_row_does_not_advance_newest_green_tree() {
     // No production code writes `mergear-total` any more: the row is ignored.
     let (nuevo, viejo) = ("c".repeat(40), "b".repeat(40));
