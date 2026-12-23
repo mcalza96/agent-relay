@@ -31,7 +31,11 @@ fn operation_mentions_merge_ci() {
 
 /// MERGE-ESPERA-CI-ACTIVA: this repo declares its Windows PR check in
 /// `[merge_ci]` under the exact name `.github/workflows/ci.yml` produces
-/// for the `suite` job on a PR, with no `wait_min` (the default wait).
+/// on a PR, with no `wait_min` (the default wait). CI-WINDOWS-EN-PARTES:
+/// since the split, that name is the final partitioned gate job
+/// (`suite-windows`), not the unpartitioned `suite` job (which renames
+/// itself on PRs and main pushes so its skipped leg is never read as this
+/// check while the parts are still running).
 #[test]
 fn own_project_declares_the_windows_check_with_default_wait() {
     let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -50,12 +54,12 @@ fn own_project_declares_the_windows_check_with_default_wait() {
     );
     let ci = std::fs::read_to_string(raiz.join(".github/workflows/ci.yml")).expect("ci.yml reads");
     assert!(
-        ci.contains("name: suite (${{ matrix.os }})"),
-        "the CI suite job name template matches the declared check"
+        ci.contains("name: suite (windows-latest)"),
+        "the final partitioned CI job produces exactly the declared check name on a PR"
     );
     assert!(
-        ci.contains("\"windows-latest\""),
-        "the CI matrix runs windows-latest on a PR"
+        ci.contains("runs-on: windows-latest") && ci.contains("--partition count:1/3"),
+        "the CI parts run windows-latest on a PR"
     );
 }
 
