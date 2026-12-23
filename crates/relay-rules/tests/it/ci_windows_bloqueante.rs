@@ -73,7 +73,7 @@ fn windows_runs_on_every_event_and_macos_only_in_the_daily_suite() {
 }
 
 /// CI-WINDOWS-EN-PARTES: on PRs and main pushes the Windows selection runs
-/// split in three `windows-latest` jobs (`--partition count:3/n`), each
+/// split in three `windows-latest` jobs (`--partition count:n/3`), each
 /// building the whole workspace, behind a final job named exactly
 /// `suite (windows-latest)` (the name `[merge_ci]` requires). The final
 /// job depends on all three parts, runs with `always()` and is green only
@@ -83,23 +83,27 @@ fn windows_runs_on_every_event_and_macos_only_in_the_daily_suite() {
 #[test]
 fn windows_pr_and_main_suite_is_split_in_three_partitions_behind_the_final_check() {
     let texto = ci();
-    // The declared partitions cover the total exactly: 1/3, 2/3 and 3/3.
+    // nextest format is count:M/N: M is the part, N the total. The
+    // declared partitions cover the total exactly: 1/3, 2/3 and 3/3.
     let mut partes: Vec<(u32, u32)> = Vec::new();
     for resto in texto.split("--partition count:").skip(1) {
-        let total: String = resto.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let parte: String = resto
+        let parte: String = resto.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let total: String = resto
             .split_once('/')
             .map(|(_, resto)| resto.chars().take_while(|c| c.is_ascii_digit()).collect())
             .unwrap_or_default();
-        partes.push((
-            total.parse().expect("total de la partición"),
-            parte.parse().expect("número de la partición"),
-        ));
+        let parte: u32 = parte.parse().expect("número de la partición");
+        let total: u32 = total.parse().expect("total de la partición");
+        assert!(
+            parte >= 1 && parte <= total,
+            "la parte {parte} no supera el total {total}"
+        );
+        partes.push((parte, total));
     }
     partes.sort_unstable();
     assert_eq!(
         partes,
-        vec![(3, 1), (3, 2), (3, 3)],
+        vec![(1, 3), (2, 3), (3, 3)],
         "las tres particiones cubren el total declarado"
     );
     let mut junit = Vec::new();
@@ -110,7 +114,7 @@ fn windows_pr_and_main_suite_is_split_in_three_partitions_behind_the_final_check
             "windows-latest".to_string(),
             "cargo nextest run --workspace --profile ci --no-run".to_string(),
             "scripts/ci-seleccion.sh".to_string(),
-            format!("--partition count:3/{n}"),
+            format!("--partition count:{n}/3"),
             "steps.sel.outputs.args != ''".to_string(),
             format!("junit-rust-windows-part-{n}"),
         ] {

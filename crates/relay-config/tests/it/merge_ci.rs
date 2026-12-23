@@ -58,7 +58,7 @@ fn own_project_declares_the_windows_check_with_default_wait() {
         "the final partitioned CI job produces exactly the declared check name on a PR"
     );
     assert!(
-        ci.contains("runs-on: windows-latest") && ci.contains("--partition count:3/1"),
+        ci.contains("runs-on: windows-latest") && ci.contains("--partition count:1/3"),
         "the CI parts run windows-latest on a PR"
     );
 }
