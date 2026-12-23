@@ -1776,7 +1776,6 @@ name = "relay-avisos"
 version = "0.3.0"
 dependencies = [
  "insta",
- "proptest",
  "relay-config",
  "relay-core",
  "relay-gate",
