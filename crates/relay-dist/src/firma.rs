@@ -61,22 +61,6 @@ pub fn sin_nice() {
     SIN_NICE.store(true, Ordering::Relaxed);
 }
 
-/// Project resources for the build: `[resources.cache]` (shared cache env,
-/// e.g. `RUSTC_WRAPPER`) plus `[resources.heavy]` (slot shims first on
-/// `PATH`, so a `cargo` found through `PATH` takes a machine slot instead
-/// of running parallel to other heavy builds), read from the skill's
-/// `proyecto.toml`.
-///
-/// Empty without `[resources]` (or with an unreadable config): the child
-/// then inherits everything exactly as today. Fail-open everywhere: a
-/// missing cache program or an unwritable dir only warns, the build runs.
-fn entorno_recursos(skill: &Path) -> (BTreeMap<String, String>, Vec<String>) {
-    match relay_config::proyecto::leer(skill) {
-        Ok(config) => relay_config::proyecto::cache_env(&config),
-        Err(_) => (BTreeMap::new(), Vec::new()),
-    }
-}
-
 /// `nice` on `PATH`, if lowering the build priority is possible.
 fn hay_nice() -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
@@ -186,8 +170,13 @@ pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
 
 /// [`compile`] with its program and bound injected (tests).
 ///
-/// The child runs with the skill's `[resources]` env ([`entorno_recursos`])
-/// at niceness [`NICE_BUILD`] (fail-open without `nice`). It never queues for
+/// The child inherits the caller's environment plus only the marks added
+/// below (`BUILD_HEAD`, `SLOT_HELD`), at niceness [`NICE_BUILD`]
+/// (fail-open without `nice`). It does not read the skill's `[resources]`:
+/// the installed copy has no `local.toml`, so applying its
+/// `[resources.cache]` env would restart the shared cache server without
+/// the machine's declared size, and the `skill` profile is incremental
+/// with its own `target` anyway. It never queues for
 /// the heavy slot (SKILL-SIN-RANURA, dueño 2026-12-15): the incremental
 /// build takes seconds, and waiting behind the gate queue made every
 /// install time out, so merged fixes never reached the skill. `timeout`
@@ -200,10 +189,8 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             detail: format!("not a skill checkout: {}", skill.display()),
         });
     }
-    let (mut env, avisos) = entorno_recursos(skill);
-    for aviso in &avisos {
-        eprintln!("warning: {aviso}");
-    }
+    // Only the marks below are added; everything else is inherited.
+    let mut env = BTreeMap::new();
     // The binary declares the HEAD it was built from (`relay --build-head`):
     // a separate mark file could advance without the binary changing, so
     // the only truth is baked in here. Without a resolvable HEAD the empty
