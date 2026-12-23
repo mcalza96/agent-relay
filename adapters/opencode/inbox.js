@@ -42,7 +42,7 @@ function buzonDelTitulo(titulo) {
 async function pushCommitments(api, sessionID, title) {
   let out;
   try {
-    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "compromiso", "mios", root(), "--buzon", title, "--empuje");
+    const [cmd, ...args] = relayCmdPara(RELAY, "compromiso", "mios", root(), "--buzon", title, "--empuje");
     out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 }).trim();
   } catch (e) {
     // A failed read leaves one line with the reason; the turn is never blocked. Own log next to
@@ -64,10 +64,10 @@ async function pushCommitments(api, sessionID, title) {
 // pending. The core decides and delivers (`relay borde`); the plugin only
 // reports that this session went inactive, before `compromiso mios`.
 // Fail-open: a failed call never blocks the turn.
-function borde(projectDir, relayPy, root, sessionID) {
+function borde(relayPy, root, sessionID) {
   try {
     const [cmd, ...args] = relayCmdPara(
-      projectDir, relayPy, "borde", root, "--sesion", sessionID, "--estado", "idle",
+      relayPy, "borde", root, "--sesion", sessionID, "--estado", "idle",
     );
     return execFileSync(cmd, args, { encoding: "utf8", timeout: 15000 }).trim();
   } catch {
@@ -160,9 +160,9 @@ async function readLastAssistant(api, sessionID) {
 // Fail-open: any error (or empty output, or unparsable JSON) lets the turn close.
 // The core reads the holder's open commitments (COMPROMISO-C2), so the
 // consult carries `--to` (this session's mailbox) and `--inbox`.
-function checkTurnEnd(projectDir, relayPy, text, stopActive, to, inbox) {
+function checkTurnEnd(relayPy, text, stopActive, to, inbox) {
   try {
-    const [cmd, ...args] = relayCmdPara(projectDir, relayPy, "turn-end", "--to", to, "--inbox", inbox);
+    const [cmd, ...args] = relayCmdPara(relayPy, "turn-end", "--to", to, "--inbox", inbox);
     const payload = JSON.stringify({ last_assistant_message: text, stop_hook_active: !!stopActive });
     const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000, input: payload }).trim();
     if (!out) return { status: "pass" };
@@ -226,7 +226,7 @@ return {
         if (sesion?.parentID) {
           try {
             const [cmd, ...args] = relayCmdPara(
-              PROJECT, RELAY, "mapa-compactacion", root(), "--sesion", req.sessionID, "--worktree", PROJECT,
+              RELAY, "mapa-compactacion", root(), "--sesion", req.sessionID, "--worktree", PROJECT,
             );
             const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 20000 }).trim();
             if (out) {
@@ -255,7 +255,7 @@ return {
         }
         // The edge first: deliver what a busy wake left pending. Then the
         // turn-end policy and the commitment push, as before.
-        borde(PROJECT, RELAY, root(), sid);
+        borde(RELAY, root(), sid);
         const stopActive = turnEndPushed.has(sid);
         const lastText = await readLastAssistant(api, sid);
         if (!lastText) {
@@ -268,7 +268,7 @@ return {
           }
           return;
         }
-        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, buzonDelTitulo(session.title), root());
+        const consulted = checkTurnEnd(RELAY, lastText, stopActive, buzonDelTitulo(session.title), root());
         if (consulted.status === "block" && !stopActive) {
           const via = await injectTurnEnd(api, sid, consulted.reason);
           if (via) {

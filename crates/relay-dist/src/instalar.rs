@@ -14,8 +14,6 @@
 use std::path::Path;
 use thiserror::Error;
 
-use super::entradas::Modo;
-
 /// What can fail while installing entries.
 #[derive(Debug, Error)]
 pub enum Error {
@@ -39,14 +37,10 @@ pub struct Parametros<'a> {
     pub adapters_dir: &'a Path,
     /// Running default whose folder name prefixes the modules.
     pub adapters_base: &'a Path,
-    /// How the project runs (validated).
-    pub modo: Modo,
     /// Only verify, write nothing.
     pub check: bool,
     /// Replace reviewed old implementations.
     pub replace: bool,
-    /// Project binary (binary mode only, resolved via `ruta_binario`).
-    pub pyz: Option<&'a Path>,
 }
 
 /// What the install decided: written entries plus blocking ones.
@@ -218,7 +212,7 @@ fn leer_viejo(path: &Path) -> Result<Option<String>, Error> {
 ///
 /// Hooks, the merge driver and the gate preset stay with the bridge (see the
 /// module docs); everything decided here (freshness, pointer appends,
-/// shadows, the binary-mode requirement, the legacy removal and the
+/// shadows, the legacy removal and the
 /// management replicas) is reported in [`Hecho`].
 pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
     let mut hecho = Hecho::default();
@@ -275,18 +269,6 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
     }
     cleanup_legacy_shortcuts(p, &mut hecho)?;
     cleanup_legacy_loader(p, &mut hecho)?;
-    if p.modo == Modo::Binario {
-        let falta = match p.pyz {
-            Some(pyz) if pyz.is_file() => None,
-            Some(pyz) => Some(pyz.to_string_lossy().into_owned()),
-            None => Some("relay.pyz".to_string()),
-        };
-        if let Some(falta) = falta {
-            hecho
-                .errores
-                .push(format!("{falta} (falta: instala con el pyz)"));
-        }
-    }
     let legado = p.project.join(LEGADO);
     if legado.exists() {
         if !p.check && p.replace {

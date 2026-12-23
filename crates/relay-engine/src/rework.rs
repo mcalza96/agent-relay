@@ -765,10 +765,7 @@ fn escribir_prompt(
     }
     let gestion = root.parent().unwrap_or(root);
     let (directorio, _) = relay_engine_base::lanzamiento::ubicacion(&d.project, pedido);
-    let helper = format!(
-        "{} dev_worktree",
-        crate::lanzador::real::relay_para(&d.project)
-    );
+    let helper = format!("{} dev_worktree", crate::lanzador::real::relay_para());
     let previas = relay_engine_base::lanzador::devolucion::previas(root, &d.ticket, Some(pedido));
     let vistas: Vec<Devolucion<'_>> = previas
         .iter()

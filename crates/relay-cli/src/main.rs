@@ -298,7 +298,7 @@ fn texto_ayuda(canonical: &str) -> String {
         "trinquete" => format!("{}\n", trinquete::USO),
         "panel" => format!("{}\n", panel_live::USO),
         "dist" => format!("{}\n", dist::USO),
-        "publicar" | "build" | "update" | "install" => {
+        "build" | "update" | "install" => {
             format!("{}\n", dist::ayuda(canonical))
         }
         "dev_worktree" => dev_worktree_help::help().to_string(),
@@ -507,7 +507,7 @@ fn main() {
         }
         "lanzar" => tiempos::salir(lanzar::run(&remaining(&matches, subcommand))),
         "dist" => tiempos::salir(dist::run(&remaining(&matches, subcommand))),
-        "publicar" | "update" | "build" | "install" => {
+        "update" | "build" | "install" => {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),

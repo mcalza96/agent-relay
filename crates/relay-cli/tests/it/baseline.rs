@@ -125,7 +125,7 @@ fn codigos_de_help_no_cambian() {
     panel 0
     pendientes 0
     proyectos 2
-    publicar 0
+    publicar 2
     quien 0
     roles 2
     skill_al_dia 0

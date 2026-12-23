@@ -12,7 +12,7 @@
 - `relay presupuesto` — tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]
 - `relay metricas` — honest metrics of a management (native): <gestion> [--dias N] [--json]
 - `relay check_report` — report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]
-- `relay dist` — distribution (native): build|publish|update
+- `relay dist` — distribution (native): build|update|install
 - `relay db` — read-only event database (native): pedido|ticket|pr|pendientes|esquema
 - `relay wake` — manual wake (native): <inbox> <buzon> | --pm
 - `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
@@ -22,7 +22,6 @@
 - `relay dev_worktree` — native actions plus the native help
 - `relay estado` — board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]
 - `relay focus` — focus (native)
-- `relay publicar` — dist alias (native)
 - `relay install` — dist alias (native): [PROJECT]
 - `relay status` — board (native)
 - `relay trinquete` — ratchet (native)

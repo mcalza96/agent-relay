@@ -870,8 +870,6 @@ pub struct ProyectoConfig {
     pub gate_sin: HashMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gestion: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<String>,
     /// Release repo `relay dist update` downloads from
     /// (`mcalza96/agent-relay` when absent). The repo lives in config,
     /// never hard-coded at the call site.
@@ -994,7 +992,6 @@ impl Default for ProyectoConfig {
             precios: HashMap::new(),
             gate_sin: HashMap::new(),
             gestion: None,
-            relay: None,
             releases: None,
             asistente_dueno: None,
             preview_env: Vec::new(),
@@ -1447,11 +1444,13 @@ fn avisar_claves_desconocidas(claves: &[String], origen: &str) {
 /// tolerant mode unknown keys are pruned first (see [`prune_unknown_keys`]);
 /// every other failure is the strict one.
 pub(crate) fn config_desde_tabla(
-    mapa: Tabla,
+    mut mapa: Tabla,
     ruta: Option<PathBuf>,
     origen: &str,
     tolerant: bool,
 ) -> Result<ProyectoConfig, Error> {
+    // Retired key: configs that still declare how relay runs keep loading.
+    mapa.remove("relay");
     let mut value = toml::Value::Table(mapa);
     if tolerant {
         let schema = project_schema();

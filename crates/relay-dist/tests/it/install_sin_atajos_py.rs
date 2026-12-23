@@ -6,7 +6,7 @@
 
 #![allow(clippy::expect_used)]
 
-use relay_dist::entradas::{self, Modo};
+use relay_dist::entradas;
 use relay_dist::instalar;
 use std::path::Path;
 
@@ -39,10 +39,8 @@ fn parameters<'a>(
         gestion,
         adapters_dir: adapters,
         adapters_base: adapters,
-        modo: Modo::Codigo,
         check: false,
         replace: false,
-        pyz: None,
     }
 }
 

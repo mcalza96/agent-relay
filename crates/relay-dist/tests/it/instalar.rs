@@ -2,14 +2,13 @@
 //!
 //! The subjects lived in one Python module with no surviving tests (the
 //! owner deleted every Python test in #1334), so each test below asserts
-//! the expected result directly: entry contents, the install decision,
-//! binary mode.
+//! the expected result directly: entry contents and the install decision.
 
 #![allow(clippy::expect_used)]
 
-use relay_dist::entradas::{self, Modo};
+use relay_dist::entradas;
 use relay_dist::instalar;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn proyecto() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
@@ -23,55 +22,15 @@ fn parametros<'a>(
     project: &'a Path,
     gestion: &'a Path,
     adapters: &'a Path,
-    modo: Modo,
 ) -> instalar::Parametros<'a> {
     instalar::Parametros {
         project,
         gestion,
         adapters_dir: adapters,
         adapters_base: adapters,
-        modo,
         check: false,
         replace: false,
-        pyz: None,
     }
-}
-
-#[test]
-fn modo_sale_de_la_clave_y_el_typo_es_error() {
-    assert_eq!(entradas::modo_de(None).expect("codigo"), Modo::Codigo);
-    assert_eq!(
-        entradas::modo_de(Some("codigo")).expect("codigo"),
-        Modo::Codigo
-    );
-    assert_eq!(
-        entradas::modo_de(Some("binario")).expect("binario"),
-        Modo::Binario
-    );
-    assert_eq!(
-        entradas::modo_de(Some("rel/relay.pyz")).expect("pyz"),
-        Modo::Binario
-    );
-    assert!(entradas::modo_de(Some("binaro")).is_err());
-}
-
-#[test]
-fn ruta_binario_solo_vive_en_modo_binario() {
-    let repo = Path::new("/proj");
-    assert_eq!(entradas::ruta_binario(repo, None), None);
-    assert_eq!(entradas::ruta_binario(repo, Some("codigo")), None);
-    assert_eq!(
-        entradas::ruta_binario(repo, Some("binario")),
-        Some(PathBuf::from("/proj/relay.pyz"))
-    );
-    assert_eq!(
-        entradas::ruta_binario(repo, Some("dist/otro.pyz")),
-        Some(PathBuf::from("/proj/dist/otro.pyz"))
-    );
-    assert_eq!(
-        entradas::ruta_binario(repo, Some("/abs/relay.pyz")),
-        Some(PathBuf::from("/abs/relay.pyz"))
-    );
 }
 
 #[test]
@@ -117,7 +76,7 @@ fn instalar_escribe_y_verifica_en_dos_pasadas() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
     let project = tmp.path();
-    let mut p = parametros(project, project, adapters.path(), Modo::Codigo);
+    let mut p = parametros(project, project, adapters.path());
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
     assert!(!hecho.escritos.is_empty());
@@ -134,7 +93,7 @@ fn instalar_escribe_y_verifica_en_dos_pasadas() {
 fn instalar_es_idempotente() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
-    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let p = parametros(tmp.path(), tmp.path(), adapters.path());
     instalar::instalar(&p).expect("primera");
     let segunda = instalar::instalar(&p).expect("segunda");
     assert!(segunda.errores.is_empty());
@@ -156,7 +115,7 @@ fn instalar_reescribe_el_loader_con_el_nombre_viejo() {
         "fixture carries the old name"
     );
     std::fs::write(&loader, &viejo).expect("fixture");
-    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let p = parametros(tmp.path(), tmp.path(), adapters.path());
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
     assert!(
@@ -184,7 +143,7 @@ fn instalar_reescribe_el_loader_con_el_nombre_viejo() {
 fn check_sin_instalar_reporta_todo() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
-    let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let mut p = parametros(tmp.path(), tmp.path(), adapters.path());
     p.check = true;
     let hecho = instalar::instalar(&p).expect("check");
     assert!(!hecho.errores.is_empty());
@@ -195,7 +154,7 @@ fn check_sin_instalar_reporta_todo() {
 fn tocado_sin_replace_es_error_y_con_replace_se_reescribe() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
-    let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let mut p = parametros(tmp.path(), tmp.path(), adapters.path());
     instalar::instalar(&p).expect("instala");
     let tocado = tmp.path().join(".opencode/plugin/guard.js");
     std::fs::write(&tocado, "ajeno\n").expect("toca");
@@ -227,7 +186,7 @@ fn el_consumidor_es_dueno_del_puntero() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
     std::fs::write(tmp.path().join("AGENTS.md"), "# mío\n").expect("mio");
-    let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let mut p = parametros(tmp.path(), tmp.path(), adapters.path());
     p.check = true;
     let previo = instalar::instalar(&p).expect("check");
     assert!(previo.errores.contains(&"AGENTS.md".to_string()));
@@ -239,31 +198,13 @@ fn el_consumidor_es_dueno_del_puntero() {
 }
 
 #[test]
-fn binario_exige_el_pyz() {
-    let tmp = proyecto();
-    let adapters = adapters_vacios();
-    let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Binario);
-    let sin_pyz = instalar::instalar(&p).expect("instala");
-    assert!(sin_pyz
-        .errores
-        .iter()
-        .any(|e| e.contains("falta: instala con el pyz")));
-    let pyz = tmp.path().join("relay.pyz");
-    std::fs::write(&pyz, "PYZ").expect("pyz");
-    p.pyz = Some(&pyz);
-    let con_pyz = instalar::instalar(&p).expect("instala");
-    assert!(!con_pyz.errores.iter().any(|e| e.contains("relay.pyz")));
-    assert!(!tmp.path().join("scripts/inbox.py").exists());
-}
-
-#[test]
 fn legado_solo_sale_con_replace() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
     let legado = tmp.path().join(".opencode/lib/gestion.js");
     std::fs::create_dir_all(legado.parent().expect("padre")).expect("mkdir");
     std::fs::write(&legado, "viejo\n").expect("legado");
-    let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let mut p = parametros(tmp.path(), tmp.path(), adapters.path());
     let marcado = instalar::instalar(&p).expect("instala");
     assert!(marcado
         .errores
@@ -297,7 +238,7 @@ fn el_install_reemplaza_el_juego_del_loader_viejo_y_borra_el_generado() {
             escribir(&rel, &contenido.replace("../lib/relay.js", &import_viejo));
         }
     }
-    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let p = parametros(tmp.path(), tmp.path(), adapters.path());
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(!tmp.path().join(&loader_viejo).exists());
     assert!(tmp.path().join(".opencode/lib/relay.js").exists());
@@ -335,7 +276,7 @@ fn stub_editado_que_importa_el_loader_viejo_lo_conserva() {
     escribir(&loader_viejo, &carga_vieja);
     let stub_mio = format!("// mío\nimport {{ load }} from \"{import_viejo}\";\nload(\"x\");\n");
     escribir(".opencode/plugin/guard.js", &stub_mio);
-    let p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
+    let p = parametros(tmp.path(), tmp.path(), adapters.path());
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(
         tmp.path().join(&loader_viejo).is_file(),
@@ -377,7 +318,7 @@ fn replicas_en_la_gestion_son_error() {
     let copia = gestion.path().join(&nombre).join("x");
     std::fs::create_dir_all(&copia).expect("mkdir");
     std::fs::write(copia.join("f.js"), "R\n").expect("replica");
-    let p = parametros(tmp.path(), gestion.path(), adapters.path(), Modo::Codigo);
+    let p = parametros(tmp.path(), gestion.path(), adapters.path());
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(
         hecho.errores.iter().any(|e| e.ends_with("f.js")),

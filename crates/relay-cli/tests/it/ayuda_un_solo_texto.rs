@@ -89,17 +89,13 @@ fn los_alias_de_dist_muestran_su_sintaxis() {
     let tmp = tempfile::tempdir().expect("tempdir");
     for (alias, sintaxis) in [
         (
-            "publicar",
-            "usage: relay publicar [--repo DIR] [--salida DIR] [--releases R] [--gh G] [--notas N]",
-        ),
-        (
             "update",
             "usage: relay update [--destino RUTA] [--releases R] [--rollback] [--check]",
         ),
         ("install", "usage: relay install [PROJECT]"),
         (
             "build",
-            "usage: relay build [--repo DIR] [--salida DIR] [--binario BIN] [--plataforma NAME]",
+            "usage: relay build --binario BIN [--repo DIR] [--salida DIR] [--plataforma NAME]",
         ),
         ("trinquete", "relay trinquete suite --junit <report> <list>"),
         (

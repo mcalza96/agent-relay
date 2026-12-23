@@ -54,6 +54,20 @@ fn campo_desconocido_falla_al_leer() {
 }
 
 #[test]
+fn the_retired_relay_key_still_loads() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join(".agent-relay");
+    std::fs::create_dir_all(&dir).expect("carpeta .agent-relay");
+    std::fs::write(
+        dir.join("proyecto.toml"),
+        "relay = \"codigo\"\nreleases = \"acme/app\"\n",
+    )
+    .expect("fixture");
+    let config = relay_config::leer_estricto(tmp.path()).expect("the retired key is ignored");
+    assert_eq!(config.releases.as_deref(), Some("acme/app"));
+}
+
+#[test]
 fn la_clave_retirada_autoriza_files_se_ignora() {
     // Un config viejo con la clave retirada sigue cargando y la clave
     // desaparece; cualquier otra acción desconocida sigue fallando.
