@@ -127,12 +127,14 @@ impl Mundo {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        // The gate reads the real free disk: without its own floor the 20 GB
-        // default refuses this merge on a nearly full machine. It must stay
-        // positive, since 0 reads as unset.
+        // The machine registry of the test: slots and disk floor isolated.
+        // The floor must be positive: `disco_min_gb` ignores 0 and falls
+        // back to the 20 GB default, which deferred every merge row
+        // (`esperando-disco`, back to `encolado`) whenever the host had
+        // less than 20 GB free.
         std::fs::write(
             casa.join("config.toml"),
-            "[topes]\ngate_disco_min_gb = 0.001\n",
+            "[topes]\ngate_disco_min_gb = 0.001\n[resources]\nheavy_slots = 1\n",
         )
         .unwrap();
         std::fs::create_dir_all(gestion.join(".agent-relay")).unwrap();
