@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use relay_avisos::ruteo::etiqueta;
 use relay_harness::Harness;
 
 /// Labels that may wait for the next wake when the mailbox woke recently.
@@ -15,19 +16,10 @@ pub const AGRUPABLES: [&str; 2] = ["aviso", "oportunidades"];
 /// `anunciados` never advances.
 pub const TOPE_RONDAS: u32 = 100;
 
-/// `[tag]` label of a message, lowercased; `""` when tagless.
-#[must_use]
-pub fn etiqueta_de(texto: &str) -> String {
-    texto
-        .strip_prefix('[')
-        .and_then(|resto| resto.find(']').map(|fin| resto[..fin].to_lowercase()))
-        .unwrap_or_default()
-}
-
 /// Whether a message text may wait for the next wake.
 #[must_use]
 pub fn es_agrupable(texto: &str) -> bool {
-    AGRUPABLES.contains(&etiqueta_de(texto).as_str())
+    AGRUPABLES.contains(&etiqueta(texto).as_str())
 }
 
 /// One unread message for the round decision.
@@ -135,12 +127,6 @@ pub struct Puerta<'a> {
     pub dejar_pendiente: Option<&'a mut dyn FnMut(&[String], &str)>,
     /// Line when no session is bound.
     pub mensaje_sin_sesion: &'a dyn Fn() -> String,
-    /// Auxiliary per-round observation; failures never block the wake.
-    pub observar_ronda: Option<&'a mut dyn FnMut(&[NoLeido])>,
-    /// Auxiliary no-session alarm; failures never block the wake.
-    pub avisar_sin_sesion: Option<&'a mut dyn FnMut(&[NoLeido])>,
-    /// What the driver saw after the turn (`None` = nothing new).
-    pub tras_entregar: Option<&'a mut dyn FnMut(&str) -> Option<String>>,
 }
 
 /// Wakes the mailbox session while new unread ids arrive; returns the line.
@@ -164,11 +150,6 @@ pub fn bucle<H: Harness + ?Sized>(
         if mensajes.is_empty() {
             return "nothing new unread".to_string();
         }
-        if let Some(observar) = puerta.observar_ronda.as_deref_mut() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                observar(&mensajes);
-            }));
-        }
         let sid = harness.encontrar_sesion(buzon);
         let contenido = leer_log(root);
         // Already announced as not wakeable: the session is not read again.
@@ -177,7 +158,7 @@ pub fn bucle<H: Harness + ?Sized>(
             .is_some_and(|s| no_despertable_anunciado(&contenido, buzon, s));
         let ronda = Ronda {
             anunciados: sid.as_ref().map_or_else(HashSet::new, |s| anunciados(s)),
-            mensajes: mensajes.clone(),
+            mensajes,
             despertable: !ya && sid.as_ref().is_none_or(|s| harness.despertable(s)),
             no_despertable_ya: ya,
             ultimo: ultimo_despertar(cola_log(contenido.as_bytes()), buzon),
@@ -189,11 +170,6 @@ pub fn bucle<H: Harness + ?Sized>(
         match decidir_ronda(&ronda) {
             Directiva::NadaNuevo => return "nothing new unread".to_string(),
             Directiva::SinSesion => {
-                if let Some(avisar) = puerta.avisar_sin_sesion.as_deref_mut() {
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        avisar(&mensajes);
-                    }));
-                }
                 let que = (puerta.mensaje_sin_sesion)();
                 (puerta.registrar_decision)(&que);
                 return que;
@@ -250,11 +226,6 @@ pub fn bucle<H: Harness + ?Sized>(
                     return "wake not sent; mail remains unread".to_string();
                 }
                 (puerta.registrar_decision)(&que);
-                if let Some(tras) = puerta.tras_entregar.as_deref_mut() {
-                    if let Some(sufijo) = tras(&sid) {
-                        return format!("{que}; {sufijo}");
-                    }
-                }
                 rondas += 1;
                 if rondas >= TOPE_RONDAS {
                     let que = format!(

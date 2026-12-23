@@ -110,62 +110,20 @@ impl fmt::Display for Clase {
     }
 }
 
-/// One row of the PO mailbox table: a class the PO mailbox may receive,
-/// and the command the PO is expected to run to answer it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PoRow {
-    /// The admitted class.
-    pub clase: Clase,
-    /// The expected answering command, as a template.
-    pub comando: &'static str,
-}
-
 /// PO-ONLY-ACTION: the PO mailbox takes only a signature request, an owner
 /// notice (one box may hold the `po` and signing roles, and the owner's
 /// assistant falls back to it: dropping either would lose it silently), a
 /// decision request, an escalation and an authorization request (the `--pide` authorizer is
 /// often the PO box itself, shared with the `tecnica` role, so dropping
 /// it there would lose the request). Every other class stays a recorded
-/// fact (the event is already in the log) and writes no mailbox row. The
-/// sender side of an escalation is the `[bloqueo]` command the holder
-/// runs to reach the PO; the PO answers a decision (or closes an
-/// escalation) with the same `inbox send` shape, addressed back to the
-/// sender.
-pub const PO_ROWS: [PoRow; 5] = [
-    PoRow {
-        clase: Clase::Firma,
-        comando: "relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>",
-    },
-    PoRow {
-        clase: Clase::AlDueno,
-        comando: "relay inbox ack <inbox> <box> <id>",
-    },
-    PoRow {
-        clase: Clase::Decision,
-        comando: "relay inbox send <inbox> --to <sender> --re <id> \"[decisión] ...\"",
-    },
-    PoRow {
-        clase: Clase::Bloqueo,
-        comando: "relay inbox send <inbox> --to <sender> --re <id> \"[bloqueo] ...\"",
-    },
-    PoRow {
-        clase: Clase::Autorizacion,
-        comando: "relay inbox send <inbox> --to <sender> --re <id> \"[autorizacion] ...\"",
-    },
-];
-
-/// The expected answering command for a class admitted to the PO mailbox,
-/// or `None` when the class must stay a fact there.
-#[must_use]
-pub fn po_command(clase: &str) -> Option<&'static str> {
-    let clase = clase.parse::<Clase>().ok()?;
-    PO_ROWS.iter().find(|f| f.clase == clase).map(|f| f.comando)
-}
-
-/// Whether the PO mailbox may receive `clase`. Unknown classes never do.
+/// fact (the event is already in the log) and writes no mailbox row.
+/// Unknown classes never land there.
 #[must_use]
 pub fn po_allows(clase: &str) -> bool {
-    po_command(clase).is_some()
+    matches!(
+        clase.parse(),
+        Ok(Clase::Firma | Clase::AlDueno | Clase::Decision | Clase::Bloqueo | Clase::Autorizacion)
+    )
 }
 
 /// Delivery mode of a class.
