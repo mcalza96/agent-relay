@@ -531,6 +531,47 @@ fn verificar_commit_config(proyecto: &Path) -> CommitConfig {
     }
 }
 
+/// What the machine probe observed for the motor row: whether the
+/// service is installed and running (the one status reading in
+/// `relay_engine_base::instalacion::estado_servicio`, the same probes
+/// `relay motor instalar` proves a load with) and the epoch of its
+/// last pass (`<casa>/motor/ultimo.json`, written by every tick),
+/// against the gathering instant.
+#[derive(Debug, Clone, PartialEq)]
+struct LecturaMotor {
+    instalado: bool,
+    encendido: bool,
+    ultimo_paso_epoch: Option<f64>,
+    ahora_epoch: f64,
+}
+
+/// Everything the machine rows observed, gathered read-only: free disk
+/// where the worktrees live against the configured floor, the temp
+/// directory the gates will use and whether it sits in memory, the
+/// quotas with the machine's cores and RAM, and the motor reading.
+/// `tmp_en_memoria` is `None` where the system cannot tell.
+#[derive(Debug, Clone, PartialEq)]
+struct LecturaMaquina {
+    disco_libre_gb: f64,
+    disco_min_gb: f64,
+    ruta_disco: PathBuf,
+    tmp_dir: PathBuf,
+    tmp_en_memoria: Option<bool>,
+    tmp_sugerido: PathBuf,
+    devs: usize,
+    pesados: usize,
+    hilos_por_pesado: usize,
+    nucleos: usize,
+    ram_gb: Option<f64>,
+    motor: LecturaMotor,
+    arreglo_motor: String,
+}
+
+/// A motor pass counts as recent within this age (epoch seconds): the
+/// default cadence is 600 s, so three passes fit inside the window
+/// even after a sleep.
+const MOTOR_PASADA_RECIENTE_S: f64 = 1800.0;
+
 /// Everything `--check` observed, gathered without writing anything:
 /// the requirements reading, the remote, the config, the generated
 /// tree (`arbol_generado::verificar`), the install check
@@ -550,6 +591,141 @@ struct LecturaCheck {
     gestion: Result<PathBuf, String>,
     po: Result<(), String>,
     sesion_en_curso: bool,
+    maquina: LecturaMaquina,
+}
+
+/// The `disk` row: free space where the worktrees live against the
+/// configured floor. Below the floor the launcher does not start, so
+/// the row is pending, never a warning.
+fn fila_disco(m: &LecturaMaquina) -> FilaCheck {
+    let observado = format!(
+        "{:.1} GB free at {} (configured minimum {:.1} GB)",
+        m.disco_libre_gb,
+        m.ruta_disco.display(),
+        m.disco_min_gb
+    );
+    if m.disco_libre_gb < m.disco_min_gb {
+        fila(
+            "disk",
+            EstadoCheck::Pending,
+            observado,
+            format!(
+                "free disk space at {} up to at least {:.1} GB: below the configured minimum the launcher does not start devs",
+                m.ruta_disco.display(),
+                m.disco_min_gb
+            ),
+            "human",
+        )
+    } else {
+        fila_ready("disk", observado)
+    }
+}
+
+/// The `temp-dir` row: the directory the gates will use (`[resources]
+/// tmp_dir` of the machine config, else the system default). In
+/// memory (tmpfs on Linux) it is a warning naming the exact line to
+/// set in `~/.agent-relay/config.toml`; where the system cannot tell,
+/// the row says so and does not warn.
+fn fila_tmp(m: &LecturaMaquina) -> FilaCheck {
+    let dir = m.tmp_dir.display();
+    match m.tmp_en_memoria {
+        Some(true) => fila(
+            "temp-dir",
+            EstadoCheck::Warning,
+            format!("{dir} is in memory (tmpfs): gate temp files compete with RAM"),
+            format!(
+                "create {} and set `tmp_dir = \"{}\"` under `[resources]` in ~/.agent-relay/config.toml (the machine config, never the project)",
+                m.tmp_sugerido.display(),
+                m.tmp_sugerido.display()
+            ),
+            "human",
+        ),
+        Some(false) => fila_ready("temp-dir", format!("{dir} is on disk")),
+        None => fila_ready(
+            "temp-dir",
+            format!("{dir}; whether it is in memory cannot be determined on this system"),
+        ),
+    }
+}
+
+/// The `quotas` row: devs, heavy jobs at once, cores and RAM. A
+/// warning only when the heavy jobs by their threads exceed the
+/// cores; the fix always points at `~/.agent-relay/config.toml`.
+fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
+    let ram = match m.ram_gb {
+        Some(gb) => format!("{gb:.1} GB RAM"),
+        None => "RAM unknown".to_string(),
+    };
+    let observado = format!(
+        "{} devs, {} heavy jobs at once, {} cores, {ram}",
+        m.devs, m.pesados, m.nucleos
+    );
+    let hilos = m.pesados.saturating_mul(m.hilos_por_pesado);
+    if hilos > m.nucleos {
+        fila(
+            "quotas",
+            EstadoCheck::Warning,
+            observado,
+            format!(
+                "lower `heavy_slots` in ~/.agent-relay/config.toml: {} heavy jobs x {} threads = {hilos} threads over {} cores",
+                m.pesados, m.hilos_por_pesado, m.nucleos
+            ),
+            "human",
+        )
+    } else {
+        fila_ready("quotas", observado)
+    }
+}
+
+/// The `motor` row: service installed, running and with a recent
+/// pass. Anything else is pending with the exact command that fixes
+/// it (`relay motor instalar`, the same command `relay setup` runs).
+fn fila_motor(m: &LecturaMaquina) -> FilaCheck {
+    let motor = &m.motor;
+    if !motor.instalado {
+        return fila(
+            "motor",
+            EstadoCheck::Pending,
+            "motor service is not installed".to_string(),
+            m.arreglo_motor.clone(),
+            "agent",
+        );
+    }
+    if !motor.encendido {
+        return fila(
+            "motor",
+            EstadoCheck::Pending,
+            "motor service is installed but not running".to_string(),
+            m.arreglo_motor.clone(),
+            "agent",
+        );
+    }
+    match motor.ultimo_paso_epoch {
+        Some(ts) if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S => {
+            let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
+            fila_ready(
+                "motor",
+                format!("motor service installed and running; last pass {edad_min} min ago"),
+            )
+        }
+        Some(ts) => fila(
+            "motor",
+            EstadoCheck::Pending,
+            format!(
+                "motor service is running but its last pass is stale ({} min ago)",
+                ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64
+            ),
+            m.arreglo_motor.clone(),
+            "agent",
+        ),
+        None => fila(
+            "motor",
+            EstadoCheck::Pending,
+            "motor service is running but no pass has been recorded".to_string(),
+            m.arreglo_motor.clone(),
+            "agent",
+        ),
+    }
 }
 
 /// Builds the ordered `--check` rows from one reading. The first four
@@ -991,6 +1167,14 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     };
     empujar(fila_po, vec!["generated-files"]);
 
+    // Machine rows (disk, temp-dir, quotas, motor): independent of the
+    // project rows — each marks only itself.
+    let maquina = &lectura.maquina;
+    empujar(fila_disco(maquina), vec![]);
+    empujar(fila_tmp(maquina), vec![]);
+    empujar(fila_cupos(maquina), vec![]);
+    empujar(fila_motor(maquina), vec![]);
+
     // A row blocked by a pending dependency is pending itself, names
     // the blocker and inherits its fix and actor. Dependencies always
     // point backwards, so one pass in order finalizes every blocker.
@@ -1096,6 +1280,120 @@ fn render_json_check(proyecto: &Path, filas: &[FilaCheck]) -> String {
     .to_string()
 }
 
+/// Whether `ruta` sits on a tmpfs mount, from `montajes` text in
+/// `/proc/mounts` shape (`source mountpoint fstype ...`): the longest
+/// matching mountpoint wins. `None` when no mount covers `ruta`.
+#[cfg(any(target_os = "linux", test))]
+fn tmp_en_memoria_en(ruta: &Path, montajes: &str) -> Option<bool> {
+    let mut mejor: Option<(usize, &str)> = None;
+    for linea in montajes.lines() {
+        let mut partes = linea.split_whitespace();
+        let (Some(_fuente), Some(montaje), Some(fstype)) =
+            (partes.next(), partes.next(), partes.next())
+        else {
+            continue;
+        };
+        let montaje = montaje.replace("\\040", " ");
+        if ruta.starts_with(Path::new(&montaje))
+            && mejor.is_none_or(|(largo, _)| montaje.len() >= largo)
+        {
+            mejor = Some((montaje.len(), fstype));
+        }
+    }
+    mejor.map(|(_, fstype)| fstype == "tmpfs")
+}
+
+/// Whether `ruta` sits in memory: on Linux, the fstype of the mount
+/// covering it in `/proc/mounts` (`tmpfs` or not); `None` when the
+/// mount table cannot be read or the system has no such table.
+#[cfg(target_os = "linux")]
+fn tmp_en_memoria(ruta: &Path) -> Option<bool> {
+    let montajes = std::fs::read_to_string("/proc/mounts").ok()?;
+    let canonica = relay_core::fs::canonical(ruta).ok()?;
+    tmp_en_memoria_en(&canonica, &montajes)
+}
+
+/// Off Linux there is no mount table this check trusts, so the
+/// temp-dir row says it cannot tell instead of guessing.
+#[cfg(not(target_os = "linux"))]
+fn tmp_en_memoria(_ruta: &Path) -> Option<bool> {
+    None
+}
+
+/// Gathers the machine reading without writing anything: free disk
+/// at the received casa's worktrees folder (`espacio_libre_gb`
+/// against `topes::disco_min_gb_en` of that same casa), the gates' temp directory
+/// (the machine's `[resources] tmp_dir`, else the system default),
+/// the quotas (`cupo_maquina`, `ranuras::limite_maquina`, the thread
+/// cap `threads_for` computes, cores and RAM) and the motor status
+/// (`instalacion::estado_servicio` plus its last-pass mark).
+fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> LecturaMaquina {
+    // Free disk is measured at the received casa's worktrees folder
+    // (`<casa>/worktrees/<repo>`, the `worktrees_root` shape with the
+    // casa injected instead of the environment's): `worktrees_root`
+    // resolves its own casa and would ignore `--casa`, comparing
+    // another casa's volume against this casa's floor.
+    // `fs::worktrees_dir` does not serve here: it spells the legacy
+    // folder under a parent, not the new root.
+    // The folder may not exist yet (first check on a fresh machine):
+    // probe its nearest existing ancestor, same volume.
+    let nombre = proyecto.file_name().unwrap_or_default();
+    let mut ruta_disco = casa.join(relay_core::fs::WORKTREES_HOME).join(nombre);
+    while !ruta_disco.exists() {
+        if !ruta_disco.pop() {
+            break;
+        }
+    }
+    let tmp_dir = relay_config::tmp_dir_maquina_en(casa).unwrap_or_else(std::env::temp_dir);
+    let tmp_en_memoria = tmp_en_memoria(&tmp_dir);
+    let devs =
+        relay_engine_base::cupo::cupo_maquina(Some(casa), relay_engine_base::cupo::Tipo::Dev);
+    let nucleos = relay_core::dev_limits::machine_cores();
+    let binario = relay_core::entorno::exe_actual().unwrap_or_else(|| PathBuf::from("relay"));
+    let spec = relay_engine_base::instalacion::motor_spec(
+        &binario.to_string_lossy(),
+        &casa.to_string_lossy(),
+        &std::env::var("PATH").unwrap_or_default(),
+        "",
+    );
+    let estado = relay_engine_base::instalacion::estado_servicio(&spec);
+    let ultimo_paso_epoch = std::fs::read_to_string(
+        casa.join(relay_engine_base::instalacion::DIR_ESTADO)
+            .join("ultimo.json"),
+    )
+    .ok()
+    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    .and_then(|v| v.get("ts")?.as_f64());
+    let arreglo_motor = if opciones.casa.is_some() {
+        format!("run `relay motor instalar --casa {}`", casa.display())
+    } else {
+        "run `relay motor instalar`".to_string()
+    };
+    LecturaMaquina {
+        disco_libre_gb: relay_core::fs::espacio_libre_gb(&ruta_disco),
+        disco_min_gb: relay_config::topes::disco_min_gb_en(Some(casa)),
+        ruta_disco,
+        tmp_dir,
+        tmp_en_memoria,
+        tmp_sugerido: casa.join("tmp"),
+        devs,
+        pesados: relay_gate::ranuras::limite_maquina(casa),
+        hilos_por_pesado: relay_core::dev_limits::threads_for(nucleos, devs),
+        nucleos,
+        ram_gb: relay_core::carga::memory()
+            .get("mem_total_mb")
+            .and_then(serde_json::Value::as_f64)
+            .map(|mb| mb / 1000.0),
+        motor: LecturaMotor {
+            instalado: estado.instalado,
+            encendido: estado.encendido,
+            ultimo_paso_epoch,
+            ahora_epoch: relay_core::entorno::epoch_now(),
+        },
+        arreglo_motor,
+    }
+}
+
 /// Gathers the `--check` reading without writing anything, then
 /// renders it (text or `--json`). Nothing is installed, registered or
 /// prompted for: every probe is a read (config, registry, git config
@@ -1160,6 +1458,7 @@ fn ejecutar_check(
             sistema,
         ),
         sesion_en_curso: sesion_en_curso(sistema, soportados).is_some(),
+        maquina: lectura_maquina(proyecto, &casa, opciones),
     };
     let filas = filas_check(&lectura);
     if opciones.json {
@@ -2102,6 +2401,26 @@ mod pruebas {
             gestion: Ok(PathBuf::from("/tmp/app-gestion")),
             po: Ok(()),
             sesion_en_curso: false,
+            maquina: LecturaMaquina {
+                disco_libre_gb: 100.0,
+                disco_min_gb: 20.0,
+                ruta_disco: PathBuf::from("/tmp/casa/worktrees/app"),
+                tmp_dir: PathBuf::from("/var/tmp"),
+                tmp_en_memoria: Some(false),
+                tmp_sugerido: PathBuf::from("/tmp/casa/tmp"),
+                devs: 3,
+                pesados: 2,
+                hilos_por_pesado: 2,
+                nucleos: 8,
+                ram_gb: Some(16.0),
+                motor: LecturaMotor {
+                    instalado: true,
+                    encendido: true,
+                    ultimo_paso_epoch: Some(1_700_000_000.0 - 60.0),
+                    ahora_epoch: 1_700_000_000.0,
+                },
+                arreglo_motor: "run `relay motor instalar`".to_string(),
+            },
         }
     }
 
@@ -2118,6 +2437,13 @@ mod pruebas {
         lectura.config = LecturaConfigCheck::default();
         lectura.generado = Err("missing README.md".to_string());
         lectura.po = Err("no session detected".to_string());
+        // A machine that also fails: little disk and no motor. The
+        // temp-dir and quotas rows can only warn, never pend.
+        lectura.maquina.disco_libre_gb = 1.0;
+        lectura.maquina.tmp_en_memoria = Some(true);
+        lectura.maquina.pesados = 9;
+        lectura.maquina.motor.instalado = false;
+        lectura.maquina.motor.encendido = false;
         let filas = filas_check(&lectura);
         let ids: Vec<&str> = filas.iter().map(|f| f.id).collect();
         assert_eq!(
@@ -2135,12 +2461,21 @@ mod pruebas {
                 "config-committed",
                 "project-registered",
                 "po-session",
+                "disk",
+                "temp-dir",
+                "quotas",
+                "motor",
             ]
         );
         assert!(
-            filas.iter().all(|f| f.estado == EstadoCheck::Pending),
+            filas
+                .iter()
+                .filter(|f| f.id != "temp-dir" && f.id != "quotas")
+                .all(|f| f.estado == EstadoCheck::Pending),
             "{filas:?}"
         );
+        assert_eq!(por_id(&filas, "temp-dir").estado, EstadoCheck::Warning);
+        assert_eq!(por_id(&filas, "quotas").estado, EstadoCheck::Warning);
         assert_eq!(codigo_check(&filas), 1);
         assert_eq!(por_id(&filas, "git-repo").bloqueado_por, ["git"]);
         assert!(por_id(&filas, "git-repo")
@@ -2340,6 +2675,177 @@ mod pruebas {
         let texto = render_texto_check(dir.path(), &filas);
         assert!(texto.contains("[warning] github-remote:"), "{texto}");
         assert!(!texto.contains("next step:"), "{texto}");
+    }
+
+    /// Point 1 (disk): below the configured floor only the disk row
+    /// falls, pending, and the exit code follows it.
+    #[test]
+    fn check_disco_bajo_solo_marca_su_fila() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.disco_libre_gb = 5.0;
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "disk");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("5.0 GB free"), "{fila:?}");
+        assert!(fila.observado.contains("20.0 GB"), "{fila:?}");
+        assert!(fila.arreglo.contains("launcher does not start"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 1);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "disk")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+    }
+
+    /// Point 2 (temp-dir): in memory is a warning naming the machine
+    /// config line (never the project) and never changes the exit
+    /// code; where it cannot be told, the row says so and stays ready.
+    #[test]
+    fn check_tmp_en_memoria_es_warning_y_desconocido_no_advierte() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.tmp_en_memoria = Some(true);
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "temp-dir");
+        assert_eq!(fila.estado, EstadoCheck::Warning, "{fila:?}");
+        assert!(fila.observado.contains("in memory (tmpfs)"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains("tmp_dir = \"/tmp/casa/tmp\"")
+                && fila.arreglo.contains("[resources]")
+                && fila.arreglo.contains("~/.agent-relay/config.toml")
+                && !fila.arreglo.contains("proyecto.toml"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "temp-dir")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.tmp_en_memoria = None;
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "temp-dir");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+        assert!(fila.observado.contains("cannot be determined"), "{fila:?}");
+    }
+
+    /// The mounts parser behind the Linux temp-dir probe: the longest
+    /// covering mountpoint decides (`tmpfs` or not).
+    #[test]
+    fn tmp_en_memoria_en_lee_el_montaje_mas_especifico() {
+        let montajes = "sysfs /sys sysfs rw 0 0\n\
+                        //server/share /mnt/disk nfs rw 0 0\n\
+                        tmpfs /mnt/disk/scratch tmpfs rw 0 0\n";
+        assert_eq!(
+            tmp_en_memoria_en(Path::new("/mnt/disk/scratch/a/b"), montajes),
+            Some(true)
+        );
+        assert_eq!(
+            tmp_en_memoria_en(Path::new("/mnt/disk/otro"), montajes),
+            Some(false)
+        );
+        assert_eq!(tmp_en_memoria_en(Path::new("/otra/ruta"), montajes), None);
+    }
+
+    /// Point 3 (quotas): the row shows devs, heavy jobs, cores and RAM;
+    /// a warning only when heavy jobs by their threads exceed the
+    /// cores, pointing at the machine config.
+    #[test]
+    fn check_cupos_hilos_sobre_nucleos_es_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.pesados = 5;
+        lectura.maquina.hilos_por_pesado = 4;
+        lectura.maquina.nucleos = 8;
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "quotas");
+        assert_eq!(fila.estado, EstadoCheck::Warning, "{fila:?}");
+        assert!(
+            fila.observado.contains("3 devs")
+                && fila.observado.contains("5 heavy jobs")
+                && fila.observado.contains("8 cores")
+                && fila.observado.contains("16.0 GB RAM"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains("heavy_slots")
+                && fila.arreglo.contains("~/.agent-relay/config.toml"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "quotas")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+
+        // Exactly at the cores is not over them: ready.
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.pesados = 4;
+        lectura.maquina.hilos_por_pesado = 2;
+        let filas = filas_check(&lectura);
+        assert_eq!(por_id(&filas, "quotas").estado, EstadoCheck::Ready);
+    }
+
+    /// Point 4 (motor): not installed, installed but not running, and
+    /// running with a stale (or missing) last pass are all pending
+    /// with the install command; a recent pass is ready.
+    #[test]
+    fn check_motor_apagado_o_sin_pasada_reciente_es_pending() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let mut sin_instalar = lectura_check_completa(dir.path());
+        sin_instalar.maquina.motor.instalado = false;
+        sin_instalar.maquina.motor.encendido = false;
+        sin_instalar.maquina.motor.ultimo_paso_epoch = None;
+        let filas = filas_check(&sin_instalar);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("not installed"), "{fila:?}");
+        assert!(fila.arreglo.contains("relay motor instalar"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 1);
+        assert!(
+            filas
+                .iter()
+                .filter(|f| f.id != "motor")
+                .all(|f| f.estado == EstadoCheck::Ready),
+            "{filas:?}"
+        );
+
+        let mut apagado = lectura_check_completa(dir.path());
+        apagado.maquina.motor.encendido = false;
+        let filas = filas_check(&apagado);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("not running"), "{fila:?}");
+        assert!(fila.arreglo.contains("relay motor instalar"), "{fila:?}");
+
+        let mut pasada_vieja = lectura_check_completa(dir.path());
+        pasada_vieja.maquina.motor.ultimo_paso_epoch = Some(1_700_000_000.0 - 7200.0);
+        let filas = filas_check(&pasada_vieja);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("last pass is stale"), "{fila:?}");
+        assert!(fila.arreglo.contains("relay motor instalar"), "{fila:?}");
+
+        let mut sin_pasada = lectura_check_completa(dir.path());
+        sin_pasada.maquina.motor.ultimo_paso_epoch = None;
+        let filas = filas_check(&sin_pasada);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(
+            fila.observado.contains("no pass has been recorded"),
+            "{fila:?}"
+        );
     }
 
     #[test]
