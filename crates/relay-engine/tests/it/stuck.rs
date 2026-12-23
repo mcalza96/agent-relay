@@ -198,6 +198,8 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
             started: Some(NOW - age),
             attempt_cap_s: stuck::STUCK_TIMEOUT_S,
             sesion_ya_reanudada: false,
+            corte_en_margen: false,
+            trabajo_vivo: false,
             now: NOW,
         };
         assert_eq!(stuck::decide(&held, &receipt("r1", "encolado", age)), None);
@@ -345,6 +347,8 @@ fn old_en_gate_receipt_with_a_green_verdict_and_no_live_row_keeps_its_receipt() 
         started: Some(NOW - age),
         attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         sesion_ya_reanudada: false,
+        corte_en_margen: false,
+        trabajo_vivo: false,
         now: NOW,
     };
     assert_eq!(
@@ -580,6 +584,8 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
         started: Some(NOW - age),
         attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         sesion_ya_reanudada: false,
+        corte_en_margen: false,
+        trabajo_vivo: false,
         now: NOW,
     };
     assert_eq!(stuck::decide(&live, &receipt), None);
@@ -1290,6 +1296,8 @@ fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
         started: Some(NOW - age),
         attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         sesion_ya_reanudada: false,
+        corte_en_margen: false,
+        trabajo_vivo: false,
         now: NOW,
     };
     assert_eq!(stuck::decide(&input(true, None), &old), None);
@@ -1323,6 +1331,8 @@ fn a_lanzado_with_recent_signs_of_life_never_goes_caido() {
         started: Some(NOW - age),
         attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         sesion_ya_reanudada: false,
+        corte_en_margen: false,
+        trabajo_vivo: false,
         now: NOW,
     };
     assert_eq!(stuck::decide(&input(true), &old), None);
@@ -1338,7 +1348,7 @@ fn a_lanzado_with_recent_signs_of_life_never_goes_caido() {
 fn a_lanzado_whose_session_was_already_resumed_and_died_goes_caido_at_once() {
     let age = 10.0; // inside DEAD_DEV_GRACE_S, with fresh writes at the cut
     let old = receipt("r1", "lanzado", age);
-    let input = |reanudada, viva| stuck::Input {
+    let input = |reanudada, viva, trabajo_vivo| stuck::Input {
         state: "lanzado",
         session_alive: viva,
         work_on_disk: false,
@@ -1347,13 +1357,18 @@ fn a_lanzado_whose_session_was_already_resumed_and_died_goes_caido_at_once() {
         gate_verdict: None,
         recent_activity: true,
         sesion_ya_reanudada: reanudada,
+        corte_en_margen: false,
+        trabajo_vivo,
         started: Some(NOW - age),
         attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         now: NOW,
     };
-    assert!(stuck::decide(&input(true, false), &old).is_some());
-    assert_eq!(stuck::decide(&input(true, true), &old), None);
-    assert_eq!(stuck::decide(&input(false, false), &old), None);
+    assert!(stuck::decide(&input(true, false, false), &old).is_some());
+    assert_eq!(stuck::decide(&input(true, true, false), &old), None);
+    assert_eq!(stuck::decide(&input(false, false, false), &old), None);
+    // Review: the spent mark skips recent writes/commits only — a live
+    // delivery or live work under the worktree keeps the receipt.
+    assert_eq!(stuck::decide(&input(true, false, true), &old), None);
 }
 
 /// DEV-CAIDO-SE-REANUDA point 2, rule level: the `.reanudados` mark of a
@@ -1387,6 +1402,109 @@ fn a_refused_or_second_cut_goes_caido_in_the_same_sweep_even_with_recent_work() 
         .unwrap()
         .starts_with("atascado: lanzado sin dev"));
     assert_eq!(effects.notices.len(), 1, "{:?}", effects.notices);
+}
+
+/// DEV-CAIDO-SE-REANUDA review, the queue-before-busy gap: `session.prompt`
+/// queues the accepted resume and returns before the session figures
+/// occupied, so a sweep inside the margin since the accepted stamp must
+/// not read the still-idle session as a fallen dev — same pass, same
+/// dead session, receipt kept and no second dev launched.
+#[test]
+fn an_accepted_cut_resume_inside_its_margin_keeps_its_receipt_in_the_same_sweep() {
+    let (_dir, inbox) = mailbox();
+    std::fs::write(
+        inbox.join(".lanzar").join(".reanudados"),
+        format!(
+            "corte:ses-r1\ncorte-aceptada:ses-r1:{}\n",
+            (NOW - 10.0) as i64
+        ),
+    )
+    .unwrap();
+    let mut recibo = receipt("r1", "lanzado", 10.0);
+    recibo["session"] = json!("ses-r1");
+    let entries = vec![(
+        "r1".into(),
+        entry("r1", "T-9", json!({"ts": NOW - 10.0, "session": "ses-r1"})),
+    )];
+    let (_, effects) = run_in(
+        FakeWorld {
+            activity: true,
+            ..Default::default()
+        },
+        one("r1", recibo),
+        entries,
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty(), "{:?}", effects.notices);
+}
+
+/// DEV-CAIDO-SE-REANUDA review: the same accepted stamp, past its margin,
+/// is a second cut: the sweep lands `Caido` in that same pass even with
+/// recent worktree activity.
+#[test]
+fn an_accepted_cut_resume_past_its_margin_goes_caido_in_the_same_sweep() {
+    let (_dir, inbox) = mailbox();
+    std::fs::write(
+        inbox.join(".lanzar").join(".reanudados"),
+        format!(
+            "corte:ses-r1\ncorte-aceptada:ses-r1:{}\n",
+            (NOW - 3600.0) as i64
+        ),
+    )
+    .unwrap();
+    let mut recibo = receipt("r1", "lanzado", 10.0);
+    recibo["session"] = json!("ses-r1");
+    let entries = vec![(
+        "r1".into(),
+        entry("r1", "T-9", json!({"ts": NOW - 10.0, "session": "ses-r1"})),
+    )];
+    let (_, effects) = run_in(
+        FakeWorld {
+            activity: true,
+            ..Default::default()
+        },
+        one("r1", recibo),
+        entries,
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
+    assert_eq!(effects.notices.len(), 1, "{:?}", effects.notices);
+}
+
+/// DEV-CAIDO-SE-REANUDA review: the spent mark skips recent writes and a
+/// recent commit, never live work. A resumed dev in the shared service
+/// reads dead while its delivery runs or its own work lives under the
+/// worktree (`trabajo_vivo`): the receipt stays in that same sweep, with
+/// no recent activity at all to save it.
+#[test]
+fn a_second_cut_with_live_work_keeps_its_receipt_in_the_same_sweep() {
+    let (_dir, inbox) = mailbox();
+    std::fs::write(inbox.join(".lanzar").join(".reanudados"), "corte:ses-r1\n").unwrap();
+    let mut recibo = receipt("r1", "lanzado", 10.0);
+    recibo["session"] = json!("ses-r1");
+    let entries = vec![(
+        "r1".into(),
+        entry("r1", "T-9", json!({"ts": NOW - 10.0, "session": "ses-r1"})),
+    )];
+    let (_, effects) = run_in(
+        FakeWorld {
+            activity: false,
+            live_work: true,
+            ..Default::default()
+        },
+        one("r1", recibo),
+        entries,
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty(), "{:?}", effects.notices);
 }
 
 /// VIGIA-SIN-FALSO-CAIDO, rule level: the sweep probes the signs of life

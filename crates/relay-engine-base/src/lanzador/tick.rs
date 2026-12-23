@@ -23,6 +23,63 @@ pub fn clave_corte(sesion: &str) -> String {
     format!("corte:{sesion}")
 }
 
+/// Margin after an accepted cut resume during which the session may not
+/// read busy yet: `session.prompt` queues the message and returns before
+/// the session figures occupied, so a sweep in that gap must not read
+/// the still-idle session as a second cut (DEV-CAIDO-SE-REANUDA review).
+pub const MARGEN_CORTE_ACEPTADO_S: f64 = 60.0;
+
+/// The accepted-resume companion mark of a cut turn:
+/// `corte-aceptada:<sesion>:<epoch_s>`. Written only when the harness
+/// took the resume; its absence next to a `corte:<sesion>` mark reads as
+/// a refused resume.
+#[must_use]
+pub fn clave_corte_aceptada(sesion: &str, epoch_s: f64) -> String {
+    format!("corte-aceptada:{sesion}:{}", epoch_s as i64)
+}
+
+/// How a session's cut mark reads at `ahora` (epoch s): no mark, a refused
+/// resume (spent at once), an accepted resume still inside
+/// [`MARGEN_CORTE_ACEPTADO_S`] (the queue-before-busy gap), or an accepted
+/// resume past that margin (a second cut, spent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corte {
+    Ninguno,
+    Rechazada,
+    AceptadaEnMargen,
+    AceptadaExpirada,
+}
+
+/// Reads the cut mark of `sesion` in `.reanudados` at `ahora`: see [`Corte`].
+/// An unreadable file reads as no mark. A malformed accepted line reads as
+/// expired: the mark exists, only its instant could not be read.
+#[must_use]
+pub fn corte_de(root: &Path, sesion: &str, ahora: f64) -> Corte {
+    if sesion.is_empty() {
+        return Corte::Ninguno;
+    }
+    let Ok(texto) = std::fs::read_to_string(qdir(root).join(REANUDADOS)) else {
+        return Corte::Ninguno;
+    };
+    let prefijo = format!("corte-aceptada:{sesion}:");
+    let mut aceptada: Option<f64> = None;
+    let mut rechazada = false;
+    for linea in texto.lines() {
+        let linea = linea.trim();
+        if let Some(resto) = linea.strip_prefix(&prefijo) {
+            aceptada = Some(resto.trim().parse::<f64>().unwrap_or(f64::NEG_INFINITY));
+        } else if linea == clave_corte(sesion) {
+            rechazada = true;
+        }
+    }
+    match aceptada {
+        Some(ts) if ahora - ts <= MARGEN_CORTE_ACEPTADO_S => Corte::AceptadaEnMargen,
+        Some(_) => Corte::AceptadaExpirada,
+        None if rechazada => Corte::Rechazada,
+        None => Corte::Ninguno,
+    }
+}
+
 /// Whether the watcher already spent the one cut resume of `sesion`
 /// (resumed, or refused): the mark is written either way, so a second
 /// end of that session never resumes again. An empty session, a missing

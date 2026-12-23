@@ -91,13 +91,29 @@ impl Stuck<'_> {
             _ => {}
         }
         // DEV-CAIDO-SE-REANUDA: the watcher's once-per-session cut mark
-        // (`relay_engine_base::lanzador::tick::sesion_reanudada`, the
-        // owner of `.reanudados`) — spent resume or refused, a dead
-        // marked session goes `Caido` in this same pass.
+        // (`relay_engine_base::lanzador::tick::corte_de`, the owner of
+        // `.reanudados`) — a refused resume, or an accepted one past its
+        // margin, makes a dead marked session `Caido` in this same pass;
+        // an accepted resume still inside its margin keeps the receipt
+        // (the queued message has not made the session busy yet).
         let sesion = texto_lleno(datos, "session")
             .or_else(|| texto_lleno(entry, "session"))
             .unwrap_or("");
-        let ya_reanudada = relay_engine_base::lanzador::tick::sesion_reanudada(&self.inbox, sesion);
+        let corte = relay_engine_base::lanzador::tick::corte_de(&self.inbox, sesion, ahora);
+        let ya_reanudada = matches!(
+            corte,
+            relay_engine_base::lanzador::tick::Corte::Rechazada
+                | relay_engine_base::lanzador::tick::Corte::AceptadaExpirada
+        );
+        let corte_en_margen = corte == relay_engine_base::lanzador::tick::Corte::AceptadaEnMargen;
+        // A spent cut skips recent writes and a recent commit, never live
+        // work: a resumed session in the shared service has no process of
+        // its own, so a delivery in flight or live work under its
+        // worktree is probed here, once, for a marked dead `lanzado`.
+        let trabajo_vivo = nombre == "lanzado"
+            && ya_reanudada
+            && !vivo
+            && self.mundo.borrow().trabajo_vivo(entry, datos);
         let decision = crate::stuck::decide(
             &crate::stuck::Input {
                 state: estado,
@@ -113,6 +129,8 @@ impl Stuck<'_> {
                 // only when the sweep would otherwise take the receipt.
                 recent_activity: false,
                 sesion_ya_reanudada: ya_reanudada,
+                corte_en_margen,
+                trabajo_vivo,
                 started: Some(inicio),
                 attempt_cap_s: self.mundo.borrow().tope_intento_s(
                     texto_lleno(entry, "project")

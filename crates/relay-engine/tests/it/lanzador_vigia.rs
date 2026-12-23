@@ -439,6 +439,15 @@ fn a_cut_turn_without_background_resumes_the_session_once() {
         "{:?}",
         o.reanudados
     );
+    // Accepted, not refused: the stamp names the resume instant so the
+    // sweep grants the queue-before-busy margin instead of landing Caido.
+    assert!(
+        o.reanudados
+            .iter()
+            .any(|clave| clave.starts_with("corte-aceptada:ses_corte:")),
+        "{:?}",
+        o.reanudados
+    );
     assert_eq!(o.registro, vec!["reanudado 0"]);
     // A second watcher over the same cut session: the mark holds it to once.
     let mut p2 = dormido(1_000);
@@ -481,6 +490,14 @@ fn a_refused_cut_resume_marks_the_session_and_never_retries() {
         "{:?}",
         o.reanudados
     );
+    // Refused, not accepted: no stamp, so the sweep reads it spent at once.
+    assert!(
+        !o.reanudados
+            .iter()
+            .any(|clave| clave.starts_with("corte-aceptada:ses_rechazo:")),
+        "{:?}",
+        o.reanudados
+    );
     assert_eq!(o.registro, vec!["reanudado-rechazado 0"]);
     let mut p2 = dormido(1_000);
     sincronizar(&o, &mut p2);
@@ -490,6 +507,29 @@ fn a_refused_cut_resume_marks_the_session_and_never_retries() {
         Duration::from_secs(1),
     );
     assert_eq!(o.vivo_al_reanudar.len(), 1, "sin reintento tras el rechazo");
+}
+
+/// DEV-CAIDO-SE-REANUDA review: a dev that closed its turn with
+/// `[bloqueo]` in its last text stopped on purpose, it was not cut: the
+/// watcher neither resumes nor marks it, and the pre-existing path
+/// stands (nothing happens).
+#[test]
+fn a_dev_that_closed_with_bloqueo_is_neither_resumed_nor_marked() {
+    let mut o = Falso {
+        texto_dev: "me falta el token de la API [bloqueo]".into(),
+        ..Falso::default()
+    };
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_bloqueo", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert!(o.reanudado.is_empty(), "{:?}", o.reanudado);
+    assert!(o.vivo_al_reanudar.is_empty(), "sin intento de reanudación");
+    assert!(o.reanudados.is_empty(), "{:?}", o.reanudados);
+    assert!(o.registro.is_empty(), "{:?}", o.registro);
 }
 
 /// A refused resume is not marked: the next watcher tries again.

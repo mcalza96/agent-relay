@@ -492,8 +492,13 @@ impl Vigia {
     /// work stays in the worktree. The mark is written whether the harness
     /// took the resume or refused it: a refused or second cut never
     /// resumes again, and the sweep reads the mark to land `Caido` at once
-    /// instead of waiting out recent worktree activity. A pedido that no
-    /// longer waits (delivered, closed, stopped on purpose) never resumes.
+    /// instead of waiting out recent worktree activity. Accepted and
+    /// refused read differently there, though: an accepted resume also
+    /// stamps its instant and only counts as a second cut once the short
+    /// margin since it has passed, while a refused one is spent at once.
+    /// A pedido that no longer waits (delivered, closed, stopped on
+    /// purpose) never resumes, and neither does a dev whose last text
+    /// carries `[bloqueo]`: it stopped on purpose, it was not cut.
     pub fn tras_fin(&mut self, o: &mut impl Ojos, vigilado: u32) {
         let fondo = o.fondo(vigilado);
         let pendientes: Vec<Fondo> = fondo
@@ -508,6 +513,12 @@ impl Vigia {
                 return;
             }
             if o.pedido_cerrado() {
+                return;
+            }
+            // A dev that closed its turn with `[bloqueo]` stopped on
+            // purpose, it was not cut: no resume and no mark, the
+            // pre-existing path stands.
+            if o.ultimo_texto().contains("[bloqueo]") {
                 return;
             }
             let clave = if self.sid.is_empty() {
@@ -525,6 +536,14 @@ impl Vigia {
                  al supervisor si falta algo.";
             if o.reanudar(texto) {
                 o.marcar_reanudado(&clave);
+                // Accepted is not refused: the companion mark stamps the
+                // resume instant, and the sweep only counts this as a
+                // second cut once the short margin since it has passed
+                // (the queued message is not busy yet).
+                o.marcar_reanudado(&relay_engine_base::lanzador::tick::clave_corte_aceptada(
+                    &self.sid,
+                    o.ahora_ms() as f64 / 1000.0,
+                ));
                 o.registrar(0, "reanudado", "turno cortado sin trabajo en segundo plano");
             } else {
                 o.marcar_reanudado(&clave);
