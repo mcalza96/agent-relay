@@ -523,6 +523,49 @@ fn install_sh_falls_back_to_the_most_recent_version_with_a_package_for_this_syst
 
 #[cfg(unix)]
 #[test]
+fn install_sh_falls_back_when_latest_has_a_package_without_its_sha256() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (home, base) = layout(tmp.path());
+    // The latest release carries the package for this system but not its
+    // `.sha256` sidecar, and the version right below it is incomplete the
+    // same way; v0.2.0 carries the complete pair (and v0.1.0 also does,
+    // older still): package and sidecar are treated as one unit, so the
+    // incomplete versions are skipped rather than dying on the sidecar.
+    fake_package_con_version(&base.join("latest/download"), false, "latest-fake");
+    std::fs::remove_file(base.join("latest/download").join(format!("{PKG}.sha256")))
+        .expect("latest without sidecar");
+    fake_package_con_version(&base.join("download/v0.3.0"), false, "0.3.0-fake");
+    std::fs::remove_file(base.join("download/v0.3.0").join(format!("{PKG}.sha256")))
+        .expect("v0.3.0 without sidecar");
+    fake_package_con_version(&base.join("download/v0.2.0"), false, "0.2.0-fake");
+    fake_package_con_version(&base.join("download/v0.1.0"), false, "0.1.0-fake");
+
+    let (code, _out, err) = correr(tmp.path(), &home, &base, "Linux", "x86_64", None, false);
+    assert_eq!(
+        code, 0,
+        "a latest package without its .sha256 falls back instead of dying: {err}"
+    );
+    assert!(
+        err.contains("the latest release has no package for this system"),
+        "it says the latest has no (complete) package for this system: {err}"
+    );
+    assert!(
+        err.contains("v0.2.0"),
+        "it names the version it installs: {err}"
+    );
+    let instalada = home.join(".agents/skills/agent-relay/bin/relay");
+    let salida = Command::new(&instalada)
+        .arg("--version")
+        .output()
+        .expect("installed relay --version");
+    assert!(
+        String::from_utf8_lossy(&salida.stdout).contains("0.2.0-fake"),
+        "the most recent version with a complete package got installed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn install_sh_pinned_version_without_a_package_fails_without_changing_version() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let (home, base) = layout(tmp.path());

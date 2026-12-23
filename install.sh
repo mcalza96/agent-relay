@@ -175,11 +175,11 @@ main() {
             || die "RELAY_VERSION pins v$version, which has no package for this system ($pkg): download failed for $url; refusing to change the pinned version, nothing was installed (unset RELAY_VERSION to install the latest version that does carry $pkg)"
         curl -fsSL -o "$tmp_root/$pkg.sha256" "$url.sha256" \
             || die "RELAY_VERSION pins v$version, which has no complete package for this system ($pkg + .sha256): download failed for $url.sha256; refusing to change the pinned version, nothing was installed"
-    elif curl -fsSL -o "$tmp_root/$pkg" "$base/latest/download/$pkg"; then
+    elif curl -fsSL -o "$tmp_root/$pkg" "$base/latest/download/$pkg" \
+        && curl -fsSL -o "$tmp_root/$pkg.sha256" "$base/latest/download/$pkg.sha256"; then
         url="$base/latest/download/$pkg"
-        curl -fsSL -o "$tmp_root/$pkg.sha256" "$url.sha256" || die "download failed: $url.sha256"
     else
-        printf 'install.sh: the latest release has no package for this system (%s); looking for the most recent version that does\n' "$pkg" >&2
+        printf 'install.sh: the latest release has no package for this system (%s) (or no complete package: missing its .sha256); looking for the most recent version that does\n' "$pkg" >&2
         url=""
         for tag in $(candidatos_con_paquete); do
             [ -n "$tag" ] || continue

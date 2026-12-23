@@ -176,8 +176,8 @@ fn macos_package_is_added_by_a_separate_tag_only_job() {
     assert!(
         agregar
             .iter()
-            .any(|l| l.contains("needs:") && l.contains("build-macos")),
-        "corre cuando build-macos termina: {agregar:?}"
+            .any(|l| l.trim() == "needs: [build-macos, release]"),
+        "corre solo cuando build-macos y la publicación (release) terminaron: {agregar:?}"
     );
     assert!(
         agregar
