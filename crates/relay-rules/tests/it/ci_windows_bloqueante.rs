@@ -125,10 +125,12 @@ fn release_job_publishes_only_from_a_version_tag() {
     let texto = release();
     let publicar = job(&texto, "release");
     assert!(
-        publicar
-            .iter()
-            .any(|l| l.contains("if:") && l.contains("startsWith(github.ref, 'refs/tags/v')")),
-        "publicar exige un tag v*: {publicar:?}"
+        publicar.iter().any(|l| {
+            l.contains("if:")
+                && l.contains("github.event_name == 'push'")
+                && l.contains("startsWith(github.ref, 'refs/tags/v')")
+        }),
+        "publicar exige push con tag v* (un workflow_dispatch sobre un tag nunca publica): {publicar:?}"
     );
 }
 
