@@ -287,6 +287,47 @@ pub fn identidad(
     validar_identidad(numero, &origen, &forja, &crudo, require_open)
 }
 
+/// One forge read of PR `numero`, with every field a registration photo
+/// needs: the identity plus closed-without-merge and merged facts. One
+/// read, one photo: re-asking `pulls/<n>` moments later for the state or
+/// the merge commit would only spend a GitHub call on the same answer.
+pub struct Observada {
+    /// Validated identity of the PR.
+    pub identidad: PullIdentity,
+    /// Closed, not merged: `state` is `closed`, no `merged` and no
+    /// `merged_at`.
+    pub cerrada_sin_fusion: bool,
+    /// The forge reports the PR merged (`merged_at` present).
+    pub fundida: bool,
+    /// Merge commit oid when the forge reports a valid one.
+    pub merge: Option<String>,
+}
+
+/// [`Observada`] of PR `numero`: a single `pulls/<n>` read.
+pub fn observada(
+    gh: &(impl GitHub + ?Sized),
+    repo: &str,
+    numero: u64,
+    require_open: bool,
+) -> Result<Observada, Error> {
+    let (origen, forja, crudo) = leer(gh, repo, numero)?;
+    let identidad = validar_identidad(numero, &origen, &forja, &crudo, require_open)?;
+    let pr: Value = serde_json::from_str(&crudo).unwrap_or(Value::Null);
+    let cerrada_sin_fusion = texto(pr.get("state")) == Some("closed")
+        && pr.get("merged") != Some(&Value::Bool(true))
+        && pr.get("merged_at").is_none_or(Value::is_null);
+    let fundida = texto(pr.get("merged_at")).is_some_and(|s| !s.is_empty());
+    let merge = texto(pr.get("merge_commit_sha"))
+        .filter(|s| es_sha40(s))
+        .map(str::to_string);
+    Ok(Observada {
+        identidad,
+        cerrada_sin_fusion,
+        fundida,
+        merge,
+    })
+}
+
 /// Open PRs against `main` (port of `pulls`).
 pub fn abiertas(
     gh: &(impl GitHub + ?Sized),

@@ -7,6 +7,7 @@ use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine_base::lanzamiento::ubicacion;
 use relay_engine_motor::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
+use relay_engine_servicio::checks_registro::CHECK_DIFF_CONOCIDO;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -415,4 +416,232 @@ fn a_retry_reusing_the_pr_registers_without_a_manual_push() {
         nuevo,
         "la rama de la PR quedó en el commit registrado, sin push a mano"
     );
+}
+
+/// Forge double that counts every `api` route it is asked for.
+struct ForjaContadora {
+    base: FakeGitHub,
+    rutas: std::cell::RefCell<Vec<String>>,
+}
+
+impl relay_core::GitHub for ForjaContadora {
+    fn repo_visto(&self, repo: &str) -> Result<String, String> {
+        self.base.repo_visto(repo)
+    }
+    fn nombre_forja(&self, repo: &str) -> Result<String, String> {
+        self.base.nombre_forja(repo)
+    }
+    fn api(&self, repo: &str, ruta: &str) -> Result<String, String> {
+        self.rutas.borrow_mut().push(ruta.to_string());
+        self.base.api(repo, ruta)
+    }
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String> {
+        self.base.pr_view(repo, number)
+    }
+    fn crear_pr(
+        &mut self,
+        repo: &str,
+        base: &str,
+        head: &str,
+        titulo: &str,
+        cuerpo: &str,
+    ) -> Result<u64, String> {
+        self.base.crear_pr(repo, base, head, titulo, cuerpo)
+    }
+    fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
+        self.base.cerrar_pr(repo, numero, comentario)
+    }
+    fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String> {
+        self.base.comentar(repo, numero, texto)
+    }
+}
+
+/// Point 4: the registration photo reads `pulls/7` once; the only other
+/// read is the kept re-read after the tree checks (the head may have
+/// moved meanwhile), for exactly two reads in a clean registration.
+#[test]
+fn registration_reads_the_pr_twice_only_for_the_final_reread() {
+    let c = caso();
+    let mut gh = ForjaContadora {
+        base: forja(&c.head),
+        rutas: std::cell::RefCell::new(Vec::new()),
+    };
+    let r = correr(&c, &c.head, &mut gh);
+    assert!(r.is_ok(), "{r:?}");
+    let rutas = gh.rutas.borrow();
+    let lecturas = rutas
+        .iter()
+        .filter(|ruta| *ruta == "repos/o/app/pulls/7")
+        .count();
+    assert_eq!(lecturas, 2, "lecturas de pulls/7: {rutas:?}");
+    assert!(
+        rutas
+            .iter()
+            .any(|ruta| ruta == "repos/o/app/pulls?state=open&base=main&per_page=100"),
+        "el listado de abiertas sigue una vez: {rutas:?}"
+    );
+}
+
+/// Declares `checks` in the fixture's head (committed on the PR branch,
+/// receipt moved to the new head), like `con_commit_maquina`.
+fn con_checks(c: &mut Caso, checks: &str) {
+    let git = relay_core::testkit::repo::git::run;
+    git(&c.project, &["checkout", "-q", "dev/T-1"]);
+    let ruta = c.project.join(".agent-relay/proyecto.toml");
+    let texto = std::fs::read_to_string(&ruta).unwrap();
+    std::fs::write(&ruta, format!("{texto}checks_registro = [{checks}]\n")).unwrap();
+    git(&c.project, &["commit", "-qam", "checks"]);
+    c.head = git(&c.project, &["rev-parse", "HEAD"]);
+    git(&c.project, &["checkout", "-q", "main"]);
+    let rec = c.root.join(".lanzar/T-1.delivery");
+    let mut v: Value = serde_json::from_str(std::fs::read_to_string(&rec).unwrap().trim()).unwrap();
+    v["commit"] = json!(c.head);
+    std::fs::write(&rec, format!("{v}\n")).unwrap();
+}
+
+/// The ticket report `entregar` would leave: delivered SHA line plus
+/// the mcview diff section (body or fail-open line).
+fn reporte_con_diff(c: &Caso, cuerpo: &str) {
+    con_reporte(
+        c,
+        "MOTOR-X",
+        Some(&format!(
+            "# MOTOR-X\n\n**SHA entregado:** `{}`\n\n## Diff contra main\n\n{}\n\n## Criterios\n\n",
+            &c.head[..12],
+            cuerpo
+        )),
+    );
+}
+
+/// Runs `registrar` with a fake `mcview` first on `PATH`: touching
+/// `marca` is how the test tells the exact known check ran (its
+/// `|| true` swallows every failure, leaving no other trace).
+fn correr_con_mcview_falso(
+    c: &Caso,
+    marca: &Path,
+    gh: &mut dyn relay_core::GitHub,
+) -> Result<Value, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let marca_sh = marca.display().to_string().replace('\\', "/");
+    let sh = format!("#!/bin/sh\ntouch \"{marca_sh}\"\necho '{{\"huerfanos_nuevos\":[]}}'\n");
+    let cmd = format!(
+        "@echo off\r\necho. > \"{}\"\r\necho {{\"huerfanos_nuevos\":[]}}\r\n",
+        marca.display()
+    );
+    relay_core::testkit::bin::write_double(dir.path(), "mcview", &sh, &cmd);
+    #[cfg(windows)]
+    {
+        std::fs::write(dir.path().join("mcview"), &sh).unwrap();
+        relay_core::fs::make_executable(&dir.path().join("mcview")).unwrap();
+    }
+    let viejo = std::env::var_os("PATH");
+    std::env::set_var(
+        "PATH",
+        relay_core::testkit::bin::path_prepending(dir.path()),
+    );
+    let resultado = correr(c, &c.head, gh);
+    match viejo {
+        Some(valor) => std::env::set_var("PATH", valor),
+        None => std::env::remove_var("PATH"),
+    }
+    resultado
+}
+
+/// Points 2-3: with the delivery's diff over this same tree in the
+/// report — `DIFF vs <base>` matching the recomputed work base and the
+/// orphan block present — the mcview check does not run again, and
+/// the preserved marks are its warning datum; absent, fail-open,
+/// another tree's, another base's, or no orphan datum lets it run.
+#[test]
+fn previo_de_entrega_evita_repetir_el_diff_mcview() {
+    let marca = |c: &Caso| c.root.join("corrio-check");
+    let con_check_exacta = |c: &mut Caso| {
+        con_checks(c, &format!("'{CHECK_DIFF_CONOCIDO}'"));
+    };
+    let bloque = "HUERFANOS-REGISTRO: 1\n- sintetico (crates/ficticio/src/modulo.rs)";
+    // The work base the section must name: registrar recomputes it
+    // against `origin/main`, which in this fixture is not local `main`.
+    let base_del_diff = |c: &Caso| {
+        relay_core::testkit::repo::git::run(&c.project, &["merge-base", "origin/main", &c.head])
+    };
+
+    // Mismo árbol, base de la sección correcta y marca preservada:
+    // no corre, registra igual.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, &format!("DIFF vs {}\n{bloque}", base_del_diff(&c)));
+    let mut gh = forja(&c.head);
+    let r = correr_con_mcview_falso(&c, &marca(&c), &mut gh);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        r.unwrap().get("pr").and_then(Value::as_u64),
+        Some(7),
+        "el registro queda igual"
+    );
+    assert!(!marca(&c).exists(), "el diff no vuelve a correr");
+
+    // Reporte ausente: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    con_reporte(&c, "MOTOR-X", None);
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(marca(&c).exists(), "sin resultado: el control corre");
+
+    // Sección fail-open (resultado rojo/ilegible): corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, "Diff no revisado: motivo=vacio");
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(marca(&c).exists(), "diff no revisado: el control corre");
+
+    // Reporte de otro árbol: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    con_reporte(
+        &c,
+        "MOTOR-X",
+        Some(&format!(
+            "# MOTOR-X\n\n**SHA entregado:** `{}`\n\n## Diff contra main\n\nDIFF vs {}\n{bloque}\n",
+            &c.main[..12],
+            c.main
+        )),
+    );
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(marca(&c).exists(), "otro árbol: el control corre");
+
+    // Sin el dato de huérfanos en la sección: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(
+        &c,
+        &format!("DIFF vs {}\ncuerpo sin el bloque", base_del_diff(&c)),
+    );
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(
+        marca(&c).exists(),
+        "sin el dato de huérfanos: el control corre"
+    );
+
+    // La sección nombra otra base que la recalculada: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, &format!("DIFF vs {}\nHUERFANOS-REGISTRO: 0", c.head));
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(
+        marca(&c).exists(),
+        "base de la sección distinta: el control corre"
+    );
+
+    // Sin la línea DIFF vs inicial: corre.
+    let mut c = caso();
+    con_check_exacta(&mut c);
+    reporte_con_diff(&c, "HUERFANOS-REGISTRO: 0");
+    let mut gh = forja(&c.head);
+    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    assert!(marca(&c).exists(), "sin línea DIFF vs: el control corre");
 }

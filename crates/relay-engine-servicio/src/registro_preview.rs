@@ -48,30 +48,19 @@ pub fn integrado(
     Ok(!lineas.is_empty() && lineas.iter().all(|l| l.starts_with("- ")))
 }
 
-/// Whether the forge reports PR `numero` merged with its merge commit in
-/// `origin/main` carrying `head` as a parent: the rebased-head merge,
-/// whose judged head integrated without descending from the delivery.
-/// Any doubt reads as not merged (the lineage check then applies).
-fn forja_mergeada(
+/// Whether the single forge read in [`observar`] reports PR merged with
+/// its merge commit in `origin/main` carrying `head` as a parent: the
+/// rebased-head merge, whose judged head integrated without descending
+/// from the delivery. Any doubt reads as not merged (the lineage check
+/// then applies). The merged facts come from that same read: asking
+/// `pulls/<n>` again here would only re-read the photo just taken.
+fn mergeada_en_main(
     git: &dyn Git,
     project: &Path,
-    forja: &dyn GitHub,
-    proyecto: &str,
-    nombre: &str,
-    numero: u64,
+    observada: &relay_git::github::pulls::Observada,
     head: &str,
 ) -> bool {
-    let Ok(crudo) = forja.api(proyecto, &format!("repos/{nombre}/pulls/{numero}")) else {
-        return false;
-    };
-    let Ok(pr) = serde_json::from_str::<Value>(&crudo) else {
-        return false;
-    };
-    let fundida = pr
-        .get("merged_at")
-        .is_some_and(|m| m.as_str().is_some_and(|s| !s.is_empty()));
-    let merge = pr.get("merge_commit_sha").and_then(Value::as_str);
-    let (true, Some(merge)) = (fundida, merge) else {
+    let (true, Some(merge)) = (observada.fundida, observada.merge.as_deref()) else {
         return false;
     };
     if !relay_git::en_main(git, project, merge) {
@@ -94,21 +83,18 @@ pub fn observar(
     }
     let project = Path::new(texto_opt(entry, "project").unwrap_or_default());
     let repo = project.to_string_lossy();
-    let ver = |n: u64| pulls::identidad(forja, &repo, n, false).map_err(|e| e.to_string());
+    // One read per PR number in this photo: the current PR and, when the
+    // receipt names another, the old one — identity, closed state and
+    // merge facts all come from that single `pulls/<n>` answer.
+    let ver = |n: u64| pulls::observada(forja, &repo, n, false).map_err(|e| e.to_string());
     let pr_dato = data.get("pr").and_then(Value::as_u64);
-    let observada = ver(pr)?;
+    let obs_pr = ver(pr)?;
+    let observada = &obs_pr.identidad;
     let (mut vieja_cerrada, mut mismo_head) = (None, None);
     if let Some(viejo) = pr_dato.filter(|v| *v != pr) {
         let vieja = ver(viejo)?;
-        let crudo = forja.api(&repo, &format!("repos/{}/pulls/{viejo}", vieja.repo))?;
-        let v: Value = serde_json::from_str(&crudo).map_err(|_| "respuesta de PR inválida")?;
-        let o = v.as_object().ok_or("respuesta de PR inválida")?;
-        vieja_cerrada = Some(
-            o.get("state").and_then(Value::as_str) == Some("closed")
-                && o.get("merged") != Some(&Value::Bool(true))
-                && o.get("merged_at").is_none_or(Value::is_null),
-        );
-        mismo_head = Some(vieja.head == observada.head);
+        vieja_cerrada = Some(vieja.cerrada_sin_fusion);
+        mismo_head = Some(vieja.identidad.head == observada.head);
     }
     git.correr(project, &["check-ref-format", "--branch", &observada.rama])
         .map_err(|e| e.to_string())?;
@@ -125,16 +111,8 @@ pub fn observar(
     } else {
         None
     };
-    let mergeada = contiene == Some(false)
-        && forja_mergeada(
-            git,
-            project,
-            forja,
-            &repo,
-            &observada.repo,
-            pr,
-            observada.head.as_str(),
-        );
+    let mergeada =
+        contiene == Some(false) && mergeada_en_main(git, project, &obs_pr, observada.head.as_str());
     let reemplazo = validar_registro(
         estado,
         pr_dato,

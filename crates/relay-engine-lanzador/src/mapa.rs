@@ -898,7 +898,64 @@ pub const DIFF_MAX_CHARS: usize = 4000;
 pub const SECCION_DIFF: &str = "## Diff contra main";
 
 /// Prefix of the fail-open line when the delivery diff is omitted.
-const DIFF_SIN_REVISAR: &str = "Diff no revisado:";
+pub const DIFF_SIN_REVISAR: &str = "Diff no revisado:";
+
+/// Marker of the orphan block the delivery diff appends to its kept
+/// output: `HUERFANOS-REGISTRO: <n>` followed by one `- <name> (<file>)`
+/// line per mark (`0` with no mark lines). The block rides after the
+/// [`DIFF_MAX_CHARS`] cut, so it survives however large the output is;
+/// `registrar-pr` reads it back to print the warning without re-running.
+pub const MARCA_HUERFANOS_REPORTE: &str = "HUERFANOS-REGISTRO";
+
+/// The orphan block for one legible mcview JSON output: the count line
+/// plus one line per `huerfanos_nuevos` mark (`name`, `file`). `None`
+/// when the output is not that JSON or a mark lacks its name or file:
+/// then the report carries no orphan datum and the reader runs the check.
+fn bloque_huerfanos(salida: &str) -> Option<String> {
+    let informe: Value = serde_json::from_str(salida.trim()).ok()?;
+    let lista = informe.get("huerfanos_nuevos")?.as_array()?;
+    let mut bloque = format!("{MARCA_HUERFANOS_REPORTE}: {}", lista.len());
+    for marca in lista {
+        let nombre = marca.get("name")?.as_str()?;
+        let archivo = marca.get("file")?.as_str()?;
+        bloque.push_str(&format!("\n- {nombre} ({archivo})"));
+    }
+    Some(bloque)
+}
+
+/// The orphan marks [`bloque_huerfanos`] left in a report body, as
+/// `(name, file)` pairs. `None` when the block is absent or its line
+/// count disagrees with its header: no datum, never a guess.
+#[must_use]
+pub fn huerfanos_del_cuerpo(cuerpo: &str) -> Option<Vec<(String, String)>> {
+    let lineas: Vec<&str> = cuerpo.lines().collect();
+    let prefijo = format!("{MARCA_HUERFANOS_REPORTE}: ");
+    let pos = lineas
+        .iter()
+        .rposition(|l| l.trim_start().starts_with(&prefijo))?;
+    let cantidad: usize = lineas[pos]
+        .trim_start()
+        .strip_prefix(&prefijo)?
+        .trim()
+        .parse()
+        .ok()?;
+    let mut marcas = Vec::new();
+    for linea in &lineas[pos + 1..] {
+        let Some(resto) = linea.trim_start().strip_prefix("- ") else {
+            break;
+        };
+        let (nombre, resto) = resto.split_once(" (")?;
+        let archivo = resto.strip_suffix(')')?;
+        if nombre.is_empty() || archivo.is_empty() {
+            return None;
+        }
+        marcas.push((nombre.to_string(), archivo.to_string()));
+    }
+    if marcas.len() != cantidad {
+        return None;
+    }
+    Some(marcas)
+}
 
 /// What one delivery-diff run measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -930,8 +987,8 @@ impl ResultadoDiff {
     }
 }
 
-/// Runs `mcview --diff <base>` in `worktree`, capped at [`DIFF_TOPE_S`] and
-/// [`DIFF_MAX_CHARS`]: the production entry.
+/// Runs `mcview --json --diff <base>` in `worktree`, capped at
+/// [`DIFF_TOPE_S`] and [`DIFF_MAX_CHARS`]: the production entry.
 #[must_use]
 pub fn diff_de_entrega(worktree: &str, base: &str) -> ResultadoDiff {
     diff_de_entrega_con(
@@ -944,7 +1001,13 @@ pub fn diff_de_entrega(worktree: &str, base: &str) -> ResultadoDiff {
 }
 
 /// [`diff_de_entrega`] with the program, wait and budget injected: the
-/// tests run a stub instead of the real mcview.
+/// tests run a stub instead of the real mcview. The one run asks for
+/// `--json`: only that output names the orphan marks (`huerfanos_nuevos`
+/// with `name`/`file`); the text output carries no name or path. When
+/// the JSON is legible the kept body starts with `DIFF vs <base>` and
+/// ends with the orphan block ([`bloque_huerfanos`]), both past the
+/// `max` cut of the mcview output, so the marks — or that they are
+/// zero — always survive the cut. Illegible output keeps the plain cut.
 #[must_use]
 pub fn diff_de_entrega_con(
     programa: &str,
@@ -954,13 +1017,15 @@ pub fn diff_de_entrega_con(
     max: usize,
 ) -> ResultadoDiff {
     let inicio = Instant::now();
-    let args = ["--diff".to_string(), base.to_string()];
+    let args = ["--json".to_string(), "--diff".to_string(), base.to_string()];
     let (motivo, cuerpo) = match correr(programa, &args, worktree, tope) {
         Ok(salida) => {
             let recorte: String = salida.chars().take(max).collect();
             let recorte = recorte.trim().to_string();
             if recorte.is_empty() {
                 (Some("vacio"), None)
+            } else if let Some(bloque) = bloque_huerfanos(&salida) {
+                (None, Some(format!("DIFF vs {base}\n{recorte}\n{bloque}")))
             } else {
                 (None, Some(recorte))
             }
@@ -2030,7 +2095,7 @@ mod pruebas {
         );
         assert_eq!(r.motivo, None);
         let cuerpo = r.cuerpo.unwrap_or_default();
-        assert!(cuerpo.starts_with("DIFF --diff abc123"), "{cuerpo}");
+        assert!(cuerpo.starts_with("DIFF --json --diff abc123"), "{cuerpo}");
         assert!(cuerpo.chars().count() <= 40, "{cuerpo}");
         assert_eq!(r.chars, cuerpo.chars().count());
 
@@ -2048,6 +2113,73 @@ mod pruebas {
 
         let falta = diff_de_entrega_con("/no/existe/mcview", "", "b", Duration::from_secs(1), 10);
         assert_eq!(falta.motivo, Some("sin-programa"));
+        Ok(())
+    }
+
+    // The orphan block rides past the cut: with the mcview output cut
+    // at a few dozen chars, both marks (name and file) still survive at
+    // the end of the kept body, under the `DIFF vs <base>` first line.
+    #[cfg(unix)]
+    #[test]
+    fn el_diff_conserva_las_marcas_de_huerfanos_tras_el_corte(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        let guion = d.path().join("mcview-doble.sh");
+        std::fs::write(
+            &guion,
+            "#!/bin/sh\necho '{\"huerfanos_nuevos\":[{\"name\":\"sintetico_uno\",\
+             \"file\":\"crates/ficticio/src/uno.rs\"},{\"name\":\"sintetico_dos\",\
+             \"file\":\"crates/ficticio/src/dos.rs\"}],\"relleno\":\"aaaaaaaaaaaaaaaaaaaa\"}'\n",
+        )?;
+        relay_core::fs::make_executable(&guion)?;
+        let r = diff_de_entrega_con(
+            &guion.to_string_lossy(),
+            "",
+            "abc123def",
+            Duration::from_secs(5),
+            40,
+        );
+        assert_eq!(r.motivo, None);
+        let cuerpo = r.cuerpo.unwrap_or_default();
+        assert!(cuerpo.starts_with("DIFF vs abc123def\n{"), "{cuerpo}");
+        assert!(cuerpo.contains("HUERFANOS-REGISTRO: 2"), "{cuerpo}");
+        assert!(
+            cuerpo.contains("- sintetico_uno (crates/ficticio/src/uno.rs)"),
+            "{cuerpo}"
+        );
+        assert!(
+            cuerpo.contains("- sintetico_dos (crates/ficticio/src/dos.rs)"),
+            "{cuerpo}"
+        );
+        assert_eq!(
+            huerfanos_del_cuerpo(&cuerpo),
+            Some(vec![
+                (
+                    "sintetico_uno".to_string(),
+                    "crates/ficticio/src/uno.rs".to_string()
+                ),
+                (
+                    "sintetico_dos".to_string(),
+                    "crates/ficticio/src/dos.rs".to_string()
+                ),
+            ]),
+            "{cuerpo}"
+        );
+
+        // Cero marcas: el bloque lo dice igual, y se lee como cero.
+        let vacio = d.path().join("mcview-vacio.sh");
+        std::fs::write(&vacio, "#!/bin/sh\necho '{\"huerfanos_nuevos\":[]}'\n")?;
+        relay_core::fs::make_executable(&vacio)?;
+        let r = diff_de_entrega_con(
+            &vacio.to_string_lossy(),
+            "",
+            "abc123def",
+            Duration::from_secs(5),
+            40,
+        );
+        let cuerpo = r.cuerpo.unwrap_or_default();
+        assert!(cuerpo.contains("HUERFANOS-REGISTRO: 0"), "{cuerpo}");
+        assert_eq!(huerfanos_del_cuerpo(&cuerpo), Some(Vec::new()), "{cuerpo}");
         Ok(())
     }
 

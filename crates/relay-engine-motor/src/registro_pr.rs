@@ -12,7 +12,7 @@ use relay_core::json::texto;
 use relay_core::GitHub;
 use relay_engine::merge_previo::previa_fusion;
 use relay_engine_base::lanzamiento::entrada;
-use relay_engine_servicio::checks_registro::{self, Contexto};
+use relay_engine_servicio::checks_registro::{self, Contexto, Huerfano, PrevioVerde};
 use relay_engine_servicio::registro_git::traer_revision;
 use relay_engine_servicio::registro_preview::{commit, observar};
 use relay_git::arbol::Git;
@@ -128,6 +128,75 @@ fn unica(r: &mut Registro<'_>, entry: &Value, recibos: &[(String, Value)]) -> Re
     exigir_unica_cabeza(r.root, &o, &pulls, recibos, &entradas, Some(r.pr)).map_err(|f| match f {
         relay_engine::avanzar::Falla::Error(m)
         | relay_engine::avanzar::Falla::Espera { motivo: m, .. } => m,
+    })
+}
+
+/// The green result `entregar` already left for the mcview diff over
+/// this same tree, when it left one. `entregar` runs that diff over the
+/// delivered commit in the dev worktree and leaves the output in the
+/// ticket report (`## Diff contra main`), next to the delivered SHA it
+/// stamps there: both together name the tree it measured, and a
+/// fail-open line (`Diff no revisado: …`) names a run that produced no
+/// result. The section starts with `DIFF vs <sha>`: that base must be
+/// the work base recomputed here over this tree, and the body must
+/// carry the orphan block `entregar` appended past the cut
+/// (`mapa::huerfanos_del_cuerpo`). No report, another SHA, a missing,
+/// fail-open or other-base section, a missing orphan datum, or a tree
+/// with no declared checks answers `None` — and the checks run.
+/// (`checks_registro::exigir` still proves tree, base and list itself.)
+fn previo_de_entrega(
+    r: &Registro<'_>,
+    entry: &Value,
+    project: &Path,
+    head: &str,
+    main: &str,
+) -> Option<PrevioVerde> {
+    let reporte = relay_engine_servicio::decisiones_entrega::ruta_reporte(entry)?;
+    let texto = std::fs::read_to_string(&reporte).ok()?;
+    let corto = texto
+        .lines()
+        .find_map(|l| l.strip_prefix("**SHA entregado:** `"))
+        .and_then(|resto| resto.split('`').next())?;
+    if corto.len() < 7 || !head.starts_with(corto) {
+        return None;
+    }
+    let seccion = texto
+        .split(relay_engine_lanzador::mapa::SECCION_DIFF)
+        .nth(1)?;
+    let cuerpo = seccion.split("\n## ").next().unwrap_or_default().trim();
+    if cuerpo.is_empty() || cuerpo.starts_with(relay_engine_lanzador::mapa::DIFF_SIN_REVISAR) {
+        return None;
+    }
+    let base_seccion = cuerpo
+        .lines()
+        .next()?
+        .trim_start()
+        .strip_prefix("DIFF vs ")?
+        .split_whitespace()
+        .next()?;
+    if base_seccion.len() < 7 || !base_seccion.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let base = relay_git::base_de_trabajo(r.git, project, main, head)?;
+    if base != base_seccion && !base.starts_with(base_seccion) {
+        return None;
+    }
+    let marcas = relay_engine_lanzador::mapa::huerfanos_del_cuerpo(cuerpo)?;
+    let checks = checks_registro::declarados(project, r.git, head);
+    if checks.is_empty() {
+        return None;
+    }
+    Some(PrevioVerde {
+        arbol: head.to_string(),
+        base,
+        checks,
+        verde: true,
+        huerfanos: Some(
+            marcas
+                .into_iter()
+                .map(|(nombre, archivo)| Huerfano { nombre, archivo })
+                .collect(),
+        ),
     })
 }
 
@@ -307,6 +376,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         inbox: root,
         candados_ok: r.candados_ok,
         disco: relay_gate::tree::Disco::Maquina,
+        previo: previo_de_entrega(r, &entry, project, &head, &main),
     };
     checks_registro::exigir(project, r.git, &contexto)
         .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}"))?;
@@ -349,6 +419,10 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     // as a note on the registration.
     let excepcion = no_vacio(r.sin_rojo).map(str::to_string);
     let repo = project.to_string_lossy();
+    // The one kept second read of `pulls/<n>`: the tree checks above can
+    // take a while (mcview over a wide diff), and the PR head may move
+    // meanwhile. Re-reading now lets phase 2 refuse a registration
+    // judged over a head the PR no longer has, instead of recording it.
     let reciente = relay_git::identidad(&*r.forja, &repo, pr, false).map_err(|e| e.to_string())?;
     let asentado = completar(&Completar {
         root,
