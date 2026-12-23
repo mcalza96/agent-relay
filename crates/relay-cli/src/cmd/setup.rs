@@ -4,9 +4,13 @@
 //! (entries and plugins), registering the project in the machine registry
 //! the motor reads, `motor instalar`, the PO registration when the
 //! caller is inside an agent session, and `verificar` last. It never
-//! installs programs and never commits: requirements it cannot satisfy
-//! are named with their fix before anything is touched, and the files
-//! the run changed are listed for the user to commit.
+//! installs programs: requirements it cannot satisfy are named with
+//! their fix before anything is touched, and the files the run changed
+//! are listed. In an interactive terminal the run ends by asking
+//! whether to commit exactly those files and push them — only a typed
+//! «sí» does it, and the push is never forced. With `--yes` or without
+//! a terminal it asks nothing and uploads nothing, listing the files
+//! for the user to commit as before.
 
 use crate::args::{posicional, tomar_o_igual};
 use relay_core::entorno::{Entorno, Sistema};
@@ -444,6 +448,12 @@ struct LecturaConfigCheck {
 /// Runs one git command in `proyecto`; `Err` names why it could not run
 /// (spawn failure), so a broken git is never read as a clean tree.
 fn correr_git(proyecto: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    correr_git_args(proyecto, &args)
+}
+
+/// [`correr_git`] for argument lists built at runtime (file lists).
+fn correr_git_args(proyecto: &Path, args: &[String]) -> Result<std::process::Output, String> {
     relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(proyecto)
@@ -2881,6 +2891,151 @@ fn lista_para_commit(antes: &[String], despues: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Only an explicit written yes authorizes saving and uploading:
+/// «sí» (or «si»/«yes»/«y»), trimmed and case-insensitive. An empty
+/// Enter, «no» or anything else is «no».
+fn es_si(respuesta: &str) -> bool {
+    matches!(
+        respuesta.trim().to_lowercase().as_str(),
+        "sí" | "si" | "yes" | "y"
+    )
+}
+
+/// The current branch name, or `HEAD` when detached (or unreadable):
+/// the branch a push would name.
+fn rama_actual(proyecto: &Path) -> String {
+    correr_git(proyecto, &["branch", "--show-current"])
+        .ok()
+        .filter(|s| s.status.success())
+        .map(|s| String::from_utf8_lossy(&s.stdout).trim().to_string())
+        .filter(|rama| !rama.is_empty())
+        .unwrap_or_else(|| "HEAD".to_string())
+}
+
+/// The command that opens a pull request for `rama` (never run here:
+/// opening the PR is out of setup's reach).
+fn comando_pr(rama: &str) -> String {
+    if rama == "main" {
+        "gh pr create --title \"relay setup: commit project config\"".to_string()
+    } else {
+        format!(
+            "gh pr create --base main --head {rama} --title \
+             \"relay setup: commit project config\""
+        )
+    }
+}
+
+/// What saving and uploading the setup files came to.
+#[derive(Debug, PartialEq, Eq)]
+enum ResultadoSubida {
+    /// Committed and pushed; carries the commit sha.
+    Subido(String),
+    /// Committed locally, but the push was rejected or failed (never
+    /// forced); carries the commit sha.
+    RechazadoPush(String),
+    /// The commit itself failed; carries the git reason.
+    FalloCommit(String),
+}
+
+/// Commits exactly `archivos` (the files this run wrote) and pushes
+/// the current branch to `origin`, never forcing. `git add -- <files>`
+/// followed by `git commit --only -- <files>` stages only those paths
+/// and commits only them, so other changes — staged or not — stay
+/// exactly as they were.
+fn guardar_y_subir(proyecto: &Path, archivos: &[String], rama: &str) -> ResultadoSubida {
+    let mut args: Vec<String> = vec!["add".to_string(), "--".to_string()];
+    args.extend(archivos.iter().cloned());
+    match correr_git_args(proyecto, &args) {
+        Ok(s) if s.status.success() => {}
+        Ok(s) => {
+            return ResultadoSubida::FalloCommit(format!(
+                "`git add` failed: {}",
+                primera_linea(&s)
+            ));
+        }
+        Err(e) => return ResultadoSubida::FalloCommit(e),
+    }
+    let mut args: Vec<String> = vec![
+        "commit".to_string(),
+        "-m".to_string(),
+        "relay setup: commit project config".to_string(),
+        "--only".to_string(),
+        "--".to_string(),
+    ];
+    args.extend(archivos.iter().cloned());
+    match correr_git_args(proyecto, &args) {
+        Ok(s) if s.status.success() => {}
+        Ok(s) => {
+            return ResultadoSubida::FalloCommit(format!(
+                "`git commit` failed: {}",
+                primera_linea(&s)
+            ));
+        }
+        Err(e) => return ResultadoSubida::FalloCommit(e),
+    }
+    let sha = correr_git(proyecto, &["rev-parse", "HEAD"])
+        .ok()
+        .filter(|s| s.status.success())
+        .map(|s| String::from_utf8_lossy(&s.stdout).trim().to_string())
+        .unwrap_or_default();
+    // Never `--force`: a protected branch or a missing permission
+    // rejects here and the local commit simply stays put.
+    match correr_git(proyecto, &["push", "origin", rama]) {
+        Ok(s) if s.status.success() => ResultadoSubida::Subido(sha),
+        _ => ResultadoSubida::RechazadoPush(sha),
+    }
+}
+
+/// The closing offer of an interactive run: show the destination
+/// branch and ask whether to save and upload the files this run
+/// wrote. Without a terminal (or with `--yes`, which clears
+/// `interactivo`) or with nothing to save it asks nothing and returns
+/// `None`; only a typed «sí» commits and pushes.
+fn ofrecer_subida(
+    proyecto: &Path,
+    archivos: &[String],
+    interactivo: bool,
+    pedir: &mut dyn FnMut(&str) -> String,
+) -> Option<ResultadoSubida> {
+    if !interactivo || archivos.is_empty() {
+        return None;
+    }
+    let rama = rama_actual(proyecto);
+    println!(
+        "relay setup: destination branch: origin/{rama} \
+         (files above are the ones this run wrote)"
+    );
+    let respuesta = pedir(&format!(
+        "Save and upload these files to origin/{rama}? Type «sí» to \
+             confirm; anything else (including empty Enter) is no: "
+    ));
+    if !es_si(&respuesta) {
+        println!("relay setup: no se guarda ni se sube nada; sin commit (los archivos quedan listados arriba).");
+        return None;
+    }
+    let resultado = guardar_y_subir(proyecto, archivos, &rama);
+    match &resultado {
+        ResultadoSubida::Subido(sha) => {
+            println!("relay setup: committed ({sha}) and pushed to origin/{rama}");
+        }
+        ResultadoSubida::RechazadoPush(sha) => {
+            println!(
+                "relay setup: committed ({sha}), but the push to origin/{rama} was \
+                 rejected; the commit is saved locally and was not forced. To open a \
+                 pull request, run:\n  {}",
+                comando_pr(&rama)
+            );
+        }
+        ResultadoSubida::FalloCommit(motivo) => {
+            eprintln!(
+                "relay setup: could not commit the setup files ({motivo}); nothing \
+                 was pushed. Fix it, then commit the listed files yourself."
+            );
+        }
+    }
+    Some(resultado)
+}
+
 /// Failure of one composed step, naming the first fix to try.
 fn paso_fallido(paso: &str, codigo: i32, primer_arreglo: &str) -> i32 {
     eprintln!("relay setup: step `{paso}` failed (exit {codigo}); first fix: {primer_arreglo}");
@@ -3196,12 +3351,22 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     let para_commit = lista_para_commit(&antes, &despues);
     if para_commit.is_empty() {
         println!("relay setup: files to commit: none (this run changed nothing; no commit made)");
+    } else if interactivo {
+        println!("relay setup: files to commit:");
+        for ruta in &para_commit {
+            println!("  {ruta}");
+        }
     } else {
         println!("relay setup: files to commit (no commit made):");
         for ruta in &para_commit {
             println!("  {ruta}");
         }
     }
+    // The closing offer (SETUP-OFRECE-SUBIR): only in an interactive
+    // terminal, only a typed «sí» commits exactly these files and
+    // pushes. With `--yes` or without a terminal `interactivo` is
+    // false and nothing is asked or uploaded — the list above is all.
+    let _subida = ofrecer_subida(&proyecto, &para_commit, interactivo, &mut pedir);
     if let Some(mensaje) = &rechazo_verificar {
         return paso_fallido("verificar", 1, &primer_arreglo_verificar(mensaje));
     }
@@ -4751,6 +4916,200 @@ mod pruebas {
             en_el_buzon(&inbox),
             antes,
             "el candado no escribe el mensaje"
+        );
+    }
+
+    /// SETUP-OFRECE-SUBIR fixture: a repo on `main` with a local bare
+    /// `origin` and one seed commit already pushed, plus local identity.
+    fn repo_para_subida() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path();
+        let repo = base.join("app");
+        let bare = base.join("origin.git");
+        std::fs::create_dir_all(&repo).expect("repo dir");
+        let init = |args: &[&str]| {
+            let salida = std::process::Command::new("git")
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(
+                salida.status.success(),
+                "git {:?}: {}",
+                args,
+                String::from_utf8_lossy(&salida.stderr)
+            );
+        };
+        init(&["init", "-q", "-b", "main", repo.to_str().unwrap()]);
+        init(&[
+            "-C",
+            repo.to_str().unwrap(),
+            "config",
+            "user.email",
+            "setup@example.invalid",
+        ]);
+        init(&[
+            "-C",
+            repo.to_str().unwrap(),
+            "config",
+            "user.name",
+            "Setup Test",
+        ]);
+        init(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+        git_ok(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        std::fs::write(repo.join("semilla.txt"), "semilla\n").expect("semilla");
+        git_ok(&repo, &["add", "--", "semilla.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "semilla"]);
+        git_ok(&repo, &["push", "-q", "origin", "main"]);
+        (dir, repo, bare)
+    }
+
+    fn git_ok(dir: &Path, args: &[&str]) -> String {
+        let salida = correr_git(dir, args).expect("git runs");
+        assert!(
+            salida.status.success(),
+            "git {:?} in {}: {}",
+            args,
+            dir.display(),
+            String::from_utf8_lossy(&salida.stderr)
+        );
+        String::from_utf8_lossy(&salida.stdout).into_owned()
+    }
+
+    #[test]
+    fn es_si_solo_acepta_un_si_escrito() {
+        assert!(es_si("sí\n"));
+        assert!(es_si("si"));
+        assert!(es_si("  SÍ  "));
+        assert!(es_si("yes"));
+        assert!(!es_si("\n"), "el Enter vacío es no");
+        assert!(!es_si(""));
+        assert!(!es_si("no"));
+        assert!(!es_si("s"));
+        assert!(!es_si("sí, seguro"));
+    }
+
+    #[test]
+    fn sin_terminal_no_se_pregunta_ni_se_sube() {
+        let (_dir, repo, _bare) = repo_para_subida();
+        std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
+        let antes = git_ok(&repo, &["rev-parse", "HEAD"]);
+        let archivos = vec!["de-setup.txt".to_string()];
+        let resultado = ofrecer_subida(&repo, &archivos, false, &mut |_: &str| -> String {
+            panic!("sin terminal (o con --yes) no se pregunta")
+        });
+        assert_eq!(resultado, None);
+        assert_eq!(git_ok(&repo, &["rev-parse", "HEAD"]), antes);
+        assert!(
+            git_ok(&repo, &["status", "--porcelain"]).contains("de-setup.txt"),
+            "el archivo queda sin commitear, como hoy"
+        );
+    }
+
+    #[test]
+    fn solo_un_si_escrito_guarda_y_sube_a_origin() {
+        let (_dir, repo, bare) = repo_para_subida();
+        std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
+        let archivos = vec!["de-setup.txt".to_string()];
+        let semilla = git_ok(&repo, &["rev-parse", "HEAD"]);
+
+        // Enter vacío («no») y «no» escrito no crean commit.
+        for respuesta in ["\n", "no\n"] {
+            let mut preguntas: Vec<String> = Vec::new();
+            let resultado = ofrecer_subida(&repo, &archivos, true, &mut |pregunta: &str| {
+                preguntas.push(pregunta.to_string());
+                respuesta.to_string()
+            });
+            assert_eq!(resultado, None, "respuesta {respuesta:?} no debe subir");
+            assert_eq!(git_ok(&repo, &["rev-parse", "HEAD"]), semilla);
+            assert_eq!(preguntas.len(), 1);
+            assert!(
+                preguntas[0].contains("origin/main") && preguntas[0].contains("sí"),
+                "la pregunta nombra la rama y el sí: {}",
+                preguntas[0]
+            );
+        }
+
+        // Solo un «sí» escrito commitea y sube.
+        let mut preguntas: Vec<String> = Vec::new();
+        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |pregunta: &str| {
+            preguntas.push(pregunta.to_string());
+            "sí\n".to_string()
+        });
+        let sha = git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+        assert_eq!(resultado, Some(ResultadoSubida::Subido(sha.clone())));
+        assert!(
+            git_ok(&bare, &["ls-tree", "--name-only", "main"]).contains("de-setup.txt"),
+            "la configuración quedó en el remoto"
+        );
+        assert_eq!(git_ok(&repo, &["rev-parse", "HEAD"]).trim(), sha);
+    }
+
+    #[test]
+    fn el_commit_de_setup_deja_intactos_los_otros_cambios_preparados_o_no() {
+        let (_dir, repo, bare) = repo_para_subida();
+        std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
+        std::fs::write(repo.join("preparado.txt"), "ya estaba preparado\n").expect("preparado");
+        git_ok(&repo, &["add", "--", "preparado.txt"]);
+        std::fs::write(repo.join("suelto.txt"), "sin preparar\n").expect("suelto");
+        let archivos = vec!["de-setup.txt".to_string()];
+        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |_: &str| "sí\n".to_string());
+        assert!(matches!(resultado, Some(ResultadoSubida::Subido(_))));
+
+        let en_el_commit = git_ok(&repo, &["show", "--name-only", "--format=", "HEAD"]);
+        assert!(en_el_commit.contains("de-setup.txt"), "{en_el_commit}");
+        assert!(!en_el_commit.contains("preparado.txt"), "{en_el_commit}");
+        assert!(!en_el_commit.contains("suelto.txt"), "{en_el_commit}");
+        assert!(
+            !git_ok(&bare, &["ls-tree", "--name-only", "main"]).contains("preparado.txt"),
+            "lo preparado por la persona no viajó en el commit de setup"
+        );
+        let estado = git_ok(&repo, &["status", "--porcelain"]);
+        assert!(
+            estado.contains("A  preparado.txt"),
+            "sigue preparado, intacto: {estado}"
+        );
+        assert!(
+            estado.contains("?? suelto.txt"),
+            "sigue sin preparar, intacto: {estado}"
+        );
+        assert!(
+            !estado.contains("de-setup.txt"),
+            "el archivo de setup quedó limpio tras el commit: {estado}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn push_rechazado_queda_local_y_ofrece_comando_pr() {
+        let (_dir, repo, bare) = repo_para_subida();
+        // Un remoto que rechaza todo push (hook que sale 1).
+        let hook = bare.join("hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("hook");
+        let mut permisos = std::fs::metadata(&hook).expect("hook meta").permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permisos.set_mode(0o755);
+        std::fs::set_permissions(&hook, permisos).expect("hook chmod");
+
+        std::fs::write(repo.join("de-setup.txt"), "config\n").expect("archivo de setup");
+        let archivos = vec!["de-setup.txt".to_string()];
+        let resultado = ofrecer_subida(&repo, &archivos, true, &mut |_: &str| "sí\n".to_string());
+        let sha = git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+        assert_eq!(
+            resultado,
+            Some(ResultadoSubida::RechazadoPush(sha)),
+            "el commit quedó hecho aunque el push se rechazó"
+        );
+        assert!(
+            !git_ok(&bare, &["ls-tree", "--name-only", "main"]).contains("de-setup.txt"),
+            "sin push forzado: el remoto no recibió el commit"
+        );
+        let comando = comando_pr("main");
+        assert!(comando.contains("gh pr create"), "{comando}");
+        assert!(!comando.contains("--force"), "{comando}");
+        assert!(
+            comando_pr("rama-x").contains("--head rama-x"),
+            "{}",
+            comando_pr("rama-x")
         );
     }
 }
