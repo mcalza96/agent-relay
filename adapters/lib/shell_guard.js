@@ -475,12 +475,14 @@ export function envioAlSupervisor(root, projectDir, buzon, texto) {
   return ["inbox", "send", root, "--to", buzonSupervisor(root), "--from", de, `"${texto}"`];
 }
 
-// SOLO-DUENO-CON-PREFIJO: un solo lector para los tres comandos reservados
-// al dueño (`relay away on`, `relay maqueta aprobar` y
-// `relay dev_worktree mergear`): dice si una orden de shell ejecuta
+// SOLO-DUENO-CON-PREFIJO: un solo lector para los comandos reservados
+// al dueño (`relay away on`, `relay maqueta aprobar`) y al supervisor o
+// al dueño (`relay dev_worktree mergear`): dice si una orden de shell ejecuta
 // `relay <subcomando> <acción>`, reconociéndola detrás de asignaciones,
-// `python`/`python3`, envoltorios que ejecutan otro comando (`env`,
-// `command`, `exec`, `sudo`, `nohup`, `nice`, `time`, `timeout`) —solos,
+// `python`/`python3`, palabras de shell que preceden a una orden (`if`,
+// `then`, `elif`, `else`, `while`, `until`, `do`, `{`) y envoltorios que
+// ejecutan otro comando (`env`, `command`, `exec`, `sudo`, `nohup`, `nice`,
+// `time`, `timeout`, `xargs`, `setsid`) —solos,
 // encadenados o con sus opciones y valores— y `bash -c "…"`/`sh -c "…"`,
 // leyendo la orden que llevan dentro. Nombrar el comando sin ejecutarlo
 // (`echo relay away on`, un texto entre comillas) no cuenta: solo vale la
@@ -512,6 +514,8 @@ const ENVOLTORIOS_RELAY = {
   nice: { corta: new Set("n"), larga: new Set(["--adjustment"]) },
   time: { corta: new Set("fo"), larga: new Set(["--format", "--output"]) },
   timeout: { corta: new Set("ks"), larga: new Set(["--kill-after", "--signal"]) },
+  setsid: { corta: new Set(""), larga: new Set() },
+  xargs: { corta: new Set("adEILnPsJRS"), larga: new Set(["--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]) },
 };
 
 function esRelayEn(args, i, subcomando, accion) {
@@ -530,6 +534,7 @@ function ejecutaRelayEnSegmento(words, subcomando, accion) {
       w = args[i];
     }
     if (w === "!") { i++; continue; }
+    if (/^(?:if|then|elif|else|while|until|do|\{)$/.test(w)) { i++; continue; }
     if (/^\w+=/.test(w)) { i++; continue; }
     const base = basename(w);
     if (/^python3?$/.test(base)) {

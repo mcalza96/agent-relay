@@ -66,6 +66,11 @@ const FORMAS_BLOQUEADAS = [
   args => `bash -c "env sudo relay ${args}"`,
   args => `env bash -c "relay ${args}"`,
   args => `bash -c "echo aviso-inventado && relay ${args}"`,
+  args => `if true; then relay ${args}; fi`,
+  args => `for i in 1; do relay ${args}; done`,
+  args => `{ relay ${args}; }`,
+  args => `xargs relay ${args}`,
+  args => `setsid relay ${args}`,
 ];
 
 const FORMAS_PERMITIDAS = [
@@ -80,6 +85,7 @@ const FORMAS_PERMITIDAS = [
   args => `bash -c "echo relay ${args}"`,
   args => `timeout 5 echo relay ${args}`,
   args => `command -v relay ${args}`,
+  args => `echo then relay ${args}`,
 ];
 
 test("los_tres_comandos_reservados_se_reconocen_tras_prefijos", () => {
