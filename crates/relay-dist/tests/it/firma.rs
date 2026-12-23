@@ -438,17 +438,24 @@ fn a_timed_out_build_ends_its_whole_tree() {
 
 #[cfg(unix)]
 #[test]
-fn compile_hereda_el_entorno_del_padre() {
+fn compile_hereda_el_entorno_salvo_wrapper_e_incremental() {
     let tmp = skill_dir();
     let doble = tmp.path().join("doble");
     std::fs::create_dir_all(&doble).expect("doble dir");
     let cargo = fake_cargo_env(&doble, 0);
     let path_antes = std::env::var("PATH").expect("PATH");
-    let wrapper_antes = std::env::var("RUSTC_WRAPPER").ok();
     std::env::set_var("RELAY_FIRMA_PRUEBA", "heredado");
+    // SKILL-COMPILA-MENOS: a caller wrapper and an inherited
+    // `CARGO_INCREMENTAL=0` must not reach the skill build.
+    std::env::set_var("RUSTC_WRAPPER", "sccache-heredado");
+    std::env::set_var("CARGO_INCREMENTAL", "0");
+    std::env::set_var("CARGO_BUILD_RUSTC_WRAPPER", "sccache-generico");
     let binario = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(60))
         .expect("compile heredando el entorno");
     std::env::remove_var("RELAY_FIRMA_PRUEBA");
+    std::env::remove_var("RUSTC_WRAPPER");
+    std::env::remove_var("CARGO_INCREMENTAL");
+    std::env::remove_var("CARGO_BUILD_RUSTC_WRAPPER");
     assert!(binario.is_file(), "fake cargo leaves its binary");
     let entorno = recorded_env(&cargo);
     assert_eq!(
@@ -463,8 +470,18 @@ fn compile_hereda_el_entorno_del_padre() {
     );
     assert_eq!(
         entorno.get("RUSTC_WRAPPER").map(String::as_str),
-        wrapper_antes.as_deref(),
-        "no se inyecta wrapper distinto del heredado"
+        Some(""),
+        "SKILL-COMPILA-MENOS: el wrapper heredado no llega al build (vacío = sin wrapper)"
+    );
+    assert_eq!(
+        entorno.get("CARGO_INCREMENTAL"),
+        None,
+        "SKILL-COMPILA-MENOS: el incremental heredado no pisa el perfil"
+    );
+    assert_eq!(
+        entorno.get("CARGO_BUILD_RUSTC_WRAPPER"),
+        None,
+        "SKILL-COMPILA-MENOS: el wrapper genérico heredado no llega al build"
     );
 }
 

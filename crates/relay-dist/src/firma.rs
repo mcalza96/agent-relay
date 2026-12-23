@@ -90,6 +90,13 @@ fn desovar(
     comando
         .args(["build", "--profile", PERFIL, "--bin", "relay"])
         .current_dir(skill)
+        // SKILL-COMPILA-MENOS: an inherited `CARGO_INCREMENTAL=0` overrides
+        // `[profile.skill]` outright (the profile's `incremental = true`
+        // never reaches rustc), and the generic wrapper variable would
+        // re-enable a wrapper the env map below disables. Removed here so
+        // the profile governs every skill build, whoever spawned it.
+        .env_remove("CARGO_INCREMENTAL")
+        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .envs(env)
         .stdout(Stdio::from(salida))
         .stderr(Stdio::from(error));
@@ -170,8 +177,12 @@ pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
 
 /// [`compile`] with its program and bound injected (tests).
 ///
-/// The child inherits the caller's environment plus only the marks added
-/// below (`BUILD_HEAD`, `SLOT_HELD`), at niceness [`NICE_BUILD`]
+/// The child inherits the caller's environment plus the marks added
+/// below (`BUILD_HEAD`, `SLOT_HELD`) and two normalizations
+/// (SKILL-COMPILA-MENOS: the inherited rustc wrapper is emptied and
+/// `CARGO_INCREMENTAL` is removed in [`desovar`], so an `entorno_dev`
+/// wrapper or a gate's `CARGO_INCREMENTAL=0` cannot defeat the profile's
+/// incremental build), at niceness [`NICE_BUILD`]
 /// (fail-open without `nice`). It does not read the skill's `[resources]`:
 /// the installed copy has no `local.toml`, so applying its
 /// `[resources.cache]` env would restart the shared cache server without
@@ -189,7 +200,8 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             detail: format!("not a skill checkout: {}", skill.display()),
         });
     }
-    // Only the marks below are added; everything else is inherited.
+    // Only the marks and the wrapper normalization below are added;
+    // everything else is inherited.
     let mut env = BTreeMap::new();
     // The binary declares the HEAD it was built from (`relay --build-head`):
     // a separate mark file could advance without the binary changing, so
@@ -206,6 +218,15 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
         relay_core::entorno::SLOT_HELD.to_string(),
         "skill".to_string(),
     );
+    // SKILL-COMPILA-MENOS: no rustc wrapper in the skill build, whatever
+    // the caller (or this tree's `.cargo/config.toml`) declares. Through
+    // the shared cache, each dirty crate recompiles in full instead of
+    // reusing this target's incremental state — measured per merge, that
+    // turns a seconds-long rebuild into minutes of CPU. The empty value
+    // disables the wrapper from env and config alike (the generic
+    // `CARGO_BUILD_RUSTC_WRAPPER` is removed in [`desovar`]); with no
+    // wrapper, `[profile.skill] incremental = true` governs.
+    env.insert("RUSTC_WRAPPER".to_string(), String::new());
     let log = std::env::temp_dir().join(format!(
         "relay-build-{}-{}.log",
         std::process::id(),
