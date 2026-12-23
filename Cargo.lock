@@ -1795,15 +1795,11 @@ dependencies = [
 name = "relay-board"
 version = "0.3.0"
 dependencies = [
- "fs4",
  "insta",
  "relay-config",
  "relay-core",
- "relay-git",
  "relay-log",
- "relay-notify",
  "relay-request",
- "relay-rules",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -1813,11 +1809,9 @@ dependencies = [
 name = "relay-cli"
 version = "0.3.0"
 dependencies = [
- "anyhow",
  "clap",
  "crossterm",
  "insta",
- "nix 0.29.0",
  "notify",
  "ratatui",
  "regex",
@@ -1899,9 +1893,7 @@ name = "relay-engine"
 version = "0.3.0"
 dependencies = [
  "dhat",
- "fs4",
  "insta",
- "nix 0.29.0",
  "proptest",
  "relay-avisos",
  "relay-board",
@@ -1925,7 +1917,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "toml",
 ]
 
@@ -1933,8 +1924,6 @@ dependencies = [
 name = "relay-engine-base"
 version = "0.3.0"
 dependencies = [
- "insta",
- "proptest",
  "relay-avisos",
  "relay-config",
  "relay-core",
@@ -1947,7 +1936,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "toml",
 ]
 
@@ -1955,8 +1943,6 @@ dependencies = [
 name = "relay-engine-entrega"
 version = "0.3.0"
 dependencies = [
- "insta",
- "proptest",
  "relay-avisos",
  "relay-config",
  "relay-core",
@@ -1973,24 +1959,18 @@ dependencies = [
  "relay-rules",
  "rusqlite",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
 name = "relay-engine-lanzador"
 version = "0.3.0"
 dependencies = [
- "insta",
- "proptest",
- "relay-avisos",
  "relay-config",
  "relay-core",
  "relay-engine",
  "relay-engine-base",
  "relay-gate",
- "relay-harness",
  "relay-log",
- "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -2000,8 +1980,6 @@ dependencies = [
 name = "relay-engine-merge"
 version = "0.3.0"
 dependencies = [
- "insta",
- "proptest",
  "relay-avisos",
  "relay-config",
  "relay-core",
@@ -2018,8 +1996,6 @@ dependencies = [
 name = "relay-engine-motor"
 version = "0.3.0"
 dependencies = [
- "insta",
- "proptest",
  "relay-avisos",
  "relay-config",
  "relay-core",
@@ -2045,9 +2021,6 @@ dependencies = [
 name = "relay-engine-servicio"
 version = "0.3.0"
 dependencies = [
- "insta",
- "proptest",
- "relay-avisos",
  "relay-config",
  "relay-core",
  "relay-engine-base",
@@ -2057,7 +2030,6 @@ dependencies = [
  "relay-log",
  "relay-notify",
  "relay-request",
- "relay-rules",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2071,7 +2043,6 @@ name = "relay-gate"
 version = "0.3.0"
 dependencies = [
  "fs4",
- "nix 0.29.0",
  "proptest",
  "quick-xml",
  "regex",
@@ -2168,7 +2139,6 @@ dependencies = [
  "relay-git",
  "relay-log",
  "relay-notify",
- "relay-rules",
  "rusqlite",
  "serde",
  "serde_json",

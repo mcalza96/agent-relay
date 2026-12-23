@@ -153,4 +153,3 @@ export function raizGestion(repo) {
 }
 
 export function inboxRoot(repo) { return join(raizGestion(repo), "inbox"); }
-export function focusRoot(repo) { return join(raizGestion(repo), "focus"); }

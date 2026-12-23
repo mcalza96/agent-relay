@@ -187,10 +187,6 @@ export function segmentoSkillDisparado(cmd, workdir = "") {
   return null;
 }
 
-export function isSkillInstaladaDestructiva(cmd, workdir = "") {
-  return segmentoSkillDisparado(cmd, workdir) !== null;
-}
-
 export function enforceSkillInstalada(root, event) {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";

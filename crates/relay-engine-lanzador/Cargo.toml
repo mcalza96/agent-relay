@@ -8,19 +8,14 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-relay-avisos = { path = "../relay-avisos" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-engine = { path = "../relay-engine" }
 relay-engine-base = { path = "../relay-engine-base" }
 relay-gate = { path = "../relay-gate" }
-relay-harness = { path = "../relay-harness" }
 relay-log = { path = "../relay-log" }
-rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-proptest.workspace = true
 tempfile.workspace = true
-insta.workspace = true
