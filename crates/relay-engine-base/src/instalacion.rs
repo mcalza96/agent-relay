@@ -726,7 +726,10 @@ fn task_xml(spec: &ServiceSpec) -> Result<String, String> {
     if let Some(log) = &spec.log {
         linea.push_str(&format!(" >> \"{}\" 2>&1", log.display()));
     }
-    let argumentos = xml_escape(&linea);
+    // Without `/C` cmd ignores the line and opens an idle interactive
+    // interpreter, so the task never runs its command. With `/S`, cmd
+    // strips only the first and last quote of `/C "<linea>"`.
+    let argumentos = xml_escape(&format!("/D /S /C \"{linea}\""));
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -1063,6 +1066,27 @@ mod tests {
             "{xml}"
         );
         assert!(xml.contains("&gt;&gt;"), "{xml}");
+    }
+
+    #[test]
+    fn task_xml_arguments_run_line_via_cmd_c_with_env_and_log() {
+        let spec = ServiceSpec {
+            label: "cl.jitdata.relay.motor".to_string(),
+            command: vec!["C:\\relay\\relay.exe".to_string(), "motor".to_string()],
+            env: vec![
+                ("AGENT_RELAY_DIR".to_string(), "C:\\relay".to_string()),
+                ("PATH".to_string(), "C:\\Windows".to_string()),
+            ],
+            log: Some(std::path::PathBuf::from("C:\\relay\\motor.log")),
+        };
+        let xml = task_xml(&spec).expect("xml");
+        assert!(xml.contains("<Command>cmd.exe</Command>"), "{xml}");
+        assert!(
+            xml.contains(
+                r#"<Arguments>/D /S /C &quot;set &quot;AGENT_RELAY_DIR=C:\relay&quot;&amp;&amp; set &quot;PATH=C:\Windows&quot;&amp;&amp; &quot;C:\relay\relay.exe&quot; &quot;motor&quot; &gt;&gt; &quot;C:\relay\motor.log&quot; 2&gt;&amp;1&quot;</Arguments>"#
+            ),
+            "{xml}"
+        );
     }
 
     #[test]
