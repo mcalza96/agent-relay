@@ -1,11 +1,8 @@
-# Generated text is compared byte for byte: docs/MAQUINA.md by the
-# relay-core tests and `relay maquina --check`; .agent-relay/*.md by
-# `relay registrar` / `relay verificar` (arbol_generado); SKILL.md and
-# references/commands.md by the relay-dist comandos tests. The blob is LF,
-# but a Windows checkout with core.autocrlf=true hands back CRLF and every
-# one of those readers fails. text eol=lf keeps the checkout LF on every
-# platform and normalizes on commit, so a CRLF edit never enters the blob.
-docs/MAQUINA.md text eol=lf
-.agent-relay/*.md text eol=lf
-SKILL.md text eol=lf
-references/commands.md text eol=lf
+# Tests and generators read these files by exact text: docs/MAQUINA.md and
+# .agent-relay/*.md byte for byte (`relay maquina --check`, `relay
+# verificar`), SKILL.md and references/commands.md in the relay-dist tests,
+# README.md in the quick start test. The blob is LF, but a Windows checkout
+# with core.autocrlf=true hands back CRLF and every one of those readers
+# fails. One rule for all Markdown, so the next file read by a test is
+# covered too; it also normalizes on commit.
+*.md text eol=lf
