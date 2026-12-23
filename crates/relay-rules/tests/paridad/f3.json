@@ -44,10 +44,6 @@
   "motivo": "",
   "resumen": "0 assert borrados en "
  },
- "neto": 0,
- "numstat": [
-  "1\t1\tscripts/nucleo/c.py"
- ],
  "red": {
   "archivos": [
    "scripts/nucleo/c.py"

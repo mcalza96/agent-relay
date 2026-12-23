@@ -9,7 +9,6 @@
 use std::collections::BTreeMap;
 
 use relay_rules::diff::{parse_diff, ArchivoDiff};
-use relay_rules::files::neto_python;
 use relay_rules::locks::veredicto;
 use relay_rules::presign::{chequear, Entrada};
 use relay_rules::red::es_test;
@@ -35,8 +34,6 @@ struct Fixture {
     conflictos: Vec<String>,
     borrados: Vec<(String, String, String)>,
     chequear: relay_rules::presign::Salida,
-    numstat: Vec<String>,
-    neto: i64,
     red: Red,
     locks: Locks,
 }
@@ -62,7 +59,6 @@ fn paridad(nombre: &str) {
 
     assert_eq!(parse_diff(&f.diff), f.archivos, "{nombre}: diff");
     assert_eq!(chequear(&entrada(&f)), f.chequear, "{nombre}: chequear");
-    assert_eq!(neto_python(&f.numstat.join("\n")), f.neto, "{nombre}: neto");
 
     for (ruta, esperado) in &f.red.es_test {
         assert_eq!(
@@ -115,6 +111,6 @@ fn f4b_solo_tests() {
 }
 
 #[test]
-fn f5_neto() {
+fn f5_varios_archivos() {
     paridad("f5");
 }

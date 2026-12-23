@@ -54,11 +54,6 @@
   "motivo": "",
   "resumen": "0 assert borrados en "
  },
- "neto": 0,
- "numstat": [
-  "2\t0\tdocs/nota.md",
-  "2\t0\tscripts/tests/test_solo.py"
- ],
  "red": {
   "archivos": [
    "docs/nota.md",

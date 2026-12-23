@@ -21,7 +21,6 @@ fn pr(rama: &str, cuerpo: &str) -> Pr {
 
 struct FalsoMundo {
     pr: Result<Pr, String>,
-    numstat: Result<String, String>,
     base: Option<String>,
     diff: Option<String>,
     definidos: Vec<String>,
@@ -34,9 +33,8 @@ impl FalsoMundo {
     fn verde() -> Self {
         Self {
             pr: Ok(pr(&format!("{PO}/fix"), "")),
-            numstat: Ok(String::new()),
-            base: None,
-            diff: None,
+            base: Some("base".to_string()),
+            diff: Some(String::new()),
             definidos: Vec::new(),
             buzon: PO.to_string(),
             encolado: RefCell::new(false),
@@ -51,9 +49,6 @@ impl Mundo for FalsoMundo {
     }
     fn traer(&self, _proyecto: &Path, _rama: &str) -> Result<(), String> {
         Ok(())
-    }
-    fn numstat(&self, _proyecto: &Path, _head: &str) -> Result<String, String> {
-        self.numstat.clone()
     }
     fn base(&self, _proyecto: &Path) -> Option<String> {
         self.base.clone()
@@ -87,7 +82,6 @@ impl Mundo for FalsoMundo {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn niega(
     ventana: bool,
     po: Option<&str>,
@@ -96,7 +90,6 @@ fn niega(
     cuerpo: &str,
     borrados: usize,
     existe: &dyn Fn(&str) -> bool,
-    red: (i64, i64),
 ) -> Option<String> {
     refusal(
         ventana.then_some(RELOJ.epoch + 3600),
@@ -106,23 +99,13 @@ fn niega(
         cuerpo,
         borrados,
         existe,
-        red,
     )
 }
 
 #[test]
 fn ventana_cerrada_gana_a_todo() {
     assert_eq!(
-        niega(
-            false,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            "",
-            0,
-            &|_| true,
-            (0, 0)
-        ),
+        niega(false, Some(PO), PO, &format!("{PO}/fix"), "", 0, &|_| true),
         Some("away window closed: the owner merges".to_string())
     );
 }
@@ -130,31 +113,15 @@ fn ventana_cerrada_gana_a_todo() {
 #[test]
 fn solo_el_po_fusiona() {
     assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            "PM-1",
-            &format!("{PO}/fix"),
-            "",
-            0,
-            &|_| true,
-            (0, 0)
-        ),
+        niega(true, Some(PO), "PM-1", &format!("{PO}/fix"), "", 0, &|_| {
+            true
+        }),
         Some(format!(
             "only the PO ({PO}) merges while away; this session is PM-1"
         ))
     );
     assert_eq!(
-        niega(
-            true,
-            None,
-            "",
-            &format!("{PO}/fix"),
-            "",
-            0,
-            &|_| true,
-            (0, 0)
-        ),
+        niega(true, None, "", &format!("{PO}/fix"), "", 0, &|_| true),
         Some("only the PO (no PO) merges while away; this session is no mailbox".to_string())
     );
 }
@@ -162,67 +129,15 @@ fn solo_el_po_fusiona() {
 #[test]
 fn rama_fuera_de_po() {
     assert_eq!(
-        niega(true, Some(PO), PO, "main", "", 0, &|_| true, (0, 0)),
+        niega(true, Some(PO), PO, "main", "", 0, &|_| true),
         Some(format!("branch is not {PO}/*"))
-    );
-}
-
-#[test]
-fn neto_anade_python() {
-    assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            "",
-            0,
-            &|_| true,
-            (3, 0)
-        ),
-        Some("adds Python (code 3, tests 0)".to_string())
-    );
-    assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            "",
-            0,
-            &|_| true,
-            (0, 2)
-        ),
-        Some("adds Python (code 0, tests 2)".to_string())
-    );
-    assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            "",
-            0,
-            &|_| true,
-            (-5, 9)
-        ),
-        None
     );
 }
 
 #[test]
 fn borrados_sin_reemplazo() {
     assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            "",
-            2,
-            &|_| true,
-            (0, 0)
-        ),
+        niega(true, Some(PO), PO, &format!("{PO}/fix"), "", 2, &|_| true),
         Some("removes 2 assert(s) without replacement (add «Replacement: path::test»)".to_string())
     );
 }
@@ -231,29 +146,14 @@ fn borrados_sin_reemplazo() {
 fn reemplazo_ausente_en_head() {
     let cuerpo = "fixes it\nReplacement: crates/x.rs::test_viejo\n";
     assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            cuerpo,
-            1,
-            &|_| false,
-            (0, 0)
-        ),
+        niega(true, Some(PO), PO, &format!("{PO}/fix"), cuerpo, 1, &|_| {
+            false
+        }),
         Some("replacement not found at head: crates/x.rs::test_viejo".to_string())
     );
     assert_eq!(
-        niega(
-            true,
-            Some(PO),
-            PO,
-            &format!("{PO}/fix"),
-            cuerpo,
-            1,
-            &|r| r == "crates/x.rs::test_viejo",
-            (0, 0)
-        ),
+        niega(true, Some(PO), PO, &format!("{PO}/fix"), cuerpo, 1, &|r| r
+            == "crates/x.rs::test_viejo"),
         None
     );
 }
@@ -281,12 +181,6 @@ fn parte_ref_da_palabra_del_grep() {
         parte_ref("modulo::Clase.metodo"),
         ("modulo".to_string(), "metodo".to_string())
     );
-}
-
-#[test]
-fn red_neto_reparte_codigo_y_pruebas() {
-    let numstat = "5\t3\tcodigo.py\n2\t0\ttests/prueba.py\n1\t1\tbinario.py\n-\t-\tquien.py\n";
-    assert_eq!(red_neto(numstat), (2, 2));
 }
 
 #[test]
@@ -388,6 +282,31 @@ fn borrado_sin_reemplazo_no_encola() {
     };
     assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 1);
     assert!(!*mundo.encolado.borrow());
+}
+
+/// Without the base or the diff the removed asserts are unknown: the merge
+/// stops instead of counting zero.
+#[test]
+fn an_unreadable_base_or_diff_queues_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proyecto = tmp.path().join("proyecto");
+    let inbox = tmp.path().join("buzon").join("PO-1.md");
+    std::fs::create_dir_all(inbox.parent().expect("padre")).expect("mkdir");
+    std::fs::write(&inbox, "hola\n").expect("inbox");
+    let inbox = inbox.to_string_lossy().into_owned();
+    abrir_ventana(&inbox, "06:00", &RELOJ).expect("abre");
+    for (base, diff) in [
+        (None, Some(String::new())),
+        (Some("base".to_string()), None),
+    ] {
+        let mundo = FalsoMundo {
+            base,
+            diff,
+            ..FalsoMundo::verde()
+        };
+        assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 1);
+        assert!(!*mundo.encolado.borrow());
+    }
 }
 
 /// #2250 (2026-12-21): the merge checked every removed assert against its

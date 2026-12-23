@@ -223,16 +223,6 @@
   "motivo": "",
   "resumen": "1 assert borrados en scripts/tests/test_a.py"
  },
- "neto": -6,
- "numstat": [
-  "2\t0\tscripts/frontera.txt",
-  "2\t24\tscripts/grande.py",
-  "4\t0\tscripts/nucleo/priv.py",
-  "4\t0\tscripts/nucleo/priv2.py",
-  "1\t1\tscripts/tests/test_a.py",
-  "4\t0\tscripts/worktree/x.py",
-  "4\t0\tscripts/worktree/x2.py"
- ],
  "red": {
   "archivos": [
    "scripts/frontera.txt",
