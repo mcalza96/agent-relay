@@ -670,3 +670,126 @@ fn un_evento_faltante_no_inventa_duracion() {
     assert_eq!(tramos[5], serde_json::Value::Null, "T6 sin fin del gate");
     assert_eq!(tramos[6], serde_json::Value::Null, "T7 sin fin del gate");
 }
+
+// ── Devoluciones (RENDIMIENTO-CUENTA-DEVOLUCIONES) ───────────────────────
+
+#[test]
+fn devoluciones_cuenta_integradas_y_la_espera_tras_cada_devuelto() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 7_200;
+    let vacio = || serde_json::json!({});
+    let abierta = |pr: i64| tipado("PrAbierta", serde_json::json!({"pr": pr}));
+    let devuelto = |motivo: &str| tipado("Devuelto", serde_json::json!({"motivo": motivo}));
+    crear_eventos_tipados(
+        &m.gestion,
+        &[
+            // Integrada sin devolución.
+            (t, "S1--PM-x--1", "PrAbierta", abierta(201)),
+            (t + 3_000, "S1--PM-x--1", "Mergeada", vacio()),
+            // Integrada con una devolución: espera de 19 min.
+            (t, "S2--PM-x--2", "PrAbierta", abierta(202)),
+            (
+                t + 600,
+                "S2--PM-x--2",
+                "Devuelto",
+                devuelto("revision-calidad"),
+            ),
+            (t + 1_740, "S2--PM-x--2", "ARevision", vacio()),
+            (t + 3_000, "S2--PM-x--2", "Mergeada", vacio()),
+            // Integrada con dos: esperas de 10 y 29 min.
+            (t, "S3--PM-x--3", "PrAbierta", abierta(203)),
+            (
+                t + 600,
+                "S3--PM-x--3",
+                "Devuelto",
+                devuelto("revision-calidad"),
+            ),
+            (t + 1_200, "S3--PM-x--3", "ARevision", vacio()),
+            (t + 1_800, "S3--PM-x--3", "Devuelto", devuelto("rojo-dev")),
+            (t + 3_540, "S3--PM-x--3", "ARevision", vacio()),
+            (t + 3_600, "S3--PM-x--3", "Mergeada", vacio()),
+            // Devuelto antes de la primera PrAbierta: no cuenta ni espera.
+            (
+                t + 60,
+                "S4--PM-x--4",
+                "Devuelto",
+                devuelto("revision-calidad"),
+            ),
+            (t + 600, "S4--PM-x--4", "PrAbierta", abierta(204)),
+            (t + 900, "S4--PM-x--4", "ARevision", vacio()),
+            (t + 3_000, "S4--PM-x--4", "Mergeada", vacio()),
+            // Devuelto por reemplazo: no cuenta ni espera.
+            (t, "S5--PM-x--5", "PrAbierta", abierta(205)),
+            (t + 600, "S5--PM-x--5", "Devuelto", devuelto("reemplazo")),
+            (t + 900, "S5--PM-x--5", "ARevision", vacio()),
+            (t + 3_000, "S5--PM-x--5", "Mergeada", vacio()),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let d = &v["devoluciones"];
+    assert_eq!(d["prs_integradas"], serde_json::json!(5), "{d}");
+    assert_eq!(d["sin_devolucion"], serde_json::json!(3), "{d}");
+    assert_eq!(d["con_devolucion"], serde_json::json!(2), "{d}");
+    assert_eq!(d["sin_devolucion_pct"], serde_json::json!(60.0), "{d}");
+    assert_eq!(d["devueltos_en_ventana"], serde_json::json!(3), "{d}");
+    assert_eq!(d["espera_n"], serde_json::json!(3), "{d}");
+    assert_eq!(d["espera_mediana_min"], serde_json::json!(19.0), "{d}");
+    assert_eq!(d["espera_total_min"], serde_json::json!(58.0), "{d}");
+
+    let (code, texto, _) = m.correr(&["rendimiento", &m.gestion_s()]);
+    assert_eq!(code, 0);
+    assert!(texto.contains("## Devoluciones"), "{texto}");
+    assert!(texto.contains("PR integradas 5"), "{texto}");
+    assert!(texto.contains("sin devolución 3 (60.0 %)"), "{texto}");
+    assert!(texto.contains("mediana 19.0 min"), "{texto}");
+    assert!(texto.contains("total 58.0 min"), "{texto}");
+}
+
+#[test]
+fn sin_pr_integradas_la_seccion_dice_sin_dato_no_cero_porciento() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 7_200;
+    let devuelto = tipado(
+        "Devuelto",
+        serde_json::json!({"motivo": "revision-calidad"}),
+    );
+    crear_eventos_tipados(
+        &m.gestion,
+        &[
+            // Devuelto antes de abrir la PR y ninguna integrada en la ventana.
+            (t + 60, "S9--PM-x--9", "Devuelto", devuelto),
+            (
+                t + 600,
+                "S9--PM-x--9",
+                "PrAbierta",
+                tipado("PrAbierta", serde_json::json!({"pr": 299})),
+            ),
+            (
+                t + 900,
+                "S9--PM-x--9",
+                "ARevision",
+                tipado("ARevision", serde_json::json!({})),
+            ),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let d = &v["devoluciones"];
+    assert_eq!(d["prs_integradas"], serde_json::json!(0), "{d}");
+    assert_eq!(d["sin_devolucion_pct"], serde_json::Value::Null, "{d}");
+    assert_eq!(d["devueltos_en_ventana"], serde_json::json!(0), "{d}");
+    assert_eq!(d["espera_n"], serde_json::json!(0), "{d}");
+    assert_eq!(d["espera_mediana_min"], serde_json::Value::Null, "{d}");
+    assert_eq!(d["espera_total_min"], serde_json::Value::Null, "{d}");
+
+    let (code, texto, _) = m.correr(&["rendimiento", &m.gestion_s()]);
+    assert_eq!(code, 0);
+    let seccion = texto
+        .split("## Devoluciones")
+        .nth(1)
+        .unwrap_or_else(|| panic!("sección Devoluciones: {texto}"));
+    assert!(
+        seccion.contains("sin dato: sin PR integradas en la ventana"),
+        "{texto}"
+    );
+    assert!(!texto.contains("0.0 %"), "{texto}");
+}
