@@ -514,16 +514,23 @@ pub fn madre_en_texto(texto: &str) -> Option<(String, String)> {
 }
 
 /// The `**Maqueta:**` header marker: the single reader lives in
-/// [`maqueta_en_texto`].
+/// [`maqueta_declarada_en_texto`].
 const MAQUETA_MARCA: &str = "**Maqueta:**";
 
-/// The mockup route declared in a ticket text's `**Maqueta:**` header
-/// line (before the first `##`), if any: a route relative to the gestion
-/// (`maquetas/<archivo>.html`). A trailing `·` field separator and
-/// surrounding backticks are stripped. Single reader of `**Maqueta:**`
-/// for the launch gate and the dev prompt.
-#[must_use]
-pub fn maqueta_en_texto(texto: &str) -> Option<String> {
+/// What a ticket's `**Maqueta:**` header declares: no marker at all, a
+/// readable route, or a marker whose value is empty or illegible. The
+/// gate must refuse the third case instead of treating it as absent.
+enum MaquetaDeclarada {
+    Ausente,
+    Ruta(String),
+    Ilegible,
+}
+
+/// Reads the `**Maqueta:**` value in `texto` (before the first `##`).
+/// The value ends at the next field separator (`·` or the next
+/// `**field**` marker); only backticks wrapping that value count, and
+/// an unbalanced backtick inside it makes it illegible.
+fn maqueta_declarada_en_texto(texto: &str) -> MaquetaDeclarada {
     for linea in texto.lines() {
         if linea.trim().starts_with("##") {
             break;
@@ -531,35 +538,72 @@ pub fn maqueta_en_texto(texto: &str) -> Option<String> {
         let Some(i) = linea.find(MAQUETA_MARCA) else {
             continue;
         };
-        let resto = linea[i + MAQUETA_MARCA.len()..].trim();
-        let ruta = if resto.contains('`') {
-            let inicio = resto.find('`')?;
-            let fin = resto[inicio + 1..].find('`')?;
-            resto[inicio + 1..inicio + 1 + fin].trim()
-        } else {
-            resto
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .split('·')
-                .next()
-                .unwrap_or("")
-                .trim()
-        };
-        if ruta.is_empty() {
-            continue;
+        let resto = &linea[i + MAQUETA_MARCA.len()..];
+        let mut fin = resto.len();
+        if let Some(pos) = resto.find('·') {
+            fin = fin.min(pos);
         }
-        return Some(ruta.to_string());
+        if let Some(pos) = resto.find("**") {
+            fin = fin.min(pos);
+        }
+        let valor = resto[..fin].trim();
+        if valor.is_empty() || valor.matches('`').count() % 2 == 1 {
+            return MaquetaDeclarada::Ilegible;
+        }
+        if let Some(tras_apertura) = valor.strip_prefix('`') {
+            let Some(cierre) = tras_apertura.find('`') else {
+                return MaquetaDeclarada::Ilegible;
+            };
+            let despues = &tras_apertura[cierre + 1..];
+            let ruta = tras_apertura[..cierre].trim();
+            if ruta.is_empty() || (!despues.is_empty() && !despues.starts_with(char::is_whitespace))
+            {
+                return MaquetaDeclarada::Ilegible;
+            }
+            return MaquetaDeclarada::Ruta(ruta.to_string());
+        }
+        let ruta = valor.split_whitespace().next().unwrap_or("");
+        if ruta.is_empty() || ruta.contains('`') {
+            return MaquetaDeclarada::Ilegible;
+        }
+        return MaquetaDeclarada::Ruta(ruta.to_string());
     }
-    None
+    MaquetaDeclarada::Ausente
 }
 
-/// The mockup route `ticket` declares in its header, if any.
+/// The mockup route declared in a ticket text's `**Maqueta:**` header
+/// line (before the first `##`), if readable: a route relative to the
+/// gestion (`maquetas/<archivo>.html`). Single reader of `**Maqueta:**`
+/// for the launch gate and the dev prompt; an empty or illegible value
+/// reads as `None` here, but the gate refuses it through
+/// [`maqueta_declarada_en_texto`].
+#[must_use]
+pub fn maqueta_en_texto(texto: &str) -> Option<String> {
+    match maqueta_declarada_en_texto(texto) {
+        MaquetaDeclarada::Ruta(ruta) => Some(ruta),
+        MaquetaDeclarada::Ausente | MaquetaDeclarada::Ilegible => None,
+    }
+}
+
+/// What `ticket` declares in its `**Maqueta:**` header: absent when the
+/// ticket file cannot be read or carries no marker.
+fn maqueta_declarada_de_ticket(gestion: &Path, ticket: &str) -> MaquetaDeclarada {
+    let Some(ruta) = relay_config::ruta_ticket(gestion, ticket) else {
+        return MaquetaDeclarada::Ausente;
+    };
+    let Ok(texto) = std::fs::read_to_string(&ruta) else {
+        return MaquetaDeclarada::Ausente;
+    };
+    maqueta_declarada_en_texto(&texto)
+}
+
+/// The mockup route `ticket` declares in its header, if readable.
 #[must_use]
 pub fn maqueta_de_ticket(gestion: &Path, ticket: &str) -> Option<String> {
-    let ruta = relay_config::ruta_ticket(gestion, ticket)?;
-    let texto = std::fs::read_to_string(&ruta).ok()?;
-    maqueta_en_texto(&texto)
+    match maqueta_declarada_de_ticket(gestion, ticket) {
+        MaquetaDeclarada::Ruta(ruta) => Some(ruta),
+        MaquetaDeclarada::Ausente | MaquetaDeclarada::Ilegible => None,
+    }
 }
 
 /// The SHA-256 of the mockup file `ruta` under `gestion` as it is now,
@@ -581,7 +625,10 @@ fn sha_aprobado(gestion: &Path, ruta: &str) -> Option<String> {
 /// The dev prompt names it through this one verdict.
 #[must_use]
 pub fn maqueta_aprobada(gestion: &Path, ticket: &str) -> Option<String> {
-    let ruta = maqueta_de_ticket(gestion, ticket)?;
+    let ruta = match maqueta_declarada_de_ticket(gestion, ticket) {
+        MaquetaDeclarada::Ruta(ruta) => ruta,
+        MaquetaDeclarada::Ausente | MaquetaDeclarada::Ilegible => return None,
+    };
     if !relay_log::maqueta::ruta_valida(&ruta) {
         return None;
     }
@@ -594,7 +641,16 @@ pub fn maqueta_aprobada(gestion: &Path, ticket: &str) -> Option<String> {
 /// file exists, is approved and is unchanged since the approval. Every
 /// refusal names the exact `relay maqueta aprobar` command that fixes it.
 fn rechazo_maqueta(gestion: &Path, ticket: &str) -> Option<Rechazo> {
-    let ruta = maqueta_de_ticket(gestion, ticket)?;
+    let ruta = match maqueta_declarada_de_ticket(gestion, ticket) {
+        MaquetaDeclarada::Ausente => return None,
+        MaquetaDeclarada::Ilegible => {
+            return Some(Rechazo::Maqueta(format!(
+                "{ticket} declara una maqueta ilegible o vacía; \
+                 corrige la cabecera `**Maqueta:** maquetas/<archivo>.html`"
+            )));
+        }
+        MaquetaDeclarada::Ruta(ruta) => ruta,
+    };
     if !relay_log::maqueta::ruta_valida(&ruta) {
         return Some(Rechazo::Maqueta(format!(
             "{ticket} declara una maqueta fuera de maquetas/: {ruta}; \

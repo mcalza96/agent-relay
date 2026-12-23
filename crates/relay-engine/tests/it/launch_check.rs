@@ -452,6 +452,52 @@ fn maqueta_missing_unapproved_changed_and_approved_gate_the_launch() {
 }
 
 #[test]
+fn maqueta_header_with_a_single_backtick_is_refused() {
+    let g = gestion_maqueta("**Maqueta:** maquetas/ejemplo.html `");
+    std::fs::create_dir_all(g.path().join("maquetas")).unwrap();
+    std::fs::write(g.path().join("maquetas/ejemplo.html"), "<html>uno</html>").unwrap();
+    aprobar_maqueta(g.path(), "maquetas/ejemplo.html");
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("ilegible o vacía"), "{motivo}");
+    assert!(
+        motivo.contains("**Maqueta:** maquetas/<archivo>.html"),
+        "{motivo}"
+    );
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        None
+    );
+}
+
+#[test]
+fn maqueta_header_with_empty_value_is_refused() {
+    let g = gestion_maqueta("**Maqueta:**");
+    let motivo = check(g.path(), "EJ-MAQ").unwrap();
+    assert!(motivo.contains("ilegible o vacía"), "{motivo}");
+    assert!(
+        motivo.contains("**Maqueta:** maquetas/<archivo>.html"),
+        "{motivo}"
+    );
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        None
+    );
+}
+
+#[test]
+fn maqueta_plain_route_before_a_backticked_field_reads_the_route() {
+    let g = gestion_maqueta("**Maqueta:** maquetas/ejemplo.html · **Prioridad:** `alta`");
+    std::fs::create_dir_all(g.path().join("maquetas")).unwrap();
+    std::fs::write(g.path().join("maquetas/ejemplo.html"), "<html>uno</html>").unwrap();
+    aprobar_maqueta(g.path(), "maquetas/ejemplo.html");
+    assert_eq!(check(g.path(), "EJ-MAQ"), None);
+    assert_eq!(
+        relay_engine::launch_check::maqueta_aprobada(g.path(), "EJ-MAQ"),
+        Some("maquetas/ejemplo.html".to_string())
+    );
+}
+
+#[test]
 fn maqueta_route_outside_maquetas_is_refused() {
     let g = gestion_maqueta("**Maqueta:** otra/ejemplo.html");
     let motivo = check(g.path(), "EJ-MAQ").unwrap();
