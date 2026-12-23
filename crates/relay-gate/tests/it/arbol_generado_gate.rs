@@ -393,14 +393,25 @@ fn desfase_propio_sobre_base_vigente_sigue_rechazado() {
 /// generator change stay refused (the test above).
 #[test]
 fn una_entrega_que_cambia_el_generador_no_la_juzga_la_plantilla_vieja() {
+    entrega_que_cambia("crates/relay-gate/src/arbol_fuente.rs");
+}
+
+/// The README prints the closed list of `local.toml` keys, so a delivery
+/// that adds a key edits the generator too (GATE-TARGET-EN-SITIO, G-4962).
+#[test]
+fn a_delivery_that_changes_the_local_keys_is_not_judged_by_the_old_template() {
+    entrega_que_cambia("crates/relay-config/src/local.rs");
+}
+
+fn entrega_que_cambia(generador: &str) {
     let _isolated_home = relay_core::testkit::IsolatedHome::with_one_slot().with_registry_dir();
     let (p, g) = repo_vigente(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );
     let base = head(p.path());
-    let fuente = p.path().join("crates/relay-gate/src");
-    std::fs::create_dir_all(&fuente).unwrap();
-    std::fs::write(fuente.join("arbol_fuente.rs"), "// new template\n").unwrap();
+    let fuente = p.path().join(generador);
+    std::fs::create_dir_all(fuente.parent().unwrap()).unwrap();
+    std::fs::write(&fuente, "// new template\n").unwrap();
     std::fs::write(
         p.path().join(".agent-relay/README.md"),
         format!("{README}\nnueva regla de la plantilla\n"),

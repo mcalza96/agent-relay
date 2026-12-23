@@ -5,6 +5,8 @@
 
 /// This file, as the workspace names it: part of the generator.
 pub(crate) const FUENTE: &str = file!();
+/// The closed key list the README prints: also part of the generator.
+pub(crate) const FUENTE_CLAVES: &str = relay_config::local::FUENTE;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
