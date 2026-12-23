@@ -181,6 +181,42 @@ impl Reunion {
     }
 }
 
+/// Per-ticket receipt indexes over one readings' receipts: the first by
+/// the receipt's `ticket` field alone, the same rule `derivacion` filters
+/// by, so a prefix-only receipt cannot close its ticket here while
+/// staying invisible there; the delivered ids keep the union rule
+/// (receipt ticket or id prefix), as in main.
+fn indices_recibos<'a>(
+    recibos: &'a BTreeMap<String, Value>,
+) -> (
+    BTreeMap<String, Vec<(&'a String, &'a Value)>>,
+    BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut por_campo: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
+    let mut entregas_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (pid, datos) in recibos {
+        let de_campo = datos.get("ticket").and_then(Value::as_str);
+        let de_prefijo = relay_core::ticket_id::ticket_de_pedido(pid);
+        if let Some(t) = de_campo {
+            por_campo
+                .entry(t.to_string())
+                .or_default()
+                .push((pid, datos));
+        }
+        if !relay_log::consultas::es_sin_entrega(
+            datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+        ) {
+            for t in [de_campo, de_prefijo.as_deref()].into_iter().flatten() {
+                entregas_ids
+                    .entry(t.to_string())
+                    .or_default()
+                    .insert(pid.clone());
+            }
+        }
+    }
+    (por_campo, entregas_ids)
+}
+
 /// Reads every gestion file the projection needs, once.
 fn reunir<D: Diffs>(
     gestion: &Path,
@@ -222,30 +258,8 @@ fn reunir<D: Diffs>(
     let decisiones = relay_engine_base::contexto::decisiones_tomadas(gestion);
     // Receipts indexed by ticket once (LANZAR-CPU-PERFIL): the derivation,
     // in-flight and next-part questions read their ticket's receipts only,
-    // instead of scanning every receipt per board ticket. The delivered
-    // ids keep the old union rule (receipt ticket or id prefix).
-    let mut recibos_del_ticket: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
-    let mut entregas_ids_por_ticket: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (pid, datos) in &recibos {
-        let de_campo = datos.get("ticket").and_then(Value::as_str);
-        let de_prefijo = relay_core::ticket_id::ticket_de_pedido(pid);
-        if let Some(t) = de_campo.or(de_prefijo.as_deref()) {
-            recibos_del_ticket
-                .entry(t.to_string())
-                .or_default()
-                .push((pid, datos));
-        }
-        if !relay_log::consultas::es_sin_entrega(
-            datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
-        ) {
-            for t in [de_campo, de_prefijo.as_deref()].into_iter().flatten() {
-                entregas_ids_por_ticket
-                    .entry(t.to_string())
-                    .or_default()
-                    .insert(pid.clone());
-            }
-        }
-    }
+    // instead of scanning every receipt per board ticket.
+    let (recibos_del_ticket, entregas_ids_por_ticket) = indices_recibos(&recibos);
     let indices_pedido = IndicesPedido::armar(&cola, &estados);
     // File-visible twin of the queue indexes, derived from the same
     // readings: the pass readers that resolve no liveness of their own
@@ -659,6 +673,46 @@ mod tests {
         );
         assert_eq!(next(&u, "T-9"), Some(("p2".into(), false, Vec::new())));
         assert_eq!(next(&u, "OTRO"), None);
+    }
+
+    /// A `closed` receipt without a `ticket` field (only the id prefix
+    /// names its ticket) must not enter the derivation index: `derivacion`
+    /// filters by the field alone, so indexing by prefix too would close
+    /// the ticket here while `efectos_motor` keeps it open. The delivered
+    /// ids keep the field-or-prefix union.
+    #[test]
+    fn closed_receipt_without_ticket_field_is_not_indexed_for_derivation() {
+        let recibos: BTreeMap<String, serde_json::Value> = BTreeMap::from([
+            (
+                "SQ-1--PM-x--20261201000000-1".to_string(),
+                serde_json::json!({"id": "SQ-1--PM-x--20261201000000-1", "status": "closed"}),
+            ),
+            (
+                "OT-2--PM-x--20261201000000-1".to_string(),
+                serde_json::json!({"id": "OT-2--PM-x--20261201000000-1", "ticket": "OT-2", "status": "delivered"}),
+            ),
+        ]);
+        let (por_campo, entregas_ids) = indices_recibos(&recibos);
+        assert!(
+            !por_campo.contains_key("SQ-1"),
+            "sin campo ticket, el recibo closed no cuenta para la derivación"
+        );
+        assert_eq!(por_campo.get("OT-2").map(Vec::len), Some(1));
+        assert!(
+            entregas_ids["SQ-1"].contains("SQ-1--PM-x--20261201000000-1"),
+            "los ids de entrega sí conservan prefijo o campo"
+        );
+        assert!(entregas_ids["OT-2"].contains("OT-2--PM-x--20261201000000-1"));
+        assert_eq!(
+            derivacion_de(
+                "SQ-1",
+                por_campo.get("SQ-1").map(Vec::as_slice).unwrap_or(&[]),
+                &S,
+                std::path::Path::new("."),
+                &BTreeSet::new()
+            ),
+            Derivacion::Abierta
+        );
     }
 
     /// A discarded review round is not the ticket's latest attempt: it
