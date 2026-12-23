@@ -612,6 +612,11 @@ pub struct MapasCfg {
     /// empty counts every file the commit adds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codigo: Vec<String>,
+    /// Patterns that prove a diff review after the last change; the first
+    /// is the command the launch prompt asks the dev to run. Empty asks
+    /// only for the orientation query.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diff: Vec<String>,
 }
 
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).

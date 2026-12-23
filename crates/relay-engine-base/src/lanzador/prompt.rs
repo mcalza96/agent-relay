@@ -36,6 +36,10 @@ pub struct Contexto<'a> {
     /// filled, so the prompt orders updating what changed instead of
     /// completing pending cells.
     pub report_is_filled: bool,
+    /// The project's `[entrega.mapas]`, resolved by the caller; `None`
+    /// (or a section with no command) adds nothing. The first pattern
+    /// of each key is the command the prompt asks the dev to run.
+    pub mapas: Option<&'a relay_config::proyecto::MapasCfg>,
     /// Devoluciones vigentes del ticket que este lanzamiento corrige, de la
     /// más reciente a la más antigua; vacío no agrega nada. Todo lanzamiento
     /// las trae, sea `--retry` o no.
@@ -122,6 +126,45 @@ pub fn primero_main(archivos: &[String]) -> String {
     )
 }
 
+/// The map step for the common delivery block, from the project's
+/// `[entrega.mapas]`: orient before the first edit of each pre-existing
+/// code file and review the diff after the last change. Empty (no
+/// section, or no command in it) adds nothing, so the prompt stays
+/// byte-identical to today; without `diff` only the orientation step
+/// is asked. No tool name lives here: both commands come from config.
+fn linea_mapas(cfg: Option<&relay_config::proyecto::MapasCfg>) -> String {
+    let Some(cfg) = cfg else {
+        return String::new();
+    };
+    let orientar_cmd = cfg
+        .orientar
+        .first()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let diff_cmd = cfg.diff.first().map(|s| s.trim()).filter(|s| !s.is_empty());
+    let mut pasos: Vec<String> = Vec::new();
+    if let Some(orientar) = orientar_cmd {
+        pasos.push(format!(
+            "antes de la primera edición de cada archivo de código que ya existía, \
+             consulta el mapa con `{orientar} <archivo>`"
+        ));
+    }
+    if let Some(diff) = diff_cmd {
+        pasos.push(format!(
+            "después del último cambio, revisa el diff contra main con `{diff}`"
+        ));
+    }
+    if pasos.is_empty() {
+        return String::new();
+    }
+    let cuerpo = pasos.join("; ");
+    let cuerpo = format!("{}{}", cuerpo[..1].to_uppercase(), &cuerpo[1..]);
+    format!(
+        "{cuerpo}. No hace falta en cambios que son solo de texto \
+         y nadie pide pegar las salidas.\n"
+    )
+}
+
 /// The prompt as the dev receives it.
 #[must_use]
 pub fn armar(crudo: &str, c: &Contexto) -> String {
@@ -191,6 +234,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
         }
         None => "Escribe el reporte en gestión y avísale al supervisor con su ruta".to_string(),
     };
+    let mapas = linea_mapas(c.mapas);
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
             "\n\nTicket de solo lectura ({id}): lee en {dir}, base {base}. \
@@ -212,7 +256,8 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              No subas el timeout: lo que pase de ~2 min (`entregar`, tests, clippy) va solo al segundo plano; \
              sigue con lo que no dependa del resultado (reporte, siguiente edición) y, si no queda nada, \
              termina el turno: la sesión se reanuda con el resultado. La ranura pesada ya serializa. \
-             Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
+             Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n\
+             {mapas}",
             rama = c.rama,
             accion = accion_reporte,
         )),
@@ -244,6 +289,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -276,6 +322,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -316,6 +363,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let linea = linea_entregar(c.helper, c.root, c.id, c.directorio);
@@ -355,6 +403,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -386,6 +435,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -415,6 +465,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -442,6 +493,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -474,6 +526,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: Some("/g/epic-x/reports/T.md"),
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -539,6 +592,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: Some("/g/epic-x/reports/T.md"),
             report_is_filled: true,
+            mapas: None,
             devoluciones: &[devolucion],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -572,6 +626,7 @@ mod pruebas {
             solo_lectura: None,
             report_path: None,
             report_is_filled: false,
+            mapas: None,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -580,5 +635,94 @@ mod pruebas {
             "{texto}"
         );
         assert!(!texto.contains("ya está creado"), "{texto}");
+    }
+
+    fn contexto_con_mapa(mapas: Option<&relay_config::proyecto::MapasCfg>) -> Contexto<'_> {
+        Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
+            mapas,
+            devoluciones: &[],
+        }
+    }
+
+    /// With `[entrega.mapas]` declared, the common block asks once to
+    /// orient before the first edit and to review the diff after the
+    /// last change, with the project's own commands (here invented, so
+    /// no tool name can be hardcoded), and says text-only changes do
+    /// not need it and nobody is asked to paste the outputs.
+    #[test]
+    fn with_declared_maps_the_prompt_asks_to_orient_and_review_the_diff_once() {
+        let cfg = relay_config::proyecto::MapasCfg {
+            orientar: vec!["herramienta-sintetica --orientar".into()],
+            diff: vec!["herramienta-sintetica --diff main".into()],
+            ..Default::default()
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &contexto_con_mapa(Some(&cfg)));
+        assert_eq!(
+            texto
+                .matches("Antes de la primera edición de cada archivo de código que ya existía")
+                .count(),
+            1,
+            "{texto}"
+        );
+        assert!(
+            texto.contains("herramienta-sintetica --orientar <archivo>"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("después del último cambio, revisa el diff contra main"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("herramienta-sintetica --diff main"),
+            "{texto}"
+        );
+        assert_eq!(texto.matches("herramienta-sintetica").count(), 2, "{texto}");
+        assert!(texto.contains("solo de texto"), "{texto}");
+        assert!(texto.contains("nadie pide pegar las salidas"), "{texto}");
+        assert!(texto.contains("Entrega aislada obligatoria"), "{texto}");
+    }
+
+    /// Without `diff` only the orientation query is asked.
+    #[test]
+    fn without_diff_the_prompt_asks_only_to_orient() {
+        let cfg = relay_config::proyecto::MapasCfg {
+            orientar: vec!["herramienta-sintetica --orientar".into()],
+            ..Default::default()
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &contexto_con_mapa(Some(&cfg)));
+        assert!(
+            texto.contains("herramienta-sintetica --orientar <archivo>"),
+            "{texto}"
+        );
+        assert!(!texto.contains("--diff main"), "{texto}");
+        assert!(texto.contains("solo de texto"), "{texto}");
+        assert!(texto.contains("nadie pide pegar las salidas"), "{texto}");
+    }
+
+    /// Without `[entrega.mapas]` (or with an empty section) the prompt
+    /// is identical: no map step at all.
+    #[test]
+    fn without_declared_maps_the_prompt_is_unchanged() {
+        let sin_seccion = armar("TO: dev-T\n\nhaz T\n", &contexto_con_mapa(None));
+        let vacia = relay_config::proyecto::MapasCfg::default();
+        let con_vacia = armar("TO: dev-T\n\nhaz T\n", &contexto_con_mapa(Some(&vacia)));
+        assert_eq!(sin_seccion, con_vacia);
+        assert!(!sin_seccion.contains("consulta el mapa"), "{sin_seccion}");
+        assert!(!sin_seccion.contains("solo de texto"), "{sin_seccion}");
     }
 }

@@ -26,6 +26,7 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, area: Option<&'a str>) ->
         solo_lectura: None,
         report_path: None,
         report_is_filled: false,
+        mapas: None,
         devoluciones: &[],
     }
 }
