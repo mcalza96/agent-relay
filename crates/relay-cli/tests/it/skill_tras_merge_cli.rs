@@ -127,6 +127,14 @@ impl Mundo {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        // The gate reads the real free disk: without its own floor the 20 GB
+        // default refuses this merge on a nearly full machine. It must stay
+        // positive, since 0 reads as unset.
+        std::fs::write(
+            casa.join("config.toml"),
+            "[topes]\ngate_disco_min_gb = 0.001\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(gestion.join(".agent-relay")).unwrap();
         std::fs::write(
             gestion.join(".agent-relay/proyecto.toml"),
