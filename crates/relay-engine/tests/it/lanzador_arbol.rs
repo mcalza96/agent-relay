@@ -22,6 +22,7 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
         helper: "dw.py",
         area: None,
         puntos: None,
+        maqueta: None,
         solo_lectura: None,
         report_path: None,
         report_is_filled: false,

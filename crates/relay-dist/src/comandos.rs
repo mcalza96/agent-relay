@@ -74,6 +74,7 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "wake", uso: "manual wake (native): <inbox> <buzon> | --pm", grupo: Grupo::Diario },
     Comando { nombre: "skill_al_dia", uso: "installed skill freshness (native): <buzon> [--forzar]", grupo: Grupo::Diario },
     Comando { nombre: "away", uso: "away mode (native)", grupo: Grupo::Diario },
+    Comando { nombre: "maqueta", uso: "maqueta aprobar (native): aprobar <gestion> <archivo>", grupo: Grupo::Diario },
     Comando { nombre: "borde", uso: "inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]", grupo: Grupo::Interno },
     Comando { nombre: "build", uso: "dist alias (native)", grupo: Grupo::Diario },
     Comando { nombre: "config", uso: "project config (native): show|env-cache|cache-arbol", grupo: Grupo::Diario },

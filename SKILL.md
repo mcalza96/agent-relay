@@ -33,6 +33,7 @@ decisions. This skill is tool-agnostic: any coding agent.
 - `relay wake` — manual wake (native): <inbox> <buzon> | --pm
 - `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
 - `relay away` — away mode (native)
+- `relay maqueta` — maqueta aprobar (native): aprobar <gestion> <archivo>
 - `relay build` — dist alias (native)
 - `relay config` — project config (native): show|env-cache|cache-arbol
 - `relay dev_worktree` — native actions plus the native help
@@ -144,6 +145,7 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | I just edited `proyecto.toml` | `relay generar <app>` | regenerates the derived tree (including the command block above); commit it together with `proyecto.toml` |
 | Is the build cache declared and applied? | `relay config cache-arbol <app>` | names what is missing per tree; `relay config cache-arbol --aplicar <app> [tree]` adds it |
 | Is the owner's absence window open? Can an urgent PR merge? | `relay away status <inbox>` | the window state; merging is `relay away merge <inbox> --pr <N>`, only for a `<po>/*` branch with the window open and every check green |
+| Did the owner approve the mockup this ticket declares (`**Maqueta:** maquetas/<file>.html` in its header)? | `relay maqueta aprobar <gestion> maquetas/<file>.html` | owner only, from his own terminal (agent sessions are blocked, like `relay away on`); records the file's SHA-256 as an event. Only an existing, approved, unchanged mockup lets such a ticket launch — anything else refuses it naming this command — and the approved route travels in the dev's prompt |
 | Create a management directory | `relay init <gestion>` | creates it, idempotent |
 | Set up a fresh project end to end | `relay setup <proyecto>` | checks the requirements (naming each fix), creates the management and the minimal config, generates, installs entries and the motor, registers the PO from inside an agent session and ends with the session gate; repeatable; in an interactive terminal it asks at the end whether to commit only the files it wrote and push them (only a typed «sí», never forced — a file already changed before setup is excluded and named separately, a detached `HEAD` commits nothing and only lists the files, and a failed push stays local with git's reason and the commands printed to open a pull request from a new branch pushed without forcing, via `gh pr create` against the remote's default branch), and with `--yes` or no terminal it only lists them; `--yes` takes every default. Agent route: install per system, then `relay setup --yes` → `relay setup --check` (fix the first pending row, repeat) → `relay setup --probar` → `relay setup --demo` (ask the person first: it opens a real PR and spends model quota; `--yes --demo` only after their «sí»), done when the demo prints the example ticket's PR link and the motor carries it to `main` — full text in [README Quick start](README.md#quick-start); stop at a `human` row and ask for exactly that step |
 

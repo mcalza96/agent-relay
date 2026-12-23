@@ -17,6 +17,7 @@
 - `relay wake` — manual wake (native): <inbox> <buzon> | --pm
 - `relay skill_al_dia` — installed skill freshness (native): <buzon> [--forzar]
 - `relay away` — away mode (native)
+- `relay maqueta` — maqueta aprobar (native): aprobar <gestion> <archivo>
 - `relay build` — dist alias (native)
 - `relay config` — project config (native): show|env-cache|cache-arbol
 - `relay dev_worktree` — native actions plus the native help

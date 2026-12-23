@@ -283,6 +283,8 @@ pub enum Rechazo {
     },
     /// The written state is not launchable.
     Estado(String),
+    /// The mockup the ticket declares is missing, unapproved or changed.
+    Maqueta(String),
 }
 
 impl Rechazo {
@@ -307,6 +309,7 @@ impl Rechazo {
                 "la fila de {ticket} está en «{e}»; no es lanzable \
                  (deferred/dropped son a mano, closed se deriva de main)"
             ),
+            Self::Maqueta(motivo) => motivo.clone(),
         }
     }
 }
@@ -356,6 +359,12 @@ fn rechazo_de_con(gestion: &Path, ticket: &str, ordena: bool, retry: bool) -> Op
         n => return Some(Rechazo::VariasFilas(n)),
     }
     if ordena {
+        // The approved-mockup gate goes with the ordering rules: a review
+        // request (which skips them) never re-gates what the dev launch
+        // already checked, and `retry` does not skip it either.
+        if let Some(rechazo) = rechazo_maqueta(gestion, ticket) {
+            return Some(rechazo);
+        }
         // Seeds and out-of-order children refuse before the row state: the
         // written state below is the only rule `retry` skips.
         if let Some(motivo) = rechazo_orden(gestion, ticket, cell(&own[0], 2)) {
@@ -500,6 +509,116 @@ pub fn madre_en_texto(texto: &str) -> Option<(String, String)> {
             continue;
         }
         return Some((id.to_string(), ruta.to_string()));
+    }
+    None
+}
+
+/// The `**Maqueta:**` header marker: the single reader lives in
+/// [`maqueta_en_texto`].
+const MAQUETA_MARCA: &str = "**Maqueta:**";
+
+/// The mockup route declared in a ticket text's `**Maqueta:**` header
+/// line (before the first `##`), if any: a route relative to the gestion
+/// (`maquetas/<archivo>.html`). A trailing `·` field separator and
+/// surrounding backticks are stripped. Single reader of `**Maqueta:**`
+/// for the launch gate and the dev prompt.
+#[must_use]
+pub fn maqueta_en_texto(texto: &str) -> Option<String> {
+    for linea in texto.lines() {
+        if linea.trim().starts_with("##") {
+            break;
+        }
+        let Some(i) = linea.find(MAQUETA_MARCA) else {
+            continue;
+        };
+        let resto = linea[i + MAQUETA_MARCA.len()..].trim();
+        let ruta = if resto.contains('`') {
+            let inicio = resto.find('`')?;
+            let fin = resto[inicio + 1..].find('`')?;
+            resto[inicio + 1..inicio + 1 + fin].trim()
+        } else {
+            resto
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .split('·')
+                .next()
+                .unwrap_or("")
+                .trim()
+        };
+        if ruta.is_empty() {
+            continue;
+        }
+        return Some(ruta.to_string());
+    }
+    None
+}
+
+/// The mockup route `ticket` declares in its header, if any.
+#[must_use]
+pub fn maqueta_de_ticket(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = relay_config::ruta_ticket(gestion, ticket)?;
+    let texto = std::fs::read_to_string(&ruta).ok()?;
+    maqueta_en_texto(&texto)
+}
+
+/// The SHA-256 of the mockup file `ruta` under `gestion` as it is now,
+/// or `None` when it cannot be read.
+fn sha_actual(gestion: &Path, ruta: &str) -> Option<String> {
+    let bytes = std::fs::read(gestion.join(ruta)).ok()?;
+    Some(relay_log::maqueta::sha256_hex(&bytes))
+}
+
+/// The approved SHA-256 of `ruta` in the gestion's event store, or
+/// `None` when it was never approved (or no store exists yet).
+fn sha_aprobado(gestion: &Path, ruta: &str) -> Option<String> {
+    relay_log::connection_for(gestion)
+        .and_then(|base| relay_log::maqueta::sha_aprobado(&base, ruta))
+}
+
+/// The mockup route of `ticket` when it may guide the dev: declared in
+/// its header, valid, present and unchanged since the owner's approval.
+/// The dev prompt names it through this one verdict.
+#[must_use]
+pub fn maqueta_aprobada(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = maqueta_de_ticket(gestion, ticket)?;
+    if !relay_log::maqueta::ruta_valida(&ruta) {
+        return None;
+    }
+    let aprobado = sha_aprobado(gestion, &ruta)?;
+    (sha_actual(gestion, &ruta).as_deref() == Some(aprobado.as_str())).then_some(ruta)
+}
+
+/// The mockup refusal of `ticket`, or `None` when it declares no mockup
+/// (a ticket without the header launches as always) or the declared
+/// file exists, is approved and is unchanged since the approval. Every
+/// refusal names the exact `relay maqueta aprobar` command that fixes it.
+fn rechazo_maqueta(gestion: &Path, ticket: &str) -> Option<Rechazo> {
+    let ruta = maqueta_de_ticket(gestion, ticket)?;
+    if !relay_log::maqueta::ruta_valida(&ruta) {
+        return Some(Rechazo::Maqueta(format!(
+            "{ticket} declara una maqueta fuera de maquetas/: {ruta}; \
+             corrige la cabecera `**Maqueta:** maquetas/<archivo>.html`"
+        )));
+    }
+    let comando = format!("relay maqueta aprobar {} {ruta}", gestion.display());
+    if !gestion.join(&ruta).is_file() {
+        return Some(Rechazo::Maqueta(format!(
+            "{ticket} no se lanza: su maqueta {ruta} no existe; \
+             créala y apruébala con `{comando}`"
+        )));
+    }
+    let Some(aprobado) = sha_aprobado(gestion, &ruta) else {
+        return Some(Rechazo::Maqueta(format!(
+            "{ticket} no se lanza: su maqueta {ruta} no está aprobada; \
+             apruébala con `{comando}`"
+        )));
+    };
+    if sha_actual(gestion, &ruta).as_deref() != Some(aprobado.as_str()) {
+        return Some(Rechazo::Maqueta(format!(
+            "{ticket} no se lanza: su maqueta {ruta} cambió desde la aprobación; \
+             apruébala de nuevo con `{comando}`"
+        )));
     }
     None
 }
