@@ -2,7 +2,7 @@
 //! a merge red, one decision.
 //!
 //! A red `GateTerminado` has exactly one follow-up ([`relay_engine::rework::reaccionar_al_rojo`]):
-//! re-queue the same head when the red is flaky or main's own, or relaunch a
+//! re-queue the same head when the run judged nothing or the red is main's own, or relaunch a
 //! dev when the red is the PR's. That choice is [`decidir`], a pure function
 //! of [`Hechos`]; [`hechos`] reads them once and [`dictamen`] is the merge
 //! guard (a manual `mergear` over a returned order only re-queues when the
@@ -11,10 +11,9 @@
 //! The facts, fail-closed:
 //! - the last verdict is the red gate over the current head (`origen_merge`);
 //! - the head is approved ([`relay_log::aprobada_cubre`]) and its delivery is
-//!   green with the selection the gate already computed over it;
-//! - the red is not the PR's: no judged results (JUnit missing), main moved
-//!   past the judged fusion, or every failing test is outside that selection
-//!   (identity is the gate's own, never the test's name);
+//!   green;
+//! - the red is not the PR's: main already had it, no judged results (JUnit
+//!   missing), or main moved past the judged fusion;
 //! - at most [`TOPE_REENCOLADOS`] re-queues per head;
 //! - the invoker (when it has identity) is the order's PM or the PO.
 
@@ -39,8 +38,8 @@ pub struct Hechos {
     pub sin_resultados: bool,
     /// Failed tests the run named.
     pub fallos: Vec<String>,
-    /// Delivery selection over the head (`None`: no green delivery).
-    pub seleccion: Option<Vec<String>>,
+    /// The book holds a green delivery over the head.
+    pub entrega_verde: bool,
     /// An `Approved` covers the head.
     pub aprobada: bool,
     /// Reds already spent on this head.
@@ -52,7 +51,7 @@ pub struct Hechos {
 /// What the reaction to a merge red does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// Flaky or base red: queue the same head again.
+    /// Unjudged or base red: queue the same head again.
     Reencolar,
     /// The PR's own red: relaunch a dev with the red as prompt.
     Rework,
@@ -80,12 +79,10 @@ pub fn decidir(h: &Hechos) -> Decision {
         // An unsigned head cannot re-enter the queue: the dev signs again.
         return Decision::Rework;
     }
-    // A green delivery over the head comes before any re-queue: without it
-    // there is no selection to attribute the red to, and the base refused
-    // the re-queue too (`entrega_verde` was required up front).
-    let Some(seleccion) = &h.seleccion else {
+    // A green delivery over the head comes before any re-queue.
+    if !h.entrega_verde {
         return Decision::Rework;
-    };
+    }
     if h.heredado {
         // Main's own red is not the PR's: the same head goes back while the
         // tope lasts.
@@ -94,11 +91,7 @@ pub fn decidir(h: &Hechos) -> Decision {
     if h.sin_resultados || h.main_avanzo {
         return Decision::Reencolar;
     }
-    if relay_gate::reencolable::solo_ajenos(seleccion, true, &h.fallos) {
-        Decision::Reencolar
-    } else {
-        Decision::Rework
-    }
+    Decision::Rework
 }
 
 /// What the dictamen reads: the order, its head, and who asks.
@@ -253,12 +246,6 @@ fn sin_resultados(detalle: &str) -> bool {
         || d.starts_with(relay_gate::delivery::NO_RESULTS)
 }
 
-/// Delivery green over `head` with the selection it ran: the one the gate
-/// already computed (`tests` of the `entrega` row). `None` without one.
-fn entrega_verde(gestion: &Path, head: &str) -> Option<Vec<String>> {
-    relay_gate::reencolable::seleccion_entrega_verde(&relay_log::gate::rows_for(gestion), head)
-}
-
 /// Reads every fact of [`Hechos`] once.
 ///
 /// # Errors
@@ -281,7 +268,8 @@ pub fn hechos(c: &Criterio) -> Result<Hechos, String> {
         Some(r) => (r.heredado, r.detalle, r.fallos, r.fusion),
         None => (false, String::new(), Vec::new(), None),
     };
-    let seleccion = entrega_verde(c.gestion, c.head);
+    let entrega_verde =
+        relay_gate::reencolable::entrega_verde(&relay_log::gate::rows_for(c.gestion), c.head);
     let main_avanzo = match (fusion.as_deref(), proyecto_del_pedido(c.root, c.pedido)) {
         (Some(f), Some(proyecto)) => main_avanzo(&relay_git::arbol::GitCli, &proyecto, f),
         _ => false,
@@ -292,7 +280,7 @@ pub fn hechos(c: &Criterio) -> Result<Hechos, String> {
         main_avanzo,
         sin_resultados: sin_resultados(&detalle),
         fallos: fallos_fila,
-        seleccion,
+        entrega_verde,
         aprobada,
         rojos,
         autorizado,
@@ -312,7 +300,7 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
                     corto(c.head),
                     TOPE_REENCOLADOS
                 )
-            } else if h.seleccion.is_none() {
+            } else if !h.entrega_verde {
                 format!(
                     "sin gate de entrega verde sobre {}; reencola solo un head firmado y verde en entrega",
                     corto(c.head)
@@ -320,7 +308,7 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
             } else if h.fallos.is_empty() {
                 "el rojo no nombra tests fallidos".to_string()
             } else {
-                format!("el rojo toca tests de la PR ({})", h.fallos[0])
+                format!("el rojo nombra tests fallidos ({})", h.fallos[0])
             };
             Err(format!(
                 "{}: {motivo}; va al rework del dev, sin reencolado",

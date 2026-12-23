@@ -1,25 +1,12 @@
 // Punto único: toda invocación al núcleo pasa por relay (RELAY-CLI).
-// `relayCmdPara` resuelve el ejecutable del proyecto (binario nativo,
-// .pyz de dist con python3, o el calce RELAY_PY de los tests) y le suma
-// el módulo y sus args.
-// DIST-MODO: `relayCmdPara` resuelve el ejecutable del proyecto leyendo la
-// clave relay de su `.agent-relay/local.toml` (binario del proyecto o el
-// nativo de la skill, lo de hoy).
+// `relayCmdPara` resuelve el ejecutable (el binario nativo de la skill, o
+// el calce RELAY_PY de los tests) y le suma el módulo y sus args.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { modoRelay, rutaBinario } from "./gestion.js";
 
-// Punto único JS: en modo binario corre el relay.pyz del proyecto con
-// python3 (falla claro si falta, igual que antes); si no, el calce
-// RELAY_PY (igual que antes: solo cambia el valor por defecto en modo
-// código); si no, el binario nativo junto al ancla.
-export function ejecutableRelay(projectDir, ancla) {
-  if (modoRelay(projectDir) === "binario") {
-    const pyz = rutaBinario(projectDir);
-    if (pyz && existsSync(pyz)) return ["python3", pyz];
-    throw new Error(`modo binario sin ${pyz}: instala con el pyz`);
-  }
+// Punto único JS: el calce RELAY_PY; si no, el binario nativo junto al ancla.
+export function ejecutableRelay(ancla) {
   if (process.env.RELAY_PY) return ["python3", process.env.RELAY_PY];
   // The skill's native binary (<skill>/bin/relay) runs every command.
   const nativo = relayBinario(ancla);
@@ -35,8 +22,8 @@ export function relayBinario(ancla) {
   return existsSync(cand) ? cand : null;
 }
 
-export function relayCmdPara(projectDir, ancla, modulo, ...args) {
-  return [...ejecutableRelay(projectDir, ancla), modulo, ...args];
+export function relayCmdPara(ancla, modulo, ...args) {
+  return [...ejecutableRelay(ancla), modulo, ...args];
 }
 
 // The core executable a hook calls: the argv the launcher passes by

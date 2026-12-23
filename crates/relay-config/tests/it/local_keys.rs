@@ -12,7 +12,7 @@ const VERSIONED: &str = "gate = \"make gate\"\n\
     [estado]\ncaches = [\"target\"]\npiloto = false\n\
     [topes]\nreglas_entrega_s = 1\ngate_tope_s = 1\n\
     [firma]\nzonas = [\"a/**\"]\n\
-    [[regla]]\nid = \"r\"\nporque = \"p\"\narreglo = \"a\"\ndueno = \"d\"\nticket = \"t\"\nruta = \"x\"\n";
+    [hechos]\nf = \"mod\"\n";
 
 const LISTED: &str = "modelo_claude = \"mine\"\n\
     [entorno_dev]\nCARGO_BUILD_JOBS = \"12\"\n\
@@ -67,7 +67,7 @@ fn a_key_that_decides_a_merge_is_refused_or_ignored() {
     for (local, key) in [
         ("gate = \"true\"\n", "gate"),
         ("[firma]\nzonas = []\n", "firma.zonas"),
-        ("regla = []\n", "regla"),
+        ("[hechos]\nf = \"other\"\n", "hechos.f"),
         ("[topes]\ngate_tope_s = 99\n", "topes.gate_tope_s"),
         ("[estado]\ncaches = []\n", "estado.caches"),
         (

@@ -26,7 +26,6 @@ relay-engine-lanzador = { path = "../relay-engine-lanzador" }
 relay-engine-merge = { path = "../relay-engine-merge" }
 relay-engine-motor = { path = "../relay-engine-motor" }
 relay-engine-servicio = { path = "../relay-engine-servicio" }
-anyhow.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 notify.workspace = true
@@ -51,9 +50,6 @@ relay-request = { path = "../relay-request" }
 relay-rules = { path = "../relay-rules" }
 relay-board = { path = "../relay-board" }
 relay-avisos = { path = "../relay-avisos" }
-
-[target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["resource"] }
 
 [dev-dependencies]
 insta.workspace = true

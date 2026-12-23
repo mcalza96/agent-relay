@@ -172,13 +172,9 @@ tope_nuevo = 5
 harness = "grok"
 campo_nuevo = "x"
 
-[[regla]]
-id = "R9"
-porque = "p"
-arreglo = "a"
-dueno = "d"
-ticket = "T"
-ruta = "r"
+[[mapa.preparar]]
+listo = "l"
+comando = "c"
 extra = "e"
 
 [nueva_tabla]
@@ -212,7 +208,7 @@ fn la_tolerante_ignora_desconocidas_y_entrega_conocidas() {
         Some("grok"),
         "role entries prune nested unknowns too"
     );
-    assert_eq!(config.regla[0].id, "R9");
+    assert_eq!(mapa.preparar[0].listo, "l");
 }
 
 /// Criterion: with a new key and its field in one commit, the tolerant gate

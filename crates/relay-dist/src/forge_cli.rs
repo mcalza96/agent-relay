@@ -1,13 +1,12 @@
-//! Production [`Forge`]: the `gh` CLI plus `curl` for the token fallback.
+//! Production [`Forge`]: `curl` for the package download.
 //!
 //! Lives apart from [`super::forge`] so each file stays under the 400-line
 //! cap; tests script [`super::forge::FakeForge`] instead of this.
 
 use super::forge::Forge;
-use std::path::Path;
 
-/// The real forge: the `gh` CLI (publish) plus `curl` (the public
-/// package download of `update`, no token).
+/// The real forge: `curl` (the public package download of `update`, no
+/// token) plus the PATH probe.
 pub struct ForgeCli {
     /// Value of `PATH` (injected: no `std::env` in libraries).
     path: String,
@@ -20,58 +19,11 @@ impl ForgeCli {
     pub fn con_path(path: String) -> Self {
         Self { path }
     }
-
-    fn correr(programa: &str, args: &[&str]) -> Result<String, String> {
-        let salida = std::process::Command::new(programa)
-            .args(args)
-            .output()
-            .map_err(|e| format!("no se encontró {programa} en el PATH ({e})"))?;
-        if !salida.status.success() {
-            return Err(String::from_utf8_lossy(&salida.stderr).trim().to_string());
-        }
-        Ok(String::from_utf8_lossy(&salida.stdout).trim().to_string())
-    }
 }
 
 impl Forge for ForgeCli {
     fn hay_gh(&self, gh: &str) -> bool {
         relay_core::fs::resolve_program_in(gh, std::ffi::OsStr::new(&self.path)).is_some()
-    }
-
-    fn tag_existe(&self, gh: &str, releases: &str, tag: &str) -> Result<bool, String> {
-        let salida = std::process::Command::new(gh)
-            .args(["release", "view", tag, "--repo", releases])
-            .output()
-            .map_err(|e| format!("no se encontró {gh} en el PATH ({e})"))?;
-        Ok(salida.status.success())
-    }
-
-    fn crear_release(
-        &self,
-        gh: &str,
-        releases: &str,
-        tag: &str,
-        binario: &Path,
-        sha: &Path,
-        notas: &str,
-    ) -> Result<(), String> {
-        Self::correr(
-            gh,
-            &[
-                "release",
-                "create",
-                tag,
-                &binario.to_string_lossy(),
-                &sha.to_string_lossy(),
-                "--repo",
-                releases,
-                "--title",
-                tag,
-                "--notes",
-                notas,
-            ],
-        )
-        .map(|_| ())
     }
 
     fn http_get(&self, url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> {

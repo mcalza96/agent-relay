@@ -176,60 +176,6 @@ pub fn entrada_vigente_loader_viejo(
     entrada_vigente(Some(&normalizado), contenido, es_proyecto, puntero)
 }
 
-/// How the project runs (parity with `core.config.modo_relay`). Kept after
-/// INSTALL-SIN-ATAJOS-PY: it no longer selects a shortcut template, but it
-/// still gates the project `relay.pyz` (`ruta_binario`, binary mode) that
-/// the JS harness hooks read from the same `relay` config key at runtime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Modo {
-    /// The project runs from the skill sources / native binary.
-    Codigo,
-    /// The project runs its `relay.pyz` (DIST-MODO).
-    Binario,
-}
-
-/// Parses the raw `relay` config value (parity with `modo_relay`).
-///
-/// `None` (no key) is `Codigo`; `binario` or a `.pyz` path is `Binario`;
-/// anything else is an explicit error, never a silent fall to code.
-pub fn modo_de(crudo: Option<&str>) -> Result<Modo, String> {
-    match crudo {
-        None => Ok(Modo::Codigo),
-        Some(valor) => {
-            if valor.to_lowercase() == "binario" || valor.ends_with(".pyz") {
-                Ok(Modo::Binario)
-            } else if valor.to_lowercase() == "codigo" {
-                Ok(Modo::Codigo)
-            } else {
-                Err(format!(
-                    "relay = {valor:?} desconocido: usa \"binario\", \"codigo\" o una ruta a un .pyz"
-                ))
-            }
-        }
-    }
-}
-
-/// Project `relay.pyz`, or `None` outside binary mode (parity with
-/// `core.config.ruta_binario`).
-///
-/// An explicit `.pyz` path resolves against the project when relative;
-/// otherwise the binary lives at the project root (`DIST-MODO`).
-#[must_use]
-pub fn ruta_binario(repo: &Path, crudo: Option<&str>) -> Option<std::path::PathBuf> {
-    if modo_de(crudo) != Ok(Modo::Binario) {
-        return None;
-    }
-    let crudo = crudo.unwrap_or("");
-    if crudo.ends_with(".pyz") {
-        let ruta = std::path::PathBuf::from(crudo);
-        if ruta.is_absolute() {
-            return Some(ruta);
-        }
-        return Some(repo.join(ruta));
-    }
-    Some(repo.join("relay.pyz"))
-}
-
 /// The full entry set: hooks plus one-liners. No `scripts/*.py` shortcuts:
 /// the native `relay` binary offers `inbox`, `focus`, `archivar` and
 /// `gestion` itself (INSTALL-SIN-ATAJOS-PY).

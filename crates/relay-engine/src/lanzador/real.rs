@@ -23,17 +23,10 @@ use std::process::{Command, Stdio};
 /// Minutes a harness stays paused after a quota refusal (`cuota_reanudar`).
 pub const CUOTA_REANUDAR_MIN: u64 = 60;
 
-/// The `relay` argv a dev or PM types: `python3 <pyz>` for a project that
-/// ships the zipapp, else the installed skill's native `bin/relay`
-/// (`scripts/relay.py` no longer exists).
+/// The `relay` command a dev or PM types: the installed skill's native
+/// `bin/relay`.
 #[must_use]
-pub fn relay_para(project: &Path) -> String {
-    if let Some(pyz) = crate::lanzador::comprobar::pyz(project) {
-        return format!(
-            "python3 {}",
-            relay_gate::runner::citar(&pyz.to_string_lossy())
-        );
-    }
+pub fn relay_para() -> String {
     relay_gate::runner::citar(&relay_core::fs::ruta_programa_instalado(&skill()).to_string_lossy())
 }
 
@@ -546,11 +539,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             texto(entry, "ticket"),
             texto(entry, "pm"),
         );
-        let relay = relay_para(Path::new(if project.is_empty() {
-            root.as_str()
-        } else {
-            project
-        }));
+        let relay = relay_para();
         let helper = format!("{relay} dev_worktree");
         let cerrar = format!(
             "{relay} dev_worktree {}",
@@ -667,12 +656,10 @@ impl<G: Git> Mundo for Real<'_, G> {
 #[cfg(test)]
 mod tests {
     use super::dev_child_env;
-    /// Without a project zipapp the dev and PM commands name the skill's
-    /// native binary: `scripts/relay.py` is gone.
+    /// The dev and PM commands name the skill's native binary.
     #[test]
-    fn relay_for_a_project_without_zipapp_is_the_native_binary() -> std::io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let relay = super::relay_para(dir.path());
+    fn relay_command_is_the_native_binary() {
+        let relay = super::relay_para();
         assert!(
             std::path::Path::new(relay.trim_matches('\'')).ends_with(
                 std::path::Path::new("bin").join(format!("relay{}", std::env::consts::EXE_SUFFIX))
@@ -680,7 +667,6 @@ mod tests {
             "{relay}"
         );
         assert!(!relay.contains("python"), "{relay}");
-        Ok(())
     }
 
     /// ENTREGAR-UNA-PASADA: at launch the report already exists, from the

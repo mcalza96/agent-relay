@@ -9,7 +9,7 @@ const PROYECTO_F2: &str = "[roles.po]\nbuzon = \"PO\"\n\
     [por_defecto.tecnica]\nbuzon = \"tec\"\n\
     [topes]\ndp_tope_reenvios = 7\n\
     ventana_wake_s = 60\ndp_aviso_max_mensajes = 3\ndp_aviso_max_chars = 100\n\
-    bloqueo_stale_min = 42\ninactividad_min = 61\ndp_turno_sin_tokens_s = 301\n";
+    dp_turno_sin_tokens_s = 301\n";
 
 fn arbol_f2() -> tempfile::TempDir {
     let arbol = tempfile::tempdir().unwrap();

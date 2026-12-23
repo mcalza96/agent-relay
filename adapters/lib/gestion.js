@@ -56,47 +56,6 @@ export function sesionTokens(repo) {
   return [];
 }
 
-// DIST-MODO: cada proyecto declara si corre con el binario o desde el código.
-// `relay = "binario"` (o una ruta a un .pyz) activa el binario y solo
-// `relay = "codigo"` (o la ausencia de la clave) vale lo de hoy; cualquier
-// otro valor es un error explícito (par de gestion.py).
-const RELAY_RE = /^\s*relay\s*=\s*(?:"([^"]+)"|'([^']+)'|(\/?[A-Za-z0-9._/-]+))\s*(?:#.*)?$/m;
-
-export function relayCrudo(repo) {
-  for (const name of CONFIG_NAMES) {
-    try {
-      for (const line of readFileSync(join(repo, name), "utf8").split("\n")) {
-        const m = line.match(RELAY_RE);
-        if (m) {
-          const valor = (m[1] || m[2] || m[3] || "").trim();
-          if (valor) return valor;
-        }
-      }
-    } catch {}
-  }
-  return null;
-}
-
-export function modoRelay(repo) {
-  const crudo = relayCrudo(repo);
-  if (crudo === null) return "codigo";
-  if (crudo.toLowerCase() === "binario" || crudo.endsWith(".pyz")) return "binario";
-  if (crudo.toLowerCase() === "codigo") return "codigo";
-  throw new Error(`relay = ${JSON.stringify(crudo)} desconocido: usa "binario", "codigo" o una ruta a un .pyz`);
-}
-
-export const BINARIO = "relay.pyz"; // el binario vive en la raíz del proyecto
-
-export function rutaBinario(repo) {
-  if (modoRelay(repo) !== "binario") return null;
-  const crudo = relayCrudo(repo) || "";
-  if (crudo.endsWith(".pyz")) {
-    if (isAbsolute(crudo)) return normalize(crudo);
-    return normalize(join(resolve(repo), crudo));
-  }
-  return join(resolve(repo), BINARIO);
-}
-
 // The project root above `dir`: the nearest ancestor (itself included) with
 // a project config or a `.git` (directory or worktree pointer). Hooks pass
 // the tool's cwd, which may be a subdirectory: reading the config only there
@@ -153,4 +112,3 @@ export function raizGestion(repo) {
 }
 
 export function inboxRoot(repo) { return join(raizGestion(repo), "inbox"); }
-export function focusRoot(repo) { return join(raizGestion(repo), "focus"); }

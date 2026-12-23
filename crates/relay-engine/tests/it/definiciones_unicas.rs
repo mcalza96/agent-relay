@@ -213,16 +213,8 @@ const TABLE: &[(&str, &[&str])] = &[
     ("es_verdad", &["relay-core/src/json.rs"]),
     ("ticket_de_pedido", &["relay-core/src/ticket_id.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
-    // NR-HOMONIMOS-A2: registry-session rule in engine::destinatario;
-    // dist (publish role) and the cli adapter name another question.
-    (
-        "sesion_de",
-        &[
-            "relay-cli/src/cmd/dist.rs",
-            "relay-dist/src/publish.rs",
-            "relay-engine/src/destinatario.rs",
-        ],
-    ),
+    // NR-HOMONIMOS-A2: registry-session rule in engine::destinatario.
+    ("sesion_de", &["relay-engine/src/destinatario.rs"]),
     // NR-HOMONIMOS-A2: fuentes (`str(value)`) and pulso (display scalar)
     // are two different readers.
     (

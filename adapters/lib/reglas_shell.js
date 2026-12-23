@@ -146,7 +146,7 @@ function managedCloseBlocked(words, target) {
     branches.some(branch => branch === data.branch || branch === "refs/heads/" + data.branch));
   if (!data) return null;
   const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-  const citar = (...args) => relayCmdPara(data.project, ancla, ...args).map((w, i) =>
+  const citar = (...args) => relayCmdPara(ancla, ...args).map((w, i) =>
     (i === 1 || (i > 3 && !w.startsWith("-") && !/^(<SHA-[^>]*>|[0-9a-f]{5,64})$/.test(w)))
       ? shellQuote(w) : w).join(" ");
   let sha = "<SHA-main>";
@@ -175,8 +175,8 @@ const pushesMain = (args) => args.filter(word => !word.startsWith("-")).slice(1)
 // session runs it, never another agent.
 const esSkillForzar = (words) => {
   const prog = (words[0] || "").split("/").pop();
-  if (/^relay(\.pyz?)?$/.test(prog)) return words[1] === "skill_al_dia";
-  if (/^python3?$/.test(prog) && /^relay(\.pyz?)?$/.test((words[1] || "").split("/").pop()))
+  if (/^relay(\.py)?$/.test(prog)) return words[1] === "skill_al_dia";
+  if (/^python3?$/.test(prog) && /^relay(\.py)?$/.test((words[1] || "").split("/").pop()))
     return words[2] === "skill_al_dia";
   return false;
 };
@@ -239,7 +239,7 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, sesionPo =
 
 const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 
-const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py|\.pyz)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
+const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
 const largas = binario => [
   LENTO,
     /^((\S*\/)?(npx|bunx)\s+|(pnpm|yarn)\s+(exec\s+|dlx\s+)?)?(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
@@ -412,8 +412,8 @@ export function enforceGit(root, event, projectDir) {
     const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
     const awayPo = esPo && gitRes.detalle.startsWith("gh pr merge");
     const [rcmd, ...rargs] = awayPo
-      ? relayCmdPara(projectDir, ancla, "away", "merge", root, "--pr", "<N>")
-      : relayCmdPara(projectDir, ancla, "dev_worktree", "mergear", root, "--pr", "<N>");
+      ? relayCmdPara(ancla, "away", "merge", root, "--pr", "<N>")
+      : relayCmdPara(ancla, "dev_worktree", "mergear", root, "--pr", "<N>");
     if (awayPo)
       throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). Usa ` +
         `\`${[rcmd, ...rargs].join(" ")}\` con la ventana de ausencia del dueño abierta.`);

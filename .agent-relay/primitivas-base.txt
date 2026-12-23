@@ -97,7 +97,6 @@ git_cli|crates/relay-cli/tests/it/skill_al_dia_plugin.rs|cabeza|Command::new("gi
 git_cli|crates/relay-cli/tests/it/skill_al_dia_plugin.rs|git|Command::new("git")
 git_cli|crates/relay-cli/tests/it/skill_tras_merge_cli.rs|git|Command::new("git")
 git_cli|crates/relay-core/src/entorno.rs|entorno_git|Command::new("git")
-git_cli|crates/relay-dist/tests/it/dist_publish.rs|corre|Command::new("git")
 git_cli|crates/relay-engine/tests/it/auto_prompt.rs|mundo|Command::new("git")
 git_cli|crates/relay-engine/tests/it/aviso_pr_cubre.rs|run_git_may_fail|Command::new("git")
 git_cli|crates/relay-engine/tests/it/aviso_pr_mapa.rs|commit|Command::new("git")

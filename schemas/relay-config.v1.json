@@ -342,37 +342,6 @@
       ],
       "description": "`gate_entrega`: un comando o una fase por elemento de la lista."
     },
-    "LoteCfg": {
-      "additionalProperties": false,
-      "description": "`[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.",
-      "properties": {
-        "espera_max_min": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_lineas": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_lineas_lote": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
     "MapaCfg": {
       "additionalProperties": false,
       "description": "`[mapa]`: external commands that map the code (the exploration query,\nthe delivery duplicate warning and the ticket-registration map).\n\nThe core names no tool: each template carries the program plus its\nplaceholders, each substituted as a whole argument, never through a\nshell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
@@ -515,13 +484,6 @@
       "additionalProperties": false,
       "description": "Config del proyecto: cada clave de hoy, estricta (M-56).\n\n`ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`\ntrae valores efectivos (defaults + declarado, aviso y caída al default\nante lo inválido, igual que `thresholds.leer`).",
       "properties": {
-        "app": {
-          "description": "The app checkout path.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "asistente_dueno": {
           "type": [
             "string",
@@ -530,12 +492,6 @@
         },
         "checks_registro": {
           "description": "Tree checks `registrar-pr` runs over the head (frontera, freno): a red\none does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,\n`RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "compartidos": {
           "items": {
             "type": "string"
           },
@@ -657,16 +613,6 @@
             "null"
           ]
         },
-        "gate_siempre": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "gate_sin": {
-          "additionalProperties": true,
-          "type": "object"
-        },
         "gate_tests": {
           "anyOf": [
             {
@@ -712,25 +658,6 @@
           ],
           "description": "`[lectura]`: bounded-read cap; absent, the nucleus default rules."
         },
-        "lineas": {
-          "additionalProperties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "type": "object"
-        },
-        "lote": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LoteCfg"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "mapa": {
           "anyOf": [
             {
@@ -775,30 +702,6 @@
           "additionalProperties": true,
           "description": "Per-model prices: a number or a table (`entrada`/`salida`/…).",
           "type": "object"
-        },
-        "preview_env": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "registros_por_linea": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "regla": {
-          "items": {
-            "$ref": "#/$defs/Regla"
-          },
-          "type": "array"
-        },
-        "relay": {
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "releases": {
           "description": "Release repo `relay dist update` downloads from\n(`mcalza96/agent-relay` when absent). The repo lives in config,\nnever hard-coded at the call site.",
@@ -918,60 +821,30 @@
         "topes": {
           "$ref": "#/$defs/Topes",
           "default": {
-            "activos_min": 10,
-            "al_dueno_min": 10,
-            "aviso_pm_sin_leer_min": 30,
             "aviso_ventana_s": 120,
-            "barrido_intervalo_s": 120,
-            "bloqueo_stale_min": 10,
             "busy_largo_min": 20,
-            "caza_max_dia": 1,
             "cierre_entrega_s": 120,
-            "cita_minima": 20,
-            "cupo_ocioso_min": 10,
-            "delta_max_filas": 200,
             "detenido_min": 30,
             "dp_atasco_min": 15,
-            "dp_atasco_wakes": 3,
             "dp_aviso_max_chars": 8000,
             "dp_aviso_max_mensajes": 10,
-            "dp_enjambre_min": 10,
-            "dp_po_tecnica_min": 60,
-            "dp_stop_min": 30,
             "dp_tope_reenvios": 5,
             "dp_turno_sin_tokens_s": 300,
-            "frontera_lineas": 0,
             "gate_disco_min_gb": 20,
-            "gate_p90_s": 0,
             "gate_tope_s": 900,
-            "gracia_cierre_min": 30,
-            "idle_s": 1200,
-            "inactividad_min": 60,
             "intento_tope_s": 21600,
             "job_tope_ms": 1800000,
-            "kick_intervalo_s": 300,
-            "main_rojo_min": 10,
             "ocupada_frescura_s": 900,
-            "panel_prs_n": 10,
-            "pausa_alerta_s": 900,
-            "pausa_idle_s": 300,
             "pm_compactar_tokens": 120000,
             "pm_vivo_min": 10,
             "po_espera_min": 10,
             "pr_quieta_min": 30,
             "pt_fallos_max": 0,
             "pt_test_max_s": 10,
-            "recent_ms": 1800000,
             "reglas_entrega_s": 120,
             "relay_procesos_alarma": 200,
-            "stale_s": 43200,
-            "ticket_p90_s": 0,
             "tmp_huerfano_h": 6,
             "ventana_wake_s": 300,
-            "vigia_corte_gracia_s": 300,
-            "vigia_huella_mb": 2048,
-            "vigia_intervalo_s": 60,
-            "vigia_lento_s": 2,
             "vigia_silencio_modelo_min": 10
           }
         },
@@ -986,39 +859,6 @@
           ]
         }
       },
-      "type": "object"
-    },
-    "Regla": {
-      "additionalProperties": false,
-      "description": "Una `[[regla]]` del registro único de reglas de proceso.",
-      "properties": {
-        "arreglo": {
-          "type": "string"
-        },
-        "dueno": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "porque": {
-          "type": "string"
-        },
-        "ruta": {
-          "type": "string"
-        },
-        "ticket": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "porque",
-        "arreglo",
-        "dueno",
-        "ticket",
-        "ruta"
-      ],
       "type": "object"
     },
     "ResourcesCfg": {
@@ -1317,27 +1157,7 @@
     "Topes": {
       "description": "Umbrales efectivos: defaults históricos salvo lo declarado en `[topes]`.\n\nCada campo lleva su default de `POR_DEFECTO`; la deserialización es total\nsalvo clave desconocida (falla) para igualar a `thresholds.leer`.",
       "properties": {
-        "activos_min": {
-          "format": "double",
-          "type": "number"
-        },
-        "al_dueno_min": {
-          "format": "double",
-          "type": "number"
-        },
-        "aviso_pm_sin_leer_min": {
-          "format": "double",
-          "type": "number"
-        },
         "aviso_ventana_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "barrido_intervalo_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "bloqueo_stale_min": {
           "format": "double",
           "type": "number"
         },
@@ -1345,24 +1165,8 @@
           "format": "double",
           "type": "number"
         },
-        "caza_max_dia": {
-          "format": "double",
-          "type": "number"
-        },
         "cierre_entrega_s": {
           "description": "Grace after a delivery before an idle, still-live dev is stopped\n(DEV-VIDA-INTENTO point 2), in seconds.",
-          "format": "double",
-          "type": "number"
-        },
-        "cita_minima": {
-          "format": "double",
-          "type": "number"
-        },
-        "cupo_ocioso_min": {
-          "format": "double",
-          "type": "number"
-        },
-        "delta_max_filas": {
           "format": "double",
           "type": "number"
         },
@@ -1374,27 +1178,11 @@
           "format": "double",
           "type": "number"
         },
-        "dp_atasco_wakes": {
-          "format": "double",
-          "type": "number"
-        },
         "dp_aviso_max_chars": {
           "format": "double",
           "type": "number"
         },
         "dp_aviso_max_mensajes": {
-          "format": "double",
-          "type": "number"
-        },
-        "dp_enjambre_min": {
-          "format": "double",
-          "type": "number"
-        },
-        "dp_po_tecnica_min": {
-          "format": "double",
-          "type": "number"
-        },
-        "dp_stop_min": {
           "format": "double",
           "type": "number"
         },
@@ -1406,31 +1194,11 @@
           "format": "double",
           "type": "number"
         },
-        "frontera_lineas": {
-          "format": "double",
-          "type": "number"
-        },
         "gate_disco_min_gb": {
           "format": "double",
           "type": "number"
         },
-        "gate_p90_s": {
-          "format": "double",
-          "type": "number"
-        },
         "gate_tope_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "gracia_cierre_min": {
-          "format": "double",
-          "type": "number"
-        },
-        "idle_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "inactividad_min": {
           "format": "double",
           "type": "number"
         },
@@ -1443,28 +1211,7 @@
           "format": "double",
           "type": "number"
         },
-        "kick_intervalo_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "main_rojo_min": {
-          "format": "double",
-          "type": "number"
-        },
         "ocupada_frescura_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "panel_prs_n": {
-          "description": "Merged PRs shown per project in the panel efficiency block.",
-          "format": "double",
-          "type": "number"
-        },
-        "pausa_alerta_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "pausa_idle_s": {
           "format": "double",
           "type": "number"
         },
@@ -1492,23 +1239,11 @@
           "format": "double",
           "type": "number"
         },
-        "recent_ms": {
-          "format": "double",
-          "type": "number"
-        },
         "reglas_entrega_s": {
           "format": "double",
           "type": "number"
         },
         "relay_procesos_alarma": {
-          "format": "double",
-          "type": "number"
-        },
-        "stale_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "ticket_p90_s": {
           "format": "double",
           "type": "number"
         },
@@ -1521,22 +1256,6 @@
           "format": "double",
           "type": "number"
         },
-        "vigia_corte_gracia_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "vigia_huella_mb": {
-          "format": "double",
-          "type": "number"
-        },
-        "vigia_intervalo_s": {
-          "format": "double",
-          "type": "number"
-        },
-        "vigia_lento_s": {
-          "format": "double",
-          "type": "number"
-        },
         "vigia_silencio_modelo_min": {
           "description": "Minutes of model silence before the watcher's one notice of the\nstretch (DEV-VIDA-INTENTO point 1): silence never interrupts.",
           "format": "double",
@@ -1545,58 +1264,28 @@
       },
       "required": [
         "ocupada_frescura_s",
-        "idle_s",
-        "stale_s",
-        "recent_ms",
         "job_tope_ms",
-        "inactividad_min",
-        "bloqueo_stale_min",
         "detenido_min",
-        "pausa_idle_s",
-        "pausa_alerta_s",
-        "gracia_cierre_min",
         "gate_tope_s",
         "reglas_entrega_s",
         "aviso_ventana_s",
         "ventana_wake_s",
-        "ticket_p90_s",
-        "gate_p90_s",
-        "cita_minima",
-        "activos_min",
-        "dp_stop_min",
-        "dp_po_tecnica_min",
-        "dp_enjambre_min",
         "dp_atasco_min",
-        "dp_atasco_wakes",
         "dp_turno_sin_tokens_s",
         "busy_largo_min",
         "po_espera_min",
-        "cupo_ocioso_min",
         "dp_tope_reenvios",
         "dp_aviso_max_mensajes",
         "dp_aviso_max_chars",
         "pm_compactar_tokens",
-        "al_dueno_min",
-        "main_rojo_min",
-        "frontera_lineas",
-        "caza_max_dia",
-        "delta_max_filas",
         "pt_fallos_max",
         "pt_test_max_s",
-        "vigia_intervalo_s",
-        "vigia_corte_gracia_s",
-        "vigia_huella_mb",
-        "aviso_pm_sin_leer_min",
         "pm_vivo_min",
-        "vigia_lento_s",
         "vigia_silencio_modelo_min",
-        "barrido_intervalo_s",
-        "kick_intervalo_s",
         "gate_disco_min_gb",
         "tmp_huerfano_h",
         "relay_procesos_alarma",
         "pr_quieta_min",
-        "panel_prs_n",
         "cierre_entrega_s",
         "intento_tope_s"
       ],

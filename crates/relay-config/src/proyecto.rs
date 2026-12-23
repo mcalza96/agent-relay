@@ -445,30 +445,6 @@ impl Default for GateTestsCfg {
     }
 }
 
-/// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LoteCfg {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_lineas: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_lineas_lote: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub espera_max_min: Option<u64>,
-}
-
-/// Una `[[regla]]` del registro único de reglas de proceso.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Regla {
-    pub id: String,
-    pub porque: String,
-    pub arreglo: String,
-    pub dueno: String,
-    pub ticket: String,
-    pub ruta: String,
-}
-
 /// One `[mapa] preparar` entry (MAPA-PREPARAR): `listo` is a path
 /// relative to the project whose existence means the tool is
 /// initialized; `comando` (program plus argv, never a shell string)
@@ -806,8 +782,6 @@ pub struct ProyectoConfig {
     pub seleccion: Option<SeleccionCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gate_siempre: Vec<String>,
     /// Tree checks `registrar-pr` runs over the head (frontera, freno): a red
     /// one does not register. Env: `GATE_BASE`, `GATE_HEAD`, `RELAY_INBOX`,
     /// `RELAY_CANDADOS_OK`, `RELAY_ESTADO_OK`.
@@ -820,10 +794,6 @@ pub struct ProyectoConfig {
     )]
     #[schemars(with = "Option<StrOLista>")]
     pub junit: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub compartidos: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub registros_por_linea: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_min: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -854,24 +824,14 @@ pub struct ProyectoConfig {
     #[serde(default)]
     pub topes: Topes,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub lineas: HashMap<String, HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub roles: HashMap<String, RolEntrada>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub por_defecto: HashMap<String, RolEntrada>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lote: Option<LoteCfg>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub regla: Vec<Regla>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     /// Per-model prices: a number or a table (`entrada`/`salida`/…).
     pub precios: HashMap<String, serde_json::Value>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub gate_sin: HashMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gestion: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<String>,
     /// Release repo `relay dist update` downloads from
     /// (`mcalza96/agent-relay` when absent). The repo lives in config,
     /// never hard-coded at the call site.
@@ -879,14 +839,9 @@ pub struct ProyectoConfig {
     pub releases: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asistente_dueno: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub preview_env: Vec<String>,
     /// Model the claude adapter passes as `--model` (DEV-CLAUDE-MODELO).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modelo_claude: Option<String>,
-    /// The app checkout path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app: Option<String>,
     /// `[estado]`: dependencies, caches and keys of the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estado: Option<serde_json::Value>,
@@ -971,11 +926,8 @@ impl Default for ProyectoConfig {
             tests_arbol: Vec::new(),
             seleccion: None,
             gate_reglas: None,
-            gate_siempre: Vec::new(),
             checks_registro: Vec::new(),
             junit: Vec::new(),
-            compartidos: Vec::new(),
-            registros_por_linea: Vec::new(),
             skill_min: None,
             merge_autoriza: Vec::new(),
             firma: None,
@@ -986,20 +938,13 @@ impl Default for ProyectoConfig {
             rojo: None,
             tests_glob: None,
             topes: Topes::default(),
-            lineas: HashMap::new(),
             roles: HashMap::new(),
             por_defecto: HashMap::new(),
-            lote: None,
-            regla: Vec::new(),
             precios: HashMap::new(),
-            gate_sin: HashMap::new(),
             gestion: None,
-            relay: None,
             releases: None,
             asistente_dueno: None,
-            preview_env: Vec::new(),
             modelo_claude: None,
-            app: None,
             estado: None,
             fallos_conocidos: None,
             resources: None,
@@ -1189,8 +1134,10 @@ pub(crate) fn fusionar(base: Tabla, nuevo: Tabla) -> Tabla {
     salida
 }
 
-/// TOML text with `[project]` flattened; the root must be a table.
-fn tabla_desde_texto(texto: &str, ruta: &Path) -> Result<Tabla, Error> {
+/// TOML text with `[project]` flattened and without its retired keys, which
+/// come back apart ([`crate::retired::RETIRED_KEYS`]); the root must be a
+/// table.
+fn tabla_con_retiradas(texto: &str, ruta: &Path) -> Result<(Tabla, Vec<&'static str>), Error> {
     let valor: toml::Value = toml::from_str(texto).map_err(|e| Error::TomlRoto {
         ruta: ruta.display().to_string(),
         motivo: e.to_string(),
@@ -1207,7 +1154,12 @@ fn tabla_desde_texto(texto: &str, ruta: &Path) -> Result<Tabla, Error> {
     if let Some(toml::Value::Table(tabla)) = mapa.remove(TABLA_PROYECTO) {
         mapa = fusionar(tabla, mapa);
     }
-    Ok(mapa)
+    let retiradas = crate::retired::take(&mut mapa);
+    Ok((mapa, retiradas))
+}
+
+fn tabla_desde_texto(texto: &str, ruta: &Path) -> Result<Tabla, Error> {
+    tabla_con_retiradas(texto, ruta).map(|(mapa, _)| mapa)
 }
 
 /// The JSON Schema of [`ProyectoConfig`], generated once per process: the
@@ -1513,6 +1465,13 @@ pub fn desde_texto_tolerante(texto: &str, origen: &Path) -> Result<ProyectoConfi
 
 /// TOML de un archivo con `[project]` aplanado; `None` si no existe.
 pub(crate) fn leer_archivo(camino: &Path) -> Result<Option<Tabla>, Error> {
+    Ok(leer_archivo_con_retiradas(camino)?.map(|(mapa, _)| mapa))
+}
+
+/// [`leer_archivo`] plus the retired keys the file declares.
+pub(crate) fn leer_archivo_con_retiradas(
+    camino: &Path,
+) -> Result<Option<(Tabla, Vec<&'static str>)>, Error> {
     let texto = match std::fs::read_to_string(camino) {
         Ok(texto) => texto,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1523,7 +1482,7 @@ pub(crate) fn leer_archivo(camino: &Path) -> Result<Option<Tabla>, Error> {
             });
         }
     };
-    Ok(Some(tabla_desde_texto(&texto, camino)?))
+    Ok(Some(tabla_con_retiradas(&texto, camino)?))
 }
 
 /// Lector único, modo tolerante (el de todos los lectores salvo `relay

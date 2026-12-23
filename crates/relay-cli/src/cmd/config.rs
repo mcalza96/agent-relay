@@ -35,6 +35,9 @@ pub fn mostrar(args: &[String]) -> i32 {
             return 1;
         }
     };
+    if let Some(aviso) = relay_config::retired_notice(&base) {
+        eprintln!("{aviso}");
+    }
     match config.a_json() {
         Ok(texto) => println!("{texto}"),
         Err(e) => {

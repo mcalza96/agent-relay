@@ -1,4 +1,4 @@
-//! `relay away|publicar|update|build|trinquete` answer natively (RUST-DIST-AWAY).
+//! `relay away|update|build|trinquete` answer natively (RUST-DIST-AWAY).
 //!
 //! The window cycle runs with an empty `RELAY_REPO` far from any checkout:
 //! had these commands still routed to Python, the router would fail to find
@@ -129,7 +129,6 @@ fn mal_uso_es_dos() {
 fn ayudas_responden_nativo() {
     let tmp = buzon();
     for args in [
-        vec!["publicar", "--help"],
         vec!["update", "--help"],
         vec!["build", "--help"],
         vec!["install", "--help"],

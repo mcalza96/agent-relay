@@ -26,6 +26,3 @@ serde_json.workspace = true
 
 [dev-dependencies]
 relay-dist = { path = "../relay-dist" }
-proptest.workspace = true
-tempfile.workspace = true
-insta.workspace = true

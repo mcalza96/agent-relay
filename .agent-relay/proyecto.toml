@@ -114,10 +114,6 @@ checks_registro = [
   # #2060's relay_gate::verdict::es_rojo (documented gap in the ticket report).
   'printf "[huerfanos-registro]\n"; mcview --json --diff "$GATE_BASE" || true',
 ]
-# REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
-# línea.
-# RUST-94: vacía (los dos registros de deuda se borran con el corte).
-registros_por_linea = []
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
 # RELEASE-V02: repo del que `relay dist update` descarga los binarios
@@ -134,12 +130,9 @@ maquina_transiciones = true
 # ESTRUCTURA-CONFIG-UNICA: claves de proyecto que antes vivían en la raíz.
 ui = false
 tests_glob = "crates/*/tests/*.rs,crates/*/tests/**/*.rs"
-# Solo rutas que existen en este repo.
-compartidos = []
 
 # Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
-# un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
-# relojes desde POR_DEFECTO, no desde aquí.
+# un valor inválido avisa por stderr y cae al default.
 # SELECCION-NATIVA: `{seleccion}` en `gate_entrega` lo expande el núcleo a
 # los crates que el diff toca más los que dependen de ellos (grafo de los
 # Cargo.toml del head); si eso alcanza a todos, o algo no se lee, corre
@@ -156,21 +149,9 @@ amplia = 0.8
 
 [topes]
 detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
-barrido_intervalo_s = 120
-kick_intervalo_s = 300
-vigia_intervalo_s = 5  # dueño 2026-11-30: con #909 cada muestra cuesta ~0,5 s
-main_rojo_min = 10  # VIGIA-MECANICO: rojo de main sin arreglo antes de avisar al PO
-caza_max_dia = 1  # CAZA-BUGS-MUSE: sesiones de caza por día calendario
-delta_max_filas = 200  # CAZA-BUGS-MUSE: tope de filas del delta en el prompt
-frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
 reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia
 cierre_entrega_s = 120  # DEV-VIDA-INTENTO: gracia tras la entrega antes de detener a un dev ocioso y vivo
 intento_tope_s = 21600  # DEV-VIDA-INTENTO: tope duro de un intento sin avance real
-
-# TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
-# lenguaje: solo lee el marcador que cada extensión declara aquí.
-[lineas]
-comentario = { ".py" = "#", ".js" = "//", ".rs" = "//" }
 
 [roles.po]
 # SU (dueño 2026-12-19/21): the PO is the claude session, one role with técnica.
@@ -194,11 +175,6 @@ harness = "opencode"
 # Orca app (the harness above still runs it); a machine may set it in
 # `.agent-relay/local.toml`. Absent = direct launch, as today.
 
-# CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
-# Ningún nombre de harness o modelo vive en el código: se resuelve aquí.
-[roles.patrulla]
-harness = "opencode"
-
 [roles.dueno]
 acciones = ["sin-rojo", "candados-ok"]
 
@@ -212,13 +188,6 @@ n_dev = 2
 # COMPROMISO C4: identical fingerprint pushes (object + action + state)
 # with no progress before the pass climbs one rung.
 n_arriba = 3
-
-# LOTE-CHICOS: umbrales de la línea-lote del PM. Con la tabla ausente el lote
-# está apagado y cada pedido sigue con su PR; un valor que falte cae al default.
-[lote]
-max_lineas = 60
-max_lineas_lote = 300
-espera_max_min = 45
 
 # MAPA-EXPLORACION: `consulta` is the one map text the dev sees mid-session
 # (one objective per query); `alta` maps a ticket at registration and
@@ -308,76 +277,6 @@ env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT =
 # a stable one so a gate deleting its temp dir never breaks every build.
 server = "sccache --start-server"
 server_stop = "sccache --stop-server"
-
-# REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
-# el lector de reglas del contrato; la enseñanza de la frontera y el rechazo salen de aquí.
-[[regla]]
-id = "R0"
-porque = "un archivo fuera de su capa rompe la frontera y vuelve impredecible quién lo llama"
-arreglo = "mueve el archivo a su capa (núcleo, puerto o directorio de adapter) y actualiza la tabla única"
-dueno = "dueño"
-ticket = "FRONTERA-UNICA"
-ruta = "crates/relay-rules/src/lib.rs"
-
-[[regla]]
-id = "R1"
-porque = "solo el puerto puede armar rutas o imports de adapters; hacerlo en el núcleo acopla los harness"
-arreglo = "deja la ruta en crates/relay-rules/src/capacidades.rs y pasa el dato al núcleo"
-dueno = "dueño"
-ticket = "FRONTERA-UNICA"
-ruta = "crates/relay-rules/src/capacidades.rs"
-
-[[regla]]
-id = "R2"
-porque = "el núcleo y adapters/lib nombrar un harness los hace dependientes de un adaptador concreto"
-arreglo = "saca el nombre del harness del código gobernado y resuélvelo en el adapter"
-dueno = "dueño"
-ticket = "REGLAS-A-CODIGO"
-ruta = "crates/relay-rules/src/lib.rs"
-
-[[regla]]
-id = "R3"
-porque = "un import directo de módulo ajeno salta la tabla única de módulos y rompe la frontera"
-arreglo = "declara el módulo en crates/relay-rules/src/layout_py.rs o importa por el puerto, nunca por cadena"
-dueno = "dueño"
-ticket = "ESTRUCTURA-BASE"
-ruta = "crates/relay-rules/src/layout_py.rs"
-
-[[regla]]
-id = "R4"
-porque = "una función pública nueva sin ticket es superficie sin dueño ni candado"
-arreglo = "declara la función en frontera.txt con su ticket o hazla privada"
-dueno = "dueño"
-ticket = "FRONTERA-UNICA"
-ruta = "crates/relay-rules/src/lib.rs"
-
-[[regla]]
-id = "R5"
-porque = "el tope mide saltos de línea, no complejidad; comprimir comentarios para caber es Goodhart"
-arreglo = "separa un componente medido; no comprimas comentarios"
-dueno = "dueño"
-ticket = "TOPES-POR-COHESION"
-ruta = "crates/relay-rules/src/lib.rs"
-
-[[regla]]
-id = "R6"
-porque = "un adapter que importa de otro harness crea una dependencia cruzada entre familias"
-arreglo = "mueve el código a adapters/lib o invierte la dependencia por el puerto"
-dueno = "dueño"
-ticket = "FRONTERA-UNICA"
-ruta = "crates/relay-rules/src/lib.rs"
-
-[[regla]]
-id = "R7"
-porque = "el literal del directorio de cola duplicado permite que dos lectores apunten a colas distintas"
-arreglo = "declara la ruta en crates/relay-engine-base/src/proyeccion/rutas.rs y léela desde ahí"
-dueno = "dueño"
-ticket = "LANZAR-LECTOR-CANDADO"
-ruta = "crates/relay-engine-base/src/proyeccion/rutas.rs"
-
-
-
-
 
 # APPROVALS-TO-PM (owner 2026-12-08): a PR whose diff touches none of these
 # zones merges with the PM's `revisar ok` plus a green gate, without

@@ -18,6 +18,7 @@ mod proyecto_tolerante;
 mod recursos_cache;
 mod recursos_pesados;
 mod registro_alta;
+mod retired_keys;
 mod roles_buzon;
 mod roles_local;
 mod rutas_gestion;
