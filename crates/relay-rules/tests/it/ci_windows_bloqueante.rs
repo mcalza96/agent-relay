@@ -109,7 +109,9 @@ fn skill() -> String {
 fn release_workflow_has_a_manual_rehearsal_trigger() {
     let texto = release();
     assert!(
-        texto.lines().any(|l| l.trim_end() == "  workflow_dispatch:"),
+        texto
+            .lines()
+            .any(|l| l.trim_end() == "  workflow_dispatch:"),
         "una corrida manual lanza el ensayo sin crear otro workflow"
     );
     assert!(
@@ -125,8 +127,7 @@ fn release_job_publishes_only_from_a_version_tag() {
     assert!(
         publicar
             .iter()
-            .any(|l| l.contains("if:")
-                && l.contains("startsWith(github.ref, 'refs/tags/v')")),
+            .any(|l| l.contains("if:") && l.contains("startsWith(github.ref, 'refs/tags/v')")),
         "publicar exige un tag v*: {publicar:?}"
     );
 }
