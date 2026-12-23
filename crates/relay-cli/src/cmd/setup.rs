@@ -3093,6 +3093,58 @@ fn clave_relativa(proyecto: &Path, destino: &Path) -> String {
     }
 }
 
+/// Flags whose value contradicts a key already declared in
+/// `proyecto.toml`: setup never rewrites a declared line, so a
+/// differing `--gate`/`--harness`/`--modelo` would otherwise be
+/// silently dropped and the run would finish with a config the
+/// caller did not ask for. One message per conflict, naming the
+/// flag, both values, the file and the key to edit; an equal
+/// value, or a key the config does not declare, is no conflict
+/// (the flag then fills the missing key as today). `--modelo ""`
+/// declares "no model" and contradicts a declared modelo the
+/// same way.
+fn opciones_en_conflicto(
+    opciones: &Opciones,
+    existente: &Existente,
+    proyecto: &Path,
+) -> Vec<String> {
+    let ruta = proyecto.join(".agent-relay/proyecto.toml");
+    let ruta = ruta.display();
+    let mut conflictos = Vec::new();
+    if let (Some(flag), Some(declarado)) = (&opciones.gate, &existente.gate) {
+        let unico = existente.gate_comandos.len() == 1 && existente.gate_comandos[0] == *flag;
+        if flag != declarado && !unico {
+            conflictos.push(format!(
+                "`--gate {flag}` conflicts with the gate already declared in {ruta} \
+                 (`gate = \"{declarado}\"`): edit `gate` in {ruta} or drop `--gate`, \
+                 then re-run `relay setup`"
+            ));
+        }
+    }
+    if let (Some(flag), Some(declarado)) = (&opciones.harness, &existente.harness_dev) {
+        if flag != declarado {
+            conflictos.push(format!(
+                "`--harness {flag}` conflicts with the harness already declared in {ruta} \
+                 (`[roles.dev] harness = \"{declarado}\"`): edit `harness` under \
+                 `[roles.dev]` in {ruta} or drop `--harness`, then re-run `relay setup`"
+            ));
+        }
+    }
+    if opciones.modelo_declarado {
+        if let Some(declarado) = &existente.modelo_dev {
+            let flag = opciones.modelo.as_deref().unwrap_or("");
+            if flag != declarado {
+                conflictos.push(format!(
+                    "`--modelo \"{flag}\"` conflicts with the model already declared in {ruta} \
+                     (`[roles.dev] modelo = \"{declarado}\"`): edit `modelo` under \
+                     `[roles.dev]` in {ruta} or drop `--modelo`, then re-run `relay setup`"
+                ));
+            }
+        }
+    }
+    conflictos
+}
+
 /// Management root and the `gestion` config value to write for it, when
 /// it still has to be declared: `--gestion`, the declared one (env or
 /// config), else the `<project>-gestion` sibling by default. An explicit
@@ -3798,6 +3850,13 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             );
         }
     };
+    let conflictos = opciones_en_conflicto(&opciones, &existente, &proyecto);
+    if !conflictos.is_empty() {
+        for conflicto in &conflictos {
+            eprintln!("relay setup: {conflicto}");
+        }
+        return 1;
+    }
     let base = BaseRespuestas {
         gate: opciones.gate.clone().or_else(|| existente.gate.clone()),
         harness: opciones
@@ -5259,6 +5318,167 @@ mod pruebas {
         .expect("la misma carpeta declarada no conflicta");
         assert_eq!(destino, Path::new("/tmp/raiz/mi-gestion"));
         assert_eq!(clave, None);
+    }
+
+    #[test]
+    fn opcion_en_conflicto_harness_distinto_no_toca_el_archivo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path();
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("mkdir");
+        let ruta = proyecto.join(".agent-relay/proyecto.toml");
+        let original =
+            "gate = \"make check-uno\"\n\n[roles.dev]\nharness = \"harness-alfa\"\nmodelo = \"modelo-uno\"\n";
+        std::fs::write(&ruta, original).expect("escribe");
+        let existente = leer_existente(proyecto).expect("lee");
+        let opciones =
+            parsear(&["--harness".to_string(), "harness-beta".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        let motivo = &conflictos[0];
+        assert!(motivo.contains("--harness"), "{motivo}");
+        assert!(motivo.contains("harness-beta"), "{motivo}");
+        assert!(motivo.contains("harness-alfa"), "{motivo}");
+        assert!(motivo.contains("proyecto.toml"), "{motivo}");
+        assert!(motivo.contains("[roles.dev]"), "{motivo}");
+        assert_eq!(
+            std::fs::read_to_string(&ruta).expect("relee"),
+            original,
+            "nada se escribio"
+        );
+    }
+
+    #[test]
+    fn opcion_en_conflicto_modelo_y_gate_distintos() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gate: Some("make check-uno".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            harness_dev: Some("harness-alfa".to_string()),
+            modelo_dev: Some("modelo-uno".to_string()),
+            gestion: None,
+            motor: None,
+        };
+        let opciones = parsear(&["--modelo".to_string(), "modelo-dos".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        let motivo = &conflictos[0];
+        assert!(motivo.contains("--modelo"), "{motivo}");
+        assert!(motivo.contains("modelo-dos"), "{motivo}");
+        assert!(motivo.contains("modelo-uno"), "{motivo}");
+        assert!(motivo.contains("proyecto.toml"), "{motivo}");
+        assert!(motivo.contains("[roles.dev]"), "{motivo}");
+
+        let opciones =
+            parsear(&["--gate".to_string(), "make check-dos".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        let motivo = &conflictos[0];
+        assert!(motivo.contains("--gate"), "{motivo}");
+        assert!(motivo.contains("make check-dos"), "{motivo}");
+        assert!(motivo.contains("make check-uno"), "{motivo}");
+        assert!(motivo.contains("proyecto.toml"), "{motivo}");
+        assert!(motivo.contains("`gate`"), "{motivo}");
+
+        // `--modelo ""` declara sin modelo: contradice un modelo declarado.
+        let opciones = parsear(&["--modelo".to_string(), "".to_string()]).expect("flag");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 1, "{conflictos:?}");
+        assert!(conflictos[0].contains("modelo-uno"), "{}", conflictos[0]);
+    }
+
+    #[test]
+    fn opcion_en_conflicto_varios_se_nombran_juntos() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gate: Some("make check-uno".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            harness_dev: Some("harness-alfa".to_string()),
+            modelo_dev: Some("modelo-uno".to_string()),
+            gestion: None,
+            motor: None,
+        };
+        let opciones = parsear(&[
+            "--harness".to_string(),
+            "harness-beta".to_string(),
+            "--modelo".to_string(),
+            "modelo-dos".to_string(),
+            "--gate".to_string(),
+            "make check-dos".to_string(),
+        ])
+        .expect("flags");
+        let conflictos = opciones_en_conflicto(&opciones, &existente, proyecto);
+        assert_eq!(conflictos.len(), 3, "{conflictos:?}");
+        let todos = conflictos.join("\n");
+        for nombrado in [
+            "--harness",
+            "harness-beta",
+            "harness-alfa",
+            "--modelo",
+            "modelo-dos",
+            "modelo-uno",
+            "--gate",
+            "make check-dos",
+            "make check-uno",
+        ] {
+            assert!(todos.contains(nombrado), "{todos}");
+        }
+    }
+
+    #[test]
+    fn opcion_en_conflicto_igual_o_ausente_no_conflicta() {
+        let proyecto = Path::new("/tmp/raiz/app");
+        let existente = Existente {
+            gate: Some("make check-uno".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            harness_dev: Some("harness-alfa".to_string()),
+            modelo_dev: Some("modelo-uno".to_string()),
+            gestion: None,
+            motor: None,
+        };
+        let iguales = parsear(&[
+            "--gate".to_string(),
+            "make check-uno".to_string(),
+            "--harness".to_string(),
+            "harness-alfa".to_string(),
+            "--modelo".to_string(),
+            "modelo-uno".to_string(),
+        ])
+        .expect("flags iguales");
+        assert!(
+            opciones_en_conflicto(&iguales, &existente, proyecto).is_empty(),
+            "un valor igual al declarado no conflicta"
+        );
+        // Una gate declarada como lista de un comando es ese comando.
+        let en_lista = Existente {
+            gate: Some("[\"make check-uno\"]".to_string()),
+            gate_comandos: vec!["make check-uno".to_string()],
+            ..Existente::default()
+        };
+        let flag_gate =
+            parsear(&["--gate".to_string(), "make check-uno".to_string()]).expect("flag");
+        assert!(
+            opciones_en_conflicto(&flag_gate, &en_lista, proyecto).is_empty(),
+            "la lista de un comando es el mismo valor"
+        );
+        // Sin clave declarada, el flag rellena como hoy.
+        let flags = parsear(&[
+            "--gate".to_string(),
+            "make check-dos".to_string(),
+            "--harness".to_string(),
+            "harness-beta".to_string(),
+            "--modelo".to_string(),
+            "modelo-dos".to_string(),
+        ])
+        .expect("flags");
+        assert!(
+            opciones_en_conflicto(&flags, &Existente::default(), proyecto).is_empty(),
+            "sin clave declarada no hay conflicto"
+        );
+        let sin_modelo = parsear(&["--modelo".to_string(), "".to_string()]).expect("flag");
+        assert!(
+            opciones_en_conflicto(&sin_modelo, &Existente::default(), proyecto).is_empty(),
+            "`--modelo \"\"` sin modelo declarado no conflicta"
+        );
     }
 
     #[test]
