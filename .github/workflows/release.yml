@@ -99,12 +99,12 @@ jobs:
       - name: stage asset
         shell: bash
         run: |
-          cp target/release/relay.exe relay-windows-x86_64.exe
-          cp relay-windows-x86_64.exe relay-windows-x86_64
+          # Not `cp`: Git Bash takes a name and the same name with `.exe` for one file.
+          cat target/release/relay.exe > relay-windows-x86_64
           sha256sum relay-windows-x86_64 > relay-windows-x86_64.sha256
       - name: release package tarball
         shell: bash
-        run: ./relay-windows-x86_64.exe dist build --repo . --salida . --binario ./relay-windows-x86_64.exe --plataforma windows-x86_64
+        run: ./target/release/relay.exe dist build --repo . --salida . --binario ./target/release/relay.exe --plataforma windows-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: relay-windows-x86_64
