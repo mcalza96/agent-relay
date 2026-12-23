@@ -206,7 +206,7 @@ const PID: &str = "T-1--PM-x--20261201000000-1";
 
 /// `Encolado` that never launched: a launch record without session or
 /// receipt (M-2933). A queued entry with a receipt is the open request
-/// `abierto` protects, so this is the reachable shape of the state.
+/// `abierto_sin` protects, so this is the reachable shape of the state.
 #[test]
 fn retry_sobre_encolado_nunca_lanzado() {
     let m = mundo();

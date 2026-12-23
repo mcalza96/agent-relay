@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::lanzador::encolar::{abierto, encolar, Pedido, Puerto};
+use relay_engine::lanzador::encolar::{abierto_sin, encolar, Pedido, Puerto};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -134,7 +134,7 @@ fn an_open_request_refuses_a_second_one() {
     let p = m.prompt.to_str().unwrap();
     let primero = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert_eq!(
-        abierto(&m.root, "T-1", false, &Caido),
+        abierto_sin(&m.root, "T-1", false, &Caido, None),
         Some(primero.clone())
     );
     let err = encolar(&pedido(&m, p, false, None), &Caido).unwrap_err();
@@ -240,9 +240,9 @@ fn a_session_born_dead_frees_the_retry_and_a_live_one_blocks() {
     let pid = "T-1--PM-x--20261201000000-1";
     let fila = json!({"id": pid, "ticket": "T-1", "session": "ses_d", "status": "launched"});
     std::fs::write(m.root.join(".lanzar/log"), format!("{fila}\n")).unwrap();
-    assert_eq!(abierto(&m.root, "T-1", true, &Nacio(true)), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", true, &Nacio(true), None), None);
     assert_eq!(
-        abierto(&m.root, "T-1", true, &Nacio(false)),
+        abierto_sin(&m.root, "T-1", true, &Nacio(false), None),
         Some(pid.to_string())
     );
 }
@@ -256,8 +256,8 @@ fn a_log_line_without_a_queue_file_or_session_does_not_block() {
     let fila = json!({"id": pid, "ticket": "T-1", "pm": "PM-x", "project": "x",
         "directory": "y", "branch": format!("dev/{pid}"), "base": "abc"});
     std::fs::write(m.root.join(".lanzar/log"), format!("{fila}\n")).unwrap();
-    assert_eq!(abierto(&m.root, "T-1", false, &Caido), None);
-    assert_eq!(abierto(&m.root, "T-1", true, &Caido), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", false, &Caido, None), None);
+    assert_eq!(abierto_sin(&m.root, "T-1", true, &Caido, None), None);
     let p = m.prompt.to_str().unwrap();
     let nuevo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert_ne!(nuevo, pid);

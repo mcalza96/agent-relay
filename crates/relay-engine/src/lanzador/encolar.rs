@@ -157,14 +157,10 @@ fn id_de(ruta: &Path, v: &Value) -> String {
     )
 }
 
-/// `pedido_abierto` over the gathered entries.
-pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option<String> {
-    abierto_sin(root, ticket, retry, p, None)
-}
-
-/// [`abierto`] ignoring `excluir`: a rework relaunches the very order its
-/// queue entry is for, so that order never blocks itself.
-fn abierto_sin(
+/// `pedido_abierto` over the gathered entries, ignoring `excluir`: a rework
+/// relaunches the very order its queue entry is for, so that order never
+/// blocks itself.
+pub fn abierto_sin(
     root: &Path,
     ticket: &str,
     retry: bool,

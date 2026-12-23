@@ -96,7 +96,7 @@ pub fn bloquear(
         m.insert("status".into(), json!("blocked"));
         m.insert("error".into(), json!(error));
         // A refused request is no reservation: a leftover `fase` kept it
-        // looking claimed and `abierto()` refused its relaunch (84 zombies).
+        // looking claimed and `abierto_sin` refused its relaunch (84 zombies).
         m.remove("fase");
     }
     escribir(inbox, &c.ruta, &c.datos, cuando)?;

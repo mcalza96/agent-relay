@@ -221,75 +221,45 @@ fn escribir_episodio(root: &Path, ep: &EpisodioQuieto) {
 }
 
 /// The open quiet-queue episode of `root`, if any. A launch closes it
-/// ([`cola_activa`]); nothing else does.
+/// ([`cola_activa`]); nothing else does. A file in any other format reads as
+/// no episode, so the next note starts the count again.
 #[must_use]
 pub fn episodio_quieto(root: &Path) -> Option<EpisodioQuieto> {
-    let ruta = qdir(root).join(COLA_QUIETA_ESTADO);
-    let texto = std::fs::read_to_string(&ruta).ok()?;
-    let limpio = texto.trim_end_matches(['\n', '\r']);
-    let mut lineas = limpio.lines();
-    let primera = lineas.next().unwrap_or("");
-    if let Some(resto) = primera.strip_prefix("v2\t") {
-        let mut partes = resto.splitn(3, '\t');
-        if let (Some(desde), Some(avisado), Some(firma)) =
-            (partes.next(), partes.next(), partes.next())
+    let texto = std::fs::read_to_string(qdir(root).join(COLA_QUIETA_ESTADO)).ok()?;
+    let mut lineas = texto.lines();
+    let mut partes = lineas.next()?.strip_prefix("v2\t")?.splitn(3, '\t');
+    let desde = partes.next()?.parse::<f64>().ok()?;
+    let avisado = partes.next()? == "1";
+    let firma = partes.next()?.to_string();
+    let mut fallos = std::collections::BTreeMap::new();
+    for linea in lineas {
+        let mut p = linea.splitn(5, '\t');
+        if p.next() != Some("fallo") {
+            continue;
+        }
+        let (desde_f, codigo, id, detalle) = (p.next(), p.next(), p.next(), p.next());
+        if let (Some(desde_f), Some(codigo), Some(id), Some(detalle)) =
+            (desde_f, codigo, id, detalle)
         {
-            if let Ok(desde) = desde.parse::<f64>() {
-                let mut fallos = std::collections::BTreeMap::new();
-                for linea in lineas {
-                    let mut p = linea.splitn(5, '\t');
-                    if p.next() != Some("fallo") {
-                        continue;
-                    }
-                    let (desde_f, codigo, id, detalle) = (p.next(), p.next(), p.next(), p.next());
-                    if let (Some(desde_f), Some(codigo), Some(id), Some(detalle)) =
-                        (desde_f, codigo, id, detalle)
-                    {
-                        if let (Ok(desde_f), Some(motivo)) =
-                            (desde_f.parse::<f64>(), MotivoFallo::desde_codigo(codigo))
-                        {
-                            fallos.insert(
-                                id.to_string(),
-                                FalloPedido {
-                                    desde: desde_f,
-                                    motivo,
-                                    texto: detalle.to_string(),
-                                },
-                            );
-                        }
-                    }
-                }
-                return Some(EpisodioQuieto {
-                    desde,
-                    avisado: avisado == "1",
-                    firma: firma.to_string(),
-                    fallos,
-                });
+            if let (Ok(desde_f), Some(motivo)) =
+                (desde_f.parse::<f64>(), MotivoFallo::desde_codigo(codigo))
+            {
+                fallos.insert(
+                    id.to_string(),
+                    FalloPedido {
+                        desde: desde_f,
+                        motivo,
+                        texto: detalle.to_string(),
+                    },
+                );
             }
         }
     }
-    let mut partes = limpio.splitn(3, '\t');
-    if let (Some(desde), Some(avisado), Some(firma)) = (partes.next(), partes.next(), partes.next())
-    {
-        if let Ok(desde) = desde.parse::<f64>() {
-            return Some(EpisodioQuieto {
-                desde,
-                avisado: avisado == "1",
-                firma: firma.to_string(),
-                fallos: std::collections::BTreeMap::new(),
-            });
-        }
-    }
-    let desde = std::fs::metadata(&ruta)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0.0, |d| d.as_secs_f64());
     Some(EpisodioQuieto {
         desde,
-        avisado: false,
-        firma: limpio.trim().to_string(),
-        fallos: std::collections::BTreeMap::new(),
+        avisado,
+        firma,
+        fallos,
     })
 }
 
@@ -357,8 +327,8 @@ pub fn cola_quieta_en(root: &Path, omitidos: &[Omitido], ahora: f64) -> Option<S
         .join("; ");
     match episodio_quieto(root) {
         Some(mut ep) if ep.firma == firma => {
-            // Same signature: no new log line. A legacy episode may
-            // still lack the failure accounts this note carries.
+            // Same signature: no new log line, though the note may carry
+            // failure accounts the episode still lacks.
             let antes = ep.fallos.clone();
             registrar_fallos(&mut ep, omitidos, ahora);
             if ep.fallos != antes {
@@ -455,6 +425,25 @@ mod pruebas {
         assert_eq!(ep.desde, 2_000.0);
         assert!(!ep.avisado, "the new episode may notice again");
         assert!(ep.fallos.is_empty(), "a launch closes every account");
+    }
+
+    #[test]
+    fn a_quiet_queue_file_of_another_format_restarts_the_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(qdir(root)).unwrap();
+        let omitidos = vec![Omitido::new("P0", "predecesor abierto")];
+        for viejo in [
+            "1000\t1\tP0: predecesor abierto",
+            "P0: predecesor abierto",
+            "",
+        ] {
+            std::fs::write(qdir(root).join(COLA_QUIETA_ESTADO), viejo).unwrap();
+            assert!(cola_quieta_en(root, &omitidos, 2_000.0).is_some());
+            let ep = episodio_quieto(root).expect("a new episode");
+            assert_eq!(ep.desde, 2_000.0, "{viejo:?}");
+            assert!(!ep.avisado, "{viejo:?}");
+        }
     }
 
     #[test]

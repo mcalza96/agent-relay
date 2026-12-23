@@ -140,12 +140,6 @@ pub fn drain(t: &mut impl Tick, vista: &mut BTreeSet<String>, renew: &mut dyn Fn
     }
 }
 
-/// `try_launch_one`; `vista` keeps the harnesses already logged as
-/// exhausted in this loop (one line per tick and harness).
-pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
-    uno_excluding(t, vista, &BTreeSet::new())
-}
-
 /// What the pre-quota walk decided for one queued order: its
 /// exhausted-harness skip (with its note text) and its wait, resolved once
 /// per tick before the quota is asked. `harness` is the name the
@@ -195,9 +189,11 @@ fn previo(
     previo
 }
 
-/// `uno` skipping the requests in `exclude` (already attempted in this
-/// pass): a skipped one leaves no notice behind.
-fn uno_excluding(
+/// One launch attempt over the queue. `vista` keeps the harnesses already
+/// logged as exhausted in this loop (one line per tick and harness);
+/// `exclude` holds the requests already attempted in this pass: a skipped
+/// one leaves no notice behind.
+pub fn uno_excluding(
     t: &mut impl Tick,
     vista: &mut BTreeSet<String>,
     exclude: &BTreeSet<String>,
