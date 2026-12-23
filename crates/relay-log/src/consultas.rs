@@ -377,6 +377,21 @@ pub fn ultimo_evento(
     }
 }
 
+/// Start stamp (`ts`) of the order's current attempt: the newest
+/// `Lanzado`/`Reintentado` (queued) or `Arrancado` (session opened)
+/// event. A correction reuses the same order id, so the first attempt's
+/// stamps must not stand in for the attempt in course
+/// (DEV-CAIDO-EN-CORRECCION).
+pub fn ultimo_inicio_intento(base: &Connection, pedido: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT ts FROM eventos WHERE pedido = ?1 \
+             AND tipo IN ('Lanzado', 'Reintentado', 'Arrancado') ORDER BY id DESC LIMIT 1",
+        )
+        .ok()?;
+    consulta.query_row([pedido], |fila| fila.get(0)).ok()
+}
+
 /// Event families that never move an order: mailbox traffic and notice
 /// bookkeeping (`mensaje.*`, `aviso.*`). The motor's event wake ignores
 /// them (MOTOR-SIN-PASADA T1): about four of every five rows are these.

@@ -163,6 +163,40 @@ fn write_gate(gestion: &Path, rows: &[Value]) {
     std::fs::write(dir.join("gate-cola.jsonl"), text).unwrap();
 }
 
+/// RFC 3339 UTC stamp of an epoch instant, for seeding `eventos.ts`.
+fn iso_de(epoch: f64) -> String {
+    let total = epoch as i64;
+    let days = total.div_euclid(86_400);
+    let rest = total.rem_euclid(86_400);
+    let (year, month, day) = relay_core::tiempo::civil_desde_dias(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60,
+    )
+}
+
+/// Seed attempt-start events (`Lanzado`/`Reintentado`/`Arrancado`) of a
+/// pedido in the mailbox base, oldest first.
+fn seed_attempt_starts(inbox: &Path, id: &str, stamps: &[(f64, &str, &str)]) {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
+    for (n, (epoch, tipo, intento)) in stamps.iter().enumerate() {
+        base.execute(
+            "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen) \
+             VALUES(?1, ?2, ?3, '{}', 'test-stuck', ?4, ?5)",
+            rusqlite::params![
+                id,
+                intento,
+                tipo,
+                iso_de(*epoch),
+                format!("test-stuck/{id}/{n}")
+            ],
+        )
+        .unwrap();
+    }
+}
+
 /// An old `encolado` receipt waits legitimately while its queue file sustains
 /// it (quota, dependency): every live suffix keeps it. With no queue file —
 /// or only a discarded one — behind it, age alone lets it go.
@@ -1311,6 +1345,271 @@ fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
         "a red delivery awaits rework, it is not a dead dev"
     );
     assert!(stuck::decide(&input(false, None), &old).is_some());
+}
+
+/// DEV-CAIDO-EN-CORRECCION point 1: a correction reuses the pedido id,
+/// so a gate verdict queued by the previous attempt (green or red) does
+/// not keep the dev of the attempt in course: dead and past the grace,
+/// the rework `lanzado` goes `Caido`.
+#[test]
+fn a_dead_rework_lanzado_with_only_a_previous_attempts_gate_goes_caido() {
+    for estado in ["ok", "rojo"] {
+        let (_dir, inbox) = mailbox();
+        let first = NOW - 7200.0;
+        let second = NOW - 1800.0;
+        seed_attempt_starts(
+            &inbox,
+            "r1",
+            &[
+                (first, "Lanzado", "I-1"),
+                (first + 300.0, "Arrancado", "I-1"),
+                (second - 120.0, "Reintentado", "I-2"),
+                (second, "Arrancado", "I-2"),
+            ],
+        );
+        write_gate(
+            inbox.parent().unwrap(),
+            &[
+                json!({"id": "G-1", "seq": 1, "tipo": "entrega", "estado": estado,
+                     "ticket": "T-9", "request_id": "r1",
+                     "encolado_ts": first + 600.0}),
+            ],
+        );
+        let (_, effects) = run_in(
+            FakeWorld::default(),
+            one("r1", receipt("r1", "lanzado", NOW - first)),
+            vec![("r1".into(), entry("r1", "T-9", json!({"ts": first})))],
+            NOW,
+            Effects::default(),
+            &inbox,
+        );
+        assert_eq!(
+            effects.receipts["r1"]["status"],
+            stuck::CAIDO_STATUS,
+            "{estado}"
+        );
+        assert!(
+            effects.receipts["r1"]["motivo"]
+                .as_str()
+                .unwrap()
+                .starts_with("atascado: lanzado"),
+            "{estado}"
+        );
+    }
+}
+
+/// DEV-CAIDO-EN-CORRECCION point 2: the stuck clock of a rework counts
+/// from the last attempt's start (its `Arrancado` event), not from the
+/// first launch stamps the entry and receipt still carry.
+#[test]
+fn the_stuck_clock_of_a_rework_counts_from_its_last_attempt_start() {
+    let (_dir, inbox) = mailbox();
+    let first = NOW - 7200.0;
+    let second = NOW - 300.0;
+    seed_attempt_starts(
+        &inbox,
+        "r1",
+        &[
+            (first, "Lanzado", "I-1"),
+            (first + 300.0, "Arrancado", "I-1"),
+            (second - 120.0, "Reintentado", "I-2"),
+            (second, "Arrancado", "I-2"),
+        ],
+    );
+    let (_, effects) = run_in(
+        FakeWorld::default(),
+        one("r1", receipt("r1", "lanzado", NOW - first)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": first})))],
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
+}
+
+/// DEV-CAIDO-EN-CORRECCION point 1, positive side: a green gate queued
+/// inside the attempt in course still owns its `lanzado`, even after
+/// the dev session ended.
+#[test]
+fn a_lanzado_with_a_green_gate_queued_inside_the_current_attempt_keeps_its_receipt() {
+    let (_dir, inbox) = mailbox();
+    let first = NOW - 7200.0;
+    let second = NOW - 1800.0;
+    seed_attempt_starts(
+        &inbox,
+        "r1",
+        &[
+            (first, "Lanzado", "I-1"),
+            (first + 300.0, "Arrancado", "I-1"),
+            (second - 120.0, "Reintentado", "I-2"),
+            (second, "Arrancado", "I-2"),
+        ],
+    );
+    write_gate(
+        inbox.parent().unwrap(),
+        &[
+            json!({"id": "G-2", "seq": 2, "tipo": "entrega", "estado": "ok",
+                 "ticket": "T-9", "request_id": "r1",
+                 "encolado_ts": second + 300.0}),
+        ],
+    );
+    let (_, effects) = run_in(
+        FakeWorld::default(),
+        one("r1", receipt("r1", "lanzado", NOW - first)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": first})))],
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
+}
+
+/// DEV-CAIDO-EN-CORRECCION point 3: when the gate row carries no
+/// enqueue time, or the attempt start cannot be known at all, the
+/// pedido is conserved, as before.
+#[test]
+fn a_lanzado_with_an_unknown_attempt_or_gate_enqueue_time_keeps_its_receipt() {
+    // Known attempt start (events), gate row with no `encolado_ts`.
+    let (_dir, inbox) = mailbox();
+    let first = NOW - 7200.0;
+    let second = NOW - 1800.0;
+    seed_attempt_starts(
+        &inbox,
+        "r1",
+        &[
+            (first, "Lanzado", "I-1"),
+            (first + 300.0, "Arrancado", "I-1"),
+            (second - 120.0, "Reintentado", "I-2"),
+            (second, "Arrancado", "I-2"),
+        ],
+    );
+    write_gate(
+        inbox.parent().unwrap(),
+        &[
+            json!({"id": "G-1", "seq": 1, "tipo": "entrega", "estado": "ok",
+                 "ticket": "T-9", "request_id": "r1"}),
+        ],
+    );
+    let (_, effects) = run_in(
+        FakeWorld::default(),
+        one("r1", receipt("r1", "lanzado", NOW - first)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": first})))],
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
+
+    // No attempt stamp anywhere: no events, no receipt/entry stamps,
+    // no receipt file and no base row.
+    let (_dir, inbox) = mailbox();
+    write_gate(
+        inbox.parent().unwrap(),
+        &[
+            json!({"id": "G-1", "seq": 1, "tipo": "entrega", "estado": "ok",
+                 "ticket": "T-9", "request_id": "r1",
+                 "encolado_ts": NOW - 7200.0}),
+        ],
+    );
+    let receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                         "status": "lanzado"});
+    let entry = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                       "branch": "dev/r1", "base": "abc"});
+    let (_, effects) = run_in(
+        FakeWorld::default(),
+        one("r1", receipt),
+        vec![("r1".into(), entry)],
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
+}
+
+/// DEV-CAIDO-EN-CORRECCION point 4: an `en_gate` keeps counting every
+/// gate row, as before, however old and whichever attempt queued it.
+#[test]
+fn an_en_gate_keeps_counting_a_previous_attempts_green_gate() {
+    let (_dir, inbox) = mailbox();
+    let first = NOW - 40_000.0;
+    let second = NOW - 30_000.0;
+    seed_attempt_starts(
+        &inbox,
+        "r1",
+        &[
+            (first, "Lanzado", "I-1"),
+            (first + 300.0, "Arrancado", "I-1"),
+            (second - 120.0, "Reintentado", "I-2"),
+            (second, "Arrancado", "I-2"),
+        ],
+    );
+    write_gate(
+        inbox.parent().unwrap(),
+        &[
+            json!({"id": "G-1", "seq": 1, "tipo": "entrega", "estado": "ok",
+                 "ticket": "T-9", "request_id": "r1",
+                 "encolado_ts": first + 600.0}),
+        ],
+    );
+    let (_, effects) = run_in(
+        FakeWorld::default(),
+        one("r1", receipt("r1", "en_gate", NOW - first)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": first})))],
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "en_gate");
+    assert!(effects.notices.is_empty());
+}
+
+/// The pure cutoff: only rows queued since the attempt start count;
+/// an unknown enqueue time still counts, and no cutoff changes
+/// nothing.
+#[test]
+fn gate_verdict_desde_only_counts_rows_queued_since_the_attempt_start() {
+    use relay_gate::cola::Entrada;
+    fn row(seq: u64, estado: &str, encolado_ts: f64) -> Entrada {
+        serde_json::from_value(
+            json!({"id": format!("G-{seq}"), "seq": seq, "tipo": "entrega",
+            "estado": estado, "ticket": "T-9", "request_id": "r1",
+            "encolado_ts": encolado_ts}),
+        )
+        .unwrap()
+    }
+    let green = Some(stuck::GateVerdict::Green);
+    let red = Some(stuck::GateVerdict::Red);
+    assert_eq!(
+        stuck::gate_verdict_desde(&[row(1, "ok", 100.0)], "r1", Some(200.0)),
+        None
+    );
+    assert_eq!(
+        stuck::gate_verdict_desde(&[row(1, "ok", 200.0)], "r1", Some(200.0)),
+        green,
+        "queued exactly since the attempt started counts"
+    );
+    assert_eq!(
+        stuck::gate_verdict_desde(
+            &[row(1, "ok", 100.0), row(2, "rojo", 300.0)],
+            "r1",
+            Some(200.0)
+        ),
+        red
+    );
+    assert_eq!(
+        stuck::gate_verdict_desde(&[row(1, "rojo", 0.0)], "r1", Some(200.0)),
+        red,
+        "no known enqueue time conserves the verdict"
+    );
+    assert_eq!(
+        stuck::gate_verdict_desde(&[row(1, "ok", 100.0)], "r1", None),
+        green
+    );
+    assert_eq!(stuck::gate_verdict(&[row(1, "ok", 100.0)], "r1"), green);
 }
 
 /// VIGIA-SIN-FALSO-CAIDO: a `lanzado` with a dead session but recent signs
