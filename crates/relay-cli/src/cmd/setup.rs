@@ -453,8 +453,10 @@ fn correr_git(proyecto: &Path, args: &[&str]) -> Result<std::process::Output, St
 }
 
 /// Verdict of the committed-config probe: every file `relay setup`
-/// leaves versioned (the config plus the generated tree) tracked, in
-/// HEAD and clean — or which ones are not, or the git error that kept
+/// leaves versioned (the config, the generated tree and the canonical
+/// entries the launcher demands — see [`archivos_versionados`])
+/// tracked, in HEAD, clean and with that same content in
+/// `origin/main` — or which ones are not, or the git error that kept
 /// the probe from deciding (a warning, never a silent `ready`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CommitConfig {
@@ -463,12 +465,25 @@ enum CommitConfig {
     ErrorGit(String),
 }
 
+/// The remote main ref the launcher validates (`origin/main`): a file
+/// committed only locally is not yet one a ticket can start from.
+const ORIGEN_MAIN: &str = "refs/remotes/origin/main";
+
 /// The versioned files the `config-committed` row guards, in `add`
-/// order: the project config and every generated file.
-fn archivos_versionados() -> Vec<String> {
+/// order: the project config, every generated file, and then every
+/// file the launcher demands committed (`relay_dist::canonicas::
+/// archivos_exigidos` — the one list the launcher's own base check
+/// decides from, so this row covers at least what the first ticket
+/// will be refused for). Duplicates keep their first place.
+fn archivos_versionados(adapters: &Path) -> Vec<String> {
     let mut rutas = vec![".agent-relay/proyecto.toml".to_string()];
     for nombre in relay_gate::arbol_generado::ARCHIVOS_GENERADOS {
         rutas.push(format!(".agent-relay/{nombre}"));
+    }
+    for rel in relay_dist::canonicas::archivos_exigidos(adapters) {
+        if !rutas.contains(&rel) {
+            rutas.push(rel);
+        }
     }
     rutas
 }
@@ -483,14 +498,28 @@ fn primera_linea(salida: &std::process::Output) -> String {
         .to_string()
 }
 
-/// Probes each versioned file with `git ls-files` + `git status`. An
+/// Blob of `rel` at `ref` (`git rev-parse ref:rel`), trimmed; `None`
+/// when the ref or the path in it cannot be read.
+fn blob_en(proyecto: &Path, referencia: &str, rel: &str) -> Option<String> {
+    let objetivo = format!("{referencia}:{rel}");
+    let salida = correr_git(proyecto, &["rev-parse", &objetivo]).ok()?;
+    salida
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&salida.stdout).trim().to_string())
+}
+
+/// Probes each versioned file with `git ls-files` + `git status`, and
+/// each file that passes with its blob in `origin/main` against HEAD:
+/// committed-but-not-pushed is still `Faltan`, naming the file. An
 /// untracked file (exit 1, pathspec) or pending changes are `Faltan`
 /// naming the file; a git that cannot run or fails otherwise is
 /// `ErrorGit` carrying its message.
-fn verificar_commit_config(proyecto: &Path) -> CommitConfig {
+fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig {
     let mut faltan: Vec<String> = Vec::new();
-    for rel in archivos_versionados() {
-        let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", &rel]) {
+    let mut limpios: Vec<&String> = Vec::new();
+    for rel in archivos {
+        let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", rel]) {
             Ok(s) => s,
             Err(e) => {
                 return CommitConfig::ErrorGit(format!(
@@ -515,7 +544,7 @@ fn verificar_commit_config(proyecto: &Path) -> CommitConfig {
             faltan.push(format!("{rel} (not tracked by git)"));
             continue;
         }
-        let estado = match correr_git(proyecto, &["status", "--porcelain", "--", &rel]) {
+        let estado = match correr_git(proyecto, &["status", "--porcelain", "--", rel]) {
             Ok(s) => s,
             Err(e) => {
                 return CommitConfig::ErrorGit(format!(
@@ -536,6 +565,30 @@ fn verificar_commit_config(proyecto: &Path) -> CommitConfig {
         }
         if !String::from_utf8_lossy(&estado.stdout).trim().is_empty() {
             faltan.push(format!("{rel} (has uncommitted changes)"));
+        } else {
+            limpios.push(rel);
+        }
+    }
+    // The launcher validates origin/main, so a file only in local HEAD
+    // does not count yet: its blob there must equal HEAD's. A missing
+    // origin/main ref (never pushed or fetched) leaves every clean
+    // file pending by name.
+    if !limpios.is_empty() {
+        let sha_main = format!("{ORIGEN_MAIN}^{{commit}}");
+        let hay_origen_main = correr_git(proyecto, &["rev-parse", "--verify", &sha_main])
+            .is_ok_and(|s| s.status.success());
+        if hay_origen_main {
+            for rel in limpios {
+                let en_local = blob_en(proyecto, "HEAD", rel);
+                let en_origen = blob_en(proyecto, &sha_main, rel);
+                if en_local.is_none() || en_local != en_origen {
+                    faltan.push(format!("{rel} (not in origin/main)"));
+                }
+            }
+        } else {
+            for rel in limpios {
+                faltan.push(format!("{rel} (not in origin/main)"));
+            }
         }
     }
     if faltan.is_empty() {
@@ -580,6 +633,11 @@ struct LecturaMaquina {
     ram_gb: Option<f64>,
     motor: LecturaMotor,
     arreglo_motor: String,
+    /// No systemd user session on this machine (`systemctl --user`
+    /// cannot reach the user manager): the motor row names that lack
+    /// and a way out that works there instead of the install command.
+    sin_systemd_usuario: bool,
+    arreglo_motor_sin_systemd: String,
 }
 
 /// A motor pass counts as recent within this age (epoch seconds): the
@@ -601,6 +659,9 @@ struct LecturaCheck {
     generado: Result<(), String>,
     install: Result<super::dist::ChequeoInstall, String>,
     config_commit: CommitConfig,
+    /// The files `config_commit` probed ([`archivos_versionados`]):
+    /// the `config-committed` fix adds exactly these.
+    archivos_versionados: Vec<String>,
     registro: Result<Vec<(String, String)>, String>,
     registro_ruta: PathBuf,
     gestion: Result<PathBuf, String>,
@@ -694,6 +755,62 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
     }
 }
 
+/// The way out on a machine with no systemd user session: the motor
+/// loop itself, in the foreground in a terminal that stays open
+/// (tmux/nohup), attends the registered projects while it runs —
+/// unlike the service-install command, which needs the user manager
+/// that is not there.
+fn arreglo_motor_sin_sesion(casa: &Path, opciones: &Opciones) -> String {
+    if opciones.casa.is_some() {
+        format!(
+            "run the motor loop in the foreground in a terminal that stays open \
+             (for example under tmux or nohup): `relay motor --casa {}`",
+            casa.display()
+        )
+    } else {
+        "run the motor loop in the foreground in a terminal that stays open \
+         (for example under tmux or nohup): `relay motor`"
+            .to_string()
+    }
+}
+
+/// The pending `motor` row for a healthy motor whose project is not
+/// switched on (`motor != true`): names `proyecto.toml` and the
+/// `motor = true` line, actor `agent`. `contexto` is how the healthy
+/// motor is described in `observado` — the installed service on the
+/// normal branch, the foreground loop without systemd — so the
+/// no-systemd row never claims a service that cannot exist there.
+fn fila_motor_sin_interruptor(
+    motor_proyecto: Option<bool>,
+    proyecto: &Path,
+    contexto: &str,
+) -> FilaCheck {
+    let ruta = proyecto.join(".agent-relay/proyecto.toml");
+    let (observado, arreglo) = match motor_proyecto {
+        Some(false) => (
+            format!(
+                "{contexto}; `motor = false` in {} switches this project off in the motor",
+                ruta.display()
+            ),
+            format!(
+                "set `motor = true` in {} (replace `motor = false`), then re-run `relay setup --check`",
+                ruta.display()
+            ),
+        ),
+        _ => (
+            format!(
+                "{contexto}; `motor = true` is missing in {}: the motor will not attend this project",
+                ruta.display()
+            ),
+            format!(
+                "add `motor = true` to {}, then re-run `relay setup --check`",
+                ruta.display()
+            ),
+        ),
+    };
+    fila("motor", EstadoCheck::Pending, observado, arreglo, "agent")
+}
+
 /// The `motor` row: service installed, running and with a recent
 /// pass, and the project itself switched on (`motor = true` in its
 /// `proyecto.toml`; without it the motor never attends the project,
@@ -701,9 +818,47 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
 /// first, with the exact command that fixes it (`relay motor
 /// instalar`, the same command `relay setup` runs); only a healthy
 /// service can fall to the project's missing switch, named with the
-/// file and the line.
+/// file and the line. With no systemd user session there is no
+/// service to be healthy: a recent pass (the same threshold as the
+/// normal row) with `motor = true` counts as ready — the foreground
+/// loop in [`arreglo_motor_sin_sesion`] is the motor on such a
+/// machine — and with a recent pass but `motor != true` it falls to
+/// the same missing-switch breakdown as the normal row; anything
+/// else stays pending naming that lack.
 fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path) -> FilaCheck {
     let motor = &m.motor;
+    if m.sin_systemd_usuario {
+        if let Some(ts) = motor.ultimo_paso_epoch {
+            if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S {
+                if motor_proyecto == Some(true) {
+                    let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
+                    return fila_ready(
+                        "motor",
+                        format!(
+                            "motor loop running in the foreground (no user systemd \
+                             session on this machine); last pass {edad_min} min ago"
+                        ),
+                    );
+                }
+                return fila_motor_sin_interruptor(
+                    motor_proyecto,
+                    proyecto,
+                    "motor loop running in the foreground (no user systemd \
+                     session on this machine)",
+                );
+            }
+        }
+        return fila(
+            "motor",
+            EstadoCheck::Pending,
+            "no user systemd session on this machine (sin systemd de usuario): \
+             `systemctl --user` cannot reach the user manager, so the motor \
+             service cannot be installed or run here"
+                .to_string(),
+            m.arreglo_motor_sin_systemd.clone(),
+            "human",
+        );
+    }
     if !motor.instalado {
         return fila(
             "motor",
@@ -725,30 +880,11 @@ fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path)
     match motor.ultimo_paso_epoch {
         Some(ts) if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S => {
             if motor_proyecto != Some(true) {
-                let ruta = proyecto.join(".agent-relay/proyecto.toml");
-                let (observado, arreglo) = match motor_proyecto {
-                    Some(false) => (
-                        format!(
-                            "motor service installed and running; `motor = false` in {} switches this project off in the motor",
-                            ruta.display()
-                        ),
-                        format!(
-                            "set `motor = true` in {} (replace `motor = false`), then re-run `relay setup --check`",
-                            ruta.display()
-                        ),
-                    ),
-                    _ => (
-                        format!(
-                            "motor service installed and running; `motor = true` is missing in {}: the motor will not attend this project",
-                            ruta.display()
-                        ),
-                        format!(
-                            "add `motor = true` to {}, then re-run `relay setup --check`",
-                            ruta.display()
-                        ),
-                    ),
-                };
-                return fila("motor", EstadoCheck::Pending, observado, arreglo, "agent");
+                return fila_motor_sin_interruptor(
+                    motor_proyecto,
+                    proyecto,
+                    "motor service installed and running",
+                );
             }
             let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
             fila_ready(
@@ -1084,19 +1220,32 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     let fila_commit = match &lectura.config_commit {
         CommitConfig::Limpio => fila_ready(
             "config-committed",
-            ".agent-relay/proyecto.toml, README.md, ORG.md and FLUJO.md are tracked, in HEAD and clean"
+            "the config, the generated files and the canonical entries the launcher \
+             demands are tracked, in HEAD and clean and in origin/main"
                 .to_string(),
         ),
-        CommitConfig::Faltan(faltan) => fila(
-            "config-committed",
-            EstadoCheck::Pending,
-            format!("not committed cleanly: {}", faltan.join(", ")),
-            format!(
-                "in {proyecto}: `git add {} && git commit -m \"relay setup: commit project config\"`",
-                archivos_versionados().join(" ")
-            ),
-            "agent",
-        ),
+        CommitConfig::Faltan(faltan) => {
+            // The fix must work as written: when everything pending is
+            // already committed and only the push is missing, an
+            // add/commit prefix fails with nothing to commit and the
+            // push never runs — so then the fix is the push alone.
+            let arreglo = if faltan.iter().all(|f| f.ends_with("(not in origin/main)")) {
+                format!("in {proyecto}: `git push origin main`")
+            } else {
+                format!(
+                    "in {proyecto}: `git add {} && git commit -m \"relay setup: commit \
+                     project config\" && git push origin main`",
+                    lectura.archivos_versionados.join(" ")
+                )
+            };
+            fila(
+                "config-committed",
+                EstadoCheck::Pending,
+                format!("not committed cleanly: {}", faltan.join(", ")),
+                arreglo,
+                "agent",
+            )
+        }
         CommitConfig::ErrorGit(error) => fila(
             "config-committed",
             EstadoCheck::Warning,
@@ -1473,6 +1622,8 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
             ahora_epoch: relay_core::entorno::epoch_now(),
         },
         arreglo_motor,
+        sin_systemd_usuario: relay_engine_base::instalacion::sin_sesion_systemd_usuario(),
+        arreglo_motor_sin_systemd: arreglo_motor_sin_sesion(casa, opciones),
     }
 }
 
@@ -1513,6 +1664,7 @@ fn filas_de_check(
         Err(error) => Err(error.clone()),
     };
     let casa = casa_maquina(opciones, sistema);
+    let archivos_versionados = archivos_versionados(&dir_adapters(opciones, proyecto));
     let registro_ruta = casa.join("proyectos.toml");
     let registro = relay_config::leer_registro(&registro_ruta).map(|r| {
         r.proyecto
@@ -1533,7 +1685,8 @@ fn filas_de_check(
             opciones.gestion.clone(),
             opciones.adapters_dir.clone(),
         ),
-        config_commit: verificar_commit_config(proyecto),
+        config_commit: verificar_commit_config(proyecto, &archivos_versionados),
+        archivos_versionados,
         registro: registro.map_err(|e| e.to_string()),
         registro_ruta,
         gestion,
@@ -3009,11 +3162,23 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     }
     let codigo = super::motor::run(&motor_args);
     if codigo != 0 {
-        return paso_fallido(
-            "motor instalar",
-            codigo,
-            "run `relay motor instalar` and fix what it names, then re-run `relay setup`",
-        );
+        if relay_engine_base::instalacion::sin_sesion_systemd_usuario() {
+            // No user systemd session here: repeating the install
+            // command would fail the same way. Say so and name the
+            // way out that works; the closing check rows below name
+            // the motor row pending with that same fix.
+            eprintln!(
+                "relay setup: step `motor instalar` failed (exit {codigo}): no user \
+                 systemd session on this machine (sin systemd de usuario); fix: {}",
+                arreglo_motor_sin_sesion(&casa, &opciones)
+            );
+        } else {
+            return paso_fallido(
+                "motor instalar",
+                codigo,
+                "run `relay motor instalar` and fix what it names, then re-run `relay setup`",
+            );
+        }
     }
     if let Err(codigo) = alta_po(&proyecto, sistema, &soportados) {
         return codigo;
@@ -3039,6 +3204,24 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     }
     if let Some(mensaje) = &rechazo_verificar {
         return paso_fallido("verificar", 1, &primer_arreglo_verificar(mensaje));
+    }
+    // The closing verdict comes from the same `--check` rows: with
+    // any row pending this run is not finished — it names every
+    // pending row with its fix and exits non-zero, never `ready`.
+    // Only a clean board (warnings allowed) earns the ready line.
+    let filas_cierre = filas_de_check(&opciones, &proyecto, sistema, &soportados, &lectura);
+    if let Some(primero) = primer_pendiente(&filas_cierre) {
+        for fila in filas_cierre
+            .iter()
+            .filter(|f| f.estado == EstadoCheck::Pending)
+        {
+            eprintln!(
+                "[pending] {}: {}; fix: {}; actor: {}",
+                fila.id, fila.observado, fila.arreglo, fila.actor
+            );
+        }
+        eprintln!("relay setup: first fix: {}", primero.arreglo);
+        return 1;
     }
     let mut siguiente = "relay setup: ready. Next step: open your agent session in the \
          project and run `relay registrar --rol po` if setup did not register it above."
@@ -3119,6 +3302,7 @@ mod pruebas {
                 ),
             }),
             config_commit: CommitConfig::Limpio,
+            archivos_versionados: archivos_versionados(proyecto),
             registro: Ok(vec![(
                 proyecto.to_string_lossy().into_owned(),
                 gestion.to_string_lossy().into_owned(),
@@ -3147,6 +3331,9 @@ mod pruebas {
                     ahora_epoch: 1_700_000_000.0,
                 },
                 arreglo_motor: "run `relay motor instalar`".to_string(),
+                sin_systemd_usuario: false,
+                arreglo_motor_sin_systemd: "run the motor loop in the foreground: `relay motor`"
+                    .to_string(),
             },
         }
     }
@@ -3370,7 +3557,8 @@ mod pruebas {
         assert!(fila.observado.contains(".agent-relay/ORG.md"), "{fila:?}");
         assert!(
             fila.arreglo.contains("git add .agent-relay/proyecto.toml")
-                && fila.arreglo.contains(".agent-relay/ORG.md"),
+                && fila.arreglo.contains(".agent-relay/ORG.md")
+                && fila.arreglo.contains("git push origin main"),
             "{fila:?}"
         );
         assert!(
@@ -3411,7 +3599,7 @@ mod pruebas {
     #[test]
     fn verificar_commit_config_sin_repo_es_error_git() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let veredicto = verificar_commit_config(dir.path());
+        let veredicto = verificar_commit_config(dir.path(), &archivos_versionados(dir.path()));
         assert!(
             matches!(veredicto, CommitConfig::ErrorGit(_)),
             "{veredicto:?}"
@@ -3600,6 +3788,132 @@ mod pruebas {
             fila.observado.contains("no pass has been recorded"),
             "{fila:?}"
         );
+    }
+
+    /// SETUP-LISTA-COMPLETA 3: with no systemd user session the motor
+    /// row says so in those words and its fix names the foreground
+    /// loop instead of repeating the install command that cannot work.
+    #[test]
+    fn check_motor_sin_systemd_usuario_lo_dice_y_no_repite_instalar() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.sin_systemd_usuario = true;
+        lectura.maquina.motor.instalado = false;
+        lectura.maquina.motor.encendido = false;
+        // No pass recorded yet: the foreground loop the fix names
+        // has not run, so the row stays pending.
+        lectura.maquina.motor.ultimo_paso_epoch = None;
+        lectura.maquina.arreglo_motor_sin_systemd =
+            "run the motor loop in the foreground in a terminal that stays open \
+             (for example under tmux or nohup): `relay motor`"
+                .to_string();
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(
+            fila.observado.contains("no user systemd")
+                && fila.observado.contains("sin systemd de usuario"),
+            "{fila:?}"
+        );
+        assert!(!fila.arreglo.contains("instalar"), "{fila:?}");
+        assert!(fila.arreglo.contains("`relay motor`"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 1);
+
+        // Ronda 1: with a recent pass (the fixture's, 60 s ago —
+        // inside the normal row's threshold) and `motor = true` in
+        // the project, the same no-systemd machine is ready: the
+        // foreground loop is running, service or not.
+        let mut con_pasada = lectura_check_completa(dir.path());
+        con_pasada.maquina.sin_systemd_usuario = true;
+        con_pasada.maquina.motor.instalado = false;
+        con_pasada.maquina.motor.encendido = false;
+        let filas = filas_check(&con_pasada);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+        assert!(
+            fila.observado.contains("foreground") && fila.observado.contains("last pass"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0);
+    }
+
+    /// Ronda 4: no systemd user session, recent pass (the fixture's,
+    /// 60 s ago) but `motor = false` in the project: the loop is
+    /// already running, so the fix must name the missing switch —
+    /// same breakdown as the normal row — not the foreground loop,
+    /// and `observado` must not claim an installed service.
+    #[test]
+    fn check_motor_sin_systemd_pasada_reciente_y_motor_false_es_pending_sin_interruptor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.sin_systemd_usuario = true;
+        lectura.maquina.motor.instalado = false;
+        lectura.maquina.motor.encendido = false;
+        lectura.config.motor = Some(false);
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert_eq!(fila.actor, "agent", "{fila:?}");
+        assert!(fila.observado.contains("foreground"), "{fila:?}");
+        assert!(
+            fila.observado.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.observado.contains("motor = false"), "{fila:?}");
+        assert!(
+            !fila.observado.contains("service installed")
+                && !fila.observado.contains("installed and running"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.arreglo.contains("motor = true"), "{fila:?}");
+        assert!(
+            !fila.arreglo.contains("`relay motor`") && !fila.arreglo.contains("instalar"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
+    }
+
+    /// Ronda 4: same as above with the `motor` key absent (`None`).
+    #[test]
+    fn check_motor_sin_systemd_pasada_reciente_y_sin_clave_motor_es_pending_sin_interruptor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.sin_systemd_usuario = true;
+        lectura.maquina.motor.instalado = false;
+        lectura.maquina.motor.encendido = false;
+        lectura.config.motor = None;
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert_eq!(fila.actor, "agent", "{fila:?}");
+        assert!(fila.observado.contains("foreground"), "{fila:?}");
+        assert!(
+            fila.observado.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.observado.contains("`motor = true` is missing"),
+            "{fila:?}"
+        );
+        assert!(
+            !fila.observado.contains("service installed")
+                && !fila.observado.contains("installed and running"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.arreglo.contains("motor = true"), "{fila:?}");
+        assert!(
+            !fila.arreglo.contains("`relay motor`") && !fila.arreglo.contains("instalar"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
     }
 
     /// SETUP-ENCIENDE-MOTOR point 2: with a healthy service the
