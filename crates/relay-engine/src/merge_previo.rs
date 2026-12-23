@@ -457,8 +457,8 @@ fn resolver_verificado(
         .is_ok()
     {
         con_ranura(|con_ranura| {
-            let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg_f);
-            let mut extra = cache;
+            let maquina = relay_gate::delivery::maquina(p.project, &cfg_f).ok()?;
+            let mut extra = maquina.env;
             if con_ranura {
                 extra.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
             }
@@ -472,7 +472,7 @@ fn resolver_verificado(
                 known_failures: None,
                 extra,
                 overlay: None,
-                state: relay_gate::tree::State::from_config(cfg_f.estado.as_ref()).ok()?,
+                state: maquina.state,
                 timeout_s: cfg_f.topes.gate_tope_s,
                 test_max_s: cfg_f.topes.pt_test_max_s,
                 failures_max: cfg_f.topes.pt_fallos_max,

@@ -51,6 +51,30 @@ pub fn config_del_arbol(
     Ok((config, format!("checkout {}", project.display())))
 }
 
+/// What the machine decides of a gate over `config`, the config of the judged
+/// tree: `project`'s `local.toml` applies here and nowhere earlier.
+pub struct Maquina {
+    /// `[resources]` environment of every phase.
+    pub env: BTreeMap<String, String>,
+    pub warnings: Vec<String>,
+    /// `[estado]` of the gate tree.
+    pub state: crate::tree::State,
+}
+
+/// The [`Maquina`] of one run: the single way every gate (delivery, merge,
+/// precheck, the dev's selection) resolves its environment. Phases, JUnit
+/// and caps keep coming from `config`.
+pub fn maquina(project: &Path, config: &ProyectoConfig) -> Result<Maquina, Error> {
+    let local = relay_config::local::con_local(config, project)
+        .map_err(|e| Error::Refused(e.to_string()))?;
+    let (env, warnings) = relay_config::proyecto::cache_env(&local);
+    Ok(Maquina {
+        env,
+        warnings,
+        state: crate::tree::State::from_config(local.estado.as_ref())?,
+    })
+}
+
 /// Gate-defining keys whose values differ between `main` and the judged
 /// tree: the gate commands, the JUnit and the gate thresholds.
 #[must_use]
@@ -1732,8 +1756,8 @@ pub fn deliver(
     let (steps, motivo_amplia) =
         crate::seleccion::expandir_entrega(steps, &config, git, &req.project, &extra)
             .map_err(Error::Refused)?;
-    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
-    extra.extend(cache_env);
+    let maquina = maquina(&req.project, &config)?;
+    extra.extend(maquina.env);
     if let Some(home) = req.home.as_ref() {
         extra.insert("HOME".to_string(), home.display().to_string());
     }
@@ -1747,7 +1771,7 @@ pub fn deliver(
         known_failures: config.fallos_conocidos.clone(),
         extra,
         overlay: None,
-        state: crate::tree::State::from_config(config.estado.as_ref())?,
+        state: maquina.state,
         timeout_s: config.topes.gate_tope_s,
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
@@ -1763,7 +1787,7 @@ pub fn deliver(
         warnings: warnings_run,
         seeded,
     } = crate::tree::run(&setup, git, true)?;
-    let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
+    let mut warnings: Vec<String> = maquina.warnings.into_iter().chain(warnings_run).collect();
     let elapsed_f64 = started.elapsed().as_secs_f64();
     let elapsed = elapsed_f64.round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
@@ -2376,8 +2400,8 @@ pub fn full(
             relay_core::texto::citar(&tip)
         )];
     }
-    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
-    let mut extra = cache_env;
+    let maquina = maquina(&req.project, &config)?;
+    let mut extra = maquina.env;
     // COLA-UNA-PUERTA: main moved outside the queue under an F that already
     // passed the full suite; the declared selection over `desde..F` covers
     // the PR and every outside commit, so the suite does not start over.
@@ -2449,7 +2473,7 @@ pub fn full(
         known_failures: config.fallos_conocidos.clone(),
         extra,
         overlay: None,
-        state: crate::tree::State::from_config(config.estado.as_ref())?,
+        state: maquina.state,
         timeout_s: config.topes.gate_tope_s,
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
@@ -2477,7 +2501,7 @@ pub fn full(
         let base = gate_base.clone().or(padre);
         inherit_red_phase(&setup, &mut run, summary.as_ref(), base.as_deref(), git)?
     };
-    let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
+    let warnings: Vec<String> = maquina.warnings.into_iter().chain(warnings_run).collect();
     for warning in &warnings {
         run.output
             .push_str(&format!("[politica-tests] {warning}\n"));

@@ -236,6 +236,8 @@ fn suma_alterada_no_toca_nada() {
     assert!(!tmp.path().join("agent-relay.nuevo").exists());
 }
 
+// `update` refuses on Windows before it downloads anything.
+#[cfg(unix)]
 #[test]
 fn paquete_cortado_deja_la_version_anterior() {
     let tmp = tempfile::tempdir().expect("tempdir");

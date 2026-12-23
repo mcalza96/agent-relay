@@ -25,6 +25,7 @@ mod full_repo;
 mod hash_paridad;
 mod humo_entradas;
 mod junit;
+mod local_env;
 mod paso;
 mod ranuras;
 mod ratchet;

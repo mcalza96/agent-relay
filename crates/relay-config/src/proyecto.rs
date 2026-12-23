@@ -1,8 +1,8 @@
 //! Config del proyecto (`.agent-relay/proyecto.toml`).
 //!
 //! Espejo de solo lectura de `scripts/core/config.py` + `receipt_contract`:
-//! el versionado manda y `local.toml` sigue; la excepción es
-//! `harness` y `modelo` de un rol, que los fija la máquina en `local.toml`.
+//! el versionado manda y `local.toml` sigue, salvo las claves de la máquina
+//! ([`crate::local::LOCAL_KEYS`]), que fija `local.toml`.
 //! `[project]` se aplana
 //! por archivo antes de fusionar. Un `.toml` desconocido en `.agent-relay/`
 //! es error explícito. Un campo desconocido es lo que separa los dos modos
@@ -30,6 +30,9 @@ use crate::Error;
 pub const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
 pub const RUTA_LOCAL: &str = ".agent-relay/local.toml";
 const TABLA_PROYECTO: &str = "project";
+
+/// A TOML table before it is a typed config.
+pub(crate) type Tabla = toml::map::Map<String, toml::Value>;
 
 /// Texto o lista (`gate`, `rojo` aceptan ambas, como Python).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -307,8 +310,11 @@ pub struct SeleccionCfg {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CacheResources {
-    /// Cache directory; a leading `~` expands to the home directory.
-    pub dir: String,
+    /// Cache directory; a leading `~` expands to the home directory. A
+    /// project may leave it to each machine's `local.toml`: without any the
+    /// cache fails open (no env, one warning).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
     /// Extra environment for every process of the project; `{dir}` expands
     /// to the cache directory.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -360,6 +366,25 @@ pub struct DevLimitsCfg {
     /// falls back) the launcher computes it from the machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<u64>,
+}
+
+/// `[gate_entorno]`: resource caps of the gate children on this machine.
+/// Only `local.toml` may carry it, and only with these variables.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GateEntornoCfg {
+    #[serde(
+        default,
+        rename = "CARGO_BUILD_JOBS",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub build_jobs: Option<String>,
+    #[serde(
+        default,
+        rename = "NEXTEST_TEST_THREADS",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub test_threads: Option<String>,
 }
 
 /// `[resources]`: project-declared resource locations: shared stores plus
@@ -872,6 +897,10 @@ pub struct ProyectoConfig {
     /// A non-string value fails the read closed (malformed table).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entorno_dev: BTreeMap<String, String>,
+    /// `[gate_entorno]` of this machine's `local.toml`: resource caps of the
+    /// gate children, over what the project declares for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_entorno: Option<GateEntornoCfg>,
     /// `[dev_limits]`: thread cap of every dev child; absent, the launcher
     /// computes it from the machine (DEV-RECURSOS-ACOTADOS).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -986,6 +1015,7 @@ impl Default for ProyectoConfig {
             hechos: BTreeMap::new(),
             fuentes: BTreeMap::new(),
             entorno_dev: BTreeMap::new(),
+            gate_entorno: None,
             dev_limits: None,
         }
     }
@@ -1144,10 +1174,7 @@ fn texto_o_lista<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, 
 }
 
 /// `nuevo` manda por clave; donde ambos son tablas, fusiona en profundidad.
-fn fusionar(
-    base: toml::map::Map<String, toml::Value>,
-    nuevo: toml::map::Map<String, toml::Value>,
-) -> toml::map::Map<String, toml::Value> {
+pub(crate) fn fusionar(base: Tabla, nuevo: Tabla) -> Tabla {
     let mut salida = base;
     for (clave, valor) in nuevo {
         match (salida.remove(&clave), valor) {
@@ -1162,102 +1189,8 @@ fn fusionar(
     salida
 }
 
-/// Claves de `[roles.<rol>]` que `local.toml` puede fijar: lo que depende de
-/// la máquina (harness instalado, modelo en uso), nunca la política.
-const CLAVES_DE_ROL_LOCALES: [&str; 3] = ["harness", "modelo", "superficie"];
-
-/// Separa de `local` los `harness`/`modelo` por rol (lo único que la máquina
-/// manda) y devuelve `roles.<rol> = { harness?, modelo? }` para aplicarlos
-/// tras la fusión. Cualquier otra clave bajo `[roles.*]` en `local.toml`
-/// sería un cambio de política silencioso (`acciones`, `buzon`): el lector
-/// estricto la rechaza y el tolerante la poda.
-fn roles_locales(
-    local: &mut toml::map::Map<String, toml::Value>,
-    tolerant: bool,
-) -> Result<toml::map::Map<String, toml::Value>, Error> {
-    let Some(toml::Value::Table(roles)) = local.get_mut("roles") else {
-        return Ok(toml::map::Map::new());
-    };
-    let mut overrides = toml::map::Map::new();
-    for (rol, entrada) in roles.iter_mut() {
-        let toml::Value::Table(entrada) = entrada else {
-            continue;
-        };
-        let mut fijadas = toml::map::Map::new();
-        let mut ajenas = Vec::new();
-        for clave in entrada.keys() {
-            if CLAVES_DE_ROL_LOCALES.contains(&clave.as_str()) {
-                if let Some(valor) = entrada.get(clave) {
-                    fijadas.insert(clave.clone(), valor.clone());
-                }
-            } else {
-                ajenas.push(clave.clone());
-            }
-        }
-        if !ajenas.is_empty() {
-            if !tolerant {
-                return Err(Error::Rol {
-                    origen: RUTA_LOCAL.to_string(),
-                    rol: rol.clone(),
-                    motivo: format!(
-                        "[roles.{rol}] en local.toml solo puede fijar harness, modelo o superficie (no {})",
-                        ajenas.join(", ")
-                    ),
-                });
-            }
-            for clave in &ajenas {
-                entrada.remove(clave);
-            }
-        }
-        for clave in fijadas.keys() {
-            entrada.remove(clave);
-        }
-        if !fijadas.is_empty() {
-            overrides.insert(rol.clone(), toml::Value::Table(fijadas));
-        }
-    }
-    Ok(overrides)
-}
-
-/// Aplica tras la fusión los `harness`/`modelo` de la máquina: solo esas dos
-/// claves del rol cambian; el resto conserva la precedencia de la fusión.
-fn aplicar_roles_locales(
-    fusionado: &mut toml::map::Map<String, toml::Value>,
-    overrides: toml::map::Map<String, toml::Value>,
-) {
-    if overrides.is_empty() {
-        return;
-    }
-    if !fusionado.contains_key("roles") {
-        fusionado.insert(
-            "roles".to_string(),
-            toml::Value::Table(toml::map::Map::new()),
-        );
-    }
-    let Some(toml::Value::Table(roles)) = fusionado.get_mut("roles") else {
-        // Un `roles` que no es tabla lo rechaza el lector; no lo tapo aquí.
-        return;
-    };
-    for (rol, valores) in overrides {
-        if !roles.contains_key(&rol) {
-            roles.insert(rol.clone(), toml::Value::Table(toml::map::Map::new()));
-        }
-        let Some(toml::Value::Table(entrada)) = roles.get_mut(&rol) else {
-            continue;
-        };
-        if let toml::Value::Table(valores) = valores {
-            for (clave, valor) in valores {
-                entrada.insert(clave, valor);
-            }
-        }
-    }
-}
-
 /// TOML text with `[project]` flattened; the root must be a table.
-fn tabla_desde_texto(
-    texto: &str,
-    ruta: &Path,
-) -> Result<toml::map::Map<String, toml::Value>, Error> {
+fn tabla_desde_texto(texto: &str, ruta: &Path) -> Result<Tabla, Error> {
     let valor: toml::Value = toml::from_str(texto).map_err(|e| Error::TomlRoto {
         ruta: ruta.display().to_string(),
         motivo: e.to_string(),
@@ -1365,7 +1298,7 @@ fn ruta_clave(ruta: &str, clave: &str) -> String {
 /// to any object branch survives (pruned by that branch's subschema); a key
 /// no branch knows is dropped and named in `desconocidas`.
 fn prune_table_any_of(
-    table: &mut toml::map::Map<String, toml::Value>,
+    table: &mut Tabla,
     branches: &[&serde_json::Value],
     root: &serde_json::Value,
     ruta: &str,
@@ -1398,7 +1331,7 @@ fn prune_table_any_of(
 /// pruned by its subschema); under a schema-valued `additionalProperties`
 /// every other key survives too (free-form maps: role names, prices).
 fn prune_table(
-    table: &mut toml::map::Map<String, toml::Value>,
+    table: &mut Tabla,
     schema: &serde_json::Value,
     root: &serde_json::Value,
     ruta: &str,
@@ -1513,8 +1446,8 @@ fn avisar_claves_desconocidas(claves: &[String], origen: &str) {
 /// validated against `origen` and `ruta` names the file it came from. In
 /// tolerant mode unknown keys are pruned first (see [`prune_unknown_keys`]);
 /// every other failure is the strict one.
-fn config_desde_tabla(
-    mapa: toml::map::Map<String, toml::Value>,
+pub(crate) fn config_desde_tabla(
+    mapa: Tabla,
     ruta: Option<PathBuf>,
     origen: &str,
     tolerant: bool,
@@ -1552,7 +1485,8 @@ fn config_desde_tabla(
 /// local overlay). The strict twin of [`desde_texto_tolerante`]; used by the
 /// gate's config check and the config tests.
 pub fn desde_texto(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> {
-    let mapa = tabla_desde_texto(texto, origen)?;
+    let mut mapa = tabla_desde_texto(texto, origen)?;
+    crate::local::only_versioned(&mut mapa, origen, false)?;
     config_desde_tabla(
         mapa,
         Some(origen.to_path_buf()),
@@ -1567,7 +1501,8 @@ pub fn desde_texto(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> 
 /// one commit never rejects on an older installed binary. Known keys arrive
 /// intact; type errors still fail.
 pub fn desde_texto_tolerante(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> {
-    let mapa = tabla_desde_texto(texto, origen)?;
+    let mut mapa = tabla_desde_texto(texto, origen)?;
+    crate::local::only_versioned(&mut mapa, origen, true)?;
     config_desde_tabla(
         mapa,
         Some(origen.to_path_buf()),
@@ -1577,7 +1512,7 @@ pub fn desde_texto_tolerante(texto: &str, origen: &Path) -> Result<ProyectoConfi
 }
 
 /// TOML de un archivo con `[project]` aplanado; `None` si no existe.
-fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Value>>, Error> {
+pub(crate) fn leer_archivo(camino: &Path) -> Result<Option<Tabla>, Error> {
     let texto = match std::fs::read_to_string(camino) {
         Ok(texto) => texto,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1593,8 +1528,8 @@ fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Val
 
 /// Lector único, modo tolerante (el de todos los lectores salvo `relay
 /// generar`, el chequeo de config del gate y los tests de config): el
-/// versionado manda, el local sigue (salvo `harness` y
-/// `modelo` de un rol, que manda la máquina), y las claves que
+/// versionado manda, el local sigue (salvo las claves de la máquina,
+/// [`crate::local::LOCAL_KEYS`]), y las claves que
 /// este binario no conoce se podan con un aviso en stderr una vez por
 /// proceso en vez de tumbar la lectura (CONFIG-DESFASE-BINARIO).
 pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
@@ -1632,14 +1567,10 @@ fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error
             });
         }
     }
-    let propio = leer_archivo(&proyecto.join(RUTA_CONFIG))?;
-    let mut local = leer_archivo(&proyecto.join(RUTA_LOCAL))?;
-    let overrides = match local.as_mut() {
-        Some(local) => roles_locales(local, tolerant)?,
-        None => toml::map::Map::new(),
-    };
-    let mut fusionado = fusionar(local.unwrap_or_default(), propio.unwrap_or_default());
-    aplicar_roles_locales(&mut fusionado, overrides);
+    let versionado = proyecto.join(RUTA_CONFIG);
+    let mut propio = leer_archivo(&versionado)?.unwrap_or_default();
+    crate::local::only_versioned(&mut propio, &versionado, tolerant)?;
+    let fusionado = crate::local::merge(proyecto, propio, tolerant)?;
     if fusionado.is_empty() {
         return Ok(ProyectoConfig::vacia());
     }
@@ -1794,7 +1725,15 @@ fn store_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>)
             );
         }
     }
-    let dir = expand_home(&cache.dir);
+    let Some(dir) = cache.dir.as_deref().map(expand_home) else {
+        return (
+            BTreeMap::new(),
+            vec![format!(
+                "resources.cache has no dir: set it in {RUTA_LOCAL}; \
+                 building without the shared cache"
+            )],
+        );
+    };
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return (
             BTreeMap::new(),

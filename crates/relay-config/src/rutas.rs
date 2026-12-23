@@ -71,6 +71,15 @@ fn checkout_dueno(project: &Path) -> Option<PathBuf> {
     (real(&dueno) != real(project)).then_some(dueno)
 }
 
+/// The main checkout whose `local.toml` rules in `project`: only for a
+/// linked worktree without one of its own.
+pub(crate) fn principal_con_local(project: &Path) -> Option<PathBuf> {
+    if project.join(RUTA_LOCAL).is_file() {
+        return None;
+    }
+    checkout_dueno(project).filter(|p| p.join(RUTA_LOCAL).is_file())
+}
+
 /// Gestion a linked worktree inherits from its main checkout when it
 /// carries no `local.toml` of its own (`local.toml` is gitignored, so a
 /// fresh worktree never has one): the main checkout's own resolution,
@@ -81,13 +90,7 @@ fn checkout_dueno(project: &Path) -> Option<PathBuf> {
 /// business and are checked before this fallback.
 #[must_use]
 pub fn gestion_del_checkout_principal(project: &Path) -> Option<PathBuf> {
-    if project.join(RUTA_LOCAL).is_file() {
-        return None;
-    }
-    let principal = checkout_dueno(project)?;
-    if !principal.join(RUTA_LOCAL).is_file() {
-        return None;
-    }
+    let principal = principal_con_local(project)?;
     let declarada = proyecto::leer(&principal).ok()?.gestion?;
     Some(match declarada.as_str() {
         "" | "." | "./" => principal,
