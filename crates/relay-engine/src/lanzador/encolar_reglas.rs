@@ -44,7 +44,14 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     if let Some(h) = q.harness {
         let adapters = crate::lanzador::comprobar::skill().join("adapters");
         if !relay_dist::entradas::adapter_mark(&adapters.join(h)).is_file() || h.contains('/') {
-            return Err(format!("harness invalido '{h}': usa el nombre de un adapter registrado o nada para el del servicio"));
+            let disponibles: Vec<String> = relay_engine_base::firmante::harnesses(&adapters)
+                .into_iter()
+                .map(|a| a.nombre)
+                .collect();
+            return Err(format!(
+                "harness invalido '{h}': available: {}; omit --harness to use the project's",
+                disponibles.join(", ")
+            ));
         }
     }
     let root = real(q.root);

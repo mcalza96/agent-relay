@@ -233,6 +233,23 @@ impl Opencode {
         }))
     }
 
+    /// Whether `sesion` compacted since `ts` (epoch seconds). An unreadable
+    /// store is `None`: the anchor-once rule then skips condition c, same as
+    /// a harness without the probe.
+    #[must_use]
+    pub fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {
+        let db = abrir_lectura(&self.db).ok()?;
+        let max: Option<i64> = db
+            .query_row(
+                "select max(time_created) from session_message \
+                 where session_id = ?1 and type = 'compaction'",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok()?;
+        Some(max.is_some_and(|m| m as f64 > ts))
+    }
+
     /// The dev's last assistant text in the store: the newest assistant
     /// message's text parts, or the newest text part when the message
     /// content is empty (current stores keep text in `session_part`).

@@ -163,6 +163,7 @@ mod tests {
         assert_eq!(harness_de(&opencode, "grok"), "opencode");
         let otro = json!({"session": "cb0f8cd9-148d-450e-a037-a9e1163fc547"});
         assert_eq!(harness_de(&otro, "grok"), "grok");
+        // A stored receipt keeps its word, even of a harness no longer shipped.
         let dicho = json!({"session": "ses_x", "harness": "codex"});
         assert_eq!(harness_de(&dicho, "grok"), "codex");
     }
@@ -192,16 +193,15 @@ mod tests {
         assert!(!entregado(&sucio, &entry, &recibo("delivered")));
     }
 
-    /// Was `test_idle_puerto::test_adapter_sin_estado_nombra_el_harness` and the
-    /// codex half of `test_sid_codex_ausente_de_la_db_de_opencode_no_se_rechaza_por_eso`.
+    /// A harness whose sessions nobody can read is named in the refusal.
     #[test]
     fn a_harness_without_a_reader_names_itself_and_fails_closed() {
         let ciego = PorViveza {
             viveza: crate::reacciones::Viveza::NoConsultable(crate::reacciones::Razon::SinReporte),
-            harness: "codex".into(),
+            harness: "otro".into(),
         };
         let err = exigir_terminada(&ciego, "s", false, false).unwrap_err();
-        assert!(err.contains("el harness codex no informa"), "{err}");
+        assert!(err.contains("el harness otro no informa"), "{err}");
         assert_eq!(exigir_terminada(&ciego, "s", true, false), Ok(()));
     }
 

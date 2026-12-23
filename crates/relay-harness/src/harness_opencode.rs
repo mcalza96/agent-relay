@@ -1,13 +1,10 @@
 //! The opencode `Harness`: registry bindings over the store + service CLI.
 //!
-//! Ports the driver side of `adapters/opencode/harness.py`: session lookup
-//! from the registry (`sessions.sesion`/`current`: bound while the entry
-//! names this harness and no creation is pending), busyness and compaction
-//! from the store ([`Opencode`][crate::sesion::Opencode]), delivery through
+//! Session lookup from the registry (bound while the entry names this harness
+//! and no creation is pending), busyness and compaction from the store ([`Opencode`][crate::sesion::Opencode]), delivery through
 //! the injected [`ApiOpencode`] seam. Production shells `opencode api …`
-//! ([`CliApi`], mirroring `sessions.api` plus M-2445); tests inject the
-//! [`ServicioFalso`][crate::testkit::ServicioFalso] behind it. Only the wake
-//! nucleus drives this; quota pauses stay with the launcher.
+//! ([`CliApi`], mirroring `sessions.api` plus M-2445). Only the wake nucleus
+//! drives this; quota pauses stay with the launcher.
 
 #![forbid(unsafe_code)]
 
@@ -223,41 +220,22 @@ struct Registro {
 }
 
 /// The opencode adapter of [`Harness`]: registry on top, store below,
-/// service behind. `session.compact` and `session.interrupt` ride the same
-/// seam; they arrive with the callers that own them (RUST-91B owns `wake.py`).
-pub struct OpencodeHarness<A = crate::testkit::ServicioFalso> {
+/// service behind.
+pub struct OpencodeHarness<A> {
     tienda: Opencode,
     registros: HashMap<String, Registro>,
     no_despertables: HashSet<String>,
     api: A,
 }
 
-impl OpencodeHarness<crate::testkit::ServicioFalso> {
-    /// Harness over the store at `db`, with the fake service behind it.
+impl<A> OpencodeHarness<A> {
+    /// Harness over the store at `db` with the service `api` behind it.
     #[must_use]
-    pub fn en(db: impl Into<PathBuf>) -> Self {
+    pub fn en(db: impl Into<PathBuf>, api: A) -> Self {
         Self {
             tienda: Opencode::en(db),
             registros: HashMap::new(),
             no_despertables: HashSet::new(),
-            api: crate::testkit::ServicioFalso::nuevo(),
-        }
-    }
-
-    /// What the fake service saw, in order (the contract asserts on it).
-    #[must_use]
-    pub fn llamadas(&self) -> &[(String, Option<String>)] {
-        self.api.llamadas()
-    }
-}
-
-impl<A> OpencodeHarness<A> {
-    /// Same harness over another service (production swaps [`CliApi`] in).
-    pub fn con_api<B>(self, api: B) -> OpencodeHarness<B> {
-        OpencodeHarness {
-            tienda: self.tienda,
-            registros: self.registros,
-            no_despertables: self.no_despertables,
             api,
         }
     }
@@ -368,29 +346,6 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
     }
 
     fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {
-        // One bounded query; an unreadable store is None (the anchor-once
-        // rule then skips condition c, same as a harness without the probe).
-        let db = crate::sesion::abrir_lectura(self.tienda.ruta()).ok()?;
-        let max: Option<i64> = db
-            .query_row(
-                "select max(time_created) from session_message \
-                 where session_id = ?1 and type = 'compaction'",
-                [sesion],
-                |f| f.get(0),
-            )
-            .ok()?;
-        Some(max.is_some_and(|m| m as f64 > ts))
-    }
-
-    fn detener(&self, sesion: &str) -> relay_core::proceso::Detencion {
-        use relay_core::proceso::{Detencion, Fuente};
-        match crate::sesion::detener_sesion_opencode(sesion, "") {
-            Ok(()) => Detencion::Probada(Fuente::SalidaObservada),
-            Err(e) => Detencion::SinPrueba(e),
-        }
-    }
-
-    fn sesion_fallida(&self, sesion: &str) -> Option<String> {
-        self.tienda.ultimo_fallo(sesion)
+        self.tienda.compacto_desde(sesion, ts)
     }
 }

@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// `CAMPOS_REGISTRO`: the request fields the launch log keeps.
-pub const CAMPOS: [&str; 21] = [
+pub const CAMPOS: [&str; 20] = [
     "pm",
     "ticket",
     "prompt",
@@ -33,7 +33,6 @@ pub const CAMPOS: [&str; 21] = [
     "gestion",
     "isolation",
     "harness",
-    "perfil",
     "rama_pr",
     "pr_retry",
     "retry_sha",

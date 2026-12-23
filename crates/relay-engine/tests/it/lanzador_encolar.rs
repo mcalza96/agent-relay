@@ -175,6 +175,23 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
     );
 }
 
+/// A stored receipt keeps the harness and the profile it was launched with,
+/// even when neither exists anymore.
+#[test]
+fn a_stored_receipt_of_a_retired_harness_and_profile_is_still_read() {
+    let m = mundo();
+    let id = "T-1--PM-x--20261201000000-1";
+    let ruta = relay_log::live_receipt_path(&m.root, id);
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    let guardado = json!({"id": id, "ticket": "T-1", "status": "lanzado",
+                          "harness": "codex", "perfil": "solo_lectura"});
+    std::fs::write(&ruta, guardado.to_string()).unwrap();
+    let recibo = relay_engine_base::receipt_base::show(&m.root, id).unwrap();
+    assert_eq!(recibo["status"], "lanzado", "{recibo}");
+    assert_eq!(recibo["harness"], "codex", "{recibo}");
+    assert_eq!(recibo["perfil"], "solo_lectura", "{recibo}");
+}
+
 #[test]
 fn refuses_a_missing_prompt_and_the_project_as_mailbox() {
     let m = mundo();
@@ -275,6 +292,23 @@ fn refuses_a_harness_without_its_mark() {
     q.harness = Some("con/barra");
     let err = encolar(&q, &Caido).unwrap_err();
     assert!(err.contains("harness invalido 'con/barra'"), "{err}");
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
+/// The shipped adapters decide: a retired harness is refused at enqueue and
+/// the message names the ones available (surfaces and doubles are not).
+#[test]
+fn refuses_a_retired_harness_naming_the_available_ones() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("AGENT_RELAY_SKILL", &repo);
+    let m = mundo();
+    let mut q = pedido(&m, m.prompt.to_str().unwrap(), false, None);
+    q.harness = Some("codex");
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(
+        err.contains("harness invalido 'codex': available: claude, grok, opencode;"),
+        "{err}"
+    );
     assert!(cola(&m.root, ".json").is_empty());
 }
 

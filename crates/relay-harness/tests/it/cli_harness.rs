@@ -1,41 +1,11 @@
-//! Contract and parity for both [`CliHarness`] instances (RUST-91C-CLAUDE-CODEX).
-//!
-//! The contract is the one every `Harness` implementation passes
-//! ([`verificar_contrato`], reused verbatim, not copied): it runs here over
-//! the claude instance and the codex instance, each with a fake binary.
-//! The argv shapes reproduce the Python captured before deletion
-//! (`paridad_91c.py` output in the ticket report).
+//! Launch shapes of both [`CliHarness`] instances, each with a fake binary.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_harness::cli_harness::{CliHarness, MODELO_CODEX};
+use relay_harness::cli_harness::{sesion_claude, CliHarness};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
-use relay_harness::testkit::{ficticio_para_contrato, verificar_contrato};
 
 fn claude_falso() -> CliHarness {
-    CliHarness::claude(
-        "/fake/claude",
-        "/s/adapters/claude/hook.js".into(),
-        Box::new(|corto| (corto == "ab12").then(|| "ses-full".to_string())),
-    )
-}
-
-#[test]
-fn el_contrato_pasa_para_claude_y_codex_con_un_binario_falso() {
-    for (nombre, mut h) in [
-        ("claude", claude_falso()),
-        ("codex", CliHarness::codex("/fake/codex")),
-        (
-            "grok",
-            CliHarness::grok("/fake/grok", "/s/adapters/grok/hook.js".into()),
-        ),
-    ] {
-        *h.nucleo_mut() = ficticio_para_contrato();
-        assert_eq!(verificar_contrato(nombre, &mut h), Vec::<String>::new());
-        assert!(h
-            .nucleo_mut()
-            .entregados()
-            .contains(&("ses-1".to_string(), "aviso-1".to_string())));
-    }
+    CliHarness::claude("/fake/claude", "/s/adapters/claude/hook.js".into())
 }
 
 #[test]
@@ -53,11 +23,7 @@ fn lanzar_claude_lleva_el_guard_y_el_buzon_en_settings() {
         &cmd[..5],
         ["/fake/claude", "--bg", "-n", "dev T [P-1]", "--settings"]
     );
-    assert_eq!(&cmd[cmd.len() - 2..], ["--model", "opus"]);
-    assert!(
-        cmd.windows(2).any(|w| w == ["--autocompact", "100k"]),
-        "dev sessions compact around 100k: {cmd:?}"
-    );
+    assert_eq!(&cmd[6..], ["--autocompact", "100k", "--model", "opus"]);
     let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
     assert_eq!(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-x");
     let gancho = &ajustes["hooks"]["PreToolUse"][0];
@@ -69,47 +35,8 @@ fn lanzar_claude_lleva_el_guard_y_el_buzon_en_settings() {
 }
 
 #[test]
-fn lanzar_codex_es_exec_con_sandbox_y_modelo_por_defecto() {
-    let h = CliHarness::codex("/fake/codex");
-    let a = Arranque {
-        binario: "/fake/codex",
-        titulo: "dev T",
-        ..Default::default()
-    };
-    assert_eq!(
-        h.comando(&a).unwrap(),
-        vec![
-            "/fake/codex".to_string(),
-            "exec".to_string(),
-            "--json".to_string(),
-            "-m".to_string(),
-            MODELO_CODEX.to_string(),
-            "--dangerously-bypass-approvals-and-sandbox".to_string(),
-            // TURNOS-AGRUPADOS: automatic compaction around 100k (only ever
-            // earlier than the model default, never later).
-            "-c".to_string(),
-            "model_auto_compact_token_limit=100000".to_string(),
-        ]
-    );
-    let con_modelo = Arranque {
-        binario: "/fake/codex",
-        titulo: "dev T",
-        modelo: Some("gpt-5"),
-        ..Default::default()
-    };
-    let cmd = h.comando(&con_modelo).unwrap();
-    assert_eq!(&cmd[3..5], ["-m", "gpt-5"]);
-    assert!(
-        cmd.windows(2)
-            .any(|w| w == ["-c", "model_auto_compact_token_limit=100000"]),
-        "dev sessions compact around 100k: {cmd:?}"
-    );
-}
-
-#[test]
 fn cada_sabor_lee_el_id_de_sesion_de_su_cli() {
     let claude = claude_falso();
-    let codex = CliHarness::codex("/fake/codex");
     assert_eq!(
         claude.sesion_de_linea(r#"{"session_id": "s1"}"#).as_deref(),
         Some("s1")
@@ -118,29 +45,19 @@ fn cada_sabor_lee_el_id_de_sesion_de_su_cli() {
         claude.sesion_de_linea(r#"{"sessionId": "s2"}"#).as_deref(),
         Some("s2")
     );
+    let agente = |corto: &str| (corto == "ab12").then(|| "ses-full".to_string());
     assert_eq!(
-        claude
-            .sesion_de_linea("Starting: claude logs ab12")
-            .as_deref(),
+        sesion_claude("run: claude logs ab12 to follow", &agente).as_deref(),
         Some("ses-full")
     );
+    assert_eq!(sesion_claude("claude logs zz99", &agente), None);
     assert_eq!(claude.sesion_de_linea("ruido"), None);
-    assert_eq!(
-        codex
-            .sesion_de_linea(r#"{"type": "thread.started", "thread_id": "thr-1"}"#)
-            .as_deref(),
-        Some("thr-1")
-    );
-    assert_eq!(codex.sesion_de_linea(r#"{"type": "otro"}"#), None);
 }
 
 #[test]
-fn codex_y_grok_detectan_su_cuota_en_la_salida() {
+fn solo_grok_detecta_su_cuota_en_la_salida() {
     let claude = claude_falso();
-    let codex = CliHarness::codex("/fake/codex");
     assert!(!claude.cuota_agotada("usage limit reached, try again at Dec 9, 2026 3:30 PM"));
-    assert!(!codex.cuota_agotada("todo bien"));
-    assert!(codex.cuota_agotada("usage limit reached, try again at Dec 9, 2026 3:30 PM"));
     // Literal grok 2.0.21 output when the account runs out (GROK-ENSAYO).
     let grok = grok_falso();
     assert!(grok.cuota_agotada(
@@ -302,4 +219,57 @@ fn lanzar_claude_lleva_los_hooks_de_estado() {
         );
         assert!(comando.contains("g.default.reporte()"), "{comando}");
     }
+}
+
+/// The launcher the engine builds resolves the short id `claude --bg` prints
+/// through `claude agents --json`.
+// The double is a `#!/bin/sh` script (WIN-CI-BLOQUEANTE).
+#[cfg(unix)]
+#[test]
+fn the_claude_launcher_resolves_the_short_id_through_the_agent_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n[ \"$*\" = \"agents --json\" ] || exit 1\n\
+         echo '[{\"pid\":1},{\"id\":\"ab12\",\"sessionId\":\"ses-full\"}]'\n",
+    )
+    .unwrap();
+    relay_core::fs::make_executable(&bin).unwrap();
+    let claude = relay_harness::fabrica::lanzar_con(
+        "claude",
+        &bin.to_string_lossy(),
+        std::path::Path::new("/s"),
+    );
+    assert_eq!(
+        claude.sesion_de_linea("claude logs ab12").as_deref(),
+        Some("ses-full")
+    );
+    assert_eq!(claude.sesion_de_linea("claude logs zz99"), None);
+}
+
+/// An API 5xx or the daemon down is the service failing, not the dev: the
+/// attempt is not spent.
+#[test]
+fn claude_reads_an_api_5xx_and_its_daemon_down_as_the_service() {
+    use relay_core::evento::CausaCaida;
+    use relay_harness::arrancar::SinSesion;
+    let claude = relay_harness::fabrica::lanzar_con("claude", "claude", std::path::Path::new("/s"));
+    let causa = |salida: &str| {
+        claude.causa(&SinSesion {
+            salida: salida.to_string(),
+            codigo: Some(1),
+            agotado: false,
+            sesion: None,
+        })
+    };
+    assert_eq!(
+        causa("API Error: 529 overloaded"),
+        CausaCaida::ServicioCaido
+    );
+    assert_eq!(
+        causa("the daemon is not running"),
+        CausaCaida::ServicioCaido
+    );
+    assert_eq!(causa("panic: no such file"), CausaCaida::ProcesoTerminado);
 }
