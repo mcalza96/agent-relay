@@ -327,6 +327,11 @@ pub fn estado(args: &[String]) -> i32 {
     for linea in lineas_espera_ci(&gestion) {
         println!("{linea}");
     }
+    // GATE-DISCO-SE-REINTENTA: a gate row waiting for disk space says so,
+    // with the free space and the floor it waits under.
+    for linea in lineas_espera_disco(&gestion) {
+        println!("{linea}");
+    }
     // The same motivo the motor pass logs when the motor is off and
     // requests are queued: estado says why the queue does not move.
     if let Some(linea) = linea_motor_apagado(ruta, &gestion) {
@@ -385,6 +390,31 @@ fn lineas_espera_ci(gestion: &Path) -> Vec<String> {
                     })
                     .unwrap_or_else(|| "?".to_string());
             Some(format!("PR #{pr} espera el chequeo {chequeo}"))
+        })
+        .collect()
+}
+
+/// One line per queued gate row waiting for disk space
+/// (`gate <id> espera espacio: <libre> GB libres < <min> GB mínimos`),
+/// from the row's own `disco_libre_gb`/`disco_min_gb` stamps.
+fn lineas_espera_disco(gestion: &Path) -> Vec<String> {
+    relay_gate::cola_io::leer(gestion)
+        .unwrap_or_default()
+        .iter()
+        .filter(|f| f.estado == "encolado")
+        .filter_map(|f| {
+            let libre = f
+                .resto
+                .get("disco_libre_gb")
+                .and_then(serde_json::Value::as_f64)?;
+            let min = f
+                .resto
+                .get("disco_min_gb")
+                .and_then(serde_json::Value::as_f64)?;
+            Some(format!(
+                "gate {} espera espacio: {libre:.1} GB libres < {min:.0} GB mínimos",
+                f.id
+            ))
         })
         .collect()
 }
@@ -534,6 +564,42 @@ mod tests {
         assert_eq!(
             lineas_espera_ci(&gestion),
             ["PR #11 espera el chequeo demo-ci"]
+        );
+    }
+
+    #[test]
+    fn estado_nombra_el_gate_que_espera_espacio() {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+        let filas = vec![
+            fila(
+                "G-1",
+                11,
+                "encolado",
+                serde_json::json!({"disco_libre_gb": 5.0, "disco_min_gb": 20.0}),
+            ),
+            fila("G-2", 12, "encolado", serde_json::json!({})),
+            fila(
+                "G-3",
+                13,
+                "ok",
+                serde_json::json!({"disco_libre_gb": 5.0, "disco_min_gb": 20.0}),
+            ),
+            fila(
+                "G-4",
+                14,
+                "encolado",
+                serde_json::json!({"disco_libre_gb": null, "disco_min_gb": null}),
+            ),
+        ];
+        relay_gate::cola_io::con_bloqueo(&gestion, || {
+            relay_gate::cola_io::escribir(&gestion, &filas)
+        })
+        .unwrap();
+        assert_eq!(
+            lineas_espera_disco(&gestion),
+            ["gate G-1 espera espacio: 5.0 GB libres < 20 GB mínimos"]
         );
     }
 

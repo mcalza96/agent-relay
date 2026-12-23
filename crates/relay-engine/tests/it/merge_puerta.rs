@@ -70,9 +70,54 @@ fn judge(c: &Case) -> Puerta {
         candados_ok: None,
         lote: None,
         espera_s: 0.0,
+        disco: relay_gate::tree::Disco::default(),
         retirada: &|| None,
     };
     puerta_completa(&gate, &c.fusion, &c.base, None)
+}
+
+fn judge_disco(c: &Case, disco: relay_gate::tree::Disco) -> Puerta {
+    let gate = PuertaMerge {
+        project: c.repo.app(),
+        gestion: c.gestion.path(),
+        tool: Path::new("/no/tool"),
+        numero: 7,
+        ticket: None,
+        candados_ok: None,
+        lote: None,
+        espera_s: 0.0,
+        disco,
+        retirada: &|| None,
+    };
+    puerta_completa(&gate, &c.fusion, &c.base, None)
+}
+
+/// GATE-DISCO-SE-REINTENTA: with the disk injected below the floor the
+/// merge gate never starts and says so typed; with space again the same
+/// F runs and passes.
+#[test]
+fn low_disk_waits_typed_and_space_lets_it_run() {
+    let c = case(GREEN, &[]);
+    let frenada = judge_disco(
+        &c,
+        relay_gate::tree::Disco::Fija {
+            libre_gb: 5.0,
+            min_gb: 20.0,
+        },
+    );
+    assert!(
+        matches!(&frenada, Puerta::DiscoBajo { detalle, libre_gb, min_gb }
+            if *libre_gb == 5.0 && *min_gb == 20.0 && detalle.contains("disco bajo")),
+        "{frenada:?}"
+    );
+    let corrida = judge_disco(
+        &c,
+        relay_gate::tree::Disco::Fija {
+            libre_gb: 100.0,
+            min_gb: 20.0,
+        },
+    );
+    assert_eq!(corrida, Puerta::Verde);
 }
 
 fn book_path(c: &Case) -> std::path::PathBuf {
@@ -211,6 +256,7 @@ impl Prs {
             candados_ok: None,
             lote,
             espera_s: 0.0,
+            disco: relay_gate::tree::Disco::default(),
             retirada: &|| None,
         };
         puerta_completa(&gate, fusion, base, None)

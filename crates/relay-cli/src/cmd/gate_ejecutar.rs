@@ -33,9 +33,10 @@ use std::path::{Path, PathBuf};
 
 const USO: &str = "uso: relay gate_cola ejecutar <gestion> <id>";
 
-/// How long a merge row deferred for a running forge check stays
-/// unclaimed before the queue looks at it again (MERGE-ESPERA-CI).
-const ESPERA_CI_POLL_S: f64 = 60.0;
+/// How long a row deferred without a verdict (a running forge check,
+/// MERGE-ESPERA-CI; low disk, GATE-DISCO-SE-REINTENTA) stays unclaimed
+/// before the queue looks at it again.
+const ESPERA_POLL_S: f64 = 60.0;
 
 fn texto(fila: &Entrada, clave: &str) -> Option<String> {
     fila.resto
@@ -107,11 +108,11 @@ impl Puertas for Produccion {
     }
 
     fn fusion(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
-        relay_engine_motor::cola_puertas::fusion(&self.tool, gestion, fila).row()
+        relay_engine_motor::cola_puertas::fusion(&self.tool, self.disco, gestion, fila).row()
     }
 
     fn lote(&self, gestion: &Path, fila: &Entrada) -> Option<LoteEjecutado> {
-        lote_turno(&self.tool, gestion, fila)
+        lote_turno(&self.tool, self.disco, gestion, fila)
     }
 
     fn schedule_skill_advance(&self, root: &Path) {
@@ -169,7 +170,7 @@ fn devolver_a_la_cola(gestion: &Path, lider: &str, motivos: &[(String, String)])
 /// rows of the same project that could each merge alone
 /// ([`crate::lote_admision::Admission`]), one chain and one suite. `None` keeps
 /// the single path byte for byte (batch of 1 included).
-fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecutado> {
+fn lote_turno(tool: &Path, disco: Disco, gestion: &Path, fila: &Entrada) -> Option<LoteEjecutado> {
     use relay_engine_merge::merge_lote::{fusionar_lote, DestinoMiembro, Miembro, TOPE_LOTE};
     let root = root_of(fila)?;
     let project = project_of(fila);
@@ -183,6 +184,7 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
         gestion: gestion.to_path_buf(),
         root: root.clone(),
         tool: tool.to_path_buf(),
+        disco,
     };
     let admission = crate::lote_admision::Admission {
         place: &place,
@@ -529,6 +531,12 @@ fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), Stri
         if fila.estado != "encolado" && !(fila.estado == "corriendo" && propio) {
             return Err(relay_gate::Error::Payload(rehusar_fuera_de_cola(fila)));
         };
+        // A fresh claim spends the previous low-disk wait: this run
+        // re-reads the disk and re-stamps the wait only if it is still
+        // short (the `ci_*` fields stay: `ci_espera_desde` bounds the
+        // forge-check wait across claims).
+        fila.resto.remove("disco_libre_gb");
+        fila.resto.remove("disco_min_gb");
         fila.resto.insert("dueno".into(), json!(dueno));
         fila.resto
             .insert("inicio".into(), json!(relay_core::tiempo::ahora_iso()));
@@ -609,13 +617,19 @@ fn cerrar(
     )
 }
 
-/// Give a claimed merge row back to the queue unclaimed (MERGE-ESPERA-CI):
-/// `encolado` again, owner fields released and due after the poll, so
-/// other rows advance and this one is only re-read when its checks may
-/// have moved. The row's `ci_*` fields stay: they carry the wait. Its
-/// `encolado_ts` also stays: the queue orders by it, and `no_antes_de`
-/// alone already makes the other rows advance.
-fn diferir_espera_ci(gestion: &Path, fila: &Entrada, detalle: &str) -> Result<(), String> {
+/// Give a claimed row back to the queue unclaimed, with no verdict:
+/// `encolado` again, owner fields released and due after `espera_s`, so
+/// other rows advance and this one is only re-read when its wait may
+/// have moved. The row's wait fields stay (`ci_*` for a forge check;
+/// `disco_libre_gb`/`disco_min_gb` for low disk): they carry the wait
+/// for `relay estado`. Its `encolado_ts` also stays: the queue orders
+/// by it, and `no_antes_de` alone already makes the other rows advance.
+fn diferir_a_la_cola(
+    gestion: &Path,
+    fila: &Entrada,
+    detalle: &str,
+    espera_s: f64,
+) -> Result<(), String> {
     let ahora = relay_core::entorno::epoch_now();
     cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
@@ -629,10 +643,8 @@ fn diferir_espera_ci(gestion: &Path, fila: &Entrada, detalle: &str) -> Result<()
         f.resto.remove("inicio");
         f.resto.remove("inicio_ts");
         f.resto.insert("detalle".into(), json!(detalle));
-        f.resto.insert(
-            cola_reintento::NO_ANTES_DE.into(),
-            json!(ahora + ESPERA_CI_POLL_S),
-        );
+        f.resto
+            .insert(cola_reintento::NO_ANTES_DE.into(), json!(ahora + espera_s));
         cola_io::escribir(gestion, &filas)?;
         Ok(())
     })
@@ -697,13 +709,15 @@ pub(crate) fn ejecutar_una(
             format!("tipo de gate desconocido: {otro:?}"),
         ),
     };
-    // MERGE-ESPERA-CI: a check still running (or the forge not answering)
+    // MERGE-ESPERA-CI / GATE-DISCO-SE-REINTENTA: a check still running
+    // (or the forge not answering), or low disk before the gate started,
     // is no verdict: the row goes back to `encolado` unclaimed, due again
-    // after the poll, and the next rows advance. No verdict is recorded
-    // and no notice fires.
-    if fila.tipo == "merge" && estado == "esperando-ci" {
-        if let Err(e) = diferir_espera_ci(gestion, &fila, &detalle) {
-            eprintln!("gate_cola ejecutar: diferir espera de CI: {e}");
+    // after the poll, and the next rows advance. No verdict is recorded,
+    // no round is spent and no notice fires.
+    let diferir = (fila.tipo == "merge" && estado == "esperando-ci") || estado == "esperando-disco";
+    if diferir {
+        if let Err(e) = diferir_a_la_cola(gestion, &fila, &detalle, ESPERA_POLL_S) {
+            eprintln!("gate_cola ejecutar: diferir a la cola: {e}");
         }
         if let Some(relay) = relay {
             relay_engine_entrega::merge_encolar::despertar_drenador(gestion, relay);
@@ -2104,6 +2118,101 @@ mod tests {
         );
     }
 
+    // GATE-DISCO-SE-REINTENTA: a merge row stopped by low disk before its
+    // gate goes back to `encolado` unclaimed, keeping its turn, with no
+    // verdict and no notice; the next row is not held behind it.
+    #[test]
+    fn una_fila_de_merge_frenada_por_disco_vuelve_sin_detener_a_la_siguiente() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
+        let falsas = Falsas {
+            forja: FakeGitHub::default()
+                .with(
+                    "api repos/o/a/pulls/7",
+                    Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+                )
+                .with(
+                    "api repos/o/a/pulls/8",
+                    Ok(r#"{"state":"open","head":{"sha":"beef00"}}"#),
+                ),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: (
+                "esperando-disco".to_string(),
+                "disco bajo en /fake: 5.0 GB libres < 20 GB, el gate no compila sin espacio"
+                    .to_string(),
+            ),
+        };
+        let id_a = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue a")
+        .fila
+        .id;
+        let mut otra = nuevo_merge("/fake/proj", "beef00", &root);
+        otra.pr = Some(8);
+        otra.ticket = Some("EJ-3".to_string());
+        otra.extra.insert(
+            "origen".to_string(),
+            json!({"request_id": "EJ-3--PM-x--1", "pr": 8}),
+        );
+        let id_b = cola_io::enqueue(&gestion, otra, &iso_fija())
+            .expect("enqueue b")
+            .fila
+            .id;
+        assert_ne!(id_a, id_b, "two rows compete for the turn");
+        cola_io::con_bloqueo(&gestion, || {
+            let mut filas = cola_io::leer(&gestion).expect("queue reads");
+            for (id, ts) in [(&id_a, 1000.0), (&id_b, 2000.0)] {
+                filas
+                    .iter_mut()
+                    .find(|p| &p.id == id)
+                    .expect("row")
+                    .encolado_ts = ts;
+            }
+            cola_io::escribir(&gestion, &filas).expect("queue writes");
+            Ok(())
+        })
+        .expect("rewrite");
+        let (estado, detalle) =
+            ejecutar_una(&gestion, &id_a, &falsas, None, Path::new("/fake/tool"))
+                .expect("worker runs");
+        assert_eq!(estado, "encolado");
+        assert!(detalle.contains("disco bajo"), "{detalle}");
+        let a = fila(&gestion, &id_a);
+        assert_eq!(
+            a.estado, "encolado",
+            "la fila espera espacio, no terminó en error"
+        );
+        assert_eq!(a.encolado_ts, 1000.0, "conserva su turno");
+        assert!(a.veredicto.is_none(), "esperar no es un veredicto");
+        assert!(a.resto.get("dueno").is_none(), "sin ocupar el turno");
+        let no_antes = a
+            .resto
+            .get(cola_reintento::NO_ANTES_DE)
+            .and_then(Value::as_f64)
+            .expect("queda diferida hasta la próxima pasada");
+        assert!(no_antes > relay_core::entorno::epoch_now());
+        assert!(
+            !buzon_con_aviso(&root),
+            "esperar por disco no avisa a nadie"
+        );
+        // The row behind it claims now: the deferred row keeps its turn
+        // but does not hold its slot.
+        let mut filas = cola_io::leer(&gestion).expect("queue reads");
+        let orden = relay_gate::cola::orden_por_defecto(&filas);
+        let i =
+            relay_gate::cola::reclamar(&mut filas, &orden, 1, 0, relay_core::entorno::epoch_now())
+                .expect("la fila siguiente reclama ya");
+        assert_eq!(filas[i].id, id_b, "la siguiente no queda detenida detrás");
+    }
+
     #[test]
     fn tipo_desconocido_deja_fila_error() {
         sin_despertar();
@@ -2873,6 +2982,99 @@ mod tests {
         }
         let libro: Vec<Value> = relay_log::gate::rows_for(gestion.path());
         assert_eq!(libro.len(), 1);
+    }
+
+    /// GATE-DISCO-SE-REINTENTA, end to end over the real delivery gate:
+    /// with the disk injected below the floor (`Disco::Fija`, never the
+    /// host) the claimed row returns to `encolado` with its turn, its
+    /// disk stamps and a due time, no verdict and no notice; with space
+    /// again the same row runs and finishes.
+    #[test]
+    fn una_fila_frenada_por_disco_vuelve_a_la_cola_y_termina_con_espacio() {
+        let home = home_aislado_con_un_slot();
+        sin_despertar();
+        let (project, head) = proyecto_verde();
+        let gestion = tempfile::tempdir().unwrap();
+        let inbox = tempfile::tempdir().unwrap();
+        let p = project.path();
+        let root = inbox.path().join("inbox");
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        let identidad = json!({"id": "EJ-1--PM-x--1", "status": "en_gate", "project": p,
+            "branch": "dev/EJ-1--PM-x--1", "base": head, "gestion": gestion.path(),
+            "directory": p, "session": "ses-1"});
+        std::fs::write(
+            root.join(".lanzar").join("EJ-1--PM-x--1.delivery"),
+            identidad.to_string(),
+        )
+        .unwrap();
+        let sin_espacio = Produccion {
+            tool: p.to_path_buf(),
+            home: Some(home.path().to_path_buf()),
+            disco: Disco::Fija {
+                libre_gb: 5.0,
+                min_gb: 20.0,
+            },
+        };
+        let id = cola_io::enqueue(
+            gestion.path(),
+            nuevo_entrega(&p.display().to_string(), &head, &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let turno = fila(gestion.path(), &id).encolado_ts;
+        let (estado, detalle) =
+            ejecutar_una(gestion.path(), &id, &sin_espacio, None, p).expect("worker runs");
+        assert_eq!(
+            estado, "encolado",
+            "el disco bajo no cierra la fila: {detalle}"
+        );
+        assert!(detalle.contains("disco bajo"), "{detalle}");
+        let frenada = fila(gestion.path(), &id);
+        assert_eq!(frenada.estado, "encolado");
+        assert_eq!(frenada.encolado_ts, turno, "conserva su turno");
+        assert!(frenada.veredicto.is_none(), "sin veredicto ni error");
+        assert_eq!(
+            frenada.resto.get("disco_libre_gb").and_then(Value::as_f64),
+            Some(5.0)
+        );
+        assert_eq!(
+            frenada.resto.get("disco_min_gb").and_then(Value::as_f64),
+            Some(20.0)
+        );
+        let no_antes = frenada
+            .resto
+            .get(cola_reintento::NO_ANTES_DE)
+            .and_then(Value::as_f64)
+            .expect("con hora mínima de reintento");
+        assert!(no_antes > relay_core::entorno::epoch_now());
+        assert!(
+            !buzon_con_aviso(&root),
+            "sin aviso nuevo: el del disco ya existe"
+        );
+        assert!(
+            relay_log::gate::rows_for(gestion.path()).is_empty(),
+            "el gate ni partió"
+        );
+        let con_espacio = Produccion {
+            tool: p.to_path_buf(),
+            home: Some(home.path().to_path_buf()),
+            disco: Disco::Fija {
+                libre_gb: 100.0,
+                min_gb: 20.0,
+            },
+        };
+        let (estado, detalle) =
+            ejecutar_una(gestion.path(), &id, &con_espacio, None, p).expect("worker runs");
+        assert_eq!((estado.as_str(), detalle.as_str()), ("ok", ""));
+        let hecha = fila(gestion.path(), &id);
+        assert_eq!(hecha.estado, "ok", "con espacio, la misma fila termina");
+        assert!(
+            hecha.resto.get("disco_libre_gb").is_none(),
+            "la espera de espacio se gastó al reclamarla de nuevo"
+        );
+        assert_eq!(relay_log::gate::rows_for(gestion.path()).len(), 1);
     }
 
     /// The `[listo]` notice a mailbox received, without the class mark.

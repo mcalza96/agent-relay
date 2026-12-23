@@ -124,7 +124,21 @@ fn below_the_floor_rejects_with_the_message_before_compiling() {
         },
         &marker,
     );
-    let err = run(&s, &CleanGit, true).unwrap_err().to_string();
+    let err = run(&s, &CleanGit, true).unwrap_err();
+    // GATE-DISCO-SE-REINTENTA: the refusal is its own typed error, told
+    // apart without reading its text, and it carries the numbers.
+    assert!(
+        matches!(
+            &err,
+            relay_gate::Error::DiscoBajo {
+                libre_gb,
+                min_gb,
+                ..
+            } if *libre_gb == 5.0 && *min_gb == 20.0
+        ),
+        "{err:?}"
+    );
+    let err = err.to_string();
     assert!(
         err.contains("disco bajo en ")
             && err.contains(": 5.0 GB libres < 20 GB, el gate no compila sin espacio"),

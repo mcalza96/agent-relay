@@ -74,6 +74,20 @@ pub struct FilaPm {
     pub vivo: bool,
 }
 
+/// Un pedido rechazado al lanzar, tal como lo lee
+/// `relay_engine::proyeccion::rechazados` del recibo bloqueado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilaRechazo {
+    /// Ticket del pedido.
+    pub ticket: String,
+    /// Id del pedido.
+    pub pedido: String,
+    /// Motivo registrado del bloqueo (`error` del recibo).
+    pub motivo: String,
+    /// Arreglo (`aviso::arreglo`): relanzar o descartar.
+    pub arreglo: String,
+}
+
 /// Foto de solo lectura de una gestion: pedidos por estado, cola del gate
 /// con su veredicto, PRs abiertas y PMs con sus devs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,6 +106,8 @@ pub struct Foto {
     pub prs: Vec<FilaPr>,
     /// Sesiones con vida.
     pub pms: Vec<FilaPm>,
+    /// Pedidos rechazados al lanzar, aun bloqueados.
+    pub rechazados: Vec<FilaRechazo>,
 }
 
 /// Ids mostrados por grupo de estado antes del `+N mas`.
@@ -335,6 +351,19 @@ pub fn foto(gestion: &Path, nombre: &str) -> Foto {
         .collect();
     pms.sort_by(|a, b| b.vivo.cmp(&a.vivo).then_with(|| a.buzon.cmp(&b.buzon)));
 
+    // Rechazados al lanzar: la única lectura es la de `rechazados` (los
+    // recibos aún `blocked` con su `error`); sin otra consulta ni regla.
+    // Al relanzar (superseded) o descartar el recibo, salen solos.
+    let rechazados: Vec<FilaRechazo> = relay_engine::proyeccion::rechazados(&inbox)
+        .into_iter()
+        .map(|r| FilaRechazo {
+            ticket: r.ticket,
+            pedido: r.pedido,
+            motivo: r.motivo,
+            arreglo: r.arreglo,
+        })
+        .collect();
+
     Foto {
         gestion: nombre.to_string(),
         marca: referencia.and_then(|b| relay_log::consultas::marca_novedad(b).ok()),
@@ -343,6 +372,7 @@ pub fn foto(gestion: &Path, nombre: &str) -> Foto {
         cola,
         prs: prs_filas,
         pms,
+        rechazados,
     }
 }
 
@@ -378,6 +408,15 @@ pub fn foto_texto(foto: &Foto) -> String {
     for g in &foto.pedidos {
         salida.push_str(&linea_grupo(g));
         salida.push('\n');
+    }
+    if !foto.rechazados.is_empty() {
+        salida.push_str("== rechazados ==\n");
+        for r in &foto.rechazados {
+            salida.push_str(&format!(
+                "  {} ({}): {} — {}\n",
+                r.ticket, r.pedido, r.motivo, r.arreglo
+            ));
+        }
     }
     salida.push_str("== cola del gate ==\n");
     if foto.cola.is_empty() {
@@ -652,6 +691,7 @@ impl App {
                 cola: Vec::new(),
                 prs: Vec::new(),
                 pms: Vec::new(),
+                rechazados: Vec::new(),
             }
         } else {
             foto(&gestiones[actual].ruta, &gestiones[actual].nombre.clone())
@@ -839,6 +879,37 @@ fn filas_pms(foto: &Foto, cursor: usize) -> Vec<ListItem<'static>> {
         .collect()
 }
 
+/// Corta `texto` a `ancho` columnas (con `…` si sobra): un motivo mas
+/// largo que la vista se corta sin romperla.
+fn cortar(texto: &str, ancho: usize) -> String {
+    if ancho == 0 {
+        return String::new();
+    }
+    if texto.chars().count() <= ancho {
+        return texto.to_string();
+    }
+    let mut cortado: String = texto.chars().take(ancho - 1).collect();
+    cortado.push('…');
+    cortado
+}
+
+/// Filas de rechazados: ticket y motivo en una linea, el arreglo en la
+/// siguiente, ambas cortadas al ancho interior del panel.
+fn filas_rechazados(foto: &Foto, ancho: usize) -> Vec<ListItem<'static>> {
+    let mut filas = Vec::new();
+    for r in &foto.rechazados {
+        filas.push(ListItem::new(Line::from(Span::raw(cortar(
+            &format!("{} ({}): {}", r.ticket, r.pedido, r.motivo),
+            ancho,
+        )))));
+        filas.push(ListItem::new(Line::from(Span::raw(cortar(
+            &format!("  — {}", r.arreglo),
+            ancho,
+        )))));
+    }
+    filas
+}
+
 /// Dibuja la TUI (el mismo codigo dibuja el terminal y el backend de
 /// prueba de ratatui).
 pub fn dibujar(frame: &mut Frame, app: &App) {
@@ -875,24 +946,77 @@ pub fn dibujar(frame: &mut Frame, app: &App) {
     let maquina = Paragraph::new(lineas_maquina(&app.maquina)).block(bloque("máquina", false));
     frame.render_widget(maquina, zonas[1]);
 
-    let cuerpo = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage(25),
-            Constraint::Percentage(30),
-            Constraint::Percentage(25),
-            Constraint::Percentage(20),
-        ])
-        .split(zonas[0]);
-    let titulos = ["pedidos por estado", "cola del gate", "prs", "pms y devs"];
-    let listas = [
-        filas_pedidos(&app.foto, app.cursores[0]),
-        filas_cola(&app.foto, app.cursores[1]),
-        filas_prs(&app.foto, app.cursores[2]),
-        filas_pms(&app.foto, app.cursores[3]),
-    ];
+    // Sin rechazados el cuerpo es el de siempre; con ellos aparece su
+    // panel (no navegable) entre pedidos y cola, sin tocar las secciones.
+    let (cuerpo, titulos, listas, enfocados) = if app.foto.rechazados.is_empty() {
+        let cuerpo = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Percentage(25),
+                Constraint::Percentage(30),
+                Constraint::Percentage(25),
+                Constraint::Percentage(20),
+            ])
+            .split(zonas[0])
+            .to_vec();
+        (
+            cuerpo,
+            vec!["pedidos por estado", "cola del gate", "prs", "pms y devs"],
+            vec![
+                filas_pedidos(&app.foto, app.cursores[0]),
+                filas_cola(&app.foto, app.cursores[1]),
+                filas_prs(&app.foto, app.cursores[2]),
+                filas_pms(&app.foto, app.cursores[3]),
+            ],
+            vec![
+                app.seccion == 0,
+                app.seccion == 1,
+                app.seccion == 2,
+                app.seccion == 3,
+            ],
+        )
+    } else {
+        let cuerpo = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Percentage(15),
+                Constraint::Percentage(27),
+                Constraint::Percentage(20),
+                Constraint::Percentage(18),
+                Constraint::Percentage(20),
+            ])
+            .split(zonas[0])
+            .to_vec();
+        let ancho_rechazados = cuerpo
+            .get(1)
+            .map_or(0, |r| r.width.saturating_sub(2) as usize);
+        (
+            cuerpo,
+            vec![
+                "pedidos por estado",
+                "rechazados",
+                "cola del gate",
+                "prs",
+                "pms y devs",
+            ],
+            vec![
+                filas_pedidos(&app.foto, app.cursores[0]),
+                filas_rechazados(&app.foto, ancho_rechazados),
+                filas_cola(&app.foto, app.cursores[1]),
+                filas_prs(&app.foto, app.cursores[2]),
+                filas_pms(&app.foto, app.cursores[3]),
+            ],
+            vec![
+                app.seccion == 0,
+                false,
+                app.seccion == 1,
+                app.seccion == 2,
+                app.seccion == 3,
+            ],
+        )
+    };
     for (i, (titulo, items)) in titulos.iter().zip(listas).enumerate() {
-        let lista = List::new(items).block(bloque(titulo, app.seccion == i));
+        let lista = List::new(items).block(bloque(titulo, enfocados[i]));
         frame.render_widget(lista, cuerpo[i]);
     }
 
@@ -1264,6 +1388,159 @@ mod tests {
             "top": [{"pid": 1, "cpu": 45.6, "rss_mb": 90.9, "nombre": "cargo"}]
         })
         .to_string()
+    }
+
+    const MOTIVO_REJ: &str = "falta la fila sintetica de REJ-9 en el tablero";
+
+    /// Planta (o cambia el estado de) un recibo rechazado al lanzar.
+    fn planta_rechazado(dir: &Path, status: &str, motivo: &str) {
+        let inbox = dir.join("inbox");
+        std::fs::create_dir_all(inbox.join(".relay")).expect("relay dir");
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("base");
+        let datos = serde_json::json!({
+            "id": "REJ-9--PM-x--1", "ticket": "REJ-9",
+            "status": status, "error": motivo,
+            "prompt": "/nonexistent/synth-prompt.md",
+        })
+        .to_string();
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) \
+             VALUES('REJ-9--PM-x--1', ?1, 'h', '.json', '2026-12-01 12:00 +0000') \
+             ON CONFLICT(id) DO UPDATE SET datos = excluded.datos",
+            rusqlite::params![datos],
+        )
+        .expect("recibo rechazado");
+    }
+
+    #[test]
+    fn la_foto_muestra_el_rechazo_con_ticket_motivo_y_arreglo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        planta_rechazado(dir.path(), "blocked", MOTIVO_REJ);
+        let f = foto(dir.path(), "g");
+        assert_eq!(f.rechazados.len(), 1, "un rechazado: {:?}", f.rechazados);
+        assert_eq!(f.rechazados[0].ticket, "REJ-9");
+        assert_eq!(f.rechazados[0].motivo, MOTIVO_REJ);
+        assert!(
+            f.rechazados[0]
+                .arreglo
+                .contains("relanza con relay inbox lanzar"),
+            "arreglo de relanzar: {}",
+            f.rechazados[0].arreglo
+        );
+        assert!(
+            f.rechazados[0]
+                .arreglo
+                .contains("descarta con relay dev_worktree descartar"),
+            "arreglo de descartar: {}",
+            f.rechazados[0].arreglo
+        );
+
+        let texto = foto_texto(&f);
+        assert!(texto.contains("== rechazados =="), "seccion:\n{texto}");
+        assert!(texto.contains("REJ-9"), "ticket en la foto:\n{texto}");
+        assert!(texto.contains(MOTIVO_REJ), "motivo en la foto:\n{texto}");
+        assert!(
+            texto.contains("relanza con relay inbox lanzar"),
+            "arreglo en la foto:\n{texto}"
+        );
+
+        let app = app_en(dir.path());
+        let pantalla = pantalla(&app, 110, 36);
+        assert!(
+            pantalla.contains("rechazados"),
+            "panel de rechazados:\n{pantalla}"
+        );
+        assert!(pantalla.contains("REJ-9"), "ticket en la TUI:\n{pantalla}");
+        assert!(
+            pantalla.contains(MOTIVO_REJ),
+            "motivo en la TUI:\n{pantalla}"
+        );
+        assert!(
+            pantalla.contains("relanza con relay inbox lanzar"),
+            "arreglo en la TUI:\n{pantalla}"
+        );
+    }
+
+    #[test]
+    fn el_rechazo_desaparece_al_recastarlo_o_descartarlo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        planta_rechazado(dir.path(), "blocked", MOTIVO_REJ);
+        assert_eq!(foto(dir.path(), "g").rechazados.len(), 1);
+
+        planta_rechazado(dir.path(), "discarded", MOTIVO_REJ);
+        let tras_descarte = foto(dir.path(), "g");
+        assert!(tras_descarte.rechazados.is_empty(), "descartado ya no sale");
+        assert!(
+            !foto_texto(&tras_descarte).contains("rechazados"),
+            "la seccion de rechazados ya no sale:\n{}",
+            foto_texto(&tras_descarte)
+        );
+        assert!(
+            !foto_texto(&tras_descarte).contains(MOTIVO_REJ),
+            "el motivo ya no sale"
+        );
+
+        planta_rechazado(dir.path(), "blocked", MOTIVO_REJ);
+        assert_eq!(foto(dir.path(), "g").rechazados.len(), 1);
+        planta_rechazado(dir.path(), "superseded", MOTIVO_REJ);
+        assert!(
+            foto(dir.path(), "g").rechazados.is_empty(),
+            "relanzado (superseded) ya no sale"
+        );
+    }
+
+    #[test]
+    fn sin_rechazados_la_vista_es_la_de_siempre() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f = foto(dir.path(), "g");
+        assert!(f.rechazados.is_empty());
+        assert_eq!(
+            foto_texto(&f),
+            "pulso g\n\
+             sin motor: ultimo estado no disponible\n\
+             == pedidos por estado ==\n\
+             \u{20} (vacio)\n\
+             == cola del gate ==\n\
+             \u{20} (vacia)\n\
+             == prs ==\n\
+             \u{20} (ninguna)\n\
+             == pms y devs ==\n\
+             \u{20} (sin sesiones)\n"
+        );
+        let app = app_en(dir.path());
+        let pantalla = pantalla(&app, 100, 30);
+        assert!(
+            !pantalla.contains("rechazados"),
+            "sin rechazados no hay panel nuevo:\n{pantalla}"
+        );
+    }
+
+    #[test]
+    fn un_motivo_mas_largo_que_el_ancho_se_corta_sin_romper_la_vista() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let motivo_largo = format!("motivo-largo-REJ-9 {}", "x".repeat(300));
+        planta_rechazado(dir.path(), "blocked", &motivo_largo);
+        let app = app_en(dir.path());
+        let pantalla = pantalla(&app, 40, 30);
+        assert!(pantalla.contains("REJ-9"), "el ticket se ve:\n{pantalla}");
+        assert!(
+            pantalla.contains("motivo-largo-"),
+            "el arranque del motivo se ve:\n{pantalla}"
+        );
+        assert!(
+            pantalla.contains("corrige y relanza"),
+            "el arreglo se ve:\n{pantalla}"
+        );
+        for linea in pantalla.lines() {
+            assert!(
+                linea.chars().count() <= 40,
+                "ninguna linea pasa el ancho: {linea:?}"
+            );
+        }
+        assert!(
+            !pantalla.contains(&"x".repeat(60)),
+            "el motivo queda cortado, no entero:\n{pantalla}"
+        );
     }
 
     #[test]

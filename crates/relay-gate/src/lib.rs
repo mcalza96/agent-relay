@@ -53,4 +53,14 @@ pub enum Error {
     /// a gate key changed without the seal): the same tree is refused again.
     #[error("{0}")]
     Refused(String),
+    /// Low free disk on the volume where the gate compiles
+    /// (GATE-DISCO-SE-REINTENTA): a condition of the machine, never a
+    /// verdict on the tree. Typed so the queue can tell it from any other
+    /// failure without reading the message, and carry the numbers with it.
+    #[error("disco bajo en {donde}: {libre_gb:.1} GB libres < {min_gb:.0} GB, el gate no compila sin espacio (compila en TMPDIR o en CARGO_TARGET_DIR: apúntalos a un volumen con espacio)")]
+    DiscoBajo {
+        donde: String,
+        libre_gb: f64,
+        min_gb: f64,
+    },
 }
