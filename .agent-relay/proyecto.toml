@@ -17,8 +17,8 @@
 # head); a missing GATE_BASE runs both (fail-closed). The core exports
 # the pair on the full branch too and knows nothing of either phase.
 gate = [
-  "CARGO_BUILD_JOBS=4 cargo nextest run --workspace --profile ci",
-  'if scripts/gate-fases.sh clippy; then CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings; fi',
+  "cargo nextest run --workspace --profile ci",
+  'if scripts/gate-fases.sh clippy; then cargo clippy --workspace --all-targets -- -D warnings; fi',
   'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
@@ -31,7 +31,8 @@ gate = [
 # atrape la entrega y no solo el merge.
 # GATE-RUST-LIVIANO: `cargo deny` (licenses, advisories, bans) only judges the
 # manifests and the lockfile, so it runs only when one of them changed.
-# CARGO_BUILD_JOBS caps rustc at 4 of 10 cores: two heavy slots x 4 jobs fit the machine (owner 2026-12-21).
+# CONFIG-DE-MAQUINA-RETIRO: no phase sets CARGO_BUILD_JOBS. How many cores a
+# machine gives the gate goes in `[gate_entorno]` of its `local.toml`.
 # GATE-CRATES-BORRADOS: a crate rename deletes directories that still appear in
 # --no-renames; only crates present in the tree can be passed to `-p`. The
 # filter uses `if` so a deleted crate sorted last does not fail the loop.
@@ -65,8 +66,8 @@ gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
   { cmd = "salida=$(mcview --locks) && ! printf '%s' \"$salida\" | grep -q BROKEN", quick = true },
   'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
-  "CARGO_BUILD_JOBS=4 cargo clippy {seleccion} --all-targets -- -D warnings",
-  "CARGO_BUILD_JOBS=4 cargo nextest run --profile ci {seleccion}",
+  "cargo clippy {seleccion} --all-targets -- -D warnings",
+  "cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
 # ENTREGA-CHEQUEO-WINDOWS: no `gate_fusion` is declared here anymore. A
@@ -135,9 +136,6 @@ ui = false
 tests_glob = "crates/*/tests/*.rs,crates/*/tests/**/*.rs"
 # Solo rutas que existen en este repo.
 compartidos = []
-# DEV-CLAUDE-MODELO (dueño 2026-12-04): devs lanzados con `--harness claude`
-# (Rust y reintentos) corren en Sonnet; el adapter lo pasa como `--model`.
-modelo_claude = "claude-sonnet-5-5"
 
 # Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
 # un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
@@ -188,16 +186,10 @@ acciones = ["aprobar:tecnica", "mergear", "cerrar",
 # SU (dueño 2026-12-19): no PM roles; the supervisor and the state machine
 # carry the flow.
 
-# 2026-12-16 07:33 -03: opencode-go/muse-ember-1.1-free dejó de existir
-# (ModelUnavailableError); dueño: «agentes sonnet con claude en vez de opencode».
-# 2026-12-16 12:0x -03: vuelven a opencode con subq-savant-1.4-free (dueño).
-# 2026-12-17: dueño «volvió cursor, usa composer 2.5 en modo medio para sub
-# agentes»: devs en el harness grok; ese mismo día la cuota de grok se agotó y
-# los devs volvieron a opencode + SubQ Savant por un override en local.toml.
-# 2026-12-19 (dueño «Si»): lo que corre se declara aquí, no en local.toml.
+# Harness of the devs. The model depends on the account of each machine:
+# `modelo` (and `modelo_claude`) go in its `local.toml`.
 [roles.dev]
 harness = "opencode"
-modelo = "opencode-go/subq-savant-1.4-free"
 # ORCA-ADAPTER: `superficie = "orca"` hosts each dev in a visible tab of the
 # Orca app (the harness above still runs it); a machine may set it in
 # `.agent-relay/local.toml`. Absent = direct launch, as today.
@@ -206,7 +198,6 @@ modelo = "opencode-go/subq-savant-1.4-free"
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.
 [roles.patrulla]
 harness = "opencode"
-modelo = "opencode-go/subq-savant-1.4-free"
 
 [roles.dueno]
 acciones = ["sin-rojo", "candados-ok"]
@@ -280,10 +271,8 @@ build_dirs = ["target"]
 # to run with that value, while cargo's default works.
 [entorno_dev]
 RUSTC_WRAPPER = "sccache"
-# Each cargo takes every core by default: six devs compiling at once on 10
-# cores pushed the load to 37 (owner 2026-12-09). Four jobs per dev (two heavy slots, owner 2026-12-21) keeps
-# the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.
-CARGO_BUILD_JOBS = "4"
+# How many jobs each dev gets depends on the cores of the machine:
+# `[entorno_dev] CARGO_BUILD_JOBS` in `local.toml`.
 
 # GATE-TARGET-SEMBRADO pilot (owner 2026-12-21): seed each gate tree's
 # `target/` from the store keyed by Cargo.lock, so the registry units stop
@@ -311,9 +300,10 @@ comandos = ["cargo fmt", "cargo clippy --fix --allow-dirty -- -D warnings"]
 fases = ["cargo fmt --check", "cargo clippy"]
 
 [resources.cache]
+# The size limit (SCCACHE_CACHE_SIZE) depends on the disk: `local.toml`.
 dir = "~/.cache/agent-relay/agent-relay/build-cache"
 requires = "sccache"
-env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT = "0", SCCACHE_CACHE_SIZE = "10G" }
+env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT = "0" }
 # The shared server keeps the TMPDIR it starts with; the core starts it from
 # a stable one so a gate deleting its temp dir never breaks every build.
 server = "sccache --start-server"
@@ -477,7 +467,6 @@ falsas_max = 0.20
 # `local.toml` lo puede pisar por máquina (harness/modelo).
 [roles.revisor]
 harness = "opencode"
-modelo = "opencode-go/subq-savant-1.4-free"
 
 # HECHOS-REGISTRO (auditoría AUDITORIA-HECHOS-UNICOS, valores verificados
 # contra main al declarar): un hecho, un dueño; una fuente, un lector.
