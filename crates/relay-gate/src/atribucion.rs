@@ -172,7 +172,6 @@ pub fn repeat_on(
         junit: p.junit.clone(),
         known_failures: None,
         extra: BTreeMap::new(),
-        overlay: None,
         state: p.state.clone(),
         timeout_s: p.timeout_s,
         test_max_s: f64::INFINITY,

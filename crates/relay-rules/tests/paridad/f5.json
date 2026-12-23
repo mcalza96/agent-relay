@@ -96,16 +96,9 @@
   "A\tscripts/suelto.py",
   "A\tscripts/tests/test_c.py"
  ],
- "neto": -3,
  "nucleo": [
   "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/reglas-f5-t2ozda43/scripts/nucleo/a.py",
   "/var/folders/hh/n6ph22_16z76lctqg01rp6780000gn/T/reglas-f5-t2ozda43/scripts/suelto.py"
- ],
- "numstat": [
-  "0\t3\tscripts/nucleo/a.py",
-  "0\t1\tscripts/nucleo/b.py",
-  "1\t0\tscripts/suelto.py",
-  "2\t0\tscripts/tests/test_c.py"
  ],
  "red": {
   "archivos": [

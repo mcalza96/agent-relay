@@ -77,7 +77,7 @@ repeated in this table.
 | If this happens | Do this |
 |---|---|
 | Delivery refused or red (`entregar` refuses, or the gate fails my commit) | Fix exactly the named blocker in the dev worktree, commit a new SHA and deliver again; never edit the report to fake a green. The same failure in several devs is not their code: the PO fixes the cause, merges `origin/main` in the worktree (`git -C <worktree> merge --no-edit origin/main`, never cherry-pick), notes the new SHA in the report and delivers from there |
-| A lens returns the head | Nothing by hand: the motor records the lens JSON (`Revisado`); when the combined round so decides it emits `Devuelto` and arms the rework as a new one-shot dev with the blocking findings (`archivo:línea` plus evidence); a new head discards the old verdicts. A live supervisor `revisar … devuelve` also brakes the merge until a new verdict replaces it |
+| A lens returns the head | The motor records the lens JSON (`Revisado`); it sends its findings in one `[resultado]` notice and the supervisor decides: `revisar … devuelve` emits `Devuelto` and the motor arms the rework as a new one-shot dev; a new head discards the old verdicts. A live supervisor `revisar … devuelve` also brakes the merge until a new verdict replaces it |
 | Conflict with main | A clean merge needs nothing: the merge row integrates main by itself. On conflict, run `relay dev_worktree reubicar <inbox> --pedido <ID>` in the pedido's own worktree, resolve there, `git add`, then repeat with `--continuar` (or `--abortar`); never cherry-pick, never a parallel branch |
 | Deleted-assert locks (candados) brake the merge | Ask for the typed authorization, `relay inbox send <inbox> --pide candados-ok --ticket <ID> [--reemplazo <test::nombre>] "<motivo>"`; wait until the authorizing mailbox (or the owner, without `--reemplazo`) answers citing its `M-NNN`, then stamp the merge with `--candados-ok "<motivo>"`. Every deleted assert is justified in the report |
 | Dev silent (no mail, no progress) | Do not poll it and do not wait on it: read `relay estado` and `relay db pedido <ID> --inbox <inbox>` — the last transition names the blocker. An idle session that must hear something gets `relay wake <inbox> <buzon>`; the supervisor acts only on the escalation |
@@ -114,7 +114,7 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | moment or question | action (no `relay` command) | what you get, and what to do with it |
 |---|---|---|
 | The head passes my lens | write one JSON verdict file at the prompt path: `{"pedido": …, "head_revisado": …, "lente": …, "veredicto": "ok", "hallazgos": []}` (the inverse lens adds its `candados` classification) | the motor reads the file and records `Revisado`; the combined round decides — this verdict never replaces the supervisor signature |
-| The head fails my lens | same single JSON file, with `"veredicto": "devuelve"` and blocking findings (`archivo:línea` plus evidence) | the motor records it; the combined verdict may emit `Devuelto` and the motor arms the rework. A fallen lens records `RevisionCaida` and the motor retries it once |
+| The head fails my lens | same single JSON file, with `"veredicto": "devuelve"` and blocking findings (`archivo:línea` plus evidence) | the motor records it; the supervisor reads the findings and decides whether the order goes back. A fallen lens records `RevisionCaida` and the motor retries it once |
 
 ### Supervisor (PO)
 

@@ -10,10 +10,7 @@
 //! signature. Fail-closed: each refusal names the first condition that
 //! failed.
 //!
-//! The production-Python net reuses the canonical measurement
-//! (`relay_rules::files::neto_python`, the same one the registrar enforces);
-//! only the tests half is parsed here, as no canonical Rust equivalent
-//! exists. Times are local wall clock gathered once from `date`; every
+//! Times are local wall clock gathered once from `date`; every
 //! pure piece takes the clock as a parameter, so tests inject it.
 //! `merge` runs behind the [`Mundo`] seam: production shells out to
 //! `gh`/`git` and writes the queue, tests script a double.
@@ -194,39 +191,6 @@ pub fn parte_ref(refer: &str) -> (String, String) {
     (ruta.to_string(), ultimo)
 }
 
-/// `(code, tests)` Python net of a `--numstat` diff. The production half is
-/// the canonical measurement (`relay_rules::files::neto_python`, the one the
-/// registrar enforces); only the tests half is parsed here, as no canonical
-/// Rust equivalent exists.
-pub fn red_neto(numstat: &str) -> (i64, i64) {
-    (
-        relay_rules::files::neto_python(numstat),
-        neto_pruebas(numstat),
-    )
-}
-
-/// Net `.py` lines under a `tests/` path component.
-fn neto_pruebas(numstat: &str) -> i64 {
-    let mut neto = 0i64;
-    for linea in numstat.lines() {
-        let partes: Vec<&str> = linea.split('\t').collect();
-        if partes.len() != 3 || !partes[2].ends_with(".py") {
-            continue;
-        }
-        if partes[0].contains('-') || partes[1].contains('-') {
-            continue;
-        }
-        if !partes[2].split('/').any(|p| p == "tests") {
-            continue;
-        }
-        let (Ok(altas), Ok(bajas)) = (partes[0].parse::<i64>(), partes[1].parse::<i64>()) else {
-            continue;
-        };
-        neto += altas - bajas;
-    }
-    neto
-}
-
 /// Diff paths the contract treats as tests.
 fn pruebas_en_diff(diff: &str, globs: &str) -> BTreeSet<String> {
     diff.lines()
@@ -241,9 +205,8 @@ fn pruebas_en_diff(diff: &str, globs: &str) -> BTreeSet<String> {
 
 /// First failing condition of an away merge, or `None` when it may land.
 ///
-/// Order matters: window, PO, branch, Python net, missing replacement,
-/// replacement not at head. Every refusal names its condition.
-#[allow(clippy::too_many_arguments)]
+/// Order matters: window, PO, branch, missing replacement, replacement not at
+/// head. Every refusal names its condition.
 pub fn refusal(
     ventana_fin: Option<i64>,
     po: Option<&str>,
@@ -252,7 +215,6 @@ pub fn refusal(
     cuerpo: &str,
     borrados: usize,
     existe: &dyn Fn(&str) -> bool,
-    red: (i64, i64),
 ) -> Option<String> {
     if ventana_fin.is_none() {
         return Some("away window closed: the owner merges".to_string());
@@ -272,10 +234,6 @@ pub fn refusal(
     let po = po.unwrap_or("");
     if !rama.starts_with(&format!("{po}/")) {
         return Some(format!("branch is not {po}/*"));
-    }
-    let (codigo, pruebas) = red;
-    if codigo > 0 || (pruebas > 0 && codigo >= 0) {
-        return Some(format!("adds Python (code {codigo}, tests {pruebas})"));
     }
     let refs = reemplazos(cuerpo);
     if borrados > 0 && refs.is_empty() {
@@ -308,8 +266,6 @@ pub trait Mundo {
     fn ver_pr(&self, proyecto: &Path, numero: u64) -> Result<Pr, String>;
     /// `git fetch -q origin main <branch>`.
     fn traer(&self, proyecto: &Path, rama: &str) -> Result<(), String>;
-    /// `git diff --numstat --no-renames origin/main...<head>`.
-    fn numstat(&self, proyecto: &Path, head: &str) -> Result<String, String>;
     /// Local `origin/main`, or `None` when it does not resolve.
     fn base(&self, proyecto: &Path) -> Option<String>;
     /// Unified diff of `merge-base(base, head)..head`, or `None` on failure.
@@ -399,20 +355,6 @@ impl Mundo for MundoReal {
             .map_err(|e| e.to_string())
     }
 
-    fn numstat(&self, proyecto: &Path, head: &str) -> Result<String, String> {
-        relay_git::arbol::GitCli
-            .correr(
-                proyecto,
-                &[
-                    "diff",
-                    "--numstat",
-                    "--no-renames",
-                    &format!("origin/main...{head}"),
-                ],
-            )
-            .map_err(|e| e.to_string())
-    }
-
     fn base(&self, proyecto: &Path) -> Option<String> {
         relay_git::arbol::GitCli
             .correr(proyecto, &["rev-parse", "--verify", "origin/main"])
@@ -491,25 +433,23 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
         eprintln!("away merge #{numero}: error: {e}");
         return 1;
     }
-    let numstat = match mundo.numstat(proyecto, &pr.head) {
-        Ok(numstat) => numstat,
-        Err(e) => {
-            eprintln!("away merge #{numero}: error: {e}");
-            return 1;
-        }
+    // An unreadable diff proves nothing about the removed asserts: it stops.
+    let Some(diff) = mundo
+        .base(proyecto)
+        .and_then(|base| mundo.diff(proyecto, &base, &pr.head))
+    else {
+        eprintln!(
+            "away merge #{numero}: error: cannot read the diff of {} against origin/main",
+            pr.head
+        );
+        return 1;
     };
     let globs = relay_config::leer(proyecto)
         .ok()
         .and_then(|cfg| cfg.tests_glob)
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
-    let borrados = mundo
-        .base(proyecto)
-        .and_then(|base| mundo.diff(proyecto, &base, &pr.head))
-        .map(|diff| {
-            let pruebas = pruebas_en_diff(&diff, &globs);
-            relay_gate::candados::borrados_en_diff(&diff, &pr.head, &pruebas).len()
-        })
-        .unwrap_or(0);
+    let pruebas = pruebas_en_diff(&diff, &globs);
+    let borrados = relay_gate::candados::borrados_en_diff(&diff, &pr.head, &pruebas).len();
     let reloj = mundo.reloj();
     let motivo = refusal(
         ventana_hasta(inbox, reloj.epoch),
@@ -522,7 +462,6 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
             let (ruta, ultimo) = parte_ref(refer);
             mundo.definido(proyecto, &pr.head, &ruta, &ultimo)
         },
-        red_neto(&numstat),
     );
     if let Some(motivo) = motivo {
         eprintln!("away merge #{numero}: refused: {motivo}");

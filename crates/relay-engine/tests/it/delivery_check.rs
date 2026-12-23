@@ -285,46 +285,19 @@ fn every_rule_reports_at_once() {
     assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
-// DELIVER-NATIVE-UNBLOCK C3: `gate_reglas` past the tope is a timeout, not
-// a red; a unittest red refuses naming `modulo.test`.
+/// PREFIRMA-DIFF-NETO: a commit git cannot read is not verified, not a pass.
 #[test]
-fn rules_timeout_is_a_timeout_not_a_red_and_red_names_its_tests() {
+fn an_unreadable_commit_is_not_verified_and_a_clean_one_passes() {
     use relay_engine::delivery_check::{reglas, Reglas};
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
-    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
     let head = relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
-    let toml = |reglas: &str, tope: &str| {
-        std::fs::write(
-            app.join(".agent-relay/proyecto.toml"),
-            format!("gate_reglas = \"{reglas}\"\n[topes]\nreglas_entrega_s = {tope}\n"),
-        )
-        .unwrap();
-    };
-    toml("exit 0", "30");
-    // PREFIRMA-DIFF-NETO: a commit git cannot read is not verified, not a pass.
     let falso = "0123456789abcdef0123456789abcdef01234567";
-    let error = reglas(&app, &head, falso, Some(&app)).unwrap_err();
+    let error = reglas(&app, &head, falso).unwrap_err();
     assert!(error.contains("not verified"), "{error}");
     assert!(matches!(
-        reglas(&app, &head, &head, Some(&app)).unwrap(),
+        reglas(&app, &head, &head).unwrap(),
         Reglas::Pasa { .. }
-    ));
-    toml(
-        "printf 'FAIL: test_x (mod.y)\\nFAILED (failures=1)\\n'; exit 1",
-        "30",
-    );
-    match reglas(&app, &head, &head, Some(&app)).unwrap() {
-        Reglas::Rechazo { motivo, fallos, .. } => {
-            assert!(motivo.contains("reglas en rojo"), "{motivo}");
-            assert_eq!(fallos, vec!["mod.y.test_x".to_string()], "{motivo}");
-        }
-        otro => panic!("red rules must refuse, got {otro:?}"),
-    }
-    toml("sleep 30", "0.2");
-    assert!(matches!(
-        reglas(&app, &head, &head, Some(&app)).unwrap(),
-        Reglas::Expiro { .. }
     ));
 }
 

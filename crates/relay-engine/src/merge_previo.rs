@@ -471,7 +471,6 @@ fn resolver_verificado(
                 junit: Vec::new(),
                 known_failures: None,
                 extra,
-                overlay: None,
                 state: maquina.state,
                 timeout_s: cfg_f.topes.gate_tope_s,
                 test_max_s: cfg_f.topes.pt_test_max_s,

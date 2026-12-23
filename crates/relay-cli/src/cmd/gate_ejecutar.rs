@@ -413,15 +413,8 @@ fn registrar_entrega_de_cola(fila: &Entrada, sha: &str) -> Result<(), String> {
         return Ok(());
     };
     let entry = relay_log::receipt_at(&root, &id).unwrap_or(Value::Null);
-    crate::dev_worktree_entregar_pasos::registrar_entrega(
-        &root,
-        &id,
-        &entry,
-        sha,
-        "gate verde",
-        crate::dev_worktree_entregar_pasos::Retiro::Lanzado,
-    )
-    .map(|_| ())
+    crate::dev_worktree_entregar_pasos::registrar_entrega(&root, &id, &entry, sha, "gate verde")
+        .map(|_| ())
 }
 
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
@@ -2811,7 +2804,6 @@ mod tests {
             &identidad_inline,
             &head,
             "gate verde",
-            crate::dev_worktree_entregar_pasos::Retiro::Lanzado,
         )
         .expect("inline registration");
 

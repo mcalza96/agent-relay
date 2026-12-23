@@ -125,7 +125,7 @@ fn revisar_is_native_and_reads_id_verdict_and_root() {
     };
     let (code, err) = salida(&["dev_worktree", "revisar", "T-1", "quizas", "--root", r]);
     assert_eq!(code, Some(2), "{err}");
-    assert!(err.contains("ok, devuelve o anula"), "{err}");
+    assert!(err.contains("ok o devuelve"), "{err}");
     let (code, err) = salida(&["dev_worktree", "revisar", "T-1", "ok", "--root", r]);
     assert_eq!(code, Some(2), "{err}");
     assert!(err.contains("T-1"), "{err}");

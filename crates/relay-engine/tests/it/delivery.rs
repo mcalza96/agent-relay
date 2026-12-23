@@ -252,7 +252,11 @@ fn a_launch_receipt_is_completed_the_same_commit_is_idempotent_and_another_refus
     );
     assert_eq!(
         prior(tmp.path(), "R-1", &"b".repeat(40)).unwrap_err(),
-        "[regla:entrega-unica] el pedido ya tiene otro commit entregado (aaaaaaaaaaaa); para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
+        format!(
+            "[regla:entrega-unica] the order already delivered another commit (aaaaaaaaaaaa); to keep commit {0} open a new order: `relay inbox lanzar {1} --ticket <ticket> --prompt <prompt> --retry {0} --causa <causa>`",
+            "b".repeat(40),
+            tmp.path().display()
+        )
     );
 }
 
@@ -333,7 +337,11 @@ fn prior_reads_the_native_receipt_when_the_retry_never_projected_the_file() {
     assert_eq!(sin_archivo["commit"], json!(sha));
     assert_eq!(
         prior(&root, "R-1", &"b".repeat(40)).unwrap_err(),
-        "[regla:entrega-unica] el pedido ya tiene otro commit entregado (aaaaaaaaaaaa); para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
+        format!(
+            "[regla:entrega-unica] the order already delivered another commit (aaaaaaaaaaaa); to keep commit {0} open a new order: `relay inbox lanzar {1} --ticket <ticket> --prompt <prompt> --retry {0} --causa <causa>`",
+            "b".repeat(40),
+            root.display()
+        )
     );
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(

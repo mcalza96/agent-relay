@@ -21,7 +21,6 @@ buzon = "PO-test"
 buzon = "tec-test"
 
 [topes]
-reglas_entrega_s = 45
 ocupada_frescura_s = 100
 "#;
 

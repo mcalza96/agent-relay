@@ -233,7 +233,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("sin_leer", &[]),
     ("sin_leer_reciente", &["relay-cli/src/cmd/turn_end.rs"]),
     ("mid_sin_leer", &["relay-request/src/alarmas.rs"]),
-    // NR-HOMONIMOS-A2: ticket_de names ten questions (pedido prefix,
+    // NR-HOMONIMOS-A2: ticket_de names nine questions (pedido prefix,
     // launch/queue record, receipt map, commitment outcome/object, board
     // cell, first live ticket); legitimate set, locked like es_id in A1.
     (
@@ -242,7 +242,6 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-avisos/src/compromiso.rs",
             "relay-avisos/src/siguiente.rs",
             "relay-board/src/ancla_mapa.rs",
-            "relay-cli/src/cmd/dev_worktree_entregar_encolado.rs",
             "relay-engine/src/avanzar.rs",
             "relay-engine-servicio/src/novedades",
             "relay-engine-motor/src/registro_completar",

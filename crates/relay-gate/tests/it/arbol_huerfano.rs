@@ -122,7 +122,6 @@ fn setup(project: &Path, gestion: &Path, tip: &str) -> Setup {
         junit: vec![],
         known_failures: None,
         extra: BTreeMap::new(),
-        overlay: None,
         state: Default::default(),
         timeout_s: 60.0,
         test_max_s: 10.0,

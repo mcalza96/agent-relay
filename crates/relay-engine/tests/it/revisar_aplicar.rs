@@ -9,7 +9,7 @@
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::git as fixture;
 use relay_engine_entrega::merge_auto::{encolar_listas, Resultado, Veredicto};
-use relay_engine_entrega::revisar_aplicar::{anular, revisar, Revision};
+use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
 use relay_git::arbol::{Git, GitCli};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -367,50 +367,6 @@ fn devuelve_registra_el_evento_y_relanza() {
     assert_eq!(datos["Devuelto"]["cause"], "review");
     let prompt = std::fs::read_to_string(c.root.join(".lanzar/prompts-rework/T-1-r1.md")).unwrap();
     assert!(prompt.contains("m"), "{prompt}");
-}
-
-/// DEVOLUCION-ANULADA: a wrong return is undone while its rework waits in
-/// the queue: one `DevolucionAnulada`, the order back on its PR head, the
-/// receipt back to `registrado` with its revision no longer a return, and
-/// nothing left to launch. A second undo, or one without motive, is refused.
-#[test]
-fn anula_returns_a_queued_rework_to_its_pr() {
-    let c = caso(Some(
-        json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": COMMIT,
-               "intento": "I-1", "session": "ses-1",
-               "status": "delivered", "commit": COMMIT, "por": "dev-x"}),
-    ));
-    en_cola_de_merge(&c);
-    como(&c, PM, "devuelve", "m", "revision-calidad").unwrap();
-    assert_eq!(estado(&c), "Encolado");
-    assert!(
-        anular(&c.root, "T-1", " ", "claude").is_err(),
-        "motive required"
-    );
-    let fila = anular(&c.root, "T-1", "hallazgo falso", "claude").unwrap();
-    assert_eq!(fila["head"], PR_HEAD);
-    assert_eq!(estado(&c), "PrAbierta");
-    assert_eq!(
-        tipos(&c).last().map(String::as_str),
-        Some("DevolucionAnulada")
-    );
-    let doc = recibo(&c);
-    assert_eq!(doc["status"], "registrado", "{doc}");
-    assert_eq!(doc["revision"]["veredicto"], "anulada", "{doc}");
-    assert_eq!(doc["revision"]["motivo"], "hallazgo falso");
-    assert_eq!(doc["pr"], 7);
-    assert_eq!(doc["pr_head"], PR_HEAD);
-    assert_eq!(doc["commit"], COMMIT);
-    assert!(doc.get("retry").is_none(), "{doc}");
-    assert!(!c.root.join(".lanzar/T-1.json").exists());
-    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
-    assert!(
-        relay_log::show_queue(base.as_ref(), &c.root)
-            .iter()
-            .all(|e| !e.name.starts_with("T-1")),
-        "nothing left to launch"
-    );
-    assert!(anular(&c.root, "T-1", "otra vez", "claude").is_err());
 }
 
 /// An invalid transition for the current state fails and writes nothing:

@@ -10,13 +10,10 @@
 //!
 //! VEREDICTO-COMBINADO: a lens that fell once runs again; when every lens
 //! has its fact, [`relay_core::veredicto::combined_verdict`] decides the
-//! round once. With `[revisores] decide = "fuera_de_zona"` and a head
-//! outside every `[firma]` zone the decision moves the order (`Approved`
-//! from the reviewers, or `Devuelto` with cause `review`); with
-//! `decide = "aprobar_fuera_de_zona"` only an approval outside every zone
-//! and with no deleted assertions does; otherwise it is a shadow decision
-//! `relay metricas` measures. A head change discards old
-//! verdicts, and without `[revisores]` no review is enqueued at all.
+//! round once. With `[revisores] decide = "aprobar_fuera_de_zona"` an
+//! approval outside every `[firma]` zone and with no deleted assertions
+//! records `Approved` from the reviewers; anything else is a shadow decision
+//! `relay metricas` measures. A head change discards old verdicts, and without `[revisores]` no review is enqueued at all.
 
 use relay_avisos::envio::{Entorno, Envio};
 use relay_config::proyecto::{self, RevisoresCfg};
@@ -687,59 +684,6 @@ pub struct Veredicto {
     pub hallazgos: Vec<Finding>,
     /// The lens's confidence; absent reads as `Low`.
     pub confidence: Confidence,
-    /// Deleted assertions classified by the inverse lens (CANDADOS-POR-LENTE);
-    /// empty for every other lens and for a verdict without the field.
-    pub candados: Vec<Candado>,
-}
-
-/// What the inverse lens says one deleted assertion does (CANDADOS-POR-LENTE).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClaseCandado {
-    /// An assertion covering the same behavior lives at `donde`.
-    Replaced,
-    /// The code the assertion covered has no use left.
-    DeadCode,
-    /// The assertion covered code that is still live at `donde`.
-    CoversLive,
-}
-
-impl ClaseCandado {
-    /// The stored spelling (`replaced`, `dead_code`, `covers_live`).
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Replaced => "replaced",
-            Self::DeadCode => "dead_code",
-            Self::CoversLive => "covers_live",
-        }
-    }
-
-    fn parse(texto: &str) -> Option<Self> {
-        match texto {
-            "replaced" => Some(Self::Replaced),
-            "dead_code" => Some(Self::DeadCode),
-            "covers_live" => Some(Self::CoversLive),
-            _ => None,
-        }
-    }
-}
-
-/// One deleted assertion classified by the inverse lens: the gate's own
-/// `Hallazgo` (test file and removed line) plus the class and its evidence.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candado {
-    /// Test file the assertion was removed from.
-    pub archivo: String,
-    /// The removed assertion line, trimmed (the gate's `Hallazgo.linea`).
-    pub afirmacion: String,
-    /// What the deletion does.
-    pub clase: ClaseCandado,
-    /// `archivo:línea` of the replacement, or of the live code it covers.
-    pub donde: Option<String>,
-    /// Uses of the covered code: zero on `dead_code`.
-    pub usos: Option<u32>,
-    /// What the lens read to say it.
-    pub evidencia: String,
 }
 
 impl Veredicto {
@@ -835,11 +779,11 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
     if veredicto == "devuelve" && hallazgos.is_empty() {
         return Err("devuelve sin hallazgos: un voto necesita evidencia".into());
     }
-    let candados = match v.get("candados") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(xs)) => xs.iter().map(leer_candado).collect::<Result<Vec<_>, _>>()?,
+    match v.get("candados") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(xs)) => xs.iter().try_for_each(validar_candado)?,
         Some(_) => return Err("candados no es una lista".into()),
-    };
+    }
     Ok(Veredicto {
         pedido: campo("pedido"),
         head,
@@ -847,7 +791,6 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
         veredicto,
         hallazgos,
         confidence,
-        candados,
     })
 }
 
@@ -858,58 +801,34 @@ fn ubicacion(donde: &str) -> bool {
         .is_some_and(|(archivo, linea)| !archivo.is_empty() && linea.parse::<u64>().is_ok())
 }
 
-/// One `candados` entry of the inverse lens's verdict: the removed line, its
-/// class, the class's payload (`donde` or `usos`) and the evidence.
-fn leer_candado(x: &Value) -> Result<Candado, String> {
-    let campo = |k: &str| {
-        x.get(k)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    let archivo = campo("archivo");
-    // The gate's Hallazgo carries the removed line already trimmed; accept a
-    // pasted diff line with its `-` too.
-    let afirmacion = campo("assert").trim_start_matches('-').trim().to_string();
-    if archivo.is_empty() || afirmacion.is_empty() {
+/// Checks one `candados` entry of the inverse lens's verdict: the removed
+/// line, its class, the class's payload (`donde` or `usos`) and the evidence.
+/// The supervisor reads the entries in the verdict file before authorizing
+/// with `--candados-ok`.
+fn validar_candado(x: &Value) -> Result<(), String> {
+    let campo = |k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").trim();
+    // A pasted diff line carries its `-`.
+    let afirmacion = campo("assert").trim_start_matches('-').trim();
+    if campo("archivo").is_empty() || afirmacion.is_empty() {
         return Err("candado sin archivo o assert".into());
     }
-    let texto = campo("clase");
-    let clase = ClaseCandado::parse(&texto)
-        .ok_or_else(|| format!("clase de candado desconocida {texto:?}"))?;
-    let donde = Some(campo("donde")).filter(|d| !d.is_empty());
-    let usos = x
-        .get("usos")
-        .and_then(Value::as_u64)
-        .map(|u| u32::try_from(u).unwrap_or(u32::MAX));
-    match clase {
-        ClaseCandado::Replaced | ClaseCandado::CoversLive => {
-            if !donde.as_deref().is_some_and(ubicacion) {
-                return Err(format!(
-                    "candado {} sin donde archivo:línea",
-                    clase.as_str()
-                ));
+    match campo("clase") {
+        clase @ ("replaced" | "covers_live") => {
+            if !ubicacion(campo("donde")) {
+                return Err(format!("candado {clase} sin donde archivo:línea"));
             }
         }
-        ClaseCandado::DeadCode => {
-            if usos != Some(0) {
+        "dead_code" => {
+            if x.get("usos").and_then(Value::as_u64) != Some(0) {
                 return Err("candado dead_code sin usos = 0".into());
             }
         }
+        otra => return Err(format!("clase de candado desconocida {otra:?}")),
     }
-    let evidencia = campo("evidencia");
-    if evidencia.is_empty() {
+    if campo("evidencia").is_empty() {
         return Err("candado sin evidencia".into());
     }
-    Ok(Candado {
-        archivo,
-        afirmacion,
-        clase,
-        donde,
-        usos,
-        evidencia,
-    })
+    Ok(())
 }
 
 /// What processing one finished review did.
@@ -1481,39 +1400,26 @@ fn decidida(root: &Path, pedido: &str, head: &str) -> bool {
     })
 }
 
-/// Whether the head of `entry` removes assertions, by the gate's own scan
-/// (the one [`candados_de`] classifies): the fact `aprobar_fuera_de_zona`
-/// refuses to approve over. `Err`: git could not answer.
+/// Whether the head of `entry` removes assertions, by the gate's own scan:
+/// the fact `aprobar_fuera_de_zona` refuses to approve over. `Err`: git could
+/// not answer, so the round stays undecided and [`procesar`] evaluates it
+/// again.
 fn tiene_asserts_borrados(entry: &Value, git: &dyn Git) -> Result<bool, String> {
-    let pedido = texto(entry, "revisado");
     let head = texto(entry, "head");
     let project = Path::new(texto(entry, "project"));
-    if pedido.is_empty() || head.is_empty() || !project.is_dir() {
+    if texto(entry, "revisado").is_empty() || head.is_empty() || !project.is_dir() {
         return Ok(false);
     }
-    borrados_verificados(entry, git).map(|b| !b.is_empty())
-}
-
-/// The deleted assertions of `entry`'s head. A git failure says so: the
-/// round stays undecided and [`procesar`] evaluates it again.
-fn borrados_verificados(
-    entry: &Value,
-    git: &dyn Git,
-) -> Result<Vec<relay_gate::candados::Hallazgo>, String> {
-    crate::prefirma::borrados_de_pr(
-        git,
-        Path::new(texto(entry, "project")),
-        texto(entry, "base"),
-        texto(entry, "head"),
-    )
-    .map_err(|e| format!("deleted assertions not verified: {e}"))
+    crate::prefirma::borrados_de_pr(git, project, texto(entry, "base"), head)
+        .map(|b| !b.is_empty())
+        .map_err(|e| format!("deleted assertions not verified: {e}"))
 }
 
 /// Why the verdict of `head` stays a shadow decision, if it does: `decide
 /// = off`, a head in a `[firma]` zone (an unknown diff counts as one), or
-/// an order no longer open for review at that head. Under
-/// `aprobar_fuera_de_zona` only an approval with no deleted assertions
-/// escapes the shadow: returns and escalations always stay in it. `Err`:
+/// an order no longer open for review at that head. Only an approval with no
+/// deleted assertions escapes the shadow: returns and escalations always stay
+/// in it. `Err`:
 /// the deleted assertions could not be read, so nothing is decided yet.
 fn sombra(
     root: &Path,
@@ -1558,93 +1464,40 @@ fn sombra(
     } {
         return Ok(Some(por));
     }
-    if decide == Decide::AprobarFueraDeZona {
-        if !matches!(veredicto, Combined::Approve) {
-            return Ok(Some(
-                "shadow decision (decide = aprobar_fuera_de_zona: only approvals decide)"
-                    .to_string(),
-            ));
-        }
-        if tiene_asserts_borrados(entry, git)? {
-            return Ok(Some(
-                "shadow decision (decide = aprobar_fuera_de_zona: deleted assertions)".to_string(),
-            ));
-        }
+    if !matches!(veredicto, Combined::Approve) {
+        return Ok(Some(
+            "shadow decision (decide = aprobar_fuera_de_zona: only approvals decide)".to_string(),
+        ));
+    }
+    if tiene_asserts_borrados(entry, git)? {
+        return Ok(Some(
+            "shadow decision (decide = aprobar_fuera_de_zona: deleted assertions)".to_string(),
+        ));
     }
     Ok(None)
 }
 
-/// Records the event of a binding decision: `Approved` from the reviewers,
-/// or `Devuelto` with the findings and cause `review`. An escalation has no
-/// event yet: its `RoundDecided` lists it in `relay estado` (see
-/// [`escalados`]).
-fn aplicar(
+/// Records the binding decision: `Approved` from the reviewers.
+fn aprobar(
     root: &Path,
     pedido: &str,
     head: &str,
-    veredicto: &Combined,
     actor: relay_core::evento::Actor,
     en: relay_core::evento::Instante,
-) -> Result<String, String> {
-    use relay_core::evento::{ApprovalSource, Evento, ReturnCause};
-    use relay_core::ids::{PedidoId, Sha};
-    let pid = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
-    let (evento, hecho) = match veredicto {
-        Combined::Approve => (
-            Evento::Approved {
-                pedido: pid,
-                head: Sha::nuevo(head).map_err(|e| e.to_string())?,
-                source: ApprovalSource::Reviewers,
-                actor,
-                en,
-                harness: None,
-                sesion: None,
-                nota: None,
-                sin_revisores: None,
-            },
-            "aprobado por los revisores",
-        ),
-        Combined::Return(hallazgos) => {
-            let corto = head.get(..12).unwrap_or(head);
-            let mut motivo = format!("los revisores devuelven el head {corto}:");
-            for (lente, h) in hallazgos {
-                motivo.push_str(&format!("\n- {lente} {}: {}", h.location(), h.evidence));
-            }
-            (
-                Evento::Devuelto {
-                    pedido: pid,
-                    motivo,
-                    actor,
-                    en,
-                    cause: Some(ReturnCause::Review),
-                },
-                "devuelto por los revisores",
-            )
-        }
-        Combined::Escalate(c) => {
-            return Ok(format!(
-                "escalado ({}): lo resuelve el supervisor; consta en relay estado",
-                c.as_str()
-            ))
-        }
-        Combined::Retry(_) => return Ok("ronda incompleta".to_string()),
+) -> Result<(), String> {
+    use relay_core::evento::{ApprovalSource, Evento};
+    let evento = Evento::Approved {
+        pedido: relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?,
+        head: relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?,
+        source: ApprovalSource::Reviewers,
+        actor,
+        en,
+        harness: None,
+        sesion: None,
+        nota: None,
+        sin_revisores: None,
     };
-    registrar_evento(root, pedido, &evento)?;
-    Ok(hecho.to_string())
-}
-
-/// What the inverse lens's classification decides over one head
-/// (CANDADOS-POR-LENTE).
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Candados {
-    /// Nothing deleted, no inverse verdict, or an incomplete or unsure
-    /// classification: no seal and no escalation.
-    Nada,
-    /// Every deleted assertion is replaced or dead code, confidently: the
-    /// motive the seal carries.
-    Sellar(String),
-    /// Some deleted assertion still covers live code: the detail to escalate.
-    Escalar(String),
+    registrar_evento(root, pedido, &evento)
 }
 
 /// The PR `pedido` registered.
@@ -1654,149 +1507,8 @@ fn pr_de(root: &Path, pedido: &str) -> Result<Option<u64>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Classifies the deleted assertions of `entry`'s head from the inverse lens's
-/// verdict, checked against the gate's own detection
-/// (`relay_gate::borrados`): every detected assertion must be classified
-/// once. `covers_live` on any of them escalates; all `replaced`/`dead_code`
-/// with high confidence seals. `Err`: git could not answer.
-fn candados_de(root: &Path, entry: &Value, git: &dyn Git) -> Result<Candados, String> {
-    let pedido = texto(entry, "revisado");
-    let head = texto(entry, "head");
-    let project = Path::new(texto(entry, "project"));
-    if pedido.is_empty() || head.is_empty() || !project.is_dir() {
-        return Ok(Candados::Nada);
-    }
-    // Only the lens that ran this round and decides speaks: a stale file of
-    // a lens the round no longer reads decides nothing.
-    if !deciden_de(entry).iter().any(|l| l == LENTE_INVERSO) {
-        return Ok(Candados::Nada);
-    }
-    let Ok(v) = veredicto_de(&dir(root), pedido, head, LENTE_INVERSO) else {
-        return Ok(Candados::Nada);
-    };
-    if v.candados.is_empty() {
-        return Ok(Candados::Nada);
-    }
-    let borrados = borrados_verificados(entry, git)?;
-    if borrados.is_empty() {
-        return Ok(Candados::Nada);
-    }
-    let mut pendientes: Vec<(&str, &str)> = borrados
-        .iter()
-        .map(|h| (h.ruta.as_str(), h.linea.as_str()))
-        .collect();
-    let mut cubiertos: Vec<&Candado> = Vec::new();
-    for c in &v.candados {
-        if let Some(i) = pendientes
-            .iter()
-            .position(|(ruta, linea)| *ruta == c.archivo && *linea == c.afirmacion)
-        {
-            pendientes.remove(i);
-            cubiertos.push(c);
-        }
-    }
-    if !pendientes.is_empty() {
-        return Ok(Candados::Nada);
-    }
-    if let Some(c) = cubiertos
-        .iter()
-        .find(|c| c.clase == ClaseCandado::CoversLive)
-    {
-        return Ok(Candados::Escalar(format!(
-            "{}: el assert borrado «{}» cubre código vivo en {} ({})",
-            c.archivo,
-            c.afirmacion,
-            c.donde.as_deref().unwrap_or("?"),
-            c.evidencia
-        )));
-    }
-    if v.confidence != Confidence::High {
-        return Ok(Candados::Nada);
-    }
-    Ok(Candados::Sellar(format!(
-        "reviewers: {} asserts borrados con reemplazo o código muerto (inverso {})",
-        cubiertos.len(),
-        head.get(..12).unwrap_or(head)
-    )))
-}
-
-/// Records the supervisor escalation of a locks decision: the one
-/// `Escalated` event the state machine parks with (ESTADO-ESCALADO).
-fn escalar_candados(
-    root: &Path,
-    pedido: &str,
-    detalle: &str,
-    actor: relay_core::evento::Actor,
-    en: relay_core::evento::Instante,
-) -> Result<(), String> {
-    let evento = relay_core::evento::Evento::Escalated {
-        pedido: relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?,
-        class: relay_core::estado::EscalationClass::LocksCoverLiveCode,
-        detail: detalle.to_string(),
-        actor,
-        en,
-    };
-    registrar_evento(root, pedido, &evento)
-}
-
-/// The locks decision before the round's own (CANDADOS-POR-LENTE): `Some`
-/// when it replaces the decision with a seal plus approval, or with the
-/// supervisor escalation; `None` leaves the round's decision as it is.
-fn decidir_candados(
-    root: &Path,
-    entry: &Value,
-    git: &dyn Git,
-    veredicto: &Combined,
-    actor: &relay_core::evento::Actor,
-    en: &relay_core::evento::Instante,
-) -> Result<Option<(String, String)>, String> {
-    if !matches!(veredicto, Combined::Approve | Combined::Escalate(_)) {
-        return Ok(None);
-    }
-    match candados_de(root, entry, git)? {
-        Candados::Nada => Ok(None),
-        Candados::Escalar(detalle) => {
-            let pedido = texto(entry, "revisado");
-            escalar_candados(root, pedido, &detalle, actor.clone(), en.clone())?;
-            Ok(Some((
-                format!(
-                    "escalate:{}",
-                    relay_core::estado::EscalationClass::LocksCoverLiveCode.as_str()
-                ),
-                "escalado (locks_cover_live_code): lo resuelve el supervisor".to_string(),
-            )))
-        }
-        Candados::Sellar(motivo) => {
-            if !matches!(veredicto, Combined::Approve) {
-                return Ok(None);
-            }
-            let pedido = texto(entry, "revisado");
-            let head = texto(entry, "head");
-            let pr = pr_de(root, pedido)?.ok_or_else(|| format!("{pedido}: no registered PR"))?;
-            // A seal in force over this head (a person's motive, or an
-            // earlier round) is the authorization: never overwrite it.
-            if relay_engine_base::firma_ops::candados_ok_vigente(root, pr, None, Some(head))?
-                .is_some()
-            {
-                return Ok(None);
-            }
-            crate::sello_candados::sellar(
-                root,
-                pr,
-                head,
-                &motivo,
-                None,
-                Some(crate::sello_candados::POR_REVISORES),
-                "revisores",
-            )?;
-            let hecho = aplicar(root, pedido, head, veredicto, actor.clone(), en.clone())?;
-            Ok(Some((veredicto.label(), hecho)))
-        }
-    }
-}
-
-/// Decides a complete round once per (pedido, head): the binding event when
-/// the project lets the verdict decide over this head, the shadow decision
+/// Decides a complete round once per (pedido, head): the approval when the
+/// project lets the verdict decide over this head, the shadow decision
 /// otherwise; then its `RoundDecided` fact and the one notice.
 fn decidir(
     root: &Path,
@@ -1815,35 +1527,13 @@ fn decidir(
     use relay_core::evento::{Actor, Evento, Instante};
     let actor = Actor::nuevo(ROL).map_err(|e| e.to_string())?;
     let en = Instante::nuevo(Sistema.ahora().as_str()).map_err(|e| e.to_string())?;
-    let sombra = sombra(root, entry, git, veredicto)?;
-    let mut rotulo = veredicto.label();
-    let (decides, efecto) = match &sombra {
-        Some(por) => (false, por.clone()),
-        None => match decidir_candados(root, entry, git, veredicto, &actor, &en)? {
-            Some((etiqueta, hecho)) => {
-                rotulo = etiqueta;
-                (true, hecho)
-            }
-            None => match aplicar(root, pedido, head, veredicto, actor.clone(), en.clone()) {
-                Ok(hecho) => (true, hecho),
-                Err(e) => (false, format!("no aplicado: {e}")),
-            },
+    let rotulo = veredicto.label();
+    let (decides, efecto) = match sombra(root, entry, git, veredicto)? {
+        Some(por) => (false, por),
+        None => match aprobar(root, pedido, head, actor.clone(), en.clone()) {
+            Ok(()) => (true, "aprobado por los revisores".to_string()),
+            Err(e) => (false, format!("no aplicado: {e}")),
         },
-    };
-    // REWORK-POR-MOTOR: a binding return is relaunched by the motor (or
-    // escalated on its third round) right after its `Devuelto`; a shadow
-    // decision moves nothing.
-    let rework = if decides && matches!(veredicto, Combined::Return(_)) {
-        match crate::rework::tras_devuelto(root, pedido) {
-            Ok(crate::rework::Obra::Relanzado { intento, .. }) => {
-                format!("; rework encolado ({intento})")
-            }
-            Ok(crate::rework::Obra::Escalado) => "; rework sin converger: escalado".to_string(),
-            Ok(crate::rework::Obra::Ignorado) => String::new(),
-            Err(e) => format!("; rework no encolado: {e}"),
-        }
-    } else {
-        String::new()
     };
     registrar_evento(
         root,
@@ -1858,7 +1548,7 @@ fn decidir(
             en,
         },
     )?;
-    let decision = format!("{rotulo} → {efecto}{rework}");
+    let decision = format!("{rotulo} → {efecto}");
     let dir = dir(root);
     let cuerpo = resumen(&dir, pedido, head, lentes, &decision);
     let objeto = format!("revision:{pedido}");
@@ -1880,39 +1570,6 @@ fn decidir(
         eprintln!("revisor: aviso al PM no enviado: {e}");
     }
     Ok(())
-}
-
-/// The binding escalations still open: one line per order whose current
-/// head the reviewers escalated (`relay estado`). The `Escalated` event
-/// replaces this reading (ESTADO-ESCALADO).
-#[must_use]
-pub fn escalados(root: &Path) -> Vec<String> {
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
-        return Vec::new();
-    };
-    let mut out: Vec<String> = relay_log::consultas::round_decisions(&base)
-        .into_iter()
-        .filter(|r| {
-            r.decides
-                && r.decision.starts_with("escalate")
-                && relay_log::head_vigente(&base, &r.pedido)
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                    == Some(r.head.as_str())
-        })
-        .map(|r| {
-            format!(
-                "{} head {} ({})",
-                r.pedido,
-                &r.head[..12.min(r.head.len())],
-                r.decision
-            )
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 /// Processes the finished reviews of the queue: one claim per review.
@@ -3667,18 +3324,15 @@ mod pruebas {
         assert_eq!(pendientes(&c, &h2), 0, "no second round for the same head");
     }
 
-    const DECIDE: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
-                          decide = \"fuera_de_zona\"\n[firma]\nzonas = [\"crates/relay-core/**\"]\n";
-
     const DECIDE_ZONA: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
-                               lentes_zona = [\"nucleo\"]\ndecide = \"fuera_de_zona\"\n\
+                               lentes_zona = [\"nucleo\"]\ndecide = \"aprobar_fuera_de_zona\"\n\
                                [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
     const DECIDE_MEDIUM: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
-                                 decide = \"fuera_de_zona\"\nconfianza_min = \"medium\"\n\
+                                 decide = \"aprobar_fuera_de_zona\"\nconfianza_min = \"medium\"\n\
                                  [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
-    const DECIDE_APROBAR: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+    const DECIDE: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
                                   decide = \"aprobar_fuera_de_zona\"\n\
                                   [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
@@ -3765,30 +3419,6 @@ mod pruebas {
         json!([{"archivo": "a.rs", "linea": 3, "evidencia": "sin llamador", "severity": "blocking"}])
     }
 
-    // VEREDICTO-COMBINADO (a): two confident `ok` outside every zone with
-    // `decide = fuera_de_zona` approve the head as the reviewers.
-    #[test]
-    fn two_confident_oks_outside_the_zones_approve_as_reviewers() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con(&h, "docs/x.md");
-        votar(
-            &c,
-            &h,
-            &[
-                (LENTE_INVERSO, "ok", "high", ok()),
-                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
-            ],
-            &git,
-        );
-        let aprobadas = eventos(&c, "Approved");
-        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
-        assert_eq!(aprobadas[0]["source"], "reviewers");
-        assert_eq!(aprobadas[0]["head"], h);
-        assert_eq!(estado_p1(&c), "Approved");
-    }
-
     // CONFIANZA-CALIBRADA: with `confianza_min = "medium"` a unanimous round
     // of medium `ok` votes (no blocking findings) approves as the reviewers.
     #[test]
@@ -3796,7 +3426,7 @@ mod pruebas {
         let c = caso(Some(DECIDE_MEDIUM));
         let h = head('a');
         sembrar_pedido(&c, &h);
-        let git = git_con(&h, "docs/x.md");
+        let git = git_con_borrados(&h).con(&format!("diff --unified=3 {BASE} {h} --"), Ok(""));
         votar(
             &c,
             &h,
@@ -3831,44 +3461,13 @@ mod pruebas {
         );
         assert!(eventos(&c, "Approved").is_empty());
         assert_eq!(estado_p1(&c), "PrAbierta");
-        let escalados = escalados(&c.root);
-        assert_eq!(escalados.len(), 1, "{escalados:?}");
-        assert!(
-            escalados[0].contains("escalate:low_confidence"),
-            "{escalados:?}"
-        );
-    }
-
-    // VEREDICTO-COMBINADO (b): an `ok` and a `devuelve` escalate as a
-    // disagreement: no `Devuelto`, and `relay estado` lists it.
-    #[test]
-    fn an_ok_and_a_return_escalate_without_returning() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con(&h, "docs/x.md");
-        votar(
-            &c,
-            &h,
-            &[
-                (LENTE_INVERSO, "ok", "high", ok()),
-                (LENTE_COMPORTAMIENTO, "devuelve", "high", bloqueante()),
-            ],
-            &git,
-        );
-        assert!(eventos(&c, "Devuelto").is_empty());
-        assert!(eventos(&c, "Approved").is_empty());
-        assert_eq!(estado_p1(&c), "PrAbierta");
-        let escalados = escalados(&c.root);
-        assert_eq!(escalados.len(), 1, "{escalados:?}");
-        assert!(
-            escalados[0].contains("escalate:reviewers_disagree"),
-            "{escalados:?}"
-        );
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decision"], "escalate:low_confidence");
     }
 
     // VEREDICTO-COMBINADO (c): with `decide` absent (`off`) nothing moves the
-    // order, and nothing is listed as escalated.
+    // order.
     #[test]
     fn with_decide_off_nothing_transitions() {
         let c = caso(Some(CONFIG));
@@ -3900,32 +3499,11 @@ mod pruebas {
         );
     }
 
-    // VEREDICTO-COMBINADO (d): a head in a `[firma]` zone is not approved by
-    // the reviewers, even with `fuera_de_zona`.
-    #[test]
-    fn a_head_in_a_zone_is_not_approved_by_the_reviewers() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con(&h, "crates/relay-core/src/a.rs");
-        votar(
-            &c,
-            &h,
-            &[
-                (LENTE_INVERSO, "ok", "high", ok()),
-                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
-            ],
-            &git,
-        );
-        assert!(eventos(&c, "Approved").is_empty());
-        assert_eq!(estado_p1(&c), "PrAbierta");
-    }
-
     // DECIDE-FUERA-DE-ZONA: an approval outside every zone and with no
     // deleted assertions decides, as `Approved` from the reviewers.
     #[test]
     fn approve_only_outside_the_zones_approves_without_deleted_assertions() {
-        let c = caso(Some(DECIDE_APROBAR));
+        let c = caso(Some(DECIDE));
         let h = head('a');
         sembrar_pedido(&c, &h);
         let git = git_con_borrados(&h).con(&format!("diff --unified=3 {BASE} {h} --"), Ok(""));
@@ -3949,7 +3527,7 @@ mod pruebas {
     // when every lens approves.
     #[test]
     fn approve_only_outside_the_zones_stays_shadow_in_a_firma_zone() {
-        let c = caso(Some(DECIDE_APROBAR));
+        let c = caso(Some(DECIDE));
         let h = head('a');
         sembrar_pedido(&c, &h);
         let git = git_con(&h, "crates/relay-core/src/a.rs");
@@ -3977,10 +3555,10 @@ mod pruebas {
     }
 
     // DECIDE-FUERA-DE-ZONA: deleted assertions keep the approval in shadow,
-    // even classified as replaced (no seal, no approval).
+    // even classified as replaced.
     #[test]
     fn approve_only_outside_the_zones_stays_shadow_with_deleted_assertions() {
-        let c = caso(Some(DECIDE_APROBAR));
+        let c = caso(Some(DECIDE));
         let h = head('a');
         sembrar_pedido(&c, &h);
         let git = git_con_borrados(&h);
@@ -3999,7 +3577,6 @@ mod pruebas {
             "deleted assertions: no approval"
         );
         assert_eq!(estado_p1(&c), "PrAbierta");
-        assert!(sello(&c).is_none(), "deleted assertions: no seal either");
         let decididas = eventos(&c, "RoundDecided");
         assert_eq!(decididas.len(), 1, "{decididas:?}");
         assert_eq!(decididas[0]["decides"], false);
@@ -4017,12 +3594,8 @@ mod pruebas {
     // from the facts already recorded, with no new review.
     #[test]
     fn an_unreadable_diff_leaves_the_round_undecided_until_git_answers() {
-        for (config, diff, aprobadas) in [
-            (DECIDE_APROBAR, "", 1),
-            (DECIDE_APROBAR, BORRADO, 0),
-            (DECIDE, BORRADO, 1),
-        ] {
-            let c = caso(Some(config));
+        for (diff, aprobadas) in [("", 1), (BORRADO, 0)] {
+            let c = caso(Some(DECIDE));
             let h = head('a');
             sembrar_pedido(&c, &h);
             let clave = format!("diff --unified=3 {BASE} {h} --");
@@ -4055,13 +3628,13 @@ mod pruebas {
             };
             for _ in 0..2 {
                 pasada(&roto);
-                assert!(eventos(&c, "Approved").is_empty(), "{config}");
-                assert!(eventos(&c, "RoundDecided").is_empty(), "{config}");
+                assert!(eventos(&c, "Approved").is_empty(), "{diff}");
+                assert!(eventos(&c, "RoundDecided").is_empty(), "{diff}");
             }
             for _ in 0..2 {
                 pasada(&sano);
-                assert_eq!(eventos(&c, "Approved").len(), aprobadas, "{config}");
-                assert_eq!(eventos(&c, "RoundDecided").len(), 1, "{config}");
+                assert_eq!(eventos(&c, "Approved").len(), aprobadas, "{diff}");
+                assert_eq!(eventos(&c, "RoundDecided").len(), 1, "{diff}");
             }
             assert_eq!(revisiones(&c).len(), 2, "no lens recorded twice");
         }
@@ -4071,7 +3644,7 @@ mod pruebas {
     // no rework is relaunched.
     #[test]
     fn approve_only_outside_the_zones_keeps_returns_in_shadow() {
-        let c = caso(Some(DECIDE_APROBAR));
+        let c = caso(Some(DECIDE));
         let h = head('a');
         sembrar_pedido(&c, &h);
         let git = git_con(&h, "docs/x.md");
@@ -4093,11 +3666,10 @@ mod pruebas {
         assert_eq!(decididas[0]["decides"], false);
     }
 
-    // DECIDE-FUERA-DE-ZONA: escalations stay in shadow and are not listed
-    // as binding escalations.
+    // DECIDE-FUERA-DE-ZONA: a disagreement stays in shadow.
     #[test]
     fn approve_only_outside_the_zones_keeps_escalations_in_shadow() {
-        let c = caso(Some(DECIDE_APROBAR));
+        let c = caso(Some(DECIDE));
         let h = head('a');
         sembrar_pedido(&c, &h);
         let git = git_con(&h, "docs/x.md");
@@ -4113,12 +3685,9 @@ mod pruebas {
         assert!(eventos(&c, "Approved").is_empty());
         assert!(eventos(&c, "Devuelto").is_empty());
         assert_eq!(estado_p1(&c), "PrAbierta");
-        assert!(
-            escalados(&c.root).is_empty(),
-            "a shadow escalation decides nothing"
-        );
         let decididas = eventos(&c, "RoundDecided");
         assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decision"], "escalate:reviewers_disagree");
         assert_eq!(decididas[0]["decides"], false);
     }
 
@@ -4157,43 +3726,6 @@ mod pruebas {
         );
     }
 
-    // VEREDICTO-COMBINADO (e): two `devuelve` with a `blocking` finding
-    // return the order with cause `review` and the findings in the motive.
-    #[test]
-    fn two_returns_with_a_blocking_finding_return_with_the_findings() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con(&h, "docs/x.md");
-        votar(
-            &c,
-            &h,
-            &[
-                (LENTE_INVERSO, "devuelve", "high", bloqueante()),
-                (
-                    LENTE_COMPORTAMIENTO,
-                    "devuelve",
-                    "high",
-                    json!([{"archivo": "b.rs", "linea": 9, "evidencia": "duplica x", "severity": "minor"}]),
-                ),
-            ],
-            &git,
-        );
-        let devueltos = eventos(&c, "Devuelto");
-        assert_eq!(devueltos.len(), 1, "{devueltos:?}");
-        assert_eq!(devueltos[0]["cause"], "review");
-        let motivo = devueltos[0]["motivo"].as_str().unwrap();
-        assert!(motivo.contains("inverso a.rs:3: sin llamador"), "{motivo}");
-        assert!(
-            motivo.contains("comportamiento b.rs:9: duplica x"),
-            "{motivo}"
-        );
-        // REWORK-POR-MOTOR: la devolución no queda quieta: el motor la
-        // relanza como intento nuevo y la encola.
-        assert_eq!(estado_p1(&c), "Encolado");
-        assert_eq!(eventos(&c, "Reintentado").len(), 1);
-    }
-
     // A lens that falls once runs again (its own queue id, its stale output
     // removed); a second fall escalates the round.
     #[test]
@@ -4228,7 +3760,10 @@ mod pruebas {
             )
         );
         assert!(!salida.exists(), "the stale output is removed");
-        assert!(escalados(&c.root).is_empty(), "the round is not complete");
+        assert!(
+            eventos(&c, "RoundDecided").is_empty(),
+            "the round is not complete"
+        );
         // The retry falls too: the round escalates, nothing transitions.
         caer(&c.root, &entry, "murió", &entorno(), &git).unwrap();
         assert_eq!(
@@ -4239,11 +3774,9 @@ mod pruebas {
             1,
             "never a second retry"
         );
-        let escalados = escalados(&c.root);
-        assert!(
-            escalados.iter().any(|l| l.contains("unclassified_failure")),
-            "{escalados:?}"
-        );
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decision"], "escalate:unclassified_failure");
         assert_eq!(estado_p1(&c), "PrAbierta");
     }
 
@@ -4423,9 +3956,6 @@ mod pruebas {
         assert!(!tablero.vivos.contains(&rid));
     }
 
-    // CANDADOS-POR-LENTE: the inverse lens's classification, checked against
-    // the gate's detection, seals `candados_ok` or escalates.
-
     const MAIN: &str = "1111111111111111111111111111111111111111";
     const BASE: &str = "2222222222222222222222222222222222222222";
 
@@ -4476,13 +4006,6 @@ mod pruebas {
         assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
     }
 
-    /// The seal the reviewers left on `P-1`'s receipt, if any.
-    fn sello(c: &Caso) -> Option<Value> {
-        relay_engine_base::receipt_base::show(&c.root, "P-1")?
-            .get("candados_ok")
-            .cloned()
-    }
-
     #[test]
     fn a_candado_needs_its_class_payload_and_evidence() {
         let h = head('a');
@@ -4508,128 +4031,6 @@ mod pruebas {
         ] {
             assert!(ok(mala).is_err(), "{mala}");
         }
-    }
-
-    #[test]
-    fn a_confident_replacement_seals_the_locks_as_reviewers() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con_borrados(&h);
-        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
-        votar_inverso(
-            &c,
-            &h,
-            "high",
-            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
-                    "clase": "replaced", "donde": "tests/test_y.py:3",
-                    "evidencia": "the same check moved to test_y"}]),
-            &git,
-        );
-        let aprobadas = eventos(&c, "Approved");
-        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
-        assert_eq!(aprobadas[0]["source"], "reviewers");
-        assert_eq!(estado_p1(&c), "Approved");
-        let r = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
-        assert!(
-            r["candados_ok"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("reviewers"),
-            "{r}"
-        );
-        assert_eq!(r["candados_ok_head"], h);
-        assert_eq!(r["candados_ok_por"], "reviewers");
-        // The chain accepts the sealed motive over the same head.
-        let con = relay_gate::borrados::revisar(
-            &git,
-            &c.project,
-            &h,
-            r["candados_ok"].as_str(),
-            "tests/*",
-        )
-        .unwrap();
-        assert!(
-            matches!(con, relay_gate::borrados::Salida::Pasa(Some(_))),
-            "{con:?}"
-        );
-    }
-
-    #[test]
-    fn a_live_code_assertion_escalates_as_locks_cover_live_code() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con_borrados(&h);
-        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
-        votar_inverso(
-            &c,
-            &h,
-            "high",
-            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
-                    "clase": "covers_live", "donde": "src/x.rs:40",
-                    "evidencia": "x is still called at src/x.rs:40"}]),
-            &git,
-        );
-        assert!(eventos(&c, "Approved").is_empty());
-        let escalados = eventos(&c, "Escalated");
-        assert_eq!(escalados.len(), 1, "{escalados:?}");
-        assert_eq!(escalados[0]["class"], "locks_cover_live_code");
-        assert_eq!(estado_p1(&c), "Escalated");
-        assert!(sello(&c).is_none(), "no seal on an escalation");
-    }
-
-    #[test]
-    fn a_fallen_inverse_lens_seals_nothing() {
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con_borrados(&h);
-        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
-        let entry = json!({
-            "id": id("P-1", &h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
-            "head": h, "lente": LENTE_INVERSO,
-            "lentes": [LENTE_INVERSO, LENTE_COMPORTAMIENTO],
-            "ticket": "T-1", "pm": "PM-1", "project": c.project.to_string_lossy(),
-        });
-        // One fall retries, the second escalates the round.
-        caer(&c.root, &entry, "murió", &entorno(), &git).unwrap();
-        caer(&c.root, &entry, "murió", &entorno(), &git).unwrap();
-        assert!(sello(&c).is_none(), "a fallen lens does not seal");
-        assert!(
-            eventos(&c, "Escalated").is_empty(),
-            "no locks escalation without a classification"
-        );
-    }
-
-    #[test]
-    fn an_incomplete_or_unsure_classification_seals_nothing() {
-        // An incomplete classification at high confidence approves without
-        // sealing: nothing is classified, nothing is sealed.
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con_borrados(&h);
-        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
-        votar_inverso(&c, &h, "high", json!([]), &git);
-        assert!(sello(&c).is_none(), "an empty classification does not seal");
-        assert_eq!(estado_p1(&c), "Approved");
-        // A complete one at medium confidence is not sure enough.
-        let c = caso(Some(DECIDE));
-        let h = head('a');
-        sembrar_pedido(&c, &h);
-        let git = git_con_borrados(&h);
-        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
-        votar_inverso(
-            &c,
-            &h,
-            "medium",
-            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
-                    "clase": "replaced", "donde": "tests/test_y.py:3",
-                    "evidencia": "maybe moved"}]),
-            &git,
-        );
-        assert!(sello(&c).is_none(), "medium confidence does not seal");
     }
 
     /// A fallen lens records why its run ended from its own logs, before

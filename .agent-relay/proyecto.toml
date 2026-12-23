@@ -148,7 +148,6 @@ amplia = 0.8
 
 [topes]
 detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
-reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia
 cierre_entrega_s = 120  # DEV-VIDA-INTENTO: gracia tras la entrega antes de detener a un dev ocioso y vivo
 intento_tope_s = 21600  # DEV-VIDA-INTENTO: tope duro de un intento sin avance real
 
@@ -330,9 +329,8 @@ codigo = ["rs"]
 # encola una sesión de revisión por lente (solo lectura, una vuelta, en el
 # worktree del pedido). VEREDICTO-COMBINADO: la ronda se combina en un
 # veredicto; `decide` (por defecto "off") dice si mueve el pedido: "off" lo
-# deja como decisión sombra que mide `relay metricas`, "fuera_de_zona" aprueba
-# o devuelve los heads fuera de las zonas [firma] y "aprobar_fuera_de_zona"
-# solo aprueba. Sin `[revisores]` no corre nada.
+# deja como decisión sombra que mide `relay metricas` y "aprobar_fuera_de_zona"
+# aprueba los heads fuera de las zonas [firma]. Sin `[revisores]` no corre nada.
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]

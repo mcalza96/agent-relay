@@ -64,11 +64,6 @@
   "motivo": "",
   "resumen": "0 assert borrados en "
  },
- "neto": 5,
- "numstat": [
-  "4\t0\tscripts/tests/test_a.py",
-  "5\t0\tscripts/worktree/nuevo.py"
- ],
  "red": {
   "archivos": [
    "scripts/tests/test_a.py",

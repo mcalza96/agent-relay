@@ -42,8 +42,6 @@ mod dev_worktree_cerrar;
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_entregar.rs"]
 mod dev_worktree_entregar;
-#[path = "cmd/dev_worktree_entregar_encolado.rs"]
-mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
 #[path = "cmd/dev_worktree_entregar_probar.rs"]
@@ -76,8 +74,6 @@ mod focus;
 mod focus_escrituras;
 #[path = "cmd/focus_revision.rs"]
 mod focus_revision;
-#[path = "cmd/gate_deliver.rs"]
-mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
 mod gate_ejecutar;
 #[path = "cmd/gate_paso.rs"]
@@ -398,18 +394,6 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            if args.first().map(String::as_str) == Some("deliver") {
-                tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
-            }
-            if args.first().map(String::as_str) == Some("tree-run") {
-                tiempos::salir(gate_deliver::tree_run(&args[1..]));
-            }
-            if args.first().map(String::as_str) == Some("full") {
-                tiempos::salir(gate_deliver::ejecutar(&args[1..], true));
-            }
-            if args.first().map(String::as_str) == Some("inherited") {
-                tiempos::salir(gate_deliver::inherited(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("tests-avisar") {
                 tiempos::salir(gate_tests_avisar::run(&args[1..]));
             }

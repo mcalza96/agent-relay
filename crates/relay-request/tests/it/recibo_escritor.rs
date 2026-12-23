@@ -29,7 +29,7 @@ fn a_final_receipt_is_never_updated() {
         assert_eq!(
             err,
             Err(format!(
-                "el recibo está en «{estado}»: solo se actualizan recibos abiertos; para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
+                "el recibo está en «{estado}»: only open receipts are updated; to keep a commit open a new order: `relay inbox lanzar <inbox> --ticket <ticket> --prompt <prompt> --retry <sha> --causa <causa>`"
             ))
         );
     }

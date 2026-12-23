@@ -891,177 +891,42 @@ pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
 /// Suffix of every worktree delivery refusal.
 const SUFIJO_REGLAS: &str =
     "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
-/// Tailed lines of a red rules output.
-const COLA_REGLAS: usize = 20;
-
-/// Failing `modulo.test` of a unittest run (`FAIL: test (module)`), kept
-/// only when the `FAILED (...)` summary counts them all (`fallos` is set
-/// only when the summary exists and the count covers it).
-fn fallos_reglas(salida: &str) -> Option<Vec<String>> {
-    let mut hallados = Vec::new();
-    for linea in salida.lines() {
-        let Some(resto) = linea
-            .strip_prefix("FAIL: ")
-            .or_else(|| linea.strip_prefix("ERROR: "))
-        else {
-            continue;
-        };
-        let (test, modulo) = resto.split_once(" (")?;
-        let modulo = modulo.split(')').next()?;
-        if test.split_whitespace().next() != Some(test) || test.is_empty() {
-            continue;
-        }
-        if modulo.is_empty()
-            || !modulo
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
-        {
-            continue;
-        }
-        hallados.push(format!("{modulo}.{test}"));
-    }
-    let resumen = salida
-        .lines()
-        .filter_map(|l| l.strip_prefix("FAILED ("))
-        .next()?
-        .split(')')
-        .next()?;
-    let mut suma = 0usize;
-    let mut visto = false;
-    for parte in resumen.split(", ") {
-        let (k, n) = parte.split_once('=')?;
-        if k == "failures" || k == "errors" {
-            suma += n.parse::<usize>().ok()?;
-            visto = true;
-        }
-    }
-    (visto && hallados.len() >= suma).then_some(hallados)
-}
-
-/// Outcome of the delivery content rules ([`reglas`]).
+/// Outcome of the presign rule ([`reglas`]).
 #[derive(Debug)]
 pub enum Reglas {
-    /// Both checks pass (no `gate_reglas` configured: presign only).
-    Pasa { avisos: Vec<String> },
-    /// `gate_reglas` exceeded its tope: a timeout is not a red, the
-    /// delivery is queued for re-check.
-    Expiro { avisos: Vec<String>, tope_s: f64 },
-    /// A refusal with its user-facing text and the named failing tests
-    /// (empty outside a red `gate_reglas` run).
+    Pasa {
+        avisos: Vec<String>,
+    },
+    /// A refusal with its user-facing text.
     Rechazo {
         motivo: String,
-        fallos: Vec<String>,
         avisos: Vec<String>,
     },
 }
 
-/// The delivery content rules over `project`: presign first, then the
-/// configured `gate_reglas` command in `directory` (the project by
-/// default). A presign red, a runner error or a red command refuses. A
-/// presign git could not verify is an `Err`: nothing is recorded against the
-/// commit and the dev repeats the delivery.
-pub fn reglas(
-    project: &Path,
-    base: &str,
-    sha: &str,
-    directory: Option<&Path>,
-) -> Result<Reglas, String> {
-    fn need<'a>(s: &'a str, k: &str) -> Result<&'a str, String> {
-        if s.is_empty() {
-            Err(format!("reglas: falta `{k}`"))
-        } else {
-            Ok(s)
+/// The presign rule over `project`: a red refuses. A presign git could not
+/// verify is an `Err`: nothing is recorded against the commit and the dev
+/// repeats the delivery.
+pub fn reglas(project: &Path, base: &str, sha: &str) -> Result<Reglas, String> {
+    for (valor, nombre) in [(base, "base"), (sha, "sha")] {
+        if valor.is_empty() {
+            return Err(format!("reglas: falta `{nombre}`"));
         }
     }
-    let base = need(base, "base")?;
-    let sha = need(sha, "sha")?;
-    let dir = directory.unwrap_or(project);
     let firma = crate::prefirma::chequear(&GitCli, project, base, sha).map_err(|e| {
         format!("[regla:prefirma] delivery not verified: {e}; repeat the same command")
     })?;
-    if !firma.devoluciones.is_empty() {
-        let detalle = firma.devoluciones.join("; ");
-        let detalle = detalle.split("; ").take(5).collect::<Vec<_>>().join("; ");
-        return Ok(Reglas::Rechazo {
-            motivo: format!(
-                "[regla:prefirma] entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"
-            ),
-            fallos: Vec::new(),
-            avisos: firma.avisos,
-        });
-    }
-    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
-    let comando = config.gate_reglas.unwrap_or_default();
-    if comando.trim().is_empty() {
+    if firma.devoluciones.is_empty() {
         return Ok(Reglas::Pasa {
             avisos: firma.avisos,
         });
     }
-    let env: BTreeMap<String, String> = std::env::vars().collect();
-    let extra = relay_gate::tree::con_entorno_dev(project, &BTreeMap::new());
-    let allow: Vec<String> = relay_gate::runner::ENTORNO_SUITE
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let shell = match relay_core::proceso::shell() {
-        Ok(shell) => shell.to_string_lossy().into_owned(),
-        Err(e) => {
-            return Ok(Reglas::Rechazo {
-                motivo: format!("[regla:gate-reglas] entrega rechazada: reglas no corrieron ({e}); revisa `gate_reglas` en `.agent-relay/proyecto.toml` y repite. {SUFIJO_REGLAS}"),
-                fallos: Vec::new(),
-                avisos: firma.avisos,
-            });
-        }
-    };
-    let argv = [shell, "-c".to_string(), comando];
-    let tope = config.topes.reglas_entrega_s;
-    let corrida = match relay_gate::runner::correr(
-        &argv,
-        dir,
-        &env,
-        &allow,
-        &extra,
-        &std::env::temp_dir(),
-        Some(tope),
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            return Ok(Reglas::Rechazo {
-                motivo: format!("[regla:gate-reglas] entrega rechazada: reglas no corrieron ({e}); revisa `gate_reglas` en `.agent-relay/proyecto.toml` y repite. {SUFIJO_REGLAS}"),
-                fallos: Vec::new(),
-                avisos: firma.avisos,
-            });
-        }
-    };
-    if corrida.expiro {
-        return Ok(Reglas::Expiro {
-            avisos: firma.avisos,
-            tope_s: tope,
-        });
-    }
-    if corrida.codigo.unwrap_or(1) != 0 {
-        let lineas: Vec<&str> = corrida
-            .salida
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .collect();
-        let cola = lineas
-            .iter()
-            .rev()
-            .take(COLA_REGLAS)
-            .rev()
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n");
-        return Ok(Reglas::Rechazo {
-            motivo: format!(
-                "[regla:gate-reglas] entrega rechazada: reglas en rojo: {cola}. {SUFIJO_REGLAS}"
-            ),
-            fallos: fallos_reglas(&corrida.salida).unwrap_or_default(),
-            avisos: firma.avisos,
-        });
-    }
-    Ok(Reglas::Pasa {
+    let detalle = firma.devoluciones.join("; ");
+    let detalle = detalle.split("; ").take(5).collect::<Vec<_>>().join("; ");
+    Ok(Reglas::Rechazo {
+        motivo: format!(
+            "[regla:prefirma] entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"
+        ),
         avisos: firma.avisos,
     })
 }

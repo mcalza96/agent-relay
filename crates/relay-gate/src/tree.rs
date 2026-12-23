@@ -254,8 +254,6 @@ pub struct Setup {
     /// `fallos_conocidos` file inside the tree, if declared.
     pub known_failures: Option<String>,
     pub extra: BTreeMap<String, String>,
-    /// Paths written from `(commit, paths)` over the tree before running.
-    pub overlay: Option<(String, Vec<String>)>,
     pub state: State,
     pub timeout_s: f64,
     pub test_max_s: f64,
@@ -2081,18 +2079,6 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
             }
             if setup.clean_junit {
                 let _ = std::fs::remove_file(tree.join(relative));
-            }
-        }
-        if let Some((commit, paths)) = &setup.overlay {
-            for path in paths {
-                let text = git
-                    .correr(&setup.project, &["show", &format!("{commit}:{path}")])
-                    .map_err(|e| Error::Payload(e.to_string()))?;
-                let target = tree.join(path);
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
-                }
-                std::fs::write(&target, text).map_err(|e| io(&target, e))?;
             }
         }
         let (env, mut extra) = entorno_de_fases(&setup.project, &setup.extra, &tree);

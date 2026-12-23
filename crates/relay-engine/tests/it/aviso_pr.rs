@@ -131,9 +131,8 @@ fn avisa_una_vez_por_head() {
     assert_eq!(buzones(root), texto);
 }
 
-/// CANDADOS-POR-LENTE: a deleted assertion no longer asks the technical role
-/// for `candados-ok` in the signature notice; the inverse lens classifies it
-/// and the motor seals or escalates.
+/// A deleted assertion does not ask the technical role for `candados-ok` in
+/// the signature notice; the inverse lens classifies it.
 #[test]
 fn un_assert_borrado_no_pide_candados_en_el_encargo_de_firma() {
     let d = repo();
@@ -488,7 +487,7 @@ fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
 
 /// AVISOS-RESULTADO-A-EVENTO: one registration leaves one message in the
 /// signer's mailbox, also when the signer holds the lock authorization: the
-/// locks no longer ride inside the signature request (CANDADOS-POR-LENTE).
+/// locks no longer ride inside the signature request.
 #[test]
 fn a_registration_with_locks_leaves_one_message_to_a_signer_that_authorizes() {
     const PO: &str = "PO-de-prueba";
@@ -525,8 +524,7 @@ fn a_registration_with_locks_leaves_one_message_to_a_signer_that_authorizes() {
 
 /// PRECHEQUEO-UNICO (c): when the signer and the lock authorizer are
 /// different mailboxes, a registration with deleted assertions leaves one
-/// message, to the signer; the authorizer gets none (CANDADOS-POR-LENTE: the
-/// locks line is gone too).
+/// message, to the signer; the authorizer gets none.
 #[test]
 fn a_registration_with_locks_messages_only_the_signer() {
     const PO: &str = "PO-de-prueba";
