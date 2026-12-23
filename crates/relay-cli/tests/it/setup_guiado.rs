@@ -136,6 +136,34 @@ fn relay(mundo: &Mundo, args: &[&str], envs: &[(&str, &str)]) -> Output {
     cmd.output().expect("relay runs")
 }
 
+/// Like [`relay`] but feeding `entrada` on stdin through a pipe
+/// (never a terminal): unique pinned stdin text.
+fn relay_stdin(mundo: &Mundo, args: &[&str], envs: &[(&str, &str)], entrada: &str) -> Output {
+    use std::io::Write;
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.env_clear();
+    cmd.args(args).current_dir(&mundo.repo);
+    cmd.env("HOME", &mundo.home);
+    let path = format!("{}:/usr/bin:/bin", mundo.bin.display());
+    cmd.env("PATH", path);
+    cmd.env("AGENT_RELAY_DIR", mundo.home.join(".agent-relay"));
+    cmd.env("AGENT_RELAY_SKILL", mundo.home.join("skill-inexistente"));
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.stdin(std::process::Stdio::piped());
+    let mut hijo = cmd
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("relay runs");
+    hijo.stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(entrada.as_bytes())
+        .expect("write stdin");
+    hijo.wait_with_output().expect("relay runs")
+}
+
 fn texto(o: &Output) -> String {
     format!(
         "{}{}",
@@ -628,4 +656,102 @@ fn setup_sin_remoto_ni_supervisor_no_dice_listo_y_nombra_la_pendiente() {
         mundo.repo.join(".agent-relay/proyecto.toml").is_file(),
         "steps ran: {t}"
     );
+}
+
+/// SETUP-OFRECE-SUBIR point 4: without a terminal (stdin is a pipe,
+/// even if it says «sí») setup asks nothing and uploads nothing — it
+/// lists the files as before and creates no commit.
+#[test]
+fn setup_sin_terminal_con_si_por_tuberia_no_crea_commit() {
+    let mundo = mundo(true);
+    let (bare, _clon) =
+        relay_core::testkit::repo::git::with_remote(&mundo.base, "app").expect("bare origin");
+    let remoto = relay_core::entorno::entorno_git()
+        .args([
+            "-C",
+            mundo.repo.to_str().unwrap(),
+            "remote",
+            "add",
+            "origin",
+        ])
+        .arg(&bare)
+        .output()
+        .expect("git remote add");
+    assert!(remoto.status.success(), "git remote add");
+
+    let o = relay_stdin(
+        &mundo,
+        &[
+            "setup",
+            "--gate",
+            "true",
+            "--harness",
+            "opencode",
+            "--modelo",
+            "",
+            mundo.repo.to_str().unwrap(),
+        ],
+        &[],
+        "sí\n",
+    );
+    let t = texto(&o);
+    assert!(
+        mundo.repo.join(".agent-relay/proyecto.toml").is_file(),
+        "setup wrote its files: {t}"
+    );
+    assert!(t.contains("files to commit"), "files listed as today: {t}");
+    assert!(!t.contains("Type «sí»"), "sin terminal no pregunta: {t}");
+    let head = relay_core::entorno::entorno_git()
+        .args(["-C", mundo.repo.to_str().unwrap(), "rev-parse", "HEAD"])
+        .output()
+        .expect("git rev-parse");
+    assert!(!head.status.success(), "no commit without a terminal: {t}");
+    let remoto_main = relay_core::entorno::entorno_git()
+        .args(["-C", bare.to_str().unwrap(), "rev-parse", "refs/heads/main"])
+        .output()
+        .expect("git rev-parse bare");
+    // The shared bare carries its own seed `main`; setup's files must
+    // not be in it (nothing was uploaded).
+    let arbol = relay_core::entorno::entorno_git()
+        .args([
+            "-C",
+            bare.to_str().unwrap(),
+            "ls-tree",
+            "--name-only",
+            "main",
+        ])
+        .output()
+        .expect("git ls-tree bare");
+    let arbol_txt = String::from_utf8_lossy(&arbol.stdout);
+    assert!(
+        remoto_main.status.success() || !arbol_txt.contains(".agent-relay"),
+        "nothing uploaded: {arbol_txt}"
+    );
+    assert!(
+        !arbol_txt.contains(".agent-relay"),
+        "setup files did not reach the remote: {arbol_txt}"
+    );
+}
+
+/// SETUP-OFRECE-SUBIR point 5: README and SKILL no longer say setup
+/// never commits; both describe the interactive «sí» offer.
+#[test]
+fn setup_docs_describen_el_si_interactivo_y_no_que_nunca_commitea() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("workspace root");
+    let readme = std::fs::read_to_string(raiz.join("README.md")).expect("README");
+    let skill = std::fs::read_to_string(raiz.join("SKILL.md")).expect("SKILL");
+    for (nombre, texto) in [("README.md", &readme), ("SKILL.md", &skill)] {
+        assert!(
+            !texto.contains("never commits"),
+            "{nombre} ya no dice que nunca hace commit"
+        );
+        assert!(
+            texto.contains("«sí»"),
+            "{nombre} describe la oferta del sí: falta «sí»"
+        );
+    }
+    assert!(readme.contains("gh pr create"), "README: {readme}");
 }
