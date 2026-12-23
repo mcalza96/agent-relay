@@ -22,14 +22,20 @@ pub trait Forge {
 
 /// Latest release plus its package asset URLs, from
 /// `GET <api>/repos/<r>/releases/latest`.
+///
+/// A release that carries no package (or no `.sha256` sidecar) for this
+/// platform comes back with the URLs as `None`: that is a fact about the
+/// release, not a broken response, and the update path reports it as
+/// "keep the installed version" instead of a download failure. Only a
+/// body with no tag (or unparseable) is an error here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ultimo {
     /// Release tag.
     pub tag: String,
-    /// Platform package asset URL.
-    pub paquete_url: String,
-    /// Package `.sha256` asset URL.
-    pub sha_url: String,
+    /// Platform package asset URL, when the release carries it.
+    pub paquete_url: Option<String>,
+    /// Package `.sha256` asset URL, when the release carries it.
+    pub sha_url: Option<String>,
 }
 
 /// Parses the `releases/latest` body into the package assets.
@@ -55,21 +61,18 @@ pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update:
         for activo in activos {
             let nombre = activo.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let url = activo.get("url").and_then(|v| v.as_str()).unwrap_or("");
-            if nombre == esperado {
+            if nombre == esperado && !url.is_empty() {
                 paquete_url = Some(url.to_string());
-            } else if nombre == sha_esperado {
+            } else if nombre == sha_esperado && !url.is_empty() {
                 sha_url = Some(url.to_string());
             }
         }
     }
-    match (paquete_url, sha_url) {
-        (Some(paquete_url), Some(sha_url)) => Ok(Ultimo {
-            tag,
-            paquete_url,
-            sha_url,
-        }),
-        _ => Err(sin_assets("missing assets".to_string())),
-    }
+    Ok(Ultimo {
+        tag,
+        paquete_url,
+        sha_url,
+    })
 }
 
 /// Scripted forge double: the single `Forge` fake of the workspace.
