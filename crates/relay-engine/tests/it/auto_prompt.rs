@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::process::Command;
 
-/// Every session is dead: seeded log entries free their quota slot, so
-/// the launchable ticket still launches however many are seeded.
+/// Every session is dead for `encolar`. The machine quota does not ask
+/// this port: it reads the installed harness, see [`cupo_amplio`].
 struct Muerto;
 impl Puerto for Muerto {
     fn corriendo(&self, _: &Value) -> Option<bool> {
@@ -174,6 +174,16 @@ fn el_lanzamiento_auto_no_hereda_el_harness_del_pm() {
     );
 }
 
+/// Raises the machine quota of the test's own `AGENT_RELAY_DIR` above the
+/// seeded log entries. The quota asks the installed harness for each
+/// session: without one (a clean machine) nobody can tell, so every entry
+/// holds a slot and the ticket would wait for quota.
+fn cupo_amplio() {
+    let casa = std::path::PathBuf::from(std::env::var_os("AGENT_RELAY_DIR").unwrap());
+    std::fs::create_dir_all(&casa).unwrap();
+    std::fs::write(casa.join("config.toml"), "[topes]\ndevs_maquina = 100\n").unwrap();
+}
+
 /// LANZAR-SIN-RECORRER-TODO: `lanzar_auto` reads the queue, the gate
 /// queue, the signatures and the processed sessions a number of times
 /// that does not grow with the launch log (3 vs 30 receipt-less
@@ -187,6 +197,7 @@ fn lanzar_auto_lee_las_fuentes_lo_mismo_con_3_y_con_30_entradas_sin_recibo() {
     let mut corridas: Vec<[usize; 4]> = Vec::new();
     for n in [3_usize, 30] {
         let (_tmp, project, root) = mundo();
+        cupo_amplio();
         let mut log = String::new();
         for i in 0..n {
             log.push_str(
