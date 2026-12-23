@@ -197,7 +197,9 @@ pub fn legacy_spec() -> ServiceSpec {
 /// The launchd rendering of a spec. For [`motor_spec`] this is byte for
 /// byte the plist the installer has always written (golden test in
 /// `child_runner`): label, program arguments, environment, KeepAlive,
-/// RunAtLoad.
+/// RunAtLoad, plus `AbandonProcessGroup` so a motor restart does not
+/// take the processes the motor spawned (devs and their watchers) with
+/// it — the launchd twin of systemd's `KillMode=process`.
 #[must_use]
 pub fn plist_from_spec(spec: &ServiceSpec) -> String {
     let args: String = spec
@@ -228,6 +230,8 @@ pub fn plist_from_spec(spec: &ServiceSpec) -> String {
 	<true/>
 	<key>RunAtLoad</key>
 	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
 </dict>
 </plist>
 "#
@@ -254,6 +258,9 @@ fn systemd_quote(word: &str) -> String {
 /// The systemd `--user` rendering of a spec: same label, command, env and
 /// log as launchd and the Task Scheduler. Restarts always (launchd's
 /// KeepAlive) and starts at login (`default.target`, launchd's RunAtLoad).
+/// `KillMode=process` (REINICIO-MOTOR-NO-MATA-DEVS): systemd's default
+/// `control-group` would kill every dev and watcher the motor spawned
+/// when the service restarts; `process` stops only the motor itself.
 #[must_use]
 pub fn systemd_unit_from_spec(spec: &ServiceSpec) -> String {
     let exec: Vec<String> = spec.command.iter().map(|a| systemd_quote(a)).collect();
@@ -269,7 +276,7 @@ pub fn systemd_unit_from_spec(spec: &ServiceSpec) -> String {
     let label = &spec.label;
     let exec = exec.join(" ");
     format!(
-        "[Unit]\nDescription={label}\n\n[Service]\nExecStart={exec}\n{env}{log}Restart=always\n\n[Install]\nWantedBy=default.target\n"
+        "[Unit]\nDescription={label}\n\n[Service]\nExecStart={exec}\n{env}{log}Restart=always\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
     )
 }
 
@@ -1021,6 +1028,7 @@ mod tests {
             "StandardOutput=append:/home/po/.relay/motor.log\n",
             "StandardError=append:/home/po/.relay/motor.log\n",
             "Restart=always\n",
+            "KillMode=process\n",
             "\n",
             "[Install]\n",
             "WantedBy=default.target\n",
