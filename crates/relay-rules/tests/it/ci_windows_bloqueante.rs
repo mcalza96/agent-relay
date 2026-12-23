@@ -100,6 +100,100 @@ fn release_publishes_an_experimental_windows_package() {
     );
 }
 
+fn skill() -> String {
+    let ruta = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../SKILL.md");
+    std::fs::read_to_string(&ruta).expect("SKILL.md se lee")
+}
+
+#[test]
+fn release_workflow_has_a_manual_rehearsal_trigger() {
+    let texto = release();
+    assert!(
+        texto.lines().any(|l| l.trim_end() == "  workflow_dispatch:"),
+        "una corrida manual lanza el ensayo sin crear otro workflow"
+    );
+    assert!(
+        texto.contains("gh workflow run release.yml --ref"),
+        "el comando del ensayo se explica al inicio del workflow"
+    );
+}
+
+#[test]
+fn release_job_publishes_only_from_a_version_tag() {
+    let texto = release();
+    let publicar = job(&texto, "release");
+    assert!(
+        publicar
+            .iter()
+            .any(|l| l.contains("if:")
+                && l.contains("startsWith(github.ref, 'refs/tags/v')")),
+        "publicar exige un tag v*: {publicar:?}"
+    );
+}
+
+#[test]
+fn version_check_passes_a_manual_rehearsal_without_a_tag() {
+    let texto = release();
+    let check = job(&texto, "version-check");
+    assert!(
+        check
+            .iter()
+            .any(|l| l.contains("github.event_name") && l.contains("workflow_dispatch")),
+        "la corrida manual se reconoce: {check:?}"
+    );
+    assert!(
+        check.iter().any(|l| l.contains("Cargo.toml: $version")),
+        "muestra la versión de Cargo.toml: {check:?}"
+    );
+    assert!(
+        check
+            .iter()
+            .any(|l| l.trim() == "if [ \"$tag\" != \"$version\" ]; then"),
+        "con tag sigue la comparación estricta: {check:?}"
+    );
+}
+
+#[test]
+fn linux_and_windows_rehearse_installing_the_built_package() {
+    let texto = release();
+    let linux = job(&texto, "build-linux");
+    for esperado in [
+        "rehearsal install with the real installer",
+        "RELAY_RELEASE_BASE",
+        "RELAY_VERSION",
+        "sh ./install.sh",
+        "bin/relay\" --version",
+    ] {
+        assert!(
+            linux.iter().any(|l| l.contains(esperado)),
+            "ensayo en Linux instala con el instalador real ({esperado}): {linux:?}"
+        );
+    }
+    let windows = job(&texto, "build-windows");
+    for esperado in [
+        "rehearsal install with the real installer",
+        "RELAY_RELEASE_BASE",
+        "RELAY_VERSION",
+        "RELAY_SKIP_PATH_UPDATE",
+        "install.ps1",
+        "--version",
+    ] {
+        assert!(
+            windows.iter().any(|l| l.contains(esperado)),
+            "ensayo en Windows instala con el instalador real ({esperado}): {windows:?}"
+        );
+    }
+}
+
+#[test]
+fn ship_docs_name_the_rehearsal_command() {
+    let texto = skill();
+    assert!(
+        texto.contains("gh workflow run release.yml --ref <branch>"),
+        "SKILL.md explica el ensayo antes de sacar el tag"
+    );
+}
+
 /// Each main push tests only its own changes, so a waiting run that a newer
 /// push drops leaves them untested: main runs never share a group.
 #[test]

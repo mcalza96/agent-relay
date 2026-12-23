@@ -159,7 +159,7 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | What are the honest totals? | `relay metricas <gestion>` | the management's metrics with their sources, never a target |
 | Answer an authorization request | `relay inbox read <inbox> <buzon>` | the unread requests; reply citing the request's `M-NNN` (and `relay inbox ack <inbox> <buzon> M-N...` once acted on) |
 | Install the skill in a new project | `relay install <proyecto>` | writes the project entries and the plugin; `relay install <proyecto> --check` verifies and names the first problem if any |
-| Ship a new relay | push a version tag | `.github/workflows/release.yml` packages each platform with `relay dist build` (alias `relay build`) and publishes the release; `relay update` installs it |
+| Ship a new relay | push a version tag | `.github/workflows/release.yml` packages each platform with `relay dist build` (alias `relay build`) and publishes the release; `relay update` installs it; before tagging, rehearse with `gh workflow run release.yml --ref <branch>`: it builds and packages every platform and installs the Linux and Windows packages with the real installers, and it never publishes |
 
 ### Common chains
 
