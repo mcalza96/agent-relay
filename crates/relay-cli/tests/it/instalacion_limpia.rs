@@ -550,6 +550,22 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
         !qs.contains("git clone https://github.com/mcalza96/agent-relay"),
         "quick start must not start from a clone that brings no bin/relay"
     );
+    // Round 2: the pasteable block stands alone — both full install
+    // commands, the guide's own address, and no pointer to places outside
+    // the block (`step 2`, `below`) that a copied text cannot resolve.
+    let bloque = seccion_entre(qs, "```text\n", "\n```");
+    for esperado in [
+        "curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh",
+        "irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex",
+        "https://github.com/mcalza96/agent-relay#quick-start",
+        "EXAMPLE-1",
+    ] {
+        assert!(bloque.contains(esperado), "agent block missing: {esperado}");
+    }
+    assert!(
+        !bloque.contains("step 2") && !bloque.contains("below"),
+        "agent block points outside itself:\n{bloque}"
+    );
     for esperado in [
         "curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh",
         "relay setup",
@@ -595,6 +611,19 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
         requisitos.contains("names every requirement"),
         "requirements do not defer to the command:\n{requisitos}"
     );
+    // Round 2: `--check` runs after installing, so the installer's own
+    // prerequisites are named here, before installation.
+    for esperado in [
+        "`curl`",
+        "`tar`",
+        "`sha256sum` or `shasum`",
+        "Git for Windows",
+    ] {
+        assert!(
+            requisitos.contains(esperado),
+            "installer prerequisite missing: {esperado}"
+        );
+    }
     let cmds = comandos_relay_en_orden(qs);
     let p_setup = posicion(&cmds, &["setup"]);
     let p_registrar = posicion(&cmds, &["registrar"]);

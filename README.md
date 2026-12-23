@@ -91,15 +91,23 @@ These are checked in code (architecture tests in the gate), not by review:
 
 ## Quick start
 
-> **For an agent — paste this:** install Agent Relay for this operating system
-> (the Unix installer in step 2 on macOS/Linux, the PowerShell one on Windows),
-> then, in the target project, run `relay setup --yes` and then
-> `relay setup --check`. Fix the first pending row it names and re-run
-> `relay setup --check` until none remain, then run `relay setup --probar`.
-> Stop when the example ticket below is `closed` with its commit on `main`.
-> Do not start sessions for the person or install programs without their
-> permission: when a pending row's actor is `human`, stop and ask for exactly
-> that step, and never set a gate to `true` to move forward.
+```text
+For an agent — paste this: install Agent Relay for this operating system.
+On macOS/Linux:
+curl -fsSL https://github.com/mcalza96/agent-relay/releases/latest/download/install.sh | sh
+On Windows (PowerShell):
+irm https://github.com/mcalza96/agent-relay/releases/latest/download/install.ps1 | iex
+Then, in the target project, run `relay setup --yes` and then
+`relay setup --check`. Fix the first pending row it names and re-run
+`relay setup --check` until none remain, then run `relay setup --probar`.
+Open your agent session in the project and follow
+https://github.com/mcalza96/agent-relay#quick-start to register it as PO,
+write and launch the example ticket EXAMPLE-1 there, and stop when
+EXAMPLE-1 is `closed` with its commit on `main`.
+Do not start sessions for the person or install programs without their
+permission: when a pending row's actor is `human`, stop and ask for exactly
+that step, and never set a gate to `true` to move forward.
+```
 
 From an empty machine to your first integrated ticket, in order. Each step shows the
 command to run and what you should see.
@@ -110,7 +118,9 @@ command to run and what you should see.
 macOS or Linux on `x86_64` (Windows on `x86_64` is experimental; see step 2), `git`
 in a repository, `gh` installed and logged in, and a supported harness on your
 `PATH` (see `adapters/`) — and the fix for each missing one; it never installs
-programs for you.
+programs for you. Before installing, note that the macOS and Linux installer
+uses `curl`, `tar` and `sha256sum` or `shasum`, and on Windows Git for Windows
+is required.
 
 ### 2. Install `relay`
 
