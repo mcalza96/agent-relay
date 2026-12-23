@@ -42,9 +42,6 @@ fn root(args: &[String]) -> Result<PathBuf, String> {
 
 /// `0` on import (or dry run), `1` on failure, `2` on misuse.
 pub fn run(args: &[String]) -> i32 {
-    if args.first().map(String::as_str) == Some("verify") {
-        return crate::verify::run(&args[1..]);
-    }
     if args.first().map(String::as_str) != Some("import") {
         return usage();
     }

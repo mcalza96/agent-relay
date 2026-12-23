@@ -17,7 +17,6 @@ pub struct Contexto<'a> {
     pub head: &'a str,
     pub inbox: &'a Path,
     pub candados_ok: Option<&'a str>,
-    pub estado_ok: Option<&'a str>,
     /// Free-disk measurement and floor of the tree run: the queue passes
     /// [`Disco::Maquina`]; tests inject, so no test reads the host disk.
     pub disco: Disco,
@@ -167,7 +166,6 @@ pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), Str
         ("GATE_HEAD", c.head),
         ("RELAY_INBOX", &c.inbox.display().to_string()),
         ("RELAY_CANDADOS_OK", c.candados_ok.unwrap_or("")),
-        ("RELAY_ESTADO_OK", c.estado_ok.unwrap_or("")),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))

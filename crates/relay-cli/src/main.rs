@@ -184,8 +184,6 @@ mod trinquete;
 mod turn_end;
 #[path = "cmd/verificar.rs"]
 mod verificar;
-#[path = "cmd/verify.rs"]
-mod verify;
 #[path = "cmd/wake.rs"]
 mod wake;
 #[path = "cmd/wake_pm.rs"]
@@ -392,13 +390,8 @@ fn main() {
                 Some("transition") => tiempos::salir(request::transition(&args[1..])),
                 Some("show") => tiempos::salir(request::show(&args[1..])),
                 Some("reparar-mergeada") => tiempos::salir(request::reparar_mergeada(&args[1..])),
-                // `reconcile --dry-run` lists; without it projects event state
-                // (PO reviews the dry run first).
-                Some("reconcile") => tiempos::salir(request::reconcile(&args[1..])),
                 _ => {
-                    eprintln!(
-                        "usage: relay request <transition|show|reconcile|reparar-mergeada> ..."
-                    );
+                    eprintln!("usage: relay request <transition|show|reparar-mergeada> ...");
                     tiempos::salir(2);
                 }
             }

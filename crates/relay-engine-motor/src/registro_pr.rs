@@ -32,7 +32,6 @@ pub struct Registro<'a> {
     pub sha: &'a str,
     pub sin_rojo: Option<&'a str>,
     pub candados_ok: Option<&'a str>,
-    pub estado_ok: Option<&'a str>,
     /// `(mailbox, harness, session)` of the registering process, if known.
     pub firma: Option<(&'a str, &'a str, &'a str)>,
     pub cupo: Value,
@@ -302,20 +301,11 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
             data = escribir(root, id, c)?;
         }
     }
-    if let Some(motivo) = no_vacio(r.estado_ok) {
-        let mut c = Map::new();
-        c.insert("estado_ok".into(), json!(motivo));
-        if let Some(f) = r.firma {
-            c.insert("estado_ok_firma".into(), firma_json(f));
-        }
-        data = escribir(root, id, c)?;
-    }
     let contexto = Contexto {
         base: &main,
         head: &head,
         inbox: root,
         candados_ok: r.candados_ok,
-        estado_ok: r.estado_ok,
         disco: relay_gate::tree::Disco::Maquina,
     };
     checks_registro::exigir(project, r.git, &contexto)

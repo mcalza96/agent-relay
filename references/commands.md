@@ -36,8 +36,8 @@
 
 Los comandos internos los corre el motor, un hook o el lanzador: nadie los corre a mano. Si una tarea te pide uno, el planteo está mal: escálalo al supervisor en vez de correrlo.
 
-- `relay log` — event log (native): import [--seco] | verify
-- `relay request` — request state (native): transition | show | reconcile | reparar-mergeada
+- `relay log` — event log (native): import [--seco]
+- `relay request` — request state (native): transition | show | reparar-mergeada
 - `relay turn-end` — Stop hook (native): keep a turn that closes on a promise or with a live mandate and nothing running
 - `relay mapa-compactacion` — post-compaction code map (native, MAPA-COMPACTACION): <inbox> --sesion <sid> --worktree <dir>
 - `relay compromiso` — open commitments (native): mios <inbox> --buzon B

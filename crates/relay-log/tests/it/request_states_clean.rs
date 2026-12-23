@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use relay_core::{Estado, Evento};
 use relay_log::{conectar, consultas, ruta_db, vivos};
 use serde_json::json;
 
@@ -80,7 +81,7 @@ fn los_estados_finales_viven_en_un_solo_lugar() {
 /// la aceptación del cierre histórico en la transición.
 #[test]
 fn cada_estado_del_enum_trae_el_mismo_veredicto_en_las_tres_consultas() {
-    use relay_core::{Actor, EscalationClass, Estado, Evento, Instante, PedidoId};
+    use relay_core::{Actor, EscalationClass, Instante, PedidoId};
     let todos = [
         Estado::Alta,
         Estado::Encolado,
@@ -131,6 +132,24 @@ fn cada_estado_del_enum_trae_el_mismo_veredicto_en_las_tres_consultas() {
         terminales += usize::from(en_core);
     }
     assert_eq!(terminales, 3, "Cerrado, Devuelto y Descartado, nada más");
+}
+
+/// Databases hold `CierreHistorico` events written before its command was
+/// retired: a stored one still parses and closes a live projection.
+#[test]
+fn a_stored_historic_close_still_reads_and_closes() {
+    let temporal = tempfile::tempdir().unwrap();
+    let mut base = conectar(&ruta_db(temporal.path())).unwrap();
+    base.execute(
+        "INSERT INTO pedidos(id, datos, ts) VALUES('P-1', ?1, '2026-12-01T00:00:00Z')",
+        [json!({"id": "P-1", "ticket": "X1", "rama": "dev/x", "pr": null, "intentos": [], "estado": "Trabajando"}).to_string()],
+    )
+    .unwrap();
+    let stored = r#"{"CierreHistorico":{"pedido":"P-1","estado":"Cerrado","motivo":"m","actor":"reconcile","en":"2026-12-23T02:34:04Z"}}"#;
+    let evento: Evento = serde_json::from_str(stored).unwrap();
+    relay_log::registrar(&mut base, &evento, "request-reconcile/P-1#1", None).unwrap();
+    let pedido = relay_log::leer(&base, evento.pedido()).unwrap().unwrap();
+    assert_eq!(pedido.estado(), &Estado::Cerrado);
 }
 
 fn base_con_estados(estados: &[(&str, &str)]) -> (tempfile::TempDir, rusqlite::Connection) {

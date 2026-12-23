@@ -171,7 +171,6 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "observar gates-resumen"
         | "check_report"
         | "log"
-        | "log verify"
         | "request show"
         | "reglas"
         | "rules"
@@ -1292,7 +1291,6 @@ mod tests {
             "observar gates-resumen",
             "check_report",
             "log",
-            "log verify",
             "request show",
             "reglas",
             "rules",

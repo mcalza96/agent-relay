@@ -1,6 +1,6 @@
 //! `relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio
 //! [--ticket ID]) --pr N --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO]
-//! [--estado-ok MOTIVO] [--regate MOTIVO] [--completo]`: registration is native.
+//! [--regate MOTIVO] [--completo]`: registration is native.
 //! `--pedido-propio` (the `po` mailbox only) first creates the request of a PR
 //! the PO opened itself (`relay_engine::pedido_propio`), tied to the ticket it
 //! implements when `--ticket` names one, then registers it. The
@@ -22,7 +22,7 @@ use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const CON_VALOR: [&str; 9] = [
+const CON_VALOR: [&str; 8] = [
     "--repo",
     "--pedido",
     "--ticket",
@@ -30,7 +30,6 @@ const CON_VALOR: [&str; 9] = [
     "--sha",
     "--sin-rojo",
     "--candados-ok",
-    "--estado-ok",
     "--regate",
 ];
 
@@ -155,7 +154,6 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
             sha,
             sin_rojo,
             candados_ok: candados,
-            estado_ok: flag(args, "--estado-ok"),
             firma: firma.as_ref().map(|(h, s)| (buzon, h.as_str(), s.as_str())),
             cupo: crate::deploy::cupo(&project),
             git: &GitCli,

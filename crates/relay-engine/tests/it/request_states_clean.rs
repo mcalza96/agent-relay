@@ -2,7 +2,7 @@
 //!
 //! C1 enqueue supersede + keep-notice, C3 launching deadline, C4 old names
 //! read as new (plus the no-twins lock), C5 orphan supersede. C6 and C7 are
-//! covered in `relay-cli` (`descartar_cli`, `request_reconcile_cli`).
+//! covered in `relay-cli` (`descartar_cli`).
 //! Additive only: no existing assertion is modified.
 
 #![allow(clippy::unwrap_used)]

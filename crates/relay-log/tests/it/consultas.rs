@@ -8,7 +8,7 @@
 use relay_log::{
     conectar, connect_if_present, delivery_rows,
     esquema::{ESQUEMA, VERSION_ESQUEMA},
-    ids_eventos, ids_recibos, pedidos_de_pr, queue_rows, row_suffix, row_ts, ruta_db, vivos,
+    ids_recibos, pedidos_de_pr, queue_rows, row_suffix, row_ts, ruta_db, vivos,
 };
 use serde_json::json;
 use std::fmt::Debug;
@@ -418,21 +418,14 @@ fn planes_de_vistas_sin_barrido() {
 }
 
 /// FUENTE-UNICA-R1: the full id set (every suffix, live or archived) backs
-/// readers that enumerate without walking, and the distinct event pedidos
-/// back the `comparar` oracle without SQL outside relay-log.
+/// readers that enumerate without walking.
 #[test]
-fn ids_recibos_and_ids_eventos_cover_the_table() {
+fn ids_recibos_covers_the_table() {
     let (_tmp, base) = base();
     assert_eq!(
         valor(ids_recibos(&base)),
         vec!["A", "B", "C", "D", "E", "F", "G", "H"],
     );
-    valor(base.execute(
-        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
-             VALUES('A', NULL, 'recibo.escrito', '{}', 't', '2026-12-05T00:00:00Z', 'o#1')",
-        [],
-    ));
-    assert_eq!(valor(ids_eventos(&base)), vec!["A"]);
 }
 
 /// FUENTE-UNICA-R3: queue rows are every non-`.delivery` row (the fixture's

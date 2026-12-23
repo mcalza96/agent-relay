@@ -46,8 +46,8 @@ pub struct Comando {
 
 /// The whole surface, in the order `relay --help` shows it.
 pub const COMANDOS: &[Comando] = &[
-    Comando { nombre: "log", uso: "event log (native): import [--seco] | verify", grupo: Grupo::Interno },
-    Comando { nombre: "request", uso: "request state (native): transition | show | reconcile | reparar-mergeada", grupo: Grupo::Interno },
+    Comando { nombre: "log", uso: "event log (native): import [--seco]", grupo: Grupo::Interno },
+    Comando { nombre: "request", uso: "request state (native): transition | show | reparar-mergeada", grupo: Grupo::Interno },
     Comando { nombre: "resolve", uso: "supervisor exit from an escalated order (native): <inbox> <pedido> approve | return \"<motivo>\" | discard \"<motivo>\"", grupo: Grupo::Diario },
     Comando { nombre: "inbox", uso: "buzones (native): send|leer|ack|check", grupo: Grupo::Diario },
     Comando { nombre: "turn-end", uso: "Stop hook (native): keep a turn that closes on a promise or with a live mandate and nothing running", grupo: Grupo::Interno },
