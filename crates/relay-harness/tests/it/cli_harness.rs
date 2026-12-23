@@ -138,6 +138,40 @@ fn lanzar_grok_es_headless_con_sesion_modelo_cwd_y_buzon() {
 }
 
 #[test]
+fn grok_minimo_no_instala_el_guard_en_el_home() {
+    // El probe de setup solo necesita que el modelo responda: su argv
+    // mínimo no puede escribir el guard global en ~/.grok/hooks.
+    let tmp = tempfile::tempdir().unwrap();
+    let h = grok_con_hooks(&tmp);
+    let hooks = tmp.path().join("hooks");
+    let a = Arranque {
+        binario: "/fake/grok",
+        titulo: "relay setup --probar: model probe",
+        buzon: "",
+        modelo: Some("grok-4.7"),
+        ..Default::default()
+    };
+    assert_eq!(
+        h.comando_minimo(&a).unwrap(),
+        ["/fake/grok", "-m", "grok-4.7", "-p"]
+    );
+    let sin_modelo = Arranque {
+        binario: "/fake/grok",
+        ..Default::default()
+    };
+    assert_eq!(h.comando_minimo(&sin_modelo).unwrap(), ["/fake/grok", "-p"]);
+    assert!(
+        !hooks.exists(),
+        "la llamada mínima no crea el directorio de hooks"
+    );
+    assert_eq!(
+        std::fs::read_dir(tmp.path()).unwrap().count(),
+        0,
+        "la llamada mínima no crea archivos"
+    );
+}
+
+#[test]
 fn grok_lee_su_sesion_de_la_linea_json() {
     let h = grok_falso();
     assert_eq!(
