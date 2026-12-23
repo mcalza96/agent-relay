@@ -294,23 +294,9 @@ pub fn alarma_infra_interrumpida(
 /// rule verbatim (it runs no tests, so there is no count to show). A newer
 /// notice replaces the unread previous one
 /// (any mailbox); a red main already has waits (same main) or goes back to
-/// the queue (main moved) without asking anyone. A red foreign to the PR
-/// asks the PM to requeue the same head instead of launching a dev. The
+/// the queue (main moved) without asking anyone. The
 /// authorization class comes from the gate's rejection reason (before
 /// `tests fallidos:`), never from test names.
-///
-/// MERGE-REENCOLAR-MISMO-HEAD: un rojo ajeno a la PR (solo falla fuera de
-/// la selección de entrega, con entrega verde) no relanza dev: el aviso
-/// pide reencolar el mismo head.
-fn rojo_ajeno(m: &dyn Mundo, p: &Entrada, detalle: &str) -> bool {
-    let head = head_de(p);
-    let libro = relay_log::gate::rows_for(&m.gestion(p));
-    let Some(seleccion) = relay_gate::reencolable::seleccion_entrega_verde(&libro, &head) else {
-        return false;
-    };
-    let fallos = atribucion::tests_del_detalle(detalle);
-    relay_gate::reencolable::solo_ajenos(&seleccion, true, &fallos)
-}
 pub fn alarma_merge_rojo(
     root: &Path,
     p: &Entrada,
@@ -437,13 +423,7 @@ pub fn alarma_merge_rojo(
     // never a `0 tests` count.
     let base = if estado == "rojo" {
         let n_tests = atribucion::tests_del_detalle(detalle).len();
-        if rojo_ajeno(m, p, detalle) {
-            format!(
-                "[bloqueo] #{pr_txt} merge rojo · {n_tests} tests ajenos a la PR (verdes en entrega) · reencola con `mergear --pr {pr_txt}`, sin lanzar dev · {sufijo}"
-            )
-        } else {
-            format!("[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · {sufijo}")
-        }
+        format!("[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · {sufijo}")
     } else {
         base_rechazo(&pr_txt, &sufijo, detalle, 0)
     };
