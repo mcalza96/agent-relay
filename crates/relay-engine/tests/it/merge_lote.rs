@@ -1,5 +1,5 @@
 //! `merge_lote::fusionar_lote` over real git and a local bare remote:
-//! 3 signed merges, one suite, ordered pushes; red bisect; conflict-out.
+//! 3 signed merges, one suite, ordered pushes; a red that pushes nothing; conflict-out.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine_merge::merge_cadena::Puerta;
@@ -197,7 +197,6 @@ fn lote_verde_una_suite_tres_pushes_en_orden() {
     let salida: SalidaLote =
         fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo).unwrap();
     assert_eq!(*mundo.llamadas.borrow(), 1, "una sola suite sobre Fn");
-    assert_eq!(salida.suites, 1);
     assert!(salida.error.is_none(), "{:?}", salida.error);
     let fusiones: Vec<String> = salida
         .miembros
@@ -278,59 +277,64 @@ fn a_vetoed_member_is_withdrawn_and_the_next_is_gated_over_main() {
     );
 }
 
+/// A batch of two or more without a green Fn, red or cut by infrastructure:
+/// one gate, nothing pushed, nobody returned.
 #[test]
-fn lote_rojo_biseca_pr1_merged_pr2_devuelto_pr3_en_cola() {
-    // PR2 (file "b", content "pr1") poisons its tree and every Fi over it.
+fn a_batch_without_a_green_gate_pushes_nothing_and_returns_nobody() {
+    struct Fixed(Falso, fn(String) -> Puerta);
+    impl MundoLote for Fixed {
+        fn puerta(&self, numero: u64, fusion: &str, base: &str, origen: &str) -> Puerta {
+            let _ = self.0.puerta(numero, fusion, base, origen);
+            (self.1)("FAIL: b\nmore".to_string())
+        }
+        fn head_actual(&self, _: u64) -> Option<String> {
+            None
+        }
+        fn veto_de(&self, _: u64, _: &str) -> Option<String> {
+            None
+        }
+        fn publicar(&self, _: &str, _: Value) {}
+    }
     let (_t, repo, main, prs) = nuevo(&["a", "b", "c"]);
     let vista = VistaPr::default();
     let filas: Vec<String> = (0..3).map(|i| format!("G-{i}")).collect();
     let miembros = miembros(&prs, &filas, &vista);
+    for verdict in [Puerta::Rojo as fn(String) -> Puerta, Puerta::Tope] {
+        let mundo = Fixed(Falso::verde(&repo), verdict);
+        let salida = fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo);
+        assert_eq!(salida.unwrap_err(), "FAIL: b");
+        assert_eq!(
+            *mundo.0.origenes.borrow(),
+            vec![main.clone()],
+            "one gate, measured from the main of the batch"
+        );
+        assert_eq!(remoto(&repo), main, "main does not move");
+    }
+}
+
+/// The veto left one PR in the chain: its red over main is its own.
+#[test]
+fn the_red_of_the_only_pr_left_returns_it() {
+    let (_t, repo, main, prs) = nuevo(&["a", "b"]);
+    let vista = VistaPr::default();
+    let filas: Vec<String> = (0..2).map(|i| format!("G-{i}")).collect();
+    let miembros = miembros(&prs, &filas, &vista);
     let mundo = Falso {
-        repo: repo.clone(),
         rojos: vec![("b".to_string(), "pr1".to_string())],
-        llamadas: RefCell::new(0),
-        bases: RefCell::new(Vec::new()),
-        origenes: RefCell::new(Vec::new()),
-        vetos: Vec::new(),
+        vetos: vec![(prs[0].0, "fila G-0 retirada".to_string())],
+        ..Falso::verde(&repo)
     };
-    let salida: SalidaLote =
-        fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo).unwrap();
-    assert!(
-        *mundo.llamadas.borrow() <= 3,
-        "a lo más 3 suites: {}",
-        mundo.llamadas.borrow()
-    );
-    assert_eq!(salida.suites, *mundo.llamadas.borrow());
-    assert_eq!(
-        *mundo.origenes.borrow(),
-        vec![main.clone(); 3],
-        "Fn and every bisect step are measured from the main of the batch"
-    );
-    assert!(salida.error.is_none(), "{:?}", salida.error);
-    // F3 rojo, F2 rojo, F1 verde: la primera roja es F2.
-    assert_eq!(
-        salida.bisect,
-        vec![
-            "F3: rojo".to_string(),
-            "F2: rojo".to_string(),
-            "F1: verde".to_string(),
-        ],
-        "{:?}",
-        salida.bisect
-    );
-    match &salida.miembros[0] {
-        DestinoMiembro::Fusionado { fusion } => {
-            assert_eq!(remoto(&repo), *fusion, "PR1 merged, main = F1");
-        }
-        otro => panic!("PR1 debía fusionarse: {otro:?}"),
-    }
+    let salida = fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo).unwrap();
+    assert!(matches!(
+        salida.miembros[0],
+        DestinoMiembro::Retirado { .. }
+    ));
     match &salida.miembros[1] {
-        DestinoMiembro::Rojo { detalle, .. } => {
-            assert!(detalle.contains("FAIL: b"), "{detalle}");
-        }
-        otro => panic!("PR2 debía devolverse con su resultado: {otro:?}"),
+        DestinoMiembro::Rojo { detalle, .. } => assert!(detalle.contains("FAIL: b"), "{detalle}"),
+        otro => panic!("the red PR is returned with its result: {otro:?}"),
     }
-    assert_eq!(salida.miembros[2], DestinoMiembro::EnCola);
+    assert_eq!(*mundo.llamadas.borrow(), 1);
+    assert_eq!(remoto(&repo), main);
 }
 
 #[test]
@@ -383,36 +387,4 @@ fn lote_de_uno_gatea_y_empuja() {
         salida.miembros[0],
         DestinoMiembro::Fusionado { .. }
     ));
-}
-
-/// Infrastructure fails on a bisect step: the red Fn cannot be charged to
-/// any PR, so nobody is returned and nothing is pushed.
-#[test]
-fn a_bisect_step_without_a_verdict_returns_nobody() {
-    struct Cut(RefCell<usize>);
-    impl MundoLote for Cut {
-        fn puerta(&self, _: u64, _: &str, _: &str, _: &str) -> Puerta {
-            *self.0.borrow_mut() += 1;
-            if *self.0.borrow() == 1 {
-                Puerta::Rojo("FAIL: b".to_string())
-            } else {
-                Puerta::Tope("database is locked".to_string())
-            }
-        }
-        fn head_actual(&self, _: u64) -> Option<String> {
-            None
-        }
-        fn veto_de(&self, _: u64, _: &str) -> Option<String> {
-            None
-        }
-        fn publicar(&self, _: &str, _: Value) {}
-    }
-    let (_t, repo, main, prs) = nuevo(&["a", "b", "c"]);
-    let vista = VistaPr::default();
-    let filas: Vec<String> = (0..3).map(|i| format!("G-{i}")).collect();
-    let miembros = miembros(&prs, &filas, &vista);
-    let mundo = Cut(RefCell::new(0));
-    let salida = fusionar_lote(&GitCli, &repo, &repo, main.clone(), &miembros, &mundo);
-    assert_eq!(salida.unwrap_err(), "database is locked");
-    assert_eq!(remoto(&repo), main, "main does not move");
 }

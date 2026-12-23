@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! `merge_cadena::fusionar` over real git and a local bare remote; the gate,
-//! the forge head and the queue turn are a fake `Mundo`.
+//! the forge head and the veto are a fake `Mundo`.
 
 use relay_engine_merge::merge_cadena::{fusionar, ChainError, Fin, Mundo, Paso, Puerta};
 use relay_git::arbol::GitCli;
@@ -80,7 +80,6 @@ struct Falso {
     head: Option<String>,
     veto: Option<String>,
     veto_tardio: bool,
-    turnos: RefCell<Vec<Option<String>>>,
     al_gate: Option<Box<dyn Fn()>>,
     publicado: RefCell<Vec<Value>>,
 }
@@ -108,9 +107,6 @@ impl Mundo for Falso {
             return None;
         }
         self.veto.clone()
-    }
-    fn turno(&self, _base: &str) -> Option<String> {
-        self.turnos.borrow_mut().pop().flatten()
     }
     fn publicar(&self, campos: Value) {
         self.publicado.borrow_mut().push(campos);
@@ -290,25 +286,31 @@ fn a_veto_from_the_start_is_refused_without_a_gate() {
     assert_eq!(remoto(&repo), main, "a veto never pushes");
 }
 
+/// Main rewritten during the gate no longer holds the base that passed: the
+/// rebuilt F owes the full suite, not the selection since that base.
 #[test]
-fn a_red_row_ahead_rebuilds_on_its_base() {
+fn a_rewritten_main_rebuilds_f_with_the_full_suite() {
     let (_t, repo, main, head) = nuevo();
-    let adelante = otro_merge(&repo, "g"); // F ahead, already on the remote for the push
-    git(&repo, &format!("push -q -f origin {main}:main"));
+    let retirada = otro_merge(&repo, "g");
+    let r = repo.clone();
+    let hecho = RefCell::new(false);
     let m = Falso {
-        turnos: RefCell::new(vec![None, Some(main.clone())]),
+        al_gate: Some(Box::new(move || {
+            if !hecho.replace(true) {
+                git(&r, &format!("push -q -f origin {main}:main"));
+                otro_merge(&r, "h");
+            }
+        })),
         ..Falso::default()
     };
-    let Ok(Fin::Empujado(_)) = correr(&repo, &head, &adelante, &m) else {
+    let Ok(Fin::Empujado(f)) = correr(&repo, &head, &retirada, &m) else {
         panic!()
     };
-    let bases: Vec<String> = m.puertas.borrow().iter().map(|p| p.1.clone()).collect();
-    assert_eq!(bases, vec![adelante, main]);
-    assert_eq!(
-        *m.desdes.borrow(),
-        vec![None, None],
-        "an F that carried the red row ahead proves nothing: the full suite again"
-    );
+    assert_eq!(remoto(&repo), f);
+    let puertas = m.puertas.borrow();
+    assert_eq!(puertas.len(), 2);
+    assert_ne!(puertas[1].1, retirada);
+    assert_eq!(*m.desdes.borrow(), vec![None, None]);
 }
 
 #[test]

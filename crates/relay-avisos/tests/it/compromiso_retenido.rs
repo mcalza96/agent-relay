@@ -133,7 +133,7 @@ fn retenido_puro_domina_y_nombra_el_motivo() {
     assert!(texto.contains("retenido: espera T-OTRO (M-62)"), "{texto}");
     assert!(!texto.contains("sin avance"), "{texto}");
     // Rows stored before the field existed still parse (no fact lost).
-    let viejos: Hechos = serde_json::from_str(r#"{"stuck":"Launchable"}"#).expect("old facts");
+    let viejos: Hechos = serde_json::from_str(r#"{"alarm":"[bloqueo] x"}"#).expect("old facts");
     assert!(viejos.retenido.is_none());
     assert!(!viejos.vacio());
 }

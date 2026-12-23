@@ -331,7 +331,10 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
                 cierres.push((id.clone(), "reemplazado".to_string(), detalle.clone()));
             }
             DestinoMiembro::EnCola => {
-                devoluciones.push((id.clone(), "vuelve a la cola tras el lote rojo".to_string()));
+                devoluciones.push((
+                    id.clone(),
+                    "vuelve a la cola: el lote terminó antes de su turno".to_string(),
+                ));
             }
             DestinoMiembro::Conflicto { detalle } => {
                 devoluciones.push((

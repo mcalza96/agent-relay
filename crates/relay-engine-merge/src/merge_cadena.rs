@@ -1,13 +1,13 @@
 //! The merge chain of one PR (port of `worktree/cadena.py`): build F of the
 //! head over the base, gate F, push F under the project's merge lock. A red F
-//! is never pushed; a moved main or a red row ahead rebuilds F on the new base.
+//! is never pushed; a moved main rebuilds F on the new base.
 //! COLA-UNA-PUERTA: when only main moved (outside the queue) under an F that
 //! passed the full suite, the rebuilt F runs the declared selection since that
 //! green base instead of the whole suite again.
 //! SUITE-UNA-VEZ: when the rebuilt F lands on the same tree that already
 //! passed, its verdict is reused and no suite runs at all; a different tree
 //! gates as before.
-//! The gate, the forge head and the queue turn are injected (`Mundo`).
+//! The gate, the forge head and the merge veto are injected (`Mundo`).
 
 use relay_git::arbol::Git;
 use relay_git::fusion::{empujar, fusion, traer_main, VistaPr};
@@ -79,8 +79,7 @@ fn chain_error(detail: String) -> ChainError {
     }
 }
 
-/// The world of a chain: gate, forge head, merge veto, queue turn
-/// and F publication.
+/// The world of a chain: gate, forge head, merge veto and F publication.
 pub trait Mundo {
     /// Gate F over `base`; `desde` names a base whose F of this same head
     /// already passed the full suite and that `base` contains.
@@ -94,8 +93,6 @@ pub trait Mundo {
     /// arriving during the gate still stops the push. A read failure must
     /// surface as `Some`: fail closed. `None` merges.
     fn veto(&self) -> Option<String>;
-    /// The base to rebuild on when the row ahead went red; `None` to push.
-    fn turno(&self, base: &str) -> Option<String>;
     /// Write these fields into the queue row of the chain, if any.
     fn publicar(&self, campos: Value);
 }
@@ -162,8 +159,8 @@ pub fn fusionar(
             .as_deref()
             .filter(|v| contiene(git, p.project, &base, v));
         // One suite per tree: the rebuilt F proves nothing new when its tree
-        // is the one that already passed. The freshness checks below (head,
-        // veto, turn) still run; only the gate is reused.
+        // is the one that already passed. The freshness checks below (head
+        // and veto) still run; only the gate is reused.
         let mismo_arbol = arbol_verde
             .as_deref()
             .is_some_and(|t| arbol_de(git, p.project, &f).as_deref() == Some(t));
@@ -189,10 +186,6 @@ pub fn fusionar(
             // The veto message (`fila <id> retirada: ...`) is produced by
             // `merge_veto` inside the engine: typed here at its source.
             return Err(ChainError::Replaced(detalle));
-        }
-        if let Some(nueva) = m.turno(&base).filter(|b| *b != base) {
-            base = nueva;
-            continue;
         }
         let _candado = candado(p.gestion).map_err(ChainError::Other)?;
         match empujar(git, p.project, &f, &base) {
@@ -279,7 +272,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
             let detalle = detalle_junit(&row);
             let completa = suite_completa(&row, &detalle);
             // A red is inherited only from a base main already holds. A
-            // base that is the fusion of a row ahead (anticipated queue)
+            // base that is the fusion of a row ahead (a merge batch)
             // has no verdict yet: its red is not main's, and pushing this F
             // would carry that unverified fusion into main (12-16: #1886
             // entered red as the base of #1887; main stayed red 6.5 h).
@@ -437,63 +430,10 @@ pub struct PuertaMerge<'a> {
     pub espera_s: f64,
 }
 
-/// What the row ahead says to a chain built on `base` (`turno_fila`).
-#[derive(Debug, PartialEq, Eq)]
-pub enum Turno {
-    Empujar,
-    /// Rebuild on this base; `None` is main.
-    Rearmar(Option<String>),
-    /// The row ahead still runs.
-    Esperar,
-}
-
-/// The decision from the merge rows of the queue, in order.
-#[must_use]
-pub fn turno(filas: &[Value], id: &str, base: &str) -> Turno {
-    let idx = filas.iter().position(|f| f["id"] == id).unwrap_or(0);
-    let Some(anterior) = idx.checked_sub(1).map(|i| &filas[i]) else {
-        return Turno::Empujar;
-    };
-    let texto = |k: &str| anterior[k].as_str().map(str::to_string);
-    if texto("empujado").as_deref() == Some(base) {
-        Turno::Empujar
-    } else if anterior["estado"] != "corriendo" {
-        // TURNO-FILA-TERMINADA: rebuild only when our chain sits on its F.
-        if texto("fusion").as_deref() == Some(base) {
-            Turno::Rearmar(texto("base"))
-        } else {
-            Turno::Empujar
-        }
-    } else {
-        Turno::Esperar
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn the_row_ahead_decides_push_rebuild_or_wait() {
-        let mia = json!({"id": "G-2"});
-        let fila = |v: Value| vec![v, mia.clone()];
-        assert_eq!(
-            turno(std::slice::from_ref(&mia), "G-2", "F1"),
-            Turno::Empujar
-        );
-        let empujada = json!({"id": "G-1", "estado": "corriendo", "empujado": "F1"});
-        assert_eq!(turno(&fila(empujada), "G-2", "F1"), Turno::Empujar);
-        let corre = json!({"id": "G-1", "estado": "corriendo", "fusion": "F1"});
-        assert_eq!(turno(&fila(corre), "G-2", "F1"), Turno::Esperar);
-        let roja = json!({"id": "G-1", "estado": "rojo", "fusion": "F1", "base": "M0"});
-        assert_eq!(
-            turno(&fila(roja.clone()), "G-2", "F1"),
-            Turno::Rearmar(Some("M0".into()))
-        );
-        assert_eq!(turno(&fila(roja.clone()), "G-2", "M5"), Turno::Empujar);
-    }
 
     #[test]
     fn sync_inherited_reds_writes_the_commitment_to_the_inbox_store() {

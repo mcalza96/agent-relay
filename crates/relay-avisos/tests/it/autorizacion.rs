@@ -7,15 +7,6 @@
 
 use relay_avisos::autorizacion::{destino, validar, Tipo};
 
-fn fila(buzon: &str, id: &str, remitente: &str, texto: &str) -> (String, String, String, String) {
-    (
-        buzon.to_string(),
-        id.to_string(),
-        remitente.to_string(),
-        texto.to_string(),
-    )
-}
-
 #[test]
 fn three_types_are_authorized() {
     let tipos: Vec<Tipo> = ["sin-rojo", "candados-ok", "tope"]
@@ -84,33 +75,7 @@ fn destino_fail_closed_sin_autorizante_para_todos_los_tipos() {
 
 #[test]
 fn el_buzon_restante_decide() {
-    // Candado FLUJO-BLOQUEO-SOLO-PM: la exclusión del buzón del PO vive en
-    // la copia del [bloqueo] de dev, no en `roles_con_autoriza`; aquí la
-    // lista la decide el llamador y el primer buzón restante sí decide.
+    // The caller decides the list; the first mailbox left in it decides.
     let sin_po = vec!["tecnica".to_string()];
     assert_eq!(destino(Tipo::Tope, &[], &sin_po), Some("tecnica"));
-}
-
-#[test]
-fn la_copia_declara_su_origen() {
-    // M-2924: la copia BLOQUEO-AL-DECISOR enlaza con el original que declara.
-    use relay_avisos::autorizacion::grupo_copia;
-    let solicitud = "pedido [encargo] autorizacion tipo=tope ticket=AX-1 head=h PM=PM-x motivo=x";
-    let copia = "[bloqueo] tope: ¿autorizas? (copia BLOQUEO-AL-DECISOR): \
-                 tecnica · autoriza:tope (orig claude M-1)";
-    let filas = [
-        fila("claude", "M-1", "PM-x", solicitud),
-        fila("tecnica", "M-2", "dev-X", copia),
-    ];
-    let pares: Vec<(&str, &str, &str)> = filas
-        .iter()
-        .map(|(b, i, _, t)| (b.as_str(), i.as_str(), t.as_str()))
-        .collect();
-    assert_eq!(
-        grupo_copia(&pares, "claude", "M-1"),
-        vec![
-            ("claude".to_string(), "M-1".to_string()),
-            ("tecnica".to_string(), "M-2".to_string()),
-        ]
-    );
 }

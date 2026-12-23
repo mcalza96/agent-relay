@@ -8,9 +8,8 @@
 //! `compromiso.hechos`, so the pass needs no producer state.
 //!
 //! Priority is fixed: a dev-idle push first (the dev rung sets it), then an
-//! alarm's own text, then the stuck facts a PM can act on, then a finished
-//! dev with no delivery, then a quiet PR, then a launchable ticket, and
-//! finally the generic debt of the object (a ticket still owed, a PR still
+//! alarm's own text, then a finished dev with no delivery, then a quiet PR,
+//! and finally the generic debt of the object (a ticket still owed, a PR still
 //! open, or a plain question).
 
 use relay_log::compromiso::Encargo;
@@ -23,8 +22,6 @@ use crate::ruteo::es_sistema;
 /// whenever another producer ensures the same commitment.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Hechos {
-    /// The ticket is stuck in a way its holder can act on.
-    pub stuck: Option<Stuck>,
     /// A dev session ended without delivering its ticket.
     pub finished_dev: Option<FinishedDev>,
     /// An open PR has been quiet past its window with this next step.
@@ -56,34 +53,6 @@ pub struct Hechos {
     /// escalates; setting or clearing it is progress.
     #[serde(default)]
     pub espera_gate: Option<String>,
-}
-
-/// How a ticket is stuck, and who can unstick it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Stuck {
-    /// No PM owns the lane: the technical role assigns one.
-    NoPmOwner,
-    /// Launchable and nobody launched it.
-    Launchable,
-    /// The last launch was blocked; detail is `"{request} ({error})"`.
-    BlockedLaunch(String),
-    /// An open dependency (`Y`, as `lanzables` words it) blocks the
-    /// ticket: the holder cannot act until it enters main
-    /// (COMPROMISO-C2 criterion 5).
-    WaitingDependency(String),
-}
-
-impl Stuck {
-    /// Short kind used in delivery keys and origin tags.
-    #[must_use]
-    pub fn clave(&self) -> &'static str {
-        match self {
-            Stuck::NoPmOwner => "sin-pm",
-            Stuck::Launchable => "lanzable",
-            Stuck::BlockedLaunch(_) => "bloqueado",
-            Stuck::WaitingDependency(_) => "espera-dep",
-        }
-    }
 }
 
 /// A dev that ended without delivering: the evidence the launcher read,
@@ -132,8 +101,7 @@ impl Hechos {
     /// Whether no producer fact is present.
     #[must_use]
     pub fn vacio(&self) -> bool {
-        self.stuck.is_none()
-            && self.finished_dev.is_none()
+        self.finished_dev.is_none()
             && self.quiet_pr.is_none()
             && self.alarm.is_none()
             && self.dev_idle_push.is_none()
@@ -145,9 +113,6 @@ impl Hechos {
     /// Merge another producer's facts: each present field wins.
     /// `dev_idle_push` is pass state and is never merged into storage.
     pub fn merge(&mut self, other: &Hechos) {
-        if other.stuck.is_some() {
-            self.stuck.clone_from(&other.stuck);
-        }
         if other.finished_dev.is_some() {
             self.finished_dev.clone_from(&other.finished_dev);
         }
@@ -679,21 +644,13 @@ pub enum Accion {
     /// `[bloqueo]` to the PO): the commitment stays in `compromiso mios`
     /// but pushes nothing to its holder.
     WaitingPo { detalle: String },
-    /// A blocked launch: fix the cause and relaunch, or discard.
-    BlockedLaunch { ticket: String, detail: String },
-    /// Assign a PM owner to the lane.
-    NoPmOwner { ticket: String },
     /// A dev ended without delivering: verify and close or send back.
     DevFinished { finished: FinishedDev },
     /// A quiet PR: register, sign or merge, per its step.
     QuietPr(QuietPr),
-    /// An open dependency blocks the ticket: wait for `waiting_on`.
-    WaitingDependency { ticket: String, waiting_on: String },
     /// The ticket's delivered pedido waits in the gate queue (`gate`):
     /// the commitment stays open but pushes nothing to its holder.
     WaitingGate { ticket: String, gate: String },
-    /// Launchable and nobody launched it.
-    Launchable { ticket: String },
     /// A ticket nobody is working on: launch, rescope or drop.
     TicketOwed { ticket: String },
     /// A PR object with no producer fact: its outcome closes it.
@@ -740,26 +697,6 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
             gate: gate.clone(),
         };
     }
-    match &hechos.stuck {
-        Some(Stuck::BlockedLaunch(detail)) => {
-            return Accion::BlockedLaunch {
-                ticket: ticket_de(objeto),
-                detail: detail.clone(),
-            };
-        }
-        Some(Stuck::NoPmOwner) => {
-            return Accion::NoPmOwner {
-                ticket: ticket_de(objeto),
-            };
-        }
-        Some(Stuck::WaitingDependency(espera)) => {
-            return Accion::WaitingDependency {
-                ticket: ticket_de(objeto),
-                waiting_on: espera.clone(),
-            };
-        }
-        Some(Stuck::Launchable) | None => {}
-    }
     if let Some(finished) = &hechos.finished_dev {
         return Accion::DevFinished {
             finished: finished.clone(),
@@ -767,11 +704,6 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
     }
     if let Some(quiet) = &hechos.quiet_pr {
         return Accion::QuietPr(quiet.clone());
-    }
-    if matches!(hechos.stuck, Some(Stuck::Launchable)) {
-        return Accion::Launchable {
-            ticket: ticket_de(objeto),
-        };
     }
     let ticket = ticket_de(objeto);
     if !ticket.is_empty() {
@@ -869,14 +801,6 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
             objeto = e.objeto.as_deref().unwrap_or(&e.id),
             para = e.para,
         ),
-        Accion::BlockedLaunch { ticket, detail } => format!(
-            "[encargo] {ticket}: su lanzamiento {detail} quedó bloqueado: \
-             corrige la causa y relánzalo, o descártalo con motivo."
-        ),
-        Accion::NoPmOwner { ticket } => format!(
-            "[encargo] {ticket}: no tiene PM dueño de su lane: asígnalo con \
-             `relay status reasignar`."
-        ),
         Accion::DevFinished { finished } => format!(
             "[encargo] {name} {phrase}: {evidence} | session {session} | reported: {reported} \
              | último mensaje: {last}. Verifica y cierra o devuelve.{hanging}",
@@ -900,17 +824,9 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
                 step = texto_paso(&q.step),
             )
         }
-        Accion::WaitingDependency { ticket, waiting_on } => format!(
-            "[encargo] {ticket}: espera {waiting_on}: dependencia abierta; \
-             el compromiso queda quieto hasta que entre a main."
-        ),
         Accion::WaitingGate { ticket, gate } => format!(
             "[encargo] {ticket}: espera el gate {gate}: entrega en cola; \
              el compromiso queda quieto hasta que el gate termine."
-        ),
-        Accion::Launchable { ticket } => format!(
-            "[encargo] {ticket}: está lanzable y nadie lo lanzó: lánzalo, \
-             o responde por qué espera."
         ),
         Accion::TicketOwed { ticket } => format!(
             "[encargo] {id}: el ticket {ticket} sigue sin integrarse y sin avance desde {quieto} \

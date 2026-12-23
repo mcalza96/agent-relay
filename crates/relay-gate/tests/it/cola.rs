@@ -13,6 +13,7 @@
 use proptest::prelude::*;
 use relay_core::testkit::git as gemelas;
 use relay_gate::cola::{self, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO};
+use relay_gate::cola_io;
 use relay_gate::evidencia;
 use relay_git::{fusion, mensaje_fusion, misma_fusion, GitCli};
 use serde_json::{Map, Value};
@@ -44,7 +45,7 @@ fn encolar_fila(pedidos: &mut Vec<Entrada>, sha: &str, tipo: &str) -> Encolado {
 }
 
 // ---------------------------------------------------------------------------
-// Proptest: I4 holds over any enqueue/finish/relocate sequence
+// Proptest: I4 holds over any enqueue/finish sequence
 // ---------------------------------------------------------------------------
 
 // I4 oracle, test side: every merge entry has a run in course, a turn in
@@ -84,7 +85,6 @@ enum Op {
     Reclamar,
     Terminar { cual: usize, estado: u8 },
     Esperar { cual: usize },
-    Reubicar { cual: usize },
     Retirar,
 }
 
@@ -98,7 +98,6 @@ fn estrategia_op() -> impl Strategy<Value = Op> {
         Just(Op::Reclamar),
         (0..4usize, 0..4u8).prop_map(|(cual, estado)| Op::Terminar { cual, estado }),
         (0..4usize).prop_map(|cual| Op::Esperar { cual }),
-        (0..4usize).prop_map(|cual| Op::Reubicar { cual }),
         Just(Op::Retirar),
     ]
 }
@@ -146,14 +145,6 @@ fn aplica(pedidos: &mut Vec<Entrada>, op: &Op) {
             let i = cual % pedidos.len();
             let id = pedidos[i].id.clone();
             let _ = cola::esperar(pedidos, &id, &"f".repeat(40), vec!["t".to_string()]);
-        }
-        Op::Reubicar { cual } => {
-            if pedidos.is_empty() {
-                return;
-            }
-            let i = cual % pedidos.len();
-            let id = pedidos[i].id.clone();
-            let _ = cola::reubicar(pedidos, &id, "nuevo-head", "nueva-base");
         }
         Op::Retirar => {
             let _ = cola::retirar(pedidos, None, "REQ-x");
@@ -857,4 +848,29 @@ fn lote_respeta_las_filas_por_delante() {
         cola::lote_candidatos(&pedidos, &lider, &todas, 4),
         vec![lider.clone(), detras.clone()]
     );
+}
+
+/// Rows of the first queue carry the `base` they were built on: such a row is
+/// read whole and a rewrite of the queue keeps it.
+#[test]
+fn an_old_row_with_a_base_is_read_whole_and_rewritten_as_it_was() {
+    let old = serde_json::json!({
+        "id": "G-3289", "seq": 3289, "proyecto": "/p/app", "sha": "f1", "head": "h1",
+        "pr": 1513, "tipo": "merge", "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": "ok", "encolado_ts": 1_796_917_136.5, "reintentos": 0,
+        "espera_main_sha": null, "espera_tests": [],
+        "veredicto": {"estado": "ok", "detalle": "", "ts": 1_796_917_908.5},
+        "base": "m1", "fusion": "f1", "empujado": "f1", "root": "/g/inbox",
+        "origen": {"pr": 1513, "request_id": "T-1--PM-x--1"}
+    });
+    let gestion = tempfile::tempdir().unwrap();
+    let ruta = gestion.path().join(".sesiones").join(cola_io::COLA);
+    std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+    std::fs::write(&ruta, format!("{old}\n")).unwrap();
+    let filas = cola_io::leer(gestion.path()).unwrap();
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].resto["base"], "m1");
+    cola_io::escribir(gestion.path(), &filas).unwrap();
+    let again: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    assert_eq!(again, old);
 }

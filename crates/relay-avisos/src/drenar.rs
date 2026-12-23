@@ -804,14 +804,10 @@ fn asegurar_tablero(
         let integrado =
             !row.ended() && relay_log::compromiso::ticket_integrado(base, &row.ticket)?.is_some();
         // A ticket waiting on others owes nothing to anyone (12-12: PM-rust's
-        // [bloqueo] «S7 waits on S6» kept the PO owing S7); the silent
-        // dependency fact keeps its own row (COMPROMISO-C2 criterion 5).
+        // [bloqueo] «S7 waits on S6» kept the PO owing S7); a row waiting on
+        // the PO stays.
         let en_espera = |e: &relay_log::compromiso::Encargo| {
-            let hechos = crate::siguiente::hechos_de(e);
-            !matches!(
-                hechos.stuck,
-                Some(crate::siguiente::Stuck::WaitingDependency(_))
-            ) && hechos.waiting_po.is_none()
+            crate::siguiente::hechos_de(e).waiting_po.is_none()
         };
         let board_open: Vec<_> = abiertas
             .into_iter()
@@ -1114,16 +1110,13 @@ fn pasar_compromisos(
         if pasar_esperas(base, raiz, cuando, &po, &e, plazo, reporte, true)? {
             continue;
         }
-        // COMPROMISO-C2 criterion 5: a ticket waiting on an open
-        // dependency (`siguiente` = `espera Y`) neither pushes nor
-        // escalates; the row stays quiet until Y enters main, when a
-        // fresh producer fact overwrites the waiting one.
+        // A row waiting on the PO or on the gate queue neither pushes nor
+        // escalates.
         {
             let hechos = crate::siguiente::hechos_de(&e);
             if matches!(
                 crate::siguiente::siguiente(e.objeto.as_deref(), &hechos),
-                crate::siguiente::Accion::WaitingDependency { .. }
-                    | crate::siguiente::Accion::WaitingPo { .. }
+                crate::siguiente::Accion::WaitingPo { .. }
                     | crate::siguiente::Accion::WaitingGate { .. }
             ) {
                 continue;
