@@ -57,7 +57,11 @@ pub(crate) fn derivacion<D: Diffs>(
         .filter(|(id, _)| !esperando.contains(*id))
         .map(|(_, d)| d)
         .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
-        .filter(|d| !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or("")))
+        .filter(|d| {
+            !relay_log::consultas::es_sin_entrega(
+                d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+            )
+        })
         .collect();
     if entregas.is_empty() {
         return Derivacion::Abierta;
@@ -79,13 +83,6 @@ pub(crate) fn derivacion<D: Diffs>(
         return Derivacion::Excluida;
     }
     Derivacion::Abierta
-}
-
-/// Final receipt states without delivery, in any spelling: never an
-/// `entrega`.
-#[must_use]
-pub fn es_sin_entrega(estado: &str) -> bool {
-    relay_log::consultas::es_final(estado) && relay_log::consultas::normalizar(estado) != "closed"
 }
 
 /// `en_main`: closed receipt, or its commit merged into the repo main.

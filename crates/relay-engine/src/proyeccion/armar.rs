@@ -14,7 +14,7 @@ use crate::proyeccion::diffs::Diffs;
 use crate::proyeccion::recibos::{
     estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket,
 };
-use crate::proyeccion::tickets::{derivacion, es_sin_entrega, siguiente_parte, Derivacion};
+use crate::proyeccion::tickets::{derivacion, siguiente_parte, Derivacion};
 use relay_core::status_table::board_rows;
 use serde_json::Value;
 
@@ -372,9 +372,10 @@ fn entregas_ids<'a>(
     recibos
         .iter()
         .filter(|(pid, d)| {
-            !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or(""))
-                && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                    || relay_core::ticket_id::ticket_de_pedido(pid).as_deref() == Some(ticket))
+            !relay_log::consultas::es_sin_entrega(
+                d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+            ) && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
+                || relay_core::ticket_id::ticket_de_pedido(pid).as_deref() == Some(ticket))
         })
         .map(|(pid, _)| pid.as_str())
         .collect()

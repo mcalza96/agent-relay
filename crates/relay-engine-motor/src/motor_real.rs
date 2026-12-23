@@ -628,7 +628,7 @@ impl Mundo for MundoReal<'_> {
             celda
                 .split_whitespace()
                 .next()
-                .filter(|w| relay_engine::proyeccion::tickets::es_sin_entrega(w))
+                .filter(|w| relay_log::consultas::es_sin_entrega(w))
                 .map(str::to_string)
         })
     }

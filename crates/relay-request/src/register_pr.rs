@@ -306,9 +306,11 @@ pub fn exigir_unica(
             )));
         }
         if let Some(pedido) = ajena.pedido.clone() {
-            if ajena.estado.as_deref().is_some_and(|e| {
-                relay_log::consultas::es_final(e) && relay_log::consultas::normalizar(e) != "closed"
-            }) {
+            if ajena
+                .estado
+                .as_deref()
+                .is_some_and(relay_log::consultas::es_sin_entrega)
+            {
                 cierres.push(DecisionAjenas::Supersede {
                     pr: ajena.numero,
                     pedido,
