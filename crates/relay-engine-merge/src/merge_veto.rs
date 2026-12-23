@@ -6,7 +6,8 @@
 //! `Revisado`, the round's `RoundDecided`) does not withdraw it: the state
 //! machine is the one owner of what an event means. `revisar devuelve` only
 //! records the event; it never touches the queue, so this is the one place
-//! that decides.
+//! that decides. A running gate asks the same rule between its phases
+//! ([`veto_firme`]) so a withdrawn row does not hold the queue.
 //!
 //! The veto scopes to the row's own orders (its `request_id`): a relaunched attempt has its own row and never
 //! vetoes its replacement. Orders without typed events fall back to the
@@ -38,12 +39,26 @@ fn vivos_de_pr(root: &Path, pr: u64) -> Vec<String> {
         .collect()
 }
 
+/// A withdrawal and whether every read behind it succeeded.
+struct Retiro {
+    detalle: String,
+    firme: bool,
+}
+
 /// The orders the merge row `fila` stands for: its `request_id`, or —
 /// without a row — the live receipts of the PR. One row, its own orders.
-fn pedidos_de_fila(root: &Path, gestion: &Path, pr: u64, fila: Option<&str>) -> Vec<String> {
+/// `false` when the row was named and could not be read.
+fn pedidos_de_fila(
+    root: &Path,
+    gestion: &Path,
+    pr: u64,
+    fila: Option<&str>,
+) -> (Vec<String>, bool) {
+    let mut leida = fila.is_none();
     if let Some(id) = fila {
         if let Ok(filas) = relay_gate::cola_io::leer(gestion) {
             if let Some(f) = filas.iter().find(|f| f.id == id) {
+                leida = true;
                 if let Some(pid) = f
                     .resto
                     .get("request_id")
@@ -59,12 +74,12 @@ fn pedidos_de_fila(root: &Path, gestion: &Path, pr: u64, fila: Option<&str>) -> 
                             .map(str::to_string)
                     })
                 {
-                    return vec![pid];
+                    return (vec![pid], true);
                 }
             }
         }
     }
-    vivos_de_pr(root, pr)
+    (vivos_de_pr(root, pr), leida)
 }
 
 /// The receipt row the brake reads, like `firma_nativa::frenos` builds it.
@@ -76,12 +91,15 @@ fn fila_recibo(id: &str, datos: Option<&Value>) -> Value {
 /// Whether the order's projected state still stands on its merge.
 /// `EncoladaMerge` enters `EnColaMerge`; a fact recorded later (a lens's
 /// `Revisado`, the round's `RoundDecided`) is a no-transition event, so the
-/// state machine keeps the order there. `None` without a projection: the
-/// caller keeps the strict last-event rule.
-fn en_cola(base: &rusqlite::Connection, pedido: &str) -> Option<bool> {
-    let id = PedidoId::nuevo(pedido).ok()?;
-    let proy = relay_log::proyeccion::leer(base, &id).ok()??;
-    Some(proy.estado() == &Estado::EnColaMerge)
+/// state machine keeps the order there. `Ok(None)` without a projection and
+/// `Err` when it does not read: the caller keeps the strict last-event rule.
+fn en_cola(base: &rusqlite::Connection, pedido: &str) -> Result<Option<bool>, String> {
+    let Ok(id) = PedidoId::nuevo(pedido) else {
+        return Ok(None);
+    };
+    relay_log::proyeccion::leer(base, &id)
+        .map(|proy| proy.map(|p| p.estado() == &Estado::EnColaMerge))
+        .map_err(|e| e.to_string())
 }
 
 /// The order's projected state decides; a fact that never moved it does
@@ -89,8 +107,14 @@ fn en_cola(base: &rusqlite::Connection, pedido: &str) -> Option<bool> {
 /// the old push check. `None` merges: every order checked stands on its
 /// merge and no brake names it.
 pub fn veto_pedidos(root: &Path, pedidos: &[String], fila: &str) -> Option<String> {
+    retiro(root, pedidos, fila).map(|r| r.detalle)
+}
+
+fn retiro(root: &Path, pedidos: &[String], fila: &str) -> Option<Retiro> {
     let mut sin_eventos: Vec<String> = Vec::new();
-    if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+    let ruta = relay_log::ruta_db(root);
+    let mut leida = true;
+    if let Some(base) = relay_log::connect_if_present(&ruta) {
         for pedido in pedidos {
             match relay_log::ultimo_evento(&base, pedido) {
                 Ok(Some((tipo, actor, ts))) => {
@@ -99,31 +123,41 @@ pub fn veto_pedidos(root: &Path, pedidos: &[String], fila: &str) -> Option<Strin
                     // fact (a lens's `Revisado` after `EncoladaMerge`) leaves
                     // it in place, so a merge is never retired in silence by a
                     // second reader of the same order.
-                    let retira = match en_cola(&base, pedido) {
-                        Some(sigue) => !sigue,
-                        None => tipo != "EncoladaMerge",
+                    let proyectado = en_cola(&base, pedido);
+                    let retira = match &proyectado {
+                        Ok(Some(sigue)) => !sigue,
+                        Ok(None) | Err(_) => tipo != "EncoladaMerge",
                     };
                     if retira {
-                        return Some(format!(
-                            "fila {fila} retirada: pedido {tipo} por {actor} a las {ts}"
-                        ));
+                        return Some(Retiro {
+                            detalle: format!(
+                                "fila {fila} retirada: pedido {tipo} por {actor} a las {ts}"
+                            ),
+                            firme: proyectado.is_ok(),
+                        });
                     }
                 }
                 Ok(None) => sin_eventos.push(pedido.clone()),
                 Err(e) => {
-                    return Some(format!(
-                        "fila {fila} retirada: sin último evento de {pedido} ({e})"
-                    ));
+                    return Some(Retiro {
+                        detalle: format!(
+                            "fila {fila} retirada: sin último evento de {pedido} ({e})"
+                        ),
+                        firme: false,
+                    });
                 }
             }
         }
     } else {
+        // No base is a legacy inbox; one that does not open is a failed read.
+        leida = !ruta.exists();
         sin_eventos.extend(pedidos.iter().cloned());
     }
     if sin_eventos.is_empty() {
         return None;
     }
     let docs = relay_engine_base::receipt_base::docs_de(root, &sin_eventos);
+    leida &= docs.values().all(Option::is_some);
     let lista: Vec<Value> = sin_eventos
         .iter()
         .map(|id| fila_recibo(id, docs.get(id).and_then(|d| d.as_ref())))
@@ -131,18 +165,36 @@ pub fn veto_pedidos(root: &Path, pedidos: &[String], fila: &str) -> Option<Strin
     relay_engine_base::revisar::frenos_sobre(&lista)
         .into_iter()
         .next()
-        .map(|freno| format!("fila {fila} retirada: {freno}"))
+        .map(|freno| Retiro {
+            detalle: format!("fila {fila} retirada: {freno}"),
+            firme: leida,
+        })
 }
 
 /// Whether the merge row `fila` of PR `pr` may push: the veto over its own
 /// orders, `Some` with the `fila <id> retirada: …` reason when it must not.
 pub fn veto_merge(root: &Path, gestion: &Path, pr: u64, fila: Option<&str>) -> Option<String> {
-    let pedidos = pedidos_de_fila(root, gestion, pr, fila);
+    retiro_de_fila(root, gestion, pr, fila).map(|r| r.detalle)
+}
+
+/// [`veto_merge`] for a gate already running: only a withdrawal whose reads
+/// all succeeded ends it. A failed read lets the gate go on, and the check
+/// before the push, which fails closed, decides.
+pub fn veto_firme(root: &Path, gestion: &Path, pr: u64, fila: &str) -> Option<String> {
+    retiro_de_fila(root, gestion, pr, Some(fila))
+        .filter(|r| r.firme)
+        .map(|r| r.detalle)
+}
+
+fn retiro_de_fila(root: &Path, gestion: &Path, pr: u64, fila: Option<&str>) -> Option<Retiro> {
+    let (pedidos, leida) = pedidos_de_fila(root, gestion, pr, fila);
     if pedidos.is_empty() {
         return None;
     }
     let etiqueta = fila.unwrap_or(&format!("PR-{pr}")).to_string();
-    veto_pedidos(root, &pedidos, &etiqueta)
+    let mut retiro = retiro(root, &pedidos, &etiqueta)?;
+    retiro.firme &= leida;
+    Some(retiro)
 }
 
 /// One-shot repair (DEVUELVE-CANCELA-MERGE §2): records `Mergeada` with the
