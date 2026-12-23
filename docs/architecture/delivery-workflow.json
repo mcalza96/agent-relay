@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "From ticket to main",
+    "subtitle": "One request, one dev, one verdict at a time",
+    "output": "delivery-workflow.html",
+    "animation": "none",
+    "feedback_links": false,
+    "quality_profile": "standard",
+    "legend": { "mode": "hidden" }
+  },
+  "lanes": [
+    { "id": "main", "label": "Delivery" },
+    { "id": "done", "label": "Return and main" }
+  ],
+  "mainPath": ["ticket", "dev", "gate", "lenses", "signature", "merge_queue", "main_branch"],
+  "nodes": [
+    { "id": "ticket", "lane": "main", "col": 0, "type": "external", "label": "Ticket" },
+    { "id": "dev", "lane": "main", "col": 1, "type": "frontend", "label": "Dev" },
+    { "id": "gate", "lane": "main", "col": 2, "type": "security", "label": "Gate" },
+    { "id": "lenses", "lane": "main", "col": 3, "type": "backend", "label": "Lenses" },
+    { "id": "signature", "lane": "main", "col": 4, "type": "security", "label": "Signature" },
+    { "id": "merge_queue", "lane": "main", "col": 5, "type": "messagebus", "label": "Merge queue" },
+    { "id": "rework", "lane": "done", "col": 1, "type": "backend", "label": "Rework" },
+    { "id": "main_branch", "lane": "done", "col": 5, "type": "cloud", "label": "main" }
+  ],
+  "edges": [
+    { "id": "ticket-dev", "from": "ticket", "to": "dev" },
+    { "id": "dev-gate", "from": "dev", "to": "gate" },
+    { "id": "gate-lenses", "from": "gate", "to": "lenses" },
+    { "id": "lenses-signature", "from": "lenses", "to": "signature" },
+    { "id": "signature-queue", "from": "signature", "to": "merge_queue" },
+    { "id": "queue-main", "from": "merge_queue", "to": "main_branch", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "lenses-rework", "from": "lenses", "to": "rework", "role": "return", "variant": "dashed" },
+    { "id": "rework-dev", "from": "rework", "to": "dev", "role": "return", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Signature",
+      "items": [
+        "The motor records Approved itself only for some PRs: both deciding lenses approve, outside every signature zone, with no deleted assertions",
+        "The supervisor signs the others"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Rejection",
+      "items": [
+        "A blocking lens finding does not return the request: the supervisor reads it and decides, then the motor arms the rework under the same request id with a new one-shot dev"
+      ]
+    }
+  ]
+}
