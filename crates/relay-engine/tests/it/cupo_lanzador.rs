@@ -225,6 +225,31 @@ fn a_project_with_the_motor_off_does_not_hold_the_line() {
     assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó A-1 de a"));
 }
 
+/// The asking project with its motor off still waits behind an older
+/// request of a project with its motor on: the motor filter drops only
+/// the others' requests, never the asker's own line.
+#[test]
+fn an_asker_with_the_motor_off_still_waits_for_an_older_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_casa, a, b) = maquina(tmp.path(), 6);
+    let repo_a = tmp.path().join("a");
+    std::fs::write(
+        repo_a.join(".agent-relay/proyecto.toml"),
+        "gate = \"true\"\n",
+    )
+    .unwrap();
+    tablero(&a, &[("A-1", "pending", "—")]);
+    tablero(&b, &[("B-1", "pending", "—")]);
+    encolar(&b, "B-1", 10, serde_json::json!({}));
+    encolar(&a, "A-1", 20, serde_json::json!({}));
+    let (espera, motivo) = puede(&a, 5);
+    assert!(
+        !espera,
+        "a asks with its motor off, but b arrived first: {motivo:?}"
+    );
+    assert_eq!(motivo.as_deref(), Some("sin cupo: antes llegó B-1 de b"));
+}
+
 /// Opens a quiet-queue episode in `gestion` whose pedido `id` first
 /// failed (`fallo`, with `detalle`) `hace_s` seconds ago, through the
 /// same `cola_quieta_en` the tick writes.
