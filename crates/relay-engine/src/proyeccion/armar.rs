@@ -93,8 +93,8 @@ pub struct Reunion {
     conocidos: BTreeSet<String>,
     merges: BTreeSet<u64>,
     decisiones: BTreeSet<String>,
-    /// Tickets whose every receipt is terminal without a delivery: the
-    /// order was discarded (or superseded) and nothing newer runs.
+    /// Unfinished tickets whose latest attempt was discarded (or
+    /// superseded) and that no other order holds open.
     discarded: BTreeSet<String>,
 }
 
@@ -130,7 +130,7 @@ impl Reunion {
     }
 
     /// Whether the latest attempt of `ticket` was discarded (or superseded)
-    /// with nothing newer running: the one case a queued order waits on and
+    /// and no other order of the ticket is open: the one case a queued order waits on and
     /// still asks the supervisor about.
     pub fn descartado(&self, ticket: &str) -> bool {
         self.discarded.contains(ticket)
@@ -171,7 +171,6 @@ fn reunir<D: Diffs>(
             cerrados.insert(ticket);
         }
     }
-    let discarded = discarded_tickets(&recibos);
     let cola = relay_log::queue_at(&root);
     let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
@@ -277,6 +276,14 @@ fn reunir<D: Diffs>(
             hijo: hijos.get(ticket).cloned(),
         });
     }
+    // Another open order, or a return whose rework is on its way, still
+    // carries the ticket: nothing for the supervisor to decide. An order
+    // waiting on its own predecessor counts as open here.
+    let discarded = discarded_tickets(&recibos)
+        .into_iter()
+        .filter(|t| por_ticket.contains_key(t) && !cerrados.contains(t))
+        .filter(|t| pedido_para_ticket(&root, &cola, &estados, t, &BTreeSet::new()).is_none())
+        .collect();
     Reunion {
         proyeccion: Proyeccion {
             candidatos,
@@ -295,7 +302,7 @@ fn reunir<D: Diffs>(
 }
 
 /// Tickets whose latest attempt is terminal without a delivery: the order
-/// was discarded (or superseded) and nothing newer runs. Attempts are
+/// was discarded (or superseded). Attempts are
 /// ordered by `(created, id)`, the order `devolucion::previas` reads, so an
 /// older delivered part never hides a discarded one, and a delivery after a
 /// discard keeps the ticket out. A review round is never an attempt of the
