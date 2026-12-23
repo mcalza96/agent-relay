@@ -22,8 +22,8 @@ fn merge_ci_declared_parses_and_the_wait_defaults_to_45() {
 /// Point 6 of the ticket: the operator guide names the key and its rule.
 #[test]
 fn operation_mentions_merge_ci() {
-    let ruta = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../references/operation.md");
+    let ruta =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/operation.md");
     let texto = std::fs::read_to_string(&ruta).expect("operation.md reads");
     assert!(texto.contains("[merge_ci]"));
     assert!(texto.contains("required forge checks"));
