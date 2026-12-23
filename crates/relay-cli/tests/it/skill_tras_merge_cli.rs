@@ -138,6 +138,17 @@ impl Mundo {
         )
         .unwrap();
         std::fs::create_dir_all(gestion.join(".agent-relay")).unwrap();
+        // The production binary reads the host disk floor (20 GB by
+        // default) from this machine config: with less free on the host
+        // the merge row defers unclaimed (`encolado`, no merge) and
+        // these tests fail on the machine, not on the code. A positive
+        // floor the temp volume always clears keeps them hermetic
+        // (0 would fall back to the 20 GB default).
+        std::fs::write(
+            casa.join("config.toml"),
+            "[topes]\ngate_disco_min_gb = 0.001\n",
+        )
+        .unwrap();
         std::fs::write(
             gestion.join(".agent-relay/proyecto.toml"),
             format!("gestion = '{}'\n", gestion.display()),

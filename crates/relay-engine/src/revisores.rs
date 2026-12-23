@@ -611,6 +611,20 @@ pub fn registrar_lanzamiento(
     Ok(())
 }
 
+/// Harness and model of the reviewer role in force under `conf`: the
+/// declared `[roles.revisor]` values, else the dev harness and no model.
+/// The one resolution for the first enqueue and for a fallen lens's retry.
+fn harness_modelo_revisor(conf: &proyecto::ProyectoConfig, project: &Path) -> (String, String) {
+    let roles = conf.roles_vigentes();
+    let harness = relay_config::roles::harness(&roles, ROL)
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::lanzador::elegir::default_dev_harness(project));
+    let modelo = relay_config::roles::modelo(&roles, ROL)
+        .map(str::to_string)
+        .unwrap_or_default();
+    (harness, modelo)
+}
+
 /// Runs the engine's `LaunchReviewers` effect (RONDA-POR-HEAD): with
 /// `[revisores]` declared, enqueues the round for `head` of `pedido`. A head
 /// that is no longer the current one, or an order that left the PR stages
@@ -655,13 +669,7 @@ pub fn lanzar_ronda(
     let base = relay_git::base_de_trabajo(git, project, relay_git::MAIN_REF, head)
         .unwrap_or_else(|| texto(&entry, "base").to_string());
     let conf = proyecto::leer(project).map_err(|e| e.to_string())?;
-    let roles = conf.roles_vigentes();
-    let harness = relay_config::roles::harness(&roles, ROL)
-        .map(str::to_string)
-        .unwrap_or_else(|| crate::lanzador::elegir::default_dev_harness(project));
-    let modelo = relay_config::roles::modelo(&roles, ROL)
-        .map(str::to_string)
-        .unwrap_or_default();
+    let (harness, modelo) = harness_modelo_revisor(&conf, project);
     let zonas: &[String] = conf
         .firma
         .as_ref()
@@ -1321,7 +1329,8 @@ fn cerrar_ronda(
 
 /// Enqueues the one retry of `lente` over `entry`'s head: same prompt and
 /// output path (a stale output is removed first, under either name), its own
-/// queue id. Never
+/// queue id, and the harness/modelo in force now ([`harness_modelo_revisor`],
+/// or the fallen entry's when the config cannot be read). Never
 /// a second retry: an entry with that id, in any stage, already is it.
 fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
     let pedido = texto(entry, "revisado");
@@ -1356,6 +1365,14 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
         if let Some(v) = entry.get(k) {
             m.insert(k.to_string(), v.clone());
         }
+    }
+    // The retry starts on the harness/modelo in force now, not the fallen
+    // entry's. An unreadable config keeps the copied values above.
+    let project = Path::new(texto(entry, "project"));
+    if let Ok(conf) = proyecto::leer(project) {
+        let (harness, modelo) = harness_modelo_revisor(&conf, project);
+        m.insert("harness".to_string(), json!(harness));
+        m.insert("modelo".to_string(), json!(modelo));
     }
     for (k, v) in [
         // Its own bracketed id, like the first attempt: the stop of the retry
@@ -3816,6 +3833,96 @@ mod pruebas {
         assert_eq!(decididas.len(), 1, "{decididas:?}");
         assert_eq!(decididas[0]["decision"], "escalate:unclassified_failure");
         assert_eq!(estado_p1(&c), "PrAbierta");
+    }
+
+    /// Enqueues one round on the old harness/modelo and returns the
+    /// `LENTE_INVERSO` entry as queued.
+    fn encolar_con_viejo(c: &Caso, h: &str) -> Value {
+        let e = Encargo {
+            harness: "harness-viejo",
+            modelo: "modelo-viejo",
+            ..encargo(c, h)
+        };
+        encolar(&cfg(), &e, &GitCli).unwrap();
+        cola(c)
+            .into_iter()
+            .find(|x| x.data["lente"].as_str() == Some(LENTE_INVERSO))
+            .unwrap()
+            .data
+    }
+
+    fn el_reintento(c: &Caso, h: &str) -> Value {
+        let rid = format!("{}{REINTENTO}", id("P-1", h, LENTE_INVERSO));
+        cola(c)
+            .into_iter()
+            .find(|x| x.data["id"].as_str() == Some(rid.as_str()))
+            .unwrap()
+            .data
+    }
+
+    // A fallen lens's retry starts on the harness/modelo in force when it
+    // is enqueued, not the ones the fallen entry was queued with; the rest
+    // of the entry rides along unchanged.
+    #[test]
+    fn el_reintento_usa_el_harness_y_modelo_vigentes() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let entry = encolar_con_viejo(&c, &h);
+        assert_eq!(entry["harness"], "harness-viejo", "{entry}");
+        assert_eq!(entry["modelo"], "modelo-viejo", "{entry}");
+        std::fs::write(
+            c.project.join(".agent-relay/proyecto.toml"),
+            format!(
+                "gestion = '{}'\nui = false\n{CONFIG}[roles.revisor]\n\
+                 harness = \"harness-nuevo\"\nmodelo = \"modelo-nuevo\"\n",
+                c.gestion
+            ),
+        )
+        .unwrap();
+        reintentar(&c.root, &entry, LENTE_INVERSO).unwrap();
+        let retry = el_reintento(&c, &h);
+        assert_eq!(retry["harness"], "harness-nuevo", "{retry}");
+        assert_eq!(retry["modelo"], "modelo-nuevo", "{retry}");
+        for k in [
+            "rol",
+            "revisado",
+            "lentes",
+            "lentes_sombra",
+            "head",
+            "base",
+            "ticket",
+            "pm",
+            "project",
+            "gestion",
+            "directory",
+        ] {
+            assert_eq!(retry[k], entry[k], "{k} cambiado: {retry}");
+        }
+        assert_eq!(retry["status"], "pending", "{retry}");
+        assert_eq!(retry["lente"], LENTE_INVERSO, "{retry}");
+        assert_eq!(
+            retry["id"].as_str(),
+            Some(format!("{}{REINTENTO}", id("P-1", &h, LENTE_INVERSO)).as_str()),
+            "{retry}"
+        );
+    }
+
+    // With the project config unreadable, the retry keeps the fallen
+    // entry's harness/modelo.
+    #[test]
+    fn el_reintento_conserva_harness_y_modelo_si_la_configuracion_no_se_lee() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let entry = encolar_con_viejo(&c, &h);
+        std::fs::write(
+            c.project.join(".agent-relay/proyecto.toml"),
+            "esto no es toml [\n",
+        )
+        .unwrap();
+        reintentar(&c.root, &entry, LENTE_INVERSO).unwrap();
+        let retry = el_reintento(&c, &h);
+        assert_eq!(retry["harness"], "harness-viejo", "{retry}");
+        assert_eq!(retry["modelo"], "modelo-viejo", "{retry}");
     }
 
     // REVISOR-MUERE-CON-PEDIDO: a review claim of `P-1` that has no session
