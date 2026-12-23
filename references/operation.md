@@ -103,8 +103,8 @@ keys from there, per project. Gate phases, JUnit, signature, rules and gate caps
 A variable written inside a gate phase still wins there. With no value
 anywhere, the tool's default applies.
 
-A role or a cache declared only in `local.toml` is invisible to the generated tree and to other
-machines. After editing `proyecto.toml`, run `relay generar <app>` and commit `proyecto.toml`
+A role or a cache declared only in `local.toml` works in every worktree of that checkout, but other
+machines and the generated files (`ORG.md`, `FLUJO.md`) never see it. After editing `proyecto.toml`, run `relay generar <app>` and commit `proyecto.toml`
 together with the regenerated files (`ORG.md`, `FLUJO.md`, README block) in one commit.
 
 Build cache: declare it once in `[resources.cache]`; the launcher writes it into every dev
