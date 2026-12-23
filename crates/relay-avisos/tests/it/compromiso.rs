@@ -966,82 +966,6 @@ fn board_rows_ensure_reassign_and_close_ticket_commitments() {
     );
 }
 
-/// COMPROMISO-C2 criterion 5 (real case M-16139): a ticket waiting on an
-/// open dependency neither pushes nor escalates; once the dependency
-/// enters and a fresh fact overwrites the wait, the ladder resumes.
-#[test]
-fn a_ticket_waiting_on_an_open_dependency_neither_pushes_nor_escalates() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let inbox = tmp.path();
-    let tecnica = Tecnica::default();
-    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    let esperando = relay_avisos::siguiente::Hechos {
-        stuck: Some(relay_avisos::siguiente::Stuck::WaitingDependency(
-            "FUENTE-UNICA-R4".to_string(),
-        )),
-        ..Default::default()
-    };
-    relay_avisos::compromiso::asegurar_compromiso(
-        &base,
-        &relay_avisos::compromiso::EnsureRequest {
-            holder: "PM-rust",
-            message_id: "M-9",
-            sender: "tablero",
-            when: ABIERTA,
-            object: "ticket:CONS-MAQUINA",
-            origin: "tablero",
-            facts: &esperando,
-        },
-    )
-    .expect("ensure");
-    let t0 = epoch_of(ABIERTA).expect("epoch");
-    // Four quiet terms would reach the owner escalation without the wait.
-    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
-    pasar(&base, inbox, t0 + 4 * PLAZO_SECS, &tecnica, &|_: &str| {
-        false
-    })
-    .expect("pass");
-    assert!(
-        textos(inbox, "PM-rust").is_empty(),
-        "pushed a holder whose ticket waits on a dependency"
-    );
-    assert!(
-        textos(inbox, "claude").is_empty(),
-        "escalated a ticket waiting on a dependency"
-    );
-    assert_eq!(
-        relay_log::compromiso::abiertos(&base).expect("rows").len(),
-        1
-    );
-
-    // The dependency entered main: the launchable fact overwrites the
-    // wait and the holder is pushed again.
-    let lanzable = relay_avisos::siguiente::Hechos {
-        stuck: Some(relay_avisos::siguiente::Stuck::Launchable),
-        ..Default::default()
-    };
-    relay_avisos::compromiso::asegurar_compromiso(
-        &base,
-        &relay_avisos::compromiso::EnsureRequest {
-            holder: "PM-rust",
-            message_id: "",
-            sender: "lanzables",
-            when: ABIERTA,
-            object: "ticket:CONS-MAQUINA",
-            origin: "",
-            facts: &lanzable,
-        },
-    )
-    .expect("merge");
-    pasar(&base, inbox, t0 + 5 * PLAZO_SECS, &tecnica, &|_: &str| {
-        false
-    })
-    .expect("pass");
-    let pm = textos(inbox, "PM-rust");
-    assert_eq!(pm.len(), 1, "the push did not resume: {pm:?}");
-    assert!(pm[0].contains("está lanzable"), "{pm:?}");
-}
-
 #[test]
 fn a_system_notice_carries_the_class_that_wakes_its_reader() {
     use relay_avisos::ruteo::{despierta, marcado};
@@ -1138,10 +1062,10 @@ fn an_integrated_ticket_with_a_stale_cell_owes_no_board_commitment() {
 }
 
 /// A ticket waiting on others owes nothing to anyone: nobody is pushed on
-/// it (12-12: «S7 waits on S6» kept the PO owing S7), while the silent
-/// dependency fact stays as the ticket's one row.
+/// it (12-12: «S7 waits on S6» kept the PO owing S7), while a row waiting on
+/// the PO stays as the ticket's one row.
 #[test]
-fn a_waiting_ticket_keeps_only_its_silent_dependency_commitment() {
+fn a_waiting_ticket_keeps_only_its_silent_po_wait() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let board = Tablero(std::cell::RefCell::new(vec![board_row(
@@ -1162,39 +1086,35 @@ fn a_waiting_ticket_keeps_only_its_silent_dependency_commitment() {
         relay_log::compromiso::PLAZO_SECS,
     )
     .expect("bloqueo");
-    let hechos_dep = relay_avisos::siguiente::Hechos {
-        stuck: Some(relay_avisos::siguiente::Stuck::WaitingDependency(
-            "T-0".to_string(),
-        )),
+    let espera = relay_avisos::siguiente::Hechos {
+        waiting_po: Some("PR #1".to_string()),
         ..Default::default()
     };
     relay_avisos::compromiso::asegurar_compromiso(
         &base,
         &relay_avisos::compromiso::EnsureRequest {
             holder: "PM-x",
-            message_id: "espera-dep:T-1",
+            message_id: "espera-po:T-1",
             sender: "claude",
             when: ABIERTA,
             object: "ticket:T-1",
-            origin: "espera-dep",
-            facts: &hechos_dep,
+            origin: "espera-po",
+            facts: &espera,
         },
     )
-    .expect("dep");
+    .expect("espera");
 
     pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
-    // COMPROMISO-UNO-POR-OBJETO: the dependency fact merged into the one
-    // row on the ticket (the PM ranks below the role holding it), so the
-    // ticket's single commitment is the silent dependency wait: it stays,
-    // and nobody is pushed.
+    // COMPROMISO-UNO-POR-OBJETO: the wait merged into the one row on the
+    // ticket (the PM ranks below the role holding it), so the ticket's
+    // single commitment is that silent wait: it stays, and nobody is pushed.
     let abiertas = relay_log::compromiso::abiertas_objeto(&base, "ticket:T-1").expect("rows");
     assert_eq!(abiertas.len(), 1, "one row on the ticket: {abiertas:?}");
     assert!(
-        matches!(
-            relay_avisos::siguiente::hechos_de(&abiertas[0]).stuck,
-            Some(relay_avisos::siguiente::Stuck::WaitingDependency(_))
-        ),
-        "the dependency fact row must stay: {abiertas:?}"
+        relay_avisos::siguiente::hechos_de(&abiertas[0])
+            .waiting_po
+            .is_some(),
+        "the waiting row must stay: {abiertas:?}"
     );
     assert!(
         textos(inbox, "claude").is_empty(),

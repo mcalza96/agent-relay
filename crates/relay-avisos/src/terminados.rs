@@ -122,7 +122,7 @@ pub trait Destino {
     ) -> Result<Resultado, Error>;
 }
 
-/// Mailboxes plus the obligation rows, like the stuck-ticket pass.
+/// Mailboxes plus the obligation rows.
 pub struct Buzones<'a> {
     pub base: &'a Connection,
     pub raiz: &'a Path,

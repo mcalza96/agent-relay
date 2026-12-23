@@ -234,8 +234,8 @@ fn estampar_raiz(
 /// project's top role (`arriba`, the PO) outranks every holder, a dev
 /// included — an escalation to the PO must land on the PO's mailbox even
 /// when the launch already opened the ticket row for its (dead) dev. A
-/// holder of the same rung keeps it: re-ensuring producers (the board,
-/// stuck tickets) would otherwise flip it every pass.
+/// holder of the same rung keeps it: a re-ensuring producer (the board)
+/// would otherwise flip it every pass.
 fn toma(holder: &str, requester: &str, arriba: Option<&str>) -> bool {
     fn peldano(buzon: &str, arriba: Option<&str>) -> u8 {
         if buzon.starts_with("dev-") {
