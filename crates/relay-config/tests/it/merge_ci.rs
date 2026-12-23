@@ -29,6 +29,36 @@ fn operation_mentions_merge_ci() {
     assert!(texto.contains("required forge checks"));
 }
 
+/// MERGE-ESPERA-CI-ACTIVA: this repo declares its Windows PR check in
+/// `[merge_ci]` under the exact name `.github/workflows/ci.yml` produces
+/// for the `suite` job on a PR, with no `wait_min` (the default wait).
+#[test]
+fn own_project_declares_the_windows_check_with_default_wait() {
+    let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ruta = raiz.join(".agent-relay/proyecto.toml");
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    let cfg = desde(&texto);
+    assert_eq!(
+        cfg.merge_ci.as_ref().map(|ci| ci.checks.clone()),
+        Some(vec!["suite (windows-latest)".to_string()]),
+        "this repo requires the Windows suite check green before a merge gate runs"
+    );
+    assert_eq!(
+        cfg.merge_ci.as_ref().map(|ci| ci.espera_min_efectiva()),
+        Some(45),
+        "no wait_min declared: the default wait applies"
+    );
+    let ci = std::fs::read_to_string(raiz.join(".github/workflows/ci.yml")).expect("ci.yml reads");
+    assert!(
+        ci.contains("name: suite (${{ matrix.os }})"),
+        "the CI suite job name template matches the declared check"
+    );
+    assert!(
+        ci.contains("\"windows-latest\""),
+        "the CI matrix runs windows-latest on a PR"
+    );
+}
+
 #[test]
 fn merge_ci_absent_stays_absent() {
     let cfg = desde("");

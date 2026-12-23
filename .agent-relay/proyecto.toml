@@ -130,6 +130,15 @@ maquina_transiciones = true
 ui = false
 tests_glob = "crates/*/tests/*.rs,crates/*/tests/**/*.rs"
 
+# MERGE-ESPERA-CI-ACTIVA: la fila de merge espera el chequeo de forge de
+# Windows en verde sobre el head exacto de la PR antes de correr el gate
+# local; sin `wait_min` rige la espera por omisión (45 min). El nombre es
+# el que produce `.github/workflows/ci.yml` en una PR: job `suite` con la
+# matriz `windows-latest`. La clave va activada aparte de MERGE-ESPERA-CI
+# para que el binario instalado ya la conozca cuando aparezca en `main`.
+[merge_ci]
+checks = ["suite (windows-latest)"]
+
 # Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
 # un valor inválido avisa por stderr y cae al default.
 # SELECCION-NATIVA: `{seleccion}` en `gate_entrega` lo expande el núcleo a
