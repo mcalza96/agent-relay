@@ -4,7 +4,7 @@ description: "Agent Relay coordinates software delivery among dev agents, review
 license: AGPL-3.0-only
 metadata:
   version: 0.10.0
-  tags: [agent-relay, kanban, supervisor, agents, verification, delegation, evaluation]
+  tags: [agent-relay, supervisor, agents, verification, delegation, evaluation]
 ---
 
 # Agent Relay — verified delivery with agents
@@ -15,7 +15,7 @@ the PR, launches the lenses, enqueues the merge and arms rework when something c
 **supervisor** (the PO: one persistent, harness-agnostic LLM session) writes the tickets, resolves
 escalations and audits; it is never on the normal path. It presents changes to the owner, signs and
 verifies the closing of preview, worktree and branch. The owner keeps the product and architecture
-decisions. This skill is tool-agnostic: any coding agent, any board.
+decisions. This skill is tool-agnostic: any coding agent.
 
 ## Commands of `relay`
 
@@ -189,6 +189,6 @@ Full text in `references/rules.md`; each rule there points at its detail referen
 ## References
 
 - `references/rules.md` — the thirteen rules in full; `references/operation.md` — roles, board lifecycle, project config, definition of done, ceremonies, metrics, new-team pointer to the README quick start, index and history.
-- Flow detail: `references/file-mode.md`, `references/board-mode.md`, `references/hermes-kanban/`.
+- Flow detail: `references/file-mode.md`.
 - Evidence, gates and tests: `references/evidence.md`, `references/gates.md`, `references/test-speed.md`, `references/test-health.md`.
 - Coordination: `references/inbox.md`, `references/prompts.md`, `references/traceability.md`, `references/focus-log.md`, `references/parent-focus.md`, `references/plan-attack.md`, `references/closing.md`, `references/lessons.md`, `references/pr-preview.md`.

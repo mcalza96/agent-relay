@@ -1,7 +1,6 @@
 # File mode: tickets as files, `STATUS.md` as the board
 
-Use file mode when the human launches each dev session by hand, or when no kanban tool exists.
-In this mode the board is a markdown table that every agent can read and edit.
+The board is a markdown table that every agent can read. Its rows are derived from the receipts.
 
 ## Layout
 

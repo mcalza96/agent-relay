@@ -114,7 +114,7 @@ fn verificar_movidas(skill: &str) {
         "## Equipo nuevo",
         "## When to use",
         "## Roles, never collapsed",
-        "## Two ways to run the board",
+        "## How the board runs",
         "## Project config: what goes where",
         "## What nobody runs by hand",
         "## Ticket lifecycle (estado derivado)",
