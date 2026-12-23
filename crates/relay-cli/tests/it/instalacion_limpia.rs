@@ -286,6 +286,9 @@ fn verificar_fails_with_the_update_hint_when_the_skill_is_older_than_skill_min()
         t.contains("older than skill_min") && t.contains("relay update"),
         "{t}"
     );
+    // ONBOARDING-AGENTE point 4: an old skill is not a session cause, so
+    // the rejection remits to `relay setup --check`.
+    assert!(t.contains("relay setup --check"), "{t}");
 }
 
 // The fake `gh` is a `#!/bin/sh` script run through chmod; the merge path it
@@ -533,6 +536,12 @@ fn assert_named_commands_exist(cmds: &[Vec<String>], base: &Path) {
 /// from install to an integrated first ticket, and every `relay` command it
 /// names exists. The walk to a merge itself is the INSTALACION-LIMPIA
 /// end-to-end above, reused here rather than rewritten.
+///
+/// ONBOARDING-AGENTE points 1, 2 and 5: the pasteable agent route at the
+/// top of the Quick start runs `relay setup --yes` → `--check` (fix the
+/// first pending row, repeat) → `--probar` and ends when the example
+/// ticket is on `main`, with its limits stated; and the requirements
+/// list is one sentence deferring to the command, not a repeated list.
 #[test]
 fn quick_start_in_the_readme_names_real_commands_in_order() {
     let readme = readme_de_la_raiz();
@@ -549,9 +558,43 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
         "relay panel",
         "relay estado",
         "`closed`",
+        // Point 1: the agent route, in order, ending on `main`.
+        "relay setup --yes",
+        "relay setup --check",
+        "relay setup --probar",
+        "with its commit on `main`",
+        // Point 2: the limits.
+        "Do not start sessions for the person",
+        "install programs without their",
+        "actor is `human`, stop and ask for exactly",
+        "never set a gate to `true`",
     ] {
         assert!(qs.contains(esperado), "quick start step missing: {esperado}");
     }
+    let posicion_de = |buscado: &str| {
+        qs.find(buscado)
+            .unwrap_or_else(|| panic!("{buscado} not named in the quick start"))
+    };
+    let (p_yes, p_check, p_probar) = (
+        posicion_de("relay setup --yes"),
+        posicion_de("relay setup --check"),
+        posicion_de("relay setup --probar"),
+    );
+    assert!(
+        p_yes < p_check && p_check < p_probar,
+        "agent route out of order: --yes at {p_yes}, --check at {p_check}, --probar at {p_probar}"
+    );
+    // Point 5: requirements are one sentence deferring to the command —
+    // no bullet list repeating what `relay setup --check` already names.
+    let requisitos = seccion_entre(&qs, "### 1. Requirements", "### 2. Install");
+    assert!(
+        !requisitos.lines().any(|l| l.trim_start().starts_with("- ")),
+        "requirements still a bullet list:\n{requisitos}"
+    );
+    assert!(
+        requisitos.contains("names every requirement"),
+        "requirements do not defer to the command:\n{requisitos}"
+    );
     let cmds = comandos_relay_en_orden(qs);
     let p_setup = posicion(&cmds, &["setup"]);
     let p_registrar = posicion(&cmds, &["registrar"]);
@@ -569,8 +612,11 @@ fn quick_start_in_the_readme_names_real_commands_in_order() {
 }
 
 /// ONBOARDING-README point 2: `Updating` names `relay update` with `--check`
-/// and `--rollback`, `If something fails` starts at `relay verificar`, and
-/// every command those sections name exists in the binary.
+/// and `--rollback`, and every command those sections name exists in the
+/// binary.
+///
+/// ONBOARDING-AGENTE point 4: `If something fails` starts at
+/// `relay setup --check` (which owns the session gate as one of its rows).
 #[test]
 fn readme_updating_and_troubleshooting_start_with_real_commands() {
     let readme = readme_de_la_raiz();
@@ -583,10 +629,14 @@ fn readme_updating_and_troubleshooting_start_with_real_commands() {
         assert!(updating.contains(esperado), "updating missing: {esperado}");
     }
     let fallas = seccion_entre(&readme, "## If something fails", "## Current results");
+    assert!(
+        fallas.contains("relay setup --check"),
+        "if-something-fails does not start at relay setup --check"
+    );
     let cmds = comandos_relay_en_orden(fallas);
     assert!(
-        matches!(cmds.first(), Some(r) if r.len() == 1 && r[0] == "verificar"),
-        "if-something-fails must start at relay verificar: {cmds:?}"
+        matches!(cmds.first(), Some(r) if r.len() == 1 && r[0] == "setup"),
+        "if-something-fails must start at relay setup --check: {cmds:?}"
     );
     let (_t, base) = mundo();
     assert_named_commands_exist(&cmds, &base);
