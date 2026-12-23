@@ -774,6 +774,43 @@ fn arreglo_motor_sin_sesion(casa: &Path, opciones: &Opciones) -> String {
     }
 }
 
+/// The pending `motor` row for a healthy motor whose project is not
+/// switched on (`motor != true`): names `proyecto.toml` and the
+/// `motor = true` line, actor `agent`. `contexto` is how the healthy
+/// motor is described in `observado` — the installed service on the
+/// normal branch, the foreground loop without systemd — so the
+/// no-systemd row never claims a service that cannot exist there.
+fn fila_motor_sin_interruptor(
+    motor_proyecto: Option<bool>,
+    proyecto: &Path,
+    contexto: &str,
+) -> FilaCheck {
+    let ruta = proyecto.join(".agent-relay/proyecto.toml");
+    let (observado, arreglo) = match motor_proyecto {
+        Some(false) => (
+            format!(
+                "{contexto}; `motor = false` in {} switches this project off in the motor",
+                ruta.display()
+            ),
+            format!(
+                "set `motor = true` in {} (replace `motor = false`), then re-run `relay setup --check`",
+                ruta.display()
+            ),
+        ),
+        _ => (
+            format!(
+                "{contexto}; `motor = true` is missing in {}: the motor will not attend this project",
+                ruta.display()
+            ),
+            format!(
+                "add `motor = true` to {}, then re-run `relay setup --check`",
+                ruta.display()
+            ),
+        ),
+    };
+    fila("motor", EstadoCheck::Pending, observado, arreglo, "agent")
+}
+
 /// The `motor` row: service installed, running and with a recent
 /// pass, and the project itself switched on (`motor = true` in its
 /// `proyecto.toml`; without it the motor never attends the project,
@@ -785,13 +822,15 @@ fn arreglo_motor_sin_sesion(casa: &Path, opciones: &Opciones) -> String {
 /// service to be healthy: a recent pass (the same threshold as the
 /// normal row) with `motor = true` counts as ready — the foreground
 /// loop in [`arreglo_motor_sin_sesion`] is the motor on such a
-/// machine — and anything else stays pending naming that lack.
+/// machine — and with a recent pass but `motor != true` it falls to
+/// the same missing-switch breakdown as the normal row; anything
+/// else stays pending naming that lack.
 fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path) -> FilaCheck {
     let motor = &m.motor;
     if m.sin_systemd_usuario {
-        if motor_proyecto == Some(true) {
-            if let Some(ts) = motor.ultimo_paso_epoch {
-                if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S {
+        if let Some(ts) = motor.ultimo_paso_epoch {
+            if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S {
+                if motor_proyecto == Some(true) {
                     let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
                     return fila_ready(
                         "motor",
@@ -801,6 +840,12 @@ fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path)
                         ),
                     );
                 }
+                return fila_motor_sin_interruptor(
+                    motor_proyecto,
+                    proyecto,
+                    "motor loop running in the foreground (no user systemd \
+                     session on this machine)",
+                );
             }
         }
         return fila(
@@ -835,30 +880,11 @@ fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path)
     match motor.ultimo_paso_epoch {
         Some(ts) if motor.ahora_epoch - ts <= MOTOR_PASADA_RECIENTE_S => {
             if motor_proyecto != Some(true) {
-                let ruta = proyecto.join(".agent-relay/proyecto.toml");
-                let (observado, arreglo) = match motor_proyecto {
-                    Some(false) => (
-                        format!(
-                            "motor service installed and running; `motor = false` in {} switches this project off in the motor",
-                            ruta.display()
-                        ),
-                        format!(
-                            "set `motor = true` in {} (replace `motor = false`), then re-run `relay setup --check`",
-                            ruta.display()
-                        ),
-                    ),
-                    _ => (
-                        format!(
-                            "motor service installed and running; `motor = true` is missing in {}: the motor will not attend this project",
-                            ruta.display()
-                        ),
-                        format!(
-                            "add `motor = true` to {}, then re-run `relay setup --check`",
-                            ruta.display()
-                        ),
-                    ),
-                };
-                return fila("motor", EstadoCheck::Pending, observado, arreglo, "agent");
+                return fila_motor_sin_interruptor(
+                    motor_proyecto,
+                    proyecto,
+                    "motor service installed and running",
+                );
             }
             let edad_min = ((motor.ahora_epoch - ts).max(0.0) / 60.0) as u64;
             fila_ready(
@@ -3809,6 +3835,85 @@ mod pruebas {
             "{fila:?}"
         );
         assert_eq!(codigo_check(&filas), 0);
+    }
+
+    /// Ronda 4: no systemd user session, recent pass (the fixture's,
+    /// 60 s ago) but `motor = false` in the project: the loop is
+    /// already running, so the fix must name the missing switch —
+    /// same breakdown as the normal row — not the foreground loop,
+    /// and `observado` must not claim an installed service.
+    #[test]
+    fn check_motor_sin_systemd_pasada_reciente_y_motor_false_es_pending_sin_interruptor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.sin_systemd_usuario = true;
+        lectura.maquina.motor.instalado = false;
+        lectura.maquina.motor.encendido = false;
+        lectura.config.motor = Some(false);
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert_eq!(fila.actor, "agent", "{fila:?}");
+        assert!(fila.observado.contains("foreground"), "{fila:?}");
+        assert!(
+            fila.observado.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.observado.contains("motor = false"), "{fila:?}");
+        assert!(
+            !fila.observado.contains("service installed")
+                && !fila.observado.contains("installed and running"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.arreglo.contains("motor = true"), "{fila:?}");
+        assert!(
+            !fila.arreglo.contains("`relay motor`") && !fila.arreglo.contains("instalar"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
+    }
+
+    /// Ronda 4: same as above with the `motor` key absent (`None`).
+    #[test]
+    fn check_motor_sin_systemd_pasada_reciente_y_sin_clave_motor_es_pending_sin_interruptor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        lectura.maquina.sin_systemd_usuario = true;
+        lectura.maquina.motor.instalado = false;
+        lectura.maquina.motor.encendido = false;
+        lectura.config.motor = None;
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "motor");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert_eq!(fila.actor, "agent", "{fila:?}");
+        assert!(fila.observado.contains("foreground"), "{fila:?}");
+        assert!(
+            fila.observado.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.observado.contains("`motor = true` is missing"),
+            "{fila:?}"
+        );
+        assert!(
+            !fila.observado.contains("service installed")
+                && !fila.observado.contains("installed and running"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains(".agent-relay/proyecto.toml"),
+            "{fila:?}"
+        );
+        assert!(fila.arreglo.contains("motor = true"), "{fila:?}");
+        assert!(
+            !fila.arreglo.contains("`relay motor`") && !fila.arreglo.contains("instalar"),
+            "{fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 1);
     }
 
     /// SETUP-ENCIENDE-MOTOR point 2: with a healthy service the
