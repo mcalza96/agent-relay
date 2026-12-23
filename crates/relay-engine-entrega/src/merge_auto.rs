@@ -254,17 +254,16 @@ pub fn merge_si_cumple_con(
     }))
 }
 
-/// Live queue states: a PR with one of these rows at its head is already
-/// decided and must not be queued again (a new enqueue replaces the owner).
-const VIVAS: [&str; 3] = ["encolado", "corriendo", "espera"];
-
 /// The queue holds a live merge row for `head` of PR `pr`: the merge is
 /// already decided and in flight, whatever an older gate row of the same
-/// head said. The drainer and the quiet-PR rule both ask this one question.
+/// head said, and must not be queued again (a new enqueue replaces the
+/// owner). The drainer and the quiet-PR rule both ask this one question.
 #[must_use]
 pub fn merge_vivo(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bool {
     cola.iter().any(|f| {
-        f.pr == Some(pr) && f.head.as_deref() == Some(head) && VIVAS.contains(&f.estado.as_str())
+        f.pr == Some(pr)
+            && f.head.as_deref() == Some(head)
+            && relay_gate::cola::VIVOS_O_ESPERA.contains(&f.estado.as_str())
     })
 }
 

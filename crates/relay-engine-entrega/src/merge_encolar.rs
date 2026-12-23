@@ -379,7 +379,7 @@ fn fila_viva_merge(gestion: &Path, pr: u64, head: &str) -> Option<String> {
         .find(|f| {
             f.pr == Some(pr)
                 && f.head.as_deref() == Some(head)
-                && ["encolado", "corriendo", "espera"].contains(&f.estado.as_str())
+                && relay_gate::cola::VIVOS_O_ESPERA.contains(&f.estado.as_str())
         })
         .map(|f| f.id.clone())
 }

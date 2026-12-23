@@ -1796,6 +1796,7 @@ dependencies = [
  "insta",
  "relay-config",
  "relay-core",
+ "relay-gate",
  "relay-log",
  "relay-request",
  "serde_json",

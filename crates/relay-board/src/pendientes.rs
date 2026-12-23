@@ -87,14 +87,14 @@ fn es_bug(clase: &Option<String>) -> u8 {
 
 /// La cola de gates sin el aviso de tope (`_cola_gates`).
 ///
-/// Solo `encolado`/`corriendo` (GATE_VIVOS), ordenados como
+/// Solo los vivos ([`relay_gate::cola::VIVOS`]), ordenados como
 /// `records.gate_orden`: merge primero, `bug` primero, `encolado_ts`,
 /// `seq` (estable por `id` en el desempate final); `ahora_epoch` es el
 /// `today.timestamp()` del llamador para la espera en segundos.
 pub fn cola_gates_lineas(pedidos: &[GatePedido], ahora_epoch: f64) -> Vec<String> {
     let mut vivos: Vec<&GatePedido> = pedidos
         .iter()
-        .filter(|p| p.estado == "encolado" || p.estado == "corriendo")
+        .filter(|p| relay_gate::cola::VIVOS.contains(&p.estado.as_str()))
         .collect();
     vivos.sort_by(|a, b| {
         (es_merge(&a.tipo), es_bug(&a.clase))

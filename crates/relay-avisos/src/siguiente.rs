@@ -324,14 +324,14 @@ fn filas_gate(raiz: &std::path::Path) -> Option<Vec<serde_json::Value>> {
     Some(filas)
 }
 
-/// Whether a gate row is a live delivery (`encolado`, `corriendo`, `espera`):
-/// the states in which the gate still holds an attempt.
+/// Whether a gate row is a live delivery: a state in which the gate still
+/// holds an attempt.
 fn fila_viva_entrega(fila: &serde_json::Value) -> bool {
     let estado = fila
         .get("estado")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
-    matches!(estado, "encolado" | "corriendo" | "espera" | "esperando")
+    relay_gate::cola::VIVOS_O_ESPERA.contains(&estado)
         && !fila
             .get("tipo")
             .and_then(serde_json::Value::as_str)

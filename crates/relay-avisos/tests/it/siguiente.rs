@@ -745,31 +745,34 @@ fn gate_row_closed_green_escalates_as_today() {
 }
 
 #[test]
-fn gate_row_closed_red_returns_to_today() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let inbox = tmp.path();
-    abrir_ticket_t(inbox);
-    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
-    cola_gate(
-        inbox,
-        &[fila_gate("G-3926", "rojo", "T", "T--PM-x--1", HEAD)],
-    );
-    let t0 = epoch_of(CUANDO).expect("epoch");
+fn a_gate_row_that_holds_no_attempt_returns_to_today() {
+    // `esperando` is no queue state: only the queue's own live states quiet.
+    for estado in ["rojo", "esperando"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path();
+        abrir_ticket_t(inbox);
+        recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+        cola_gate(
+            inbox,
+            &[fila_gate("G-3926", estado, "T", "T--PM-x--1", HEAD)],
+        );
+        let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + PLAZO_SECS);
-    let e = abierto_t(inbox);
-    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+        pasa_t(inbox, t0 + PLAZO_SECS);
+        let e = abierto_t(inbox);
+        let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
-    let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
-    let pm = textos(inbox, "PM-x");
-    assert_eq!(pm.len(), 1, "closed red row must remind as today: {pm:?}");
-    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
-    assert!(reporte.escalados > 0, "{reporte:?}");
+        let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+        let pm = textos(inbox, "PM-x");
+        assert_eq!(pm.len(), 1, "{estado}: row must remind as today: {pm:?}");
+        assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+        assert!(reporte.escalados > 0, "{reporte:?}");
+    }
 }
 
 #[test]
 fn gate_live_states_quiet_the_ticket() {
-    for estado in ["encolado", "corriendo", "espera", "esperando"] {
+    for estado in ["encolado", "corriendo", "espera"] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let inbox = tmp.path();
         abrir_ticket_t(inbox);
