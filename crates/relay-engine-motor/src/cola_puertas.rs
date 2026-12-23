@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 /// The state one queue row ends in, with its detail line. Typed so the
 /// caller never rebuilds the state from a string pair.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum RowOutcome {
     Ok(String),
     Red(String),
@@ -34,6 +34,15 @@ pub enum RowOutcome {
     /// its gate and without holding its turn; the queue runner gives it
     /// back to `encolado` with a due time instead of closing it.
     Waiting(String),
+    /// Low free disk stopped the gate before it started
+    /// (GATE-DISCO-SE-REINTENTA): like [`RowOutcome::Waiting`], the row
+    /// waits without spending its gate; the numbers travel with it so
+    /// `relay estado` can name the space it waits for.
+    DiscoBajo {
+        detalle: String,
+        libre_gb: f64,
+        min_gb: f64,
+    },
 }
 
 impl RowOutcome {
@@ -47,6 +56,7 @@ impl RowOutcome {
             RowOutcome::Replaced(d) => ("reemplazado", d),
             RowOutcome::Error(d) => ("error", d),
             RowOutcome::Waiting(d) => ("esperando-ci", d),
+            RowOutcome::DiscoBajo { detalle, .. } => ("esperando-disco", detalle),
         };
         (state.to_string(), detail)
     }
@@ -132,6 +142,18 @@ pub fn entrega(
             RowOutcome::Ok(String::new())
         }
         delivery::Verdict::Red { detail, .. } => RowOutcome::Red(first_line(&detail)),
+        delivery::Verdict::DiscoBajo {
+            detalle,
+            libre_gb,
+            min_gb,
+        } => {
+            anotar_disco(gestion, &fila.id, libre_gb, min_gb);
+            RowOutcome::DiscoBajo {
+                detalle: first_line(&detalle),
+                libre_gb,
+                min_gb,
+            }
+        }
         delivery::Verdict::Interrupted(detail) => RowOutcome::Interrupted(first_line(&detail)),
         delivery::Verdict::Refused(detail) | delivery::Verdict::Error(detail) => {
             RowOutcome::Error(first_line(&detail))
@@ -274,6 +296,35 @@ pub struct Place {
     pub gestion: PathBuf,
     pub root: PathBuf,
     pub tool: PathBuf,
+    /// Free-disk measurement and floor the merge gate guard reads: the
+    /// queue entry's injection, so a low-disk merge row waits typed.
+    pub disco: Disco,
+}
+
+/// Merge `campos` into the queue row `fila` of `gestion`, under the one
+/// queue lock. Non-object payloads write nothing.
+fn publicar_campos(gestion: &Path, fila: &str, campos: Value) {
+    let Value::Object(campos) = campos else {
+        return;
+    };
+    let _ = cola_io::con_bloqueo(gestion, || {
+        let mut filas = cola_io::leer(gestion)?;
+        for f in filas.iter_mut().filter(|f| f.id == fila) {
+            f.resto.extend(campos.clone());
+        }
+        cola_io::escribir(gestion, &filas)
+    });
+}
+
+/// Record the low-disk wait's numbers on the row (GATE-DISCO-SE-REINTENTA),
+/// so `relay estado` names the free space and the floor while the row
+/// waits. Cleared when the row is next claimed or retried as a new row.
+fn anotar_disco(gestion: &Path, fila: &str, libre_gb: f64, min_gb: f64) {
+    publicar_campos(
+        gestion,
+        fila,
+        serde_json::json!({"disco_libre_gb": libre_gb, "disco_min_gb": min_gb}),
+    );
 }
 
 impl Place {
@@ -297,6 +348,7 @@ impl Place {
             candados_ok,
             lote,
             espera_s,
+            disco: self.disco,
             retirada: &|| {
                 filas.iter().find_map(|(pr, fila)| {
                     relay_engine_merge::merge_veto::veto_firme(&self.root, &self.gestion, *pr, fila)
@@ -322,16 +374,7 @@ impl Place {
     }
 
     pub fn publish(&self, fila: &str, campos: Value) {
-        let Value::Object(campos) = campos else {
-            return;
-        };
-        let _ = cola_io::con_bloqueo(&self.gestion, || {
-            let mut filas = cola_io::leer(&self.gestion)?;
-            for f in filas.iter_mut().filter(|f| f.id == fila) {
-                f.resto.extend(campos.clone());
-            }
-            cola_io::escribir(&self.gestion, &filas)
-        });
+        publicar_campos(&self.gestion, fila, campos);
     }
 }
 
@@ -455,14 +498,15 @@ fn receipt_line(valor: Value) -> String {
 }
 
 /// One claimed merge row.
-pub fn fusion(tool: &Path, gestion: &Path, fila: &Entrada) -> RowOutcome {
-    fusion_con(&relay_git::github::GhCli, tool, gestion, fila)
+pub fn fusion(tool: &Path, disco: Disco, gestion: &Path, fila: &Entrada) -> RowOutcome {
+    fusion_con(&relay_git::github::GhCli, tool, disco, gestion, fila)
 }
 
 /// [`fusion`] over an injected forge (production: `gh`; tests: a double).
 fn fusion_con(
     forge: &dyn relay_core::GitHub,
     tool: &Path,
+    disco: Disco,
     gestion: &Path,
     fila: &Entrada,
 ) -> RowOutcome {
@@ -505,6 +549,7 @@ fn fusion_con(
         gestion: gestion.to_path_buf(),
         root: root.clone(),
         tool: tool.to_path_buf(),
+        disco,
     };
     // Taking the row asks the same merge veto before any gate work: a
     // returned order withdraws its row here (`reemplazado`, never a red),
@@ -574,6 +619,18 @@ fn fusion_con(
         Ok(relay_engine_merge::merge_cadena::Fin::Tope(detalle)) => {
             return RowOutcome::Interrupted(first_line(&detalle));
         }
+        Ok(relay_engine_merge::merge_cadena::Fin::DiscoBajo {
+            detalle,
+            libre_gb,
+            min_gb,
+        }) => {
+            anotar_disco(gestion, &fila.id, libre_gb, min_gb);
+            return RowOutcome::DiscoBajo {
+                detalle: first_line(&detalle),
+                libre_gb,
+                min_gb,
+            };
+        }
         Ok(relay_engine_merge::merge_cadena::Fin::Conflicto(detalle)) => {
             // A text conflict with main is a merge verdict too. Without
             // it the order stayed `EnColaMerge`: no signature, no
@@ -642,6 +699,15 @@ mod tests {
         assert_eq!(
             RowOutcome::Waiting("d".into()).row(),
             ("esperando-ci".into(), "d".into())
+        );
+        assert_eq!(
+            RowOutcome::DiscoBajo {
+                detalle: "d".into(),
+                libre_gb: 5.0,
+                min_gb: 20.0,
+            }
+            .row(),
+            ("esperando-disco".into(), "d".into())
         );
     }
 
@@ -795,7 +861,13 @@ mod tests {
             serde_json::json!([corrida_ci("in_progress", None)]),
             serde_json::json!([]),
         );
-        let salida = fusion_con(&forge, &mundo.project, &mundo.gestion, &mundo.fila);
+        let salida = fusion_con(
+            &forge,
+            &mundo.project,
+            Disco::default(),
+            &mundo.gestion,
+            &mundo.fila,
+        );
         assert!(
             matches!(&salida, RowOutcome::Waiting(d) if d.contains("demo-ci")),
             "{salida:?}"
@@ -825,7 +897,13 @@ mod tests {
             serde_json::json!([corrida_ci("completed", Some("failure"))]),
             serde_json::json!([corrida_ci("completed", Some("success"))]),
         );
-        let salida = fusion_con(&forge, &mundo.project, &mundo.gestion, &mundo.fila);
+        let salida = fusion_con(
+            &forge,
+            &mundo.project,
+            Disco::default(),
+            &mundo.gestion,
+            &mundo.fila,
+        );
         assert!(
             matches!(&salida, RowOutcome::Red(d) if d.contains("demo-ci") && d.contains("runs/demo-ci")),
             "{salida:?}"
@@ -853,7 +931,13 @@ mod tests {
             serde_json::json!([corrida_ci("completed", Some("failure"))]),
             serde_json::json!([corrida_ci("completed", Some("success"))]),
         );
-        let salida = fusion_con(&forge, &mundo.project, &mundo.gestion, &mundo.fila);
+        let salida = fusion_con(
+            &forge,
+            &mundo.project,
+            Disco::default(),
+            &mundo.gestion,
+            &mundo.fila,
+        );
         assert!(
             matches!(&salida, RowOutcome::Red(d) if d.contains("demo-ci")),
             "{salida:?}"

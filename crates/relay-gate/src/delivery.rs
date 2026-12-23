@@ -261,7 +261,7 @@ pub enum Outcome {
 }
 
 /// What a gate run means for the queue row that asked for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Verdict {
     Green,
     /// The tree is red: a failing test, or a phase that exits red on its own
@@ -274,7 +274,15 @@ pub enum Verdict {
     Refused(String),
     /// Infrastructure cut the run: past the timeout, or no results.
     Interrupted(String),
-    /// Infrastructure failed around the run: git, disk, the event store.
+    /// Low free disk stopped the run before it started
+    /// ([`Error::DiscoBajo`]): the machine's condition, never a verdict
+    /// on the tree, so the queue row waits for space instead of closing.
+    DiscoBajo {
+        detalle: String,
+        libre_gb: f64,
+        min_gb: f64,
+    },
+    /// Infrastructure failed around the run: git, the event store.
     Error(String),
 }
 
@@ -292,6 +300,15 @@ impl Verdict {
                 crate::cola_reintento::SIN_RESULTADOS
             )),
             Err(Error::Refused(detail)) => Verdict::Refused(detail),
+            Err(
+                e @ Error::DiscoBajo {
+                    libre_gb, min_gb, ..
+                },
+            ) => Verdict::DiscoBajo {
+                detalle: e.to_string(),
+                libre_gb,
+                min_gb,
+            },
             Err(e) => Verdict::Error(e.to_string()),
         }
     }
@@ -2737,6 +2754,29 @@ mod tests {
                 ),
                 format!("{NEXTEST} -p d --test u --nocapture"),
             ]
+        );
+    }
+
+    // GATE-DISCO-SE-REINTENTA: low disk is its own verdict, told apart
+    // from a generic infrastructure error without reading its text; any
+    // other error still closes as a plain error.
+    #[test]
+    fn un_disco_bajo_no_es_un_error_generico() {
+        let disco = Verdict::of(Err(Error::DiscoBajo {
+            donde: "/volumen".to_string(),
+            libre_gb: 5.0,
+            min_gb: 20.0,
+        }));
+        assert!(
+            matches!(&disco, Verdict::DiscoBajo { detalle, libre_gb, min_gb }
+                if *libre_gb == 5.0
+                    && *min_gb == 20.0
+                    && detalle.contains("disco bajo en /volumen: 5.0 GB libres < 20 GB")),
+            "{disco:?}"
+        );
+        assert_eq!(
+            Verdict::of(Err(Error::Payload("git roto".to_string()))),
+            Verdict::Error("payload: git roto".to_string())
         );
     }
 
