@@ -6,7 +6,9 @@
 #![forbid(unsafe_code)]
 
 use relay_core::status_table::board_rows;
-use relay_engine_base::lanzables::deps::deps_crudos;
+use relay_engine_base::lanzables::deps::{deps_crudos, sin_lanzar};
+use relay_engine_base::lanzables::espera::{espera, minutos_de_instante, Espera};
+use relay_engine_base::lanzables::motivo::Motivo;
 use relay_engine_base::proyeccion::rutas::glob_simple;
 use relay_engine_base::proyeccion::status::estado_escrito;
 use serde_json::{json, Value};
@@ -44,6 +46,48 @@ pub fn cites_exception(text: &str) -> bool {
             .collect();
         nombre.len() > 3 && nombre.ends_with(".md")
     })
+}
+
+/// Why a row holds its own launch: the «NO lanzar» mark or the first unmet
+/// `espera:`. The one rule behind both `lanzables` and `relay inbox lanzar`.
+#[must_use]
+pub fn row_hold(cells: &str, waits: &[Espera]) -> Option<Motivo> {
+    if sin_lanzar(cells) {
+        return Some(Motivo::NoLanzar);
+    }
+    let detalle = espera(waits).0.into_iter().next()?;
+    Some(Motivo::Espera { detalle })
+}
+
+/// The refusal of a new order for a `ticket` whose row holds its launch
+/// ([`row_hold`]); `None` without a row, or when the row cites an owner
+/// exception. Only a launch by hand reads the exception: a held row often
+/// cites the very decision that holds it, so the motor never takes it. An
+/// order already queued is never refused by a note added later.
+#[must_use]
+pub fn held_refusal(gestion: &Path, ticket: &str) -> Option<String> {
+    let rows = board_rows(gestion);
+    let mut own = rows.iter().filter(|(_, id, _)| id == ticket).peekable();
+    own.peek()?;
+    let view = crate::proyeccion::vista(gestion);
+    let now = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
+    let now = minutos_de_instante(now.as_str());
+    let hold = own.find_map(|(_, _, cells)| {
+        let text = cells.join(" ");
+        if cites_exception(&text) {
+            return None;
+        }
+        row_hold(&text, &view.resolve_waits(cell(cells, 2), now).0)
+    })?;
+    let remove = match hold {
+        Motivo::NoLanzar => "la marca",
+        _ => "la espera",
+    };
+    Some(format!(
+        "{ticket} no se lanza: {}; quita {remove} de la fila, o cita en ella \
+         [decisión-dueño] M-NNN o decisiones/<archivo>.md",
+        hold.texto()
+    ))
 }
 
 /// A message or decision reference (`M-3002`, `D-24`): never a predecessor.

@@ -1713,8 +1713,10 @@ fn tip_de_probar(proyecto: &Path) -> Result<String, String> {
 /// Gate probe: the declared gate commands over a clean tree of the
 /// main tip, through `relay-gate`'s own tree execution with a gate
 /// slot held for the whole run ([`relay_gate::tree::run`] with
-/// `gate = true`). The state is empty on purpose: no warm slot, so the
-/// tree is a temporary folder the run always removes, red or green.
+/// `gate = true`). The `[estado]` is the one `pasos_y_entorno`
+/// resolved, exactly as `deliver` uses it, so a project declaring
+/// dependencies or `[estado].instalar` is probed with them, not
+/// against an empty state that could go false red or false green.
 /// A red run leaves its output in the gate log named in the row.
 fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCheck {
     let fases: Vec<String> = existente
@@ -1795,7 +1797,7 @@ fn probar_gate(proyecto: &Path, gestion: &Path, existente: &Existente) -> FilaCh
         junit: cfg.junit.clone(),
         known_failures: cfg.fallos_conocidos.clone(),
         extra: preparado.extra,
-        state: relay_gate::tree::State::default(),
+        state: preparado.state,
         timeout_s: cfg.topes.gate_tope_s,
         test_max_s: cfg.topes.pt_test_max_s,
         failures_max: cfg.topes.pt_fallos_max,
@@ -1890,10 +1892,12 @@ fn esperar_aviso_visto(
     }
 }
 
-/// Notice probe: one test message to the PO mailbox through the normal
-/// mailbox writer, then the normal wake (`relay despertar`, in-process
-/// so `--json` stays clean). Ready only when the wake recorded its
-/// delivery to the PO session (`aviso.despertado` in `eventos.db`); the
+/// Notice probe: the pause and the wake lock are checked before
+/// anything is written, then one test message to the PO mailbox
+/// through the normal mailbox writer and the normal wake (`relay
+/// despertar`, in-process so `--json` stays clean). Ready only when
+/// the wake recorded its delivery to the PO session
+/// (`aviso.despertado` in `eventos.db`); the
 /// message asks for no reply and carries no `[encargo]`, so it leaves
 /// no obligation open. When the wake answers that the session wakes
 /// through its own plugin's hook (no `aviso.despertado` is recorded for
@@ -1917,6 +1921,29 @@ fn probar_aviso(proyecto: &Path, gestion: &Path, sistema: &impl Entorno) -> Fila
     // without asking for work: no `[encargo]`, so no obligation opens.
     let texto = "[técnica] Setup probe: this test message only checks that notices reach \
                  your session. No reply is needed.";
+    // Pause and lock first: a probe turned away here must leave the
+    // mailbox exactly as it found it, not one more undelivered test
+    // message per failed attempt.
+    if super::despertar::pausa_niega(&inbox, gestion, &buzon) {
+        return fila(
+            "notice",
+            EstadoCheck::Pending,
+            format!("the PO mailbox `{buzon}` is paused (.pausa), so no test message was written"),
+            arreglo,
+            "human",
+        );
+    }
+    let Some(_candado) = super::despertar::en_curso(&inbox, &buzon) else {
+        return fila(
+            "notice",
+            EstadoCheck::Pending,
+            format!(
+                "another wake is already in course for `{buzon}`, so no test message was written"
+            ),
+            arreglo,
+            "human",
+        );
+    };
     let envio = match relay_notify::mailbox::Mailbox::new(&inbox, &buzon).and_then(|b| {
         b.send(&relay_notify::mailbox::SendRequest {
             sender: "setup",
@@ -1936,30 +1963,6 @@ fn probar_aviso(proyecto: &Path, gestion: &Path, sistema: &impl Entorno) -> Fila
                 "human",
             );
         }
-    };
-    if super::despertar::pausa_niega(&inbox, gestion, &buzon) {
-        return fila(
-            "notice",
-            EstadoCheck::Pending,
-            format!(
-                "test message {} was written to `{buzon}` but the mailbox is paused (.pausa), so no wake was tried",
-                envio.id
-            ),
-            arreglo,
-            "human",
-        );
-    }
-    let Some(_candado) = super::despertar::en_curso(&inbox, &buzon) else {
-        return fila(
-            "notice",
-            EstadoCheck::Pending,
-            format!(
-                "test message {} was written to `{buzon}` but another wake is already in course for it",
-                envio.id
-            ),
-            arreglo,
-            "human",
-        );
     };
     let linea = super::despertar::despertar(&inbox, &buzon);
     let entregada = relay_log::conectar(&relay_log::ruta_db(&inbox))
@@ -4082,6 +4085,99 @@ mod pruebas {
         assert_eq!(
             lista_para_commit(&antes, &despues),
             vec![".agent-relay/proyecto.toml", "AGENTS.md"]
+        );
+    }
+
+    #[test]
+    fn probar_gate_corre_el_instalar_de_estado() {
+        // La prueba del gate usa el `state` de `pasos_y_entorno` (como
+        // `deliver`): con `[estado].instalar` declarado y la clave del
+        // checkout distinta de la del árbol, el instalar corre antes
+        // de la fase y la fase que lo exige pasa. Con el estado vacío
+        // la fase iría en rojo falso.
+        let config = "gate = [\"test -f instalado.txt\"]\n\
+                      [estado]\nclave = [\"lock.txt\"]\n\
+                      instalar = \"printf x > instalado.txt\"\n";
+        let repo = relay_core::testkit::repo::Repo::with(
+            relay_core::testkit::repo::Builder::new()
+                .config(config)
+                .file("lock.txt", "committed\n"),
+        )
+        .expect("repo");
+        let proyecto = repo.app().to_path_buf();
+        // La clave del checkout difiere de la del árbol probado.
+        std::fs::write(proyecto.join("lock.txt"), "checkout\n").expect("lock checkout");
+        let gestion = repo.base().join("gestion");
+        std::fs::create_dir_all(&gestion).expect("gestion");
+        let existente = Existente {
+            gate_comandos: vec!["test -f instalado.txt".to_string()],
+            ..Existente::default()
+        };
+        let fila = probar_gate(&proyecto, &gestion, &existente);
+        assert!(
+            matches!(fila.estado, EstadoCheck::Ready),
+            "el instalar de [estado] debió correr antes de la fase: {}",
+            fila.observado
+        );
+    }
+
+    #[test]
+    fn probar_aviso_en_pausa_o_con_candado_no_escribe_el_mensaje() {
+        // La pausa y el candado se comprueban antes de escribir: un
+        // intento rechazado ahí no deja otro mensaje en el buzón.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let proyecto = dir.path().join("app");
+        let gestion = dir.path().join("gestion");
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        // Un buzón PO del proyecto distinto del ancla de la gestión:
+        // la pausa deniega a cualquiera salvo su dueño y al PO ancla.
+        std::fs::create_dir_all(proyecto.join(".agent-relay")).expect("config");
+        std::fs::write(
+            proyecto.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PM-dueno\"\n",
+        )
+        .expect("config po");
+        let buzon = relay_config::po_de_en(&proyecto);
+        assert_eq!(buzon, "PM-dueno");
+        let en_el_buzon = |inbox: &Path| -> Vec<String> {
+            let mut nombres: Vec<String> = std::fs::read_dir(inbox)
+                .expect("inbox")
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".md"))
+                .collect();
+            nombres.sort();
+            nombres
+        };
+        let antes = en_el_buzon(&inbox);
+        std::fs::write(inbox.join(".pausa"), "").expect("pausa");
+        let fila_pausa = probar_aviso(&proyecto, &gestion, &vars_sin_env());
+        assert!(matches!(fila_pausa.estado, EstadoCheck::Pending));
+        assert!(
+            fila_pausa.observado.contains("paused")
+                && fila_pausa.observado.contains("no test message was written"),
+            "{}",
+            fila_pausa.observado
+        );
+        assert_eq!(en_el_buzon(&inbox), antes, "la pausa no escribe el mensaje");
+
+        std::fs::remove_file(inbox.join(".pausa")).expect("quita pausa");
+        let _candado = super::super::despertar::en_curso(&inbox, &buzon).expect("candado");
+        let fila_candado = probar_aviso(&proyecto, &gestion, &vars_sin_env());
+        assert!(matches!(fila_candado.estado, EstadoCheck::Pending));
+        assert!(
+            fila_candado.observado.contains("already in course")
+                && fila_candado
+                    .observado
+                    .contains("no test message was written"),
+            "{}",
+            fila_candado.observado
+        );
+        assert_eq!(
+            en_el_buzon(&inbox),
+            antes,
+            "el candado no escribe el mensaje"
         );
     }
 }

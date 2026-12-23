@@ -148,7 +148,6 @@ amplia = 0.8
 
 [topes]
 detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
-reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia
 cierre_entrega_s = 120  # DEV-VIDA-INTENTO: gracia tras la entrega antes de detener a un dev ocioso y vivo
 intento_tope_s = 21600  # DEV-VIDA-INTENTO: tope duro de un intento sin avance real
 

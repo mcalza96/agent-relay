@@ -399,11 +399,29 @@ pub fn comando_grok(
     cmd
 }
 
+/// The argv of ONE foreground grok call (without the prompt): `-p`
+/// answers once on stdout and exits. Unlike [`comando_grok`] it
+/// carries no mailbox env, session id, JSON output or permission
+/// mode, and — the point of the split — it installs nothing: the
+/// guard file in grok's hooks directory is a launch concern
+/// ([`CliHarness::comando`]), so a probe that only asks the model to
+/// answer leaves the HOME exactly as it found it.
+#[must_use]
+pub fn comando_grok_minimo(binario: &str, modelo: Option<&str>) -> Vec<String> {
+    let mut cmd = vec![binario.to_string()];
+    if let Some(m) = modelo.filter(|m| !m.is_empty()) {
+        cmd.extend(["-m".to_string(), m.to_string()]);
+    }
+    // `-p` last: the caller appends the prompt as the next argument.
+    cmd.push("-p".to_string());
+    cmd
+}
+
 impl Lanzar for CliHarness {
     fn comando_minimo(&self, a: &Arranque) -> Result<Vec<String>, String> {
         match self.sabor {
             Sabor::Claude => Ok(comando_claude_una_respuesta(&self.binario, a.modelo)),
-            _ => self.comando(a),
+            Sabor::Grok => Ok(comando_grok_minimo(&self.binario, a.modelo)),
         }
     }
 
