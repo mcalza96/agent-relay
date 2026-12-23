@@ -186,10 +186,10 @@ impl Reunion {
 /// by, so a prefix-only receipt cannot close its ticket here while
 /// staying invisible there; the delivered ids keep the union rule
 /// (receipt ticket or id prefix), as in main.
-fn indices_recibos<'a>(
-    recibos: &'a BTreeMap<String, Value>,
+fn indices_recibos(
+    recibos: &BTreeMap<String, Value>,
 ) -> (
-    BTreeMap<String, Vec<(&'a String, &'a Value)>>,
+    BTreeMap<String, Vec<(&String, &Value)>>,
     BTreeMap<String, BTreeSet<String>>,
 ) {
     let mut por_campo: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
