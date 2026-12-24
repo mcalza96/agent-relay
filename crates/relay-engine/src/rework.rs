@@ -797,6 +797,12 @@ fn escribir_prompt(
         .as_ref()
         .and_then(|c| c.entrega.as_ref())
         .and_then(|e| e.mapas.as_ref());
+    // DUDAS-ANTES-DE-ENTREGAR: a correction launch asks for the doubts
+    // too, from the same `[entrega] dudas` key (absent reads as `0`).
+    let dudas = config
+        .as_ref()
+        .and_then(|c| c.entrega.as_ref())
+        .map_or(0, relay_config::proyecto::EntregaCfg::dudas_efectivas);
     let texto = armar(
         &crudo,
         &Contexto {
@@ -817,6 +823,7 @@ fn escribir_prompt(
             report_path: reporte.as_deref(),
             report_is_filled: true,
             mapas,
+            dudas,
             devoluciones: &vistas,
         },
     );
@@ -1278,6 +1285,47 @@ mod pruebas {
         );
         assert!(texto.contains("solo de texto"), "{texto}");
         assert!(texto.contains("nadie pide pegar las salidas"), "{texto}");
+    }
+
+    /// DUDAS-ANTES-DE-ENTREGAR: a correction (rework) prompt carries
+    /// the doubt instruction once too, from `[entrega] dudas`.
+    #[test]
+    fn el_prompt_de_rework_pide_anotar_y_probar_las_dudas_una_sola_vez() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("inbox");
+        let project = dir.path().join("app");
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        std::fs::create_dir_all(project.join(".agent-relay")).expect("config dir");
+        std::fs::write(
+            project.join(".agent-relay/proyecto.toml"),
+            "[entrega]\ndudas = 3\n",
+        )
+        .expect("config");
+        let d = Datos {
+            ticket: "T-1".into(),
+            pm: "PM-x".into(),
+            project,
+            rama: "dev/T-1".into(),
+            base: "a".repeat(40),
+            intento: "I-2".into(),
+            pr: None,
+            propio: false,
+        };
+        let retorno = Retorno::Supervisor(Devuelto {
+            motivo: "motivo de prueba".into(),
+            actor: "PO".into(),
+            fecha: "2026-12-23T00:00:00+00:00".into(),
+            causa: Some(ReturnCause::Supervisor),
+        });
+        let ruta = escribir_prompt(&root, "T-1--PM-x--1", 1, &d, &retorno, false).expect("prompt");
+        let texto = std::fs::read_to_string(&ruta).expect("prompt reads");
+        assert_eq!(
+            texto.matches("hasta 3 situaciones concretas").count(),
+            1,
+            "{texto}"
+        );
+        assert!(texto.contains("`## Dudas`"), "{texto}");
+        assert!(texto.contains("no se reprodujo"), "{texto}");
     }
 
     #[test]

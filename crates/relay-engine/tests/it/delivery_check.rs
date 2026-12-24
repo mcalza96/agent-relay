@@ -641,6 +641,31 @@ fn con_archivos_de_la_maquina_si_se_exige_transiciones() {
     assert!(err.contains("## Transiciones"), "{err}");
 }
 
+/// DUDAS-ANTES-DE-ENTREGAR (3): `entregar` does not refuse a report
+/// without `## Dudas`, even when the project declares
+/// `[entrega] dudas = 3` — the section is asked for in the prompt,
+/// never demanded at delivery.
+#[test]
+fn un_reporte_sin_seccion_de_dudas_no_se_rechaza() {
+    let proj = tempfile::tempdir().unwrap();
+    let conf = proj.path().join(".agent-relay");
+    std::fs::create_dir_all(&conf).unwrap();
+    std::fs::write(conf.join("proyecto.toml"), "[entrega]\ndudas = 3\n").unwrap();
+    let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nNinguna\n"));
+    let git = FalsoGit::default().con(
+        &format!("diff --name-only origin/main...{SHA}"),
+        Ok("src/foo.rs\n"),
+    );
+    let d = Delivery {
+        project: proj.path(),
+        gestion: g.path(),
+        base: "base",
+        sha: SHA,
+        ticket: Some("T-1"),
+    };
+    assert_eq!(report_cites(&git, &d), Ok(()));
+}
+
 #[test]
 fn a_report_missing_a_point_row_is_refused_naming_the_point() {
     let tabla = format!(

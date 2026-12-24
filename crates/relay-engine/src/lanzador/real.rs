@@ -636,6 +636,12 @@ impl<G: Git> Mundo for Real<'_, G> {
             .as_ref()
             .and_then(|c| c.entrega.as_ref())
             .and_then(|e| e.mapas.as_ref());
+        // DUDAS-ANTES-DE-ENTREGAR: `[entrega] dudas` travels with the
+        // same config read; absent reads as `0` (nothing asked).
+        let dudas = config
+            .as_ref()
+            .and_then(|c| c.entrega.as_ref())
+            .map_or(0, relay_config::proyecto::EntregaCfg::dudas_efectivas);
         let choque: Vec<String> = entry
             .get(crate::lanzador::preparar::CHOQUE_MAIN)
             .and_then(Value::as_array)
@@ -666,6 +672,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 report_path: reporte.as_deref(),
                 report_is_filled: !vistas.is_empty(),
                 mapas,
+                dudas,
                 devoluciones: &vistas,
             },
         );

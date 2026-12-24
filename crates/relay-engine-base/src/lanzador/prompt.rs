@@ -46,6 +46,12 @@ pub struct Contexto<'a> {
     /// (or a section with no command) adds nothing. The first pattern
     /// of each key is the command the prompt asks the dev to run.
     pub mapas: Option<&'a relay_config::proyecto::MapasCfg>,
+    /// `[entrega] dudas` resolved by the caller (absent key reads as
+    /// `0`): the maximum number of doubts the delivery block asks the
+    /// dev to note and test before the final commit. `0` adds nothing,
+    /// so the prompt stays byte-identical to today; read-only tickets
+    /// never receive the instruction.
+    pub dudas: u64,
     /// Devoluciones vigentes del ticket que este lanzamiento corrige, de la
     /// más reciente a la más antigua; vacío no agrega nada. Todo lanzamiento
     /// las trae, sea `--retry` o no.
@@ -171,6 +177,27 @@ fn linea_mapas(cfg: Option<&relay_config::proyecto::MapasCfg>) -> String {
     )
 }
 
+/// DUDAS-ANTES-DE-ENTREGAR: before the final commit, note up to `n`
+/// concrete situations where the change could fail and test each one.
+/// Empty (`n == 0`: key absent or explicit `0`) adds nothing, so the
+/// prompt stays byte-identical to today. Only the delivery block
+/// (`armar`'s non-read-only branch) carries it: a read-only ticket
+/// receives no instruction.
+fn linea_dudas(dudas: u64) -> String {
+    if dudas == 0 {
+        return String::new();
+    }
+    format!(
+        "Antes del commit final, anota hasta {dudas} situaciones concretas \
+         donde tu cambio podría fallar y prueba cada una: si falla, corrige \
+         y deja la prueba; si no falla o el ticket acepta ese límite, no \
+         toques código. Deja las dudas en el reporte bajo `## Dudas`, una \
+         línea por duda con la situación y el resultado (`corregida: <test>`, \
+         `no se reprodujo` o `límite aceptado`); «Ninguna» es una respuesta \
+         válida.\n"
+    )
+}
+
 /// The prompt as the dev receives it.
 #[must_use]
 pub fn armar(crudo: &str, c: &Contexto) -> String {
@@ -253,6 +280,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
         None => "Escribe el reporte en gestión y avísale al supervisor con su ruta".to_string(),
     };
     let mapas = linea_mapas(c.mapas);
+    let dudas = linea_dudas(c.dudas);
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
             "\n\nTicket de solo lectura ({id}): lee en {dir}, base {base}. \
@@ -275,7 +303,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              sigue con lo que no dependa del resultado (reporte, siguiente edición) y, si no queda nada, \
              termina el turno: la sesión se reanuda con el resultado. La ranura pesada ya serializa. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n\
-             {mapas}",
+             {mapas}{dudas}",
             rama = c.rama,
             accion = accion_reporte,
         )),
@@ -309,6 +337,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -343,6 +372,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -385,6 +415,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let linea = linea_entregar(c.helper, c.root, c.id, c.directorio);
@@ -426,6 +457,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -459,6 +491,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -490,6 +523,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -519,6 +553,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -553,6 +588,7 @@ mod pruebas {
             report_path: Some("/g/epic-x/reports/T.md"),
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -620,6 +656,7 @@ mod pruebas {
             report_path: Some("/g/epic-x/reports/T.md"),
             report_is_filled: true,
             mapas: None,
+            dudas: 0,
             devoluciones: &[devolucion],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -655,6 +692,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -684,6 +722,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas,
+            dudas: 0,
             devoluciones: &[],
         }
     }
@@ -777,6 +816,7 @@ mod pruebas {
             report_path: None,
             report_is_filled: false,
             mapas: None,
+            dudas: 0,
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
@@ -787,5 +827,59 @@ mod pruebas {
         c.maqueta = None;
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
         assert!(!texto.contains("Maqueta aprobada"), "{texto}");
+    }
+
+    /// DUDAS-ANTES-DE-ENTREGAR: with `dudas = N` the delivery block asks
+    /// once, before the final commit, to note and test up to N concrete
+    /// failure situations, and to leave them in the report's `## Dudas`
+    /// (one line each, with its result; «Ninguna» is valid).
+    #[test]
+    fn with_dudas_the_prompt_asks_to_note_and_test_them_once_before_committing() {
+        let mut c = contexto_con_mapa(None);
+        c.dudas = 3;
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert_eq!(texto.matches("situaciones concretas").count(), 1, "{texto}");
+        assert!(texto.contains("Antes del commit final"), "{texto}");
+        assert!(texto.contains("hasta 3 situaciones concretas"), "{texto}");
+        assert!(texto.contains("si falla, corrige"), "{texto}");
+        assert!(texto.contains("no toques código"), "{texto}");
+        assert!(texto.contains("`## Dudas`"), "{texto}");
+        assert!(texto.contains("corregida: <test>"), "{texto}");
+        assert!(texto.contains("no se reprodujo"), "{texto}");
+        assert!(texto.contains("límite aceptado"), "{texto}");
+        assert!(
+            texto.contains("«Ninguna» es una respuesta válida"),
+            "{texto}"
+        );
+    }
+
+    /// Without the key (or with `0`) the prompt carries no doubt
+    /// instruction at all and ends exactly where it ended before.
+    #[test]
+    fn without_dudas_the_prompt_is_unchanged() {
+        let mut c = contexto_con_mapa(None);
+        let sin_clave = armar("TO: dev-T\n\nhaz T\n", &c);
+        c.dudas = 0;
+        let con_cero = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert_eq!(sin_clave, con_cero);
+        assert!(!sin_clave.contains("## Dudas"), "{sin_clave}");
+        assert!(!sin_clave.contains("situaciones concretas"), "{sin_clave}");
+        assert!(
+            sin_clave.ends_with("lee solo el rango que necesites (`offset`/`limit`).\n"),
+            "{sin_clave}"
+        );
+    }
+
+    /// A read-only ticket never receives the doubt instruction, even
+    /// with `dudas` set.
+    #[test]
+    fn a_read_only_prompt_never_asks_for_dudas() {
+        let mut c = contexto_con_mapa(None);
+        c.dudas = 3;
+        c.solo_lectura = Some("cerrar T");
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(texto.contains("solo lectura"), "{texto}");
+        assert!(!texto.contains("## Dudas"), "{texto}");
+        assert!(!texto.contains("situaciones concretas"), "{texto}");
     }
 }
