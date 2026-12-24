@@ -1773,7 +1773,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "relay-avisos"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "insta",
  "relay-config",
@@ -1790,7 +1790,7 @@ dependencies = [
 
 [[package]]
 name = "relay-board"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "insta",
  "relay-config",
@@ -1805,7 +1805,7 @@ dependencies = [
 
 [[package]]
 name = "relay-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "crossterm",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "relay-config"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-core",
  "schemars",
@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "relay-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libc",
  "nix 0.29.0",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "relay-dist"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-config",
  "relay-core",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "dhat",
  "insta",
@@ -1919,7 +1919,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine-base"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-avisos",
  "relay-config",
@@ -1938,7 +1938,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine-entrega"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-avisos",
  "relay-config",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine-lanzador"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-config",
  "relay-core",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine-merge"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-avisos",
  "relay-config",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine-motor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-avisos",
  "relay-config",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine-servicio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-avisos",
  "relay-config",
@@ -2038,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "relay-gate"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fs4",
  "proptest",
@@ -2059,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "relay-git"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-core",
  "serde",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "relay-harness"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-core",
  "rusqlite",
@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "relay-log"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "insta",
  "relay-core",
@@ -2096,7 +2096,7 @@ dependencies = [
 
 [[package]]
 name = "relay-notify"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "insta",
  "relay-config",
@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "relay-observe"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "insta",
  "regex",
@@ -2128,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "relay-request"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "relay-avisos",
  "relay-config",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "relay-rules"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
