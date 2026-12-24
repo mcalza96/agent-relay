@@ -523,6 +523,31 @@ function esRelayEn(args, i, subcomando, accion) {
     args[i + 1] === subcomando && args[i + 2] === accion;
 }
 
+function especificacionEnv(args, i) {
+  // Busca -S/--split-string recorriendo las opciones como saltarOpciones:
+  // salta los valores de -u/-C/--unset/--chdir/--argv0 (separados o
+  // pegados) y lee las cortas agrupadas; el resto tras la S es la orden.
+  for (let j = i + 1; j < args.length; j++) {
+    const o = args[j];
+    if (o === "--" || !o.startsWith("-")) return null;
+    if (o.startsWith("--")) {
+      const eq = o.indexOf("=");
+      const nombre = eq >= 0 ? o.slice(0, eq) : o;
+      if (nombre === "--split-string") return eq >= 0 ? o.slice(eq + 1) : (args[j + 1] ?? null);
+      if (eq < 0 && (nombre === "--unset" || nombre === "--chdir" || nombre === "--argv0")) j++;
+      continue;
+    }
+    for (let k = 1; k < o.length; k++) {
+      if (o[k] === "S") return k < o.length - 1 ? o.slice(k + 1) : (args[j + 1] ?? null);
+      if (o[k] === "u" || o[k] === "C") {
+        if (k === o.length - 1) j++; // el valor es la palabra siguiente
+        break; // el resto del grupo, si lo hay, es el valor
+      }
+    }
+  }
+  return null;
+}
+
 function ejecutaRelayEnSegmento(words, subcomando, accion) {
   const args = [...words];
   let i = 0;
@@ -569,15 +594,8 @@ function ejecutaRelayEnSegmento(words, subcomando, accion) {
     if (!cfg) break;
     if (base === "env") {
       // `env -S "<orden>"`: la especificación misma es la orden a leer.
-      for (let j = i + 1; j < args.length; j++) {
-        const o = args[j];
-        if (!o.startsWith("-") || o === "--") break;
-        const spec = o.startsWith("--split-string=")
-          ? o.slice("--split-string=".length)
-          : o === "--split-string" || o === "-S" ? args[j + 1]
-          : o.startsWith("-S") ? o.slice(2) : null;
-        if (spec != null) return ejecutaRelay(spec, subcomando, accion);
-      }
+      const spec = especificacionEnv(args, i);
+      if (spec != null) return ejecutaRelay(spec, subcomando, accion);
     }
     i = saltarOpciones(args, i + 1, cfg.corta, cfg.larga);
     if (base === "timeout") {

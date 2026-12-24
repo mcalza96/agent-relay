@@ -71,6 +71,11 @@ const FORMAS_BLOQUEADAS = [
   args => `{ relay ${args}; }`,
   args => `xargs relay ${args}`,
   args => `setsid relay ${args}`,
+  args => `env -S "relay ${args}"`,
+  args => `env -u FOO_INVENTADA -S "relay ${args}"`,
+  args => `env -C /dir-inventada -S "relay ${args}"`,
+  args => `env -iS "relay ${args}"`,
+  args => `env -C /dir-inventada --split-string="relay ${args}"`,
 ];
 
 const FORMAS_PERMITIDAS = [
@@ -86,6 +91,7 @@ const FORMAS_PERMITIDAS = [
   args => `timeout 5 echo relay ${args}`,
   args => `command -v relay ${args}`,
   args => `echo then relay ${args}`,
+  args => `env -u FOO_INVENTADA -S "echo relay ${args}"`,
 ];
 
 test("los_tres_comandos_reservados_se_reconocen_tras_prefijos", () => {
