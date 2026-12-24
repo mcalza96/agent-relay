@@ -240,6 +240,295 @@ fn claim_rechaza_by_retirado() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Synthetic epic (invented names) carrying a `## Resultados` table:
+/// `P1` already cumple with an escaped pipe in its evidence, `P2`/`P3`
+/// are still `no cumple` behind the placeholder dash.
+const EPICA_CON_RESULTADOS: &str = "# Épica sintética de prueba\n\nPárrafo previo que no se toca.\n\n## Resultados\n\nLo que tiene que ser cierto para darla por lograda.\n\n| Id | Resultado | Estado | Evidencia |\n|---|---|---|---|\n| P1 | La primera condición sintética | cumple | informe \\| sintético |\n| P2 | La segunda condición sintética | no cumple | — |\n| P3 | La tercera condición sintética | no cumple | — |\n\n## Tickets\n\n| Ticket | Qué |\n|---|---|\n| SINT-1 | condición previa que tampoco se toca |\n";
+const EPICA_SIN_RESULTADOS: &str =
+    "# Épica sintética sin resultados\n\nSin sección de resultados.\n";
+
+/// Gestion with one epic carrying `## Resultados` and one without it.
+fn gestion_resultados() -> PathBuf {
+    let n = CONTADOR.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("relay-focus-res-{n}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("epic-alfa")).unwrap();
+    std::fs::create_dir_all(dir.join("epic-beta")).unwrap();
+    std::fs::write(dir.join("epic-alfa").join("EPIC.md"), EPICA_CON_RESULTADOS).unwrap();
+    std::fs::write(dir.join("epic-beta").join("EPIC.md"), EPICA_SIN_RESULTADOS).unwrap();
+    dir
+}
+
+fn epica_alfa(dir: &Path) -> PathBuf {
+    dir.join("epic-alfa").join("EPIC.md")
+}
+
+#[test]
+fn resultados_lee_la_tabla_de_una_epica() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir).display().to_string();
+    let (rc, texto, error) = relay_en(
+        &["focus", "resultados", &dir.display().to_string(), "--json"],
+        &dir,
+    );
+    assert_eq!(rc, 0, "resultados lee la tabla:\n{texto}{error}");
+    let json: serde_json::Value = serde_json::from_str(&texto).expect("json válido");
+    let filas = json["epicas"][0]["resultados"].as_array().expect("filas");
+    assert_eq!(filas.len(), 3, "tres filas de la tabla:\n{texto}");
+    assert_eq!(filas[0]["id"], "P1");
+    assert_eq!(filas[0]["resultado"], "La primera condición sintética");
+    assert_eq!(filas[0]["estado"], "cumple");
+    // The escaped pipe in the source cell reads back as a plain `|`.
+    assert_eq!(filas[0]["evidencia"], "informe | sintético");
+    assert_eq!(filas[1]["estado"], "no cumple");
+    assert_eq!(
+        std::fs::read_to_string(epica_alfa(&dir)).unwrap(),
+        EPICA_CON_RESULTADOS,
+        "leer no toca el archivo:\n{ruta}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resultados_lista_faltan_omite_sin_seccion_y_json() {
+    let dir = gestion_resultados();
+    let gestion = dir.display().to_string();
+    let (rc, texto, error) = relay_en(&["focus", "resultados", &gestion], &dir);
+    assert_eq!(
+        rc, 0,
+        "sin error aunque una épica no tenga sección:\n{texto}{error}"
+    );
+    assert!(
+        texto.contains("epic-alfa"),
+        "nombra la épica con sección:\n{texto}"
+    );
+    assert!(
+        texto.contains("1 de 3 cumple"),
+        "cuenta cuántos cumplen:\n{texto}"
+    );
+    assert!(
+        texto.contains("P2"),
+        "lista P2 entre los que faltan:\n{texto}"
+    );
+    assert!(
+        texto.contains("La segunda condición sintética"),
+        "texto de P2:\n{texto}"
+    );
+    assert!(
+        texto.contains("P3"),
+        "lista P3 entre los que faltan:\n{texto}"
+    );
+    assert!(
+        !texto.contains("epic-beta"),
+        "la épica sin sección se omite:\n{texto}"
+    );
+    // Named epic: same answer, only for that epic, `--json` included.
+    let (rc, texto, _) = relay_en(&["focus", "resultados", &gestion, "epic-alfa"], &dir);
+    assert_eq!(rc, 0);
+    assert!(
+        texto.contains("epic-alfa") && texto.contains("P2"),
+        "épica nombrada:\n{texto}"
+    );
+    let (rc, texto, _) = relay_en(
+        &["focus", "resultados", &gestion, "epic-beta", "--json"],
+        &dir,
+    );
+    assert_eq!(rc, 0, "nombrar una sin sección tampoco es error");
+    assert!(!texto.contains("epic-beta"), "y sigue omitida:\n{texto}");
+    let (rc, texto, error) = relay_en(&["focus", "resultados", &gestion, "--json"], &dir);
+    assert_eq!(rc, 0, "json:\n{texto}{error}");
+    let json: serde_json::Value = serde_json::from_str(&texto).expect("json válido");
+    let epicas = json["epicas"].as_array().expect("lista de épicas");
+    assert_eq!(epicas.len(), 1, "solo la épica con sección:\n{texto}");
+    assert_eq!(epicas[0]["epica"], "epic-alfa");
+    assert_eq!(epicas[0]["cumple"], 1);
+    assert_eq!(epicas[0]["total"], 3);
+    let faltan = epicas[0]["faltan"].as_array().expect("faltan");
+    assert_eq!(faltan.len(), 2, "faltan P2 y P3:\n{texto}");
+    assert_eq!(faltan[0]["id"], "P2");
+    assert_eq!(faltan[1]["id"], "P3");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resultado_cumple_con_evidencia_no_toca_el_resto_y_escapa_pipe() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir);
+    let ruta_txt = ruta.display().to_string();
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "resultado",
+            &ruta_txt,
+            "P2",
+            "cumple",
+            "--evidencia",
+            "medición | semanal aprobada",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "marca P2 cumple:\n{texto}{error}");
+    assert!(
+        texto.contains("P2") && texto.contains("cumple"),
+        "confirma el cambio:\n{texto}"
+    );
+    let esperado = EPICA_CON_RESULTADOS.replace(
+        "| P2 | La segunda condición sintética | no cumple | — |",
+        "| P2 | La segunda condición sintética | cumple | medición \\| semanal aprobada |",
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ruta).unwrap(),
+        esperado,
+        "solo cambia la fila de P2 y el `|` va escapado"
+    );
+    // And the escaped evidence still reads back as one cell.
+    let (rc, texto, _) = relay_en(
+        &["focus", "resultados", &dir.display().to_string(), "--json"],
+        &dir,
+    );
+    assert_eq!(rc, 0);
+    let json: serde_json::Value = serde_json::from_str(&texto).expect("json válido");
+    assert_eq!(
+        json["epicas"][0]["cumple"], 2,
+        "ahora cumplen P1 y P2:\n{texto}"
+    );
+    assert_eq!(
+        json["epicas"][0]["resultados"][1]["evidencia"],
+        "medición | semanal aprobada"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resultado_sin_evidencia_se_rechaza_y_no_cambia() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir);
+    let ruta_txt = ruta.display().to_string();
+    for args in [
+        vec!["focus", "resultado", &ruta_txt, "P2", "cumple"],
+        vec![
+            "focus",
+            "resultado",
+            &ruta_txt,
+            "P2",
+            "cumple",
+            "--evidencia",
+            "  ",
+        ],
+        vec![
+            "focus",
+            "resultado",
+            &ruta_txt,
+            "P2",
+            "cumple",
+            "--evidencia",
+            "—",
+        ],
+    ] {
+        let (rc, texto, error) = relay_en(&args, &dir);
+        assert_ne!(rc, 0, "sin evidencia se rechaza: {args:?}\n{texto}{error}");
+        assert!(
+            texto.contains("evidencia") || error.contains("evidencia"),
+            "el rechazo nombra la evidencia: {args:?}\n{texto}{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&ruta).unwrap(),
+            EPICA_CON_RESULTADOS,
+            "el archivo no cambia al rechazar: {args:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resultado_no_cumple_devuelve_la_fila_con_motivo() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir);
+    let ruta_txt = ruta.display().to_string();
+    // Two bare words (`no` `cumple`) name the same state as one argument.
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "resultado",
+            &ruta_txt,
+            "P1",
+            "no",
+            "cumple",
+            "--evidencia",
+            "se cayó la medición sintética",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "devuelve P1 a no cumple:\n{texto}{error}");
+    let esperado = EPICA_CON_RESULTADOS.replace(
+        "| P1 | La primera condición sintética | cumple | informe \\| sintético |",
+        "| P1 | La primera condición sintética | no cumple | se cayó la medición sintética |",
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ruta).unwrap(),
+        esperado,
+        "solo cambia la fila de P1, con el motivo como evidencia"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_avisa_id_repetido_estado_desconocido_y_cumple_sin_evidencia() {
+    let dir = gestion_resultados();
+    let mala = "# Épica sintética con errores\n\n## Resultados\n\n| Id | Resultado | Estado | Evidencia |\n|---|---|---|---|\n| P1 | Condición uno sintética | cumple | — |\n| P1 | Condición uno repetida | cumple | informe |\n| P9 | Condición nueve sintética | a medias | — |\n";
+    std::fs::write(epica_alfa(&dir), mala).unwrap();
+    let ruta_txt = epica_alfa(&dir).display().to_string();
+    let (rc, texto, error) = relay_en(&["focus", "check", &ruta_txt], &dir);
+    assert_eq!(rc, 0, "check corre:\n{texto}{error}");
+    assert!(texto.contains("FLAG"), "marca banderas:\n{texto}");
+    assert!(
+        texto.contains("P1") && (texto.contains("repeats") || texto.contains("repetido")),
+        "avisa el id repetido:\n{texto}"
+    );
+    assert!(
+        texto.contains("P9") && (texto.contains("unknown") || texto.contains("desconocido")),
+        "avisa el estado desconocido:\n{texto}"
+    );
+    assert!(
+        texto.contains("cumple sin evidencia") || texto.contains("cumple without evidencia"),
+        "avisa el cumple sin evidencia:\n{texto}"
+    );
+    // The well-formed epic raises none of those flags.
+    std::fs::write(epica_alfa(&dir), EPICA_CON_RESULTADOS).unwrap();
+    let (rc, texto, _) = relay_en(&["focus", "check", &ruta_txt], &dir);
+    assert_eq!(rc, 0);
+    assert!(
+        !texto.contains("repeats")
+            && !texto.contains("unknown estado")
+            && !texto.contains("cumple sin evidencia")
+            && !texto.contains("cumple without evidencia"),
+        "la tabla válida no se marca:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn la_referencia_explica_la_seccion_resultados() {
+    let referencia = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/focus-log.md");
+    let texto = std::fs::read_to_string(&referencia).expect("focus-log.md legible");
+    assert!(
+        texto.contains("## Resultados de la épica"),
+        "la sección existe"
+    );
+    assert!(
+        texto.contains("no cumple") && texto.contains("cumple"),
+        "nombra los dos estados"
+    );
+    assert!(
+        texto.contains("relay focus resultados") && texto.contains("relay focus resultado"),
+        "nombra ambos comandos"
+    );
+    assert!(
+        texto.contains("--evidencia"),
+        "la evidencia es obligatoria y se dice"
+    );
+}
+
 #[test]
 fn archivar_no_toma_el_valor_de_epic_como_path() {
     let dir = gestion();
