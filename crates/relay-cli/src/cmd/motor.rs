@@ -89,7 +89,7 @@ pub(crate) const USO: &str =
 /// touch the casa. Any dash flag other than help is a usage error, never a
 /// start (2026-12-15: `motor --help` ran a second motor for 5.5 h).
 #[derive(Debug, PartialEq)]
-enum Destino {
+pub(crate) enum Destino {
     /// The loop: `run`, or no arguments (what launchd runs).
     Correr,
     /// One pass: `tick`.
@@ -104,7 +104,7 @@ enum Destino {
     Uso { codigo: i32, detalle: String },
 }
 
-fn destino(primero: Option<&str>) -> Destino {
+pub(crate) fn destino(primero: Option<&str>) -> Destino {
     match primero {
         Some("tick") => Destino::Paso,
         Some("instalar") | Some("install") => Destino::Instalar,
