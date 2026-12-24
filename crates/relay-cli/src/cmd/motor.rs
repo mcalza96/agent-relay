@@ -1055,8 +1055,47 @@ mod pruebas_marca {
         );
     }
 
-    /// Marking with a stale end must not consume the deadline now on
-    /// disk: the stored different end still fires on its own.
+    /// REINTENTO-A-SU-HORA: the wait fires for a newer end (950) than the
+    /// stored, already-fired one (900): marking 950 resets the stored
+    /// entry to 950 as fired, so the full pass over 950 fires nothing.
+    #[test]
+    fn fin_nuevo_marcado_en_la_espera_no_dispara_en_la_pasada_completa() {
+        use relay_engine_base::plazos::{Accion, Plazo, Plazos};
+        let id = "/g/inbox/.lanzar/reintento.plazo";
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ruta = tmp.path().join("plazos.json");
+        let plazo = |fin_base: f64| Plazo {
+            id: id.to_string(),
+            fin_base,
+            dueno: Some(7),
+        };
+        // Stored state: 900 already fired by a previous full pass.
+        let mut plazos = Plazos::nuevos();
+        plazos.registrar(vec![plazo(900.0)]);
+        assert_eq!(
+            plazos.tick(1_000.0),
+            vec![
+                Accion::Vence(id.to_string()),
+                Accion::Escala(id.to_string())
+            ]
+        );
+        plazos.guardar(&ruta).expect("guardar");
+        // The launcher rewrote the end to 950; the wait fires for 950 and
+        // marks it over the stored 900.
+        let mut espera = Plazos::cargar(&ruta);
+        espera.marcar_vencido(id, 950.0);
+        espera.guardar(&ruta).expect("guardar");
+        // The full pass over 950 must fire nothing.
+        let mut pasada = Plazos::cargar(&ruta);
+        pasada.registrar(vec![plazo(950.0)]);
+        assert!(
+            pasada.tick(1_000.0).is_empty(),
+            "950 ya disparó en la espera"
+        );
+    }
+
+    /// Marking with a stale end (900) must not consume the newer deadline
+    /// now on disk (stored 950): it still fires on its own.
     #[test]
     fn marcar_vencido_con_otro_fin_no_consume_el_plazo() {
         use relay_engine_base::plazos::{Accion, Plazo, Plazos};
@@ -1114,13 +1153,13 @@ mod pruebas_marca {
         .expect("invalido");
         let entrada = |repo: &Path, gestion: &Path| {
             format!(
-                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
                 repo.display(),
                 gestion.display()
             )
         };
         let texto = format!(
-            "{}{}{}{}[[pausado]]\ngestion = \"{}\"\n",
+            "{}{}{}{}[[pausado]]\ngestion = '{}'\n",
             entrada(&repo_a, &gestion_a),
             entrada(&repo_b, &gestion_b),
             entrada(&_repo_c, &_gestion_c),
