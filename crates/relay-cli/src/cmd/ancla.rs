@@ -44,19 +44,17 @@ pub fn recorta(texto: &str, tope: usize) -> String {
         return visibles.join("\n");
     }
     loop {
+        // No kept line fits: never hand back the tail alone, not even a
+        // truncated slice of it. A headless fragment reads as content.
+        if visibles.is_empty() {
+            return String::new();
+        }
         let faltan = lineas.len() - visibles.len();
         let cola = COLA.replace("{n}", &faltan.to_string());
         let mut propuesta = visibles.clone();
         propuesta.push(&cola);
         if propuesta.join("\n").len() <= tope {
             return propuesta.join("\n");
-        }
-        if visibles.is_empty() {
-            let mut fin = tope.min(cola.len());
-            while !cola.is_char_boundary(fin) {
-                fin -= 1;
-            }
-            return cola[..fin].to_string();
         }
         visibles.pop();
     }
@@ -306,11 +304,21 @@ fn salida_ancla_acotada(
     let reserva = separador + costo_pie(ocupado + separador, &pie);
     if ocupado + reserva < limite {
         let disponible = limite - ocupado - reserva;
-        if disponible >= caracteres(ETIQUETA) {
+        // The header plus one whole line must fit, or the block is
+        // omitted: `recorta` alone would otherwise return the tail
+        // without the `[pendientes]` header. Byte lengths, because
+        // `disponible` is spent as a byte budget below.
+        let mut lineas_candidato = candidato.lines();
+        let cabecera = lineas_candidato.next().unwrap_or_default();
+        let minimo = match lineas_candidato.next() {
+            Some(primera) => cabecera.len() + 1 + primera.len(),
+            None => candidato.len(),
+        };
+        if disponible >= minimo {
             // `recorta` caps bytes; bytes are never fewer than characters,
             // so a byte budget of `disponible` also bounds the characters.
             let ajustado = recorta(&candidato, disponible);
-            if !ajustado.trim().is_empty() {
+            if ajustado.starts_with(ETIQUETA) && !ajustado.trim().is_empty() {
                 secciones.push(ajustado);
             }
         }
@@ -694,6 +702,58 @@ mod pruebas {
         assert_eq!(
             etiqueta(&cuerpo),
             format!("[pendientes]\n{}", cuerpo.trim())
+        );
+    }
+
+    #[test]
+    fn recorta_sin_espacio_para_cabecera_y_linea_devuelve_vacio() {
+        // Hueco de 12 a 43 bytes: ni la cabecera mas una linea entera
+        // caben, asi que no hay cola huerfana ni trozo truncado de ella.
+        assert_eq!(recorta("[pendientes] no calculado", 20), "");
+        assert_eq!(recorta("[pendientes] no calculado", 12), "");
+        assert_eq!(recorta("[pendientes]\nPO: nada", 20), "");
+        assert_eq!(recorta("[pendientes]\nPO: nada", 12), "");
+    }
+
+    #[test]
+    fn sin_hueco_para_pendientes_el_bloque_se_omite() {
+        // Deja exactamente 20 de hueco para el bloque: cabe la etiqueta
+        // sola, pero no la cabecera mas una linea entera (25 en el caso
+        // `no calculado`; 21 con cuerpo `PO: nada`).
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let prefijo = format!("<!-- {} -->\n", ruta.display());
+        let limite = TOPE_ANCLA_CHARS - 1;
+        // (hueco, pendientes, el bloque cabe entero?)
+        let casos: [(usize, Option<String>, bool); 5] = [
+            (20, None, false),
+            (12, None, false),
+            (24, None, false),
+            (20, Some("PO: nada".to_string()), false),
+            (12, Some("PO: nada".to_string()), false),
+        ];
+        for (disponible, pendientes, cabe) in casos {
+            let cuerpo = "x".repeat(limite - disponible - 2 - caracteres(&prefijo));
+            let objetivos = vec![(ruta.clone(), cuerpo)];
+            let salida = salida_ancla_acotada(&[], &objetivos, vec![], &[], &[], pendientes);
+            assert_eq!(
+                salida.contains(ETIQUETA),
+                cabe,
+                "hueco {disponible}: bloque presente = {cabe}"
+            );
+            if !cabe {
+                assert!(
+                    !salida.contains("relay pendientes"),
+                    "hueco {disponible}: sin cola huerfana"
+                );
+            }
+            assert!(caracteres(&salida) <= TOPE_ANCLA_CHARS, "cabe en el tope");
+        }
+        // Con 25 justos, `no calculado` entra entero y el bloque sale.
+        let cuerpo = "x".repeat(limite - 25 - 2 - caracteres(&prefijo));
+        let salida = salida_ancla_acotada(&[], &[(ruta, cuerpo)], vec![], &[], &[], None);
+        assert!(
+            salida.contains(NO_CALCULADO),
+            "con el hueco justo el bloque sale entero"
         );
     }
 }

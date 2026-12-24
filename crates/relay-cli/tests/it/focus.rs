@@ -538,8 +538,12 @@ fn la_referencia_dice_que_install_pone_el_hook_y_el_tope() {
         "el hook lo pone relay install"
     );
     assert!(
-        texto.contains("$CLAUDE_PROJECT_DIR"),
-        "el hook corre el ancla sobre el proyecto"
+        texto.contains("${CLAUDE_PROJECT_DIR}"),
+        "el hook corre el ancla sobre el proyecto (forma args sin consola)"
+    );
+    assert!(
+        texto.contains("\"args\"") && texto.contains("compaction"),
+        "la referencia nombra la forma args y el disparo tras compactar"
     );
     assert!(
         texto.contains("9.500") && texto.contains("caracteres"),

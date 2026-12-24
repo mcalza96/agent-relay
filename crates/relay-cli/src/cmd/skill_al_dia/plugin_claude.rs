@@ -2,8 +2,8 @@
 //! (BUZON-RELAY-NATIVO).
 //!
 //! The marketplace entry, `enabledPlugins`, the `SessionStart` hook that
-//! runs `<skill>/bin/relay ancla "$CLAUDE_PROJECT_DIR"` after every
-//! compaction, and `env.AGENT_RELAY_RELAY = ["<skill>/bin/relay"]` are fused into
+//! runs `<skill>/bin/relay ancla` (no-console `command`/`args` form) after
+//! every compaction, and `env.AGENT_RELAY_RELAY = ["<skill>/bin/relay"]` are fused into
 //! `<project>/.claude/settings.local.json`, preserving every other key.
 //! Those values are absolute paths of this machine, so they go to the
 //! per-machine file, which [`ensure`] keeps git-ignored; the shared
@@ -130,18 +130,19 @@ fn native_value(skill: &Path) -> Value {
     Value::String(serde_json::to_string(&argv).unwrap_or_default())
 }
 
-/// The SessionStart command that re-anchors the session after every
-/// compaction (no `matcher`, so it also fires then).
-fn comando_ancla(skill: &Path) -> String {
-    let binario = relay_binary(skill).display().to_string();
-    // A path with spaces must stay one shell token; a plain path keeps the
-    // literal form `… ancla "$CLAUDE_PROJECT_DIR"`.
-    let binario = if binario.chars().any(char::is_whitespace) {
-        format!("\"{binario}\"")
-    } else {
-        binario
-    };
-    format!("{binario} ancla \"$CLAUDE_PROJECT_DIR\"")
+/// The SessionStart ancla hook in Claude Code's no-console form:
+/// `"command": "<ruta del binario>"` plus
+/// `"args": ["ancla", "${CLAUDE_PROJECT_DIR}"]`. A single quoted shell
+/// line loses its backslashes on Windows (the hook runs in Git Bash, so
+/// `C:\x\relay` arrives as `C:xrelay`); separate `command`/`args` invoke
+/// the binary directly. Its group carries no `matcher`, so it also fires
+/// after compaction.
+fn hook_ancla(skill: &Path) -> Value {
+    serde_json::json!({
+        "type": "command",
+        "command": relay_binary(skill).to_string_lossy(),
+        "args": ["ancla", "${CLAUDE_PROJECT_DIR}"],
+    })
 }
 
 /// The binary token of a `… ancla …` hook command, when the command is one.
@@ -162,52 +163,146 @@ fn binario_de_comando_ancla(command: &str) -> Option<String> {
     }
 }
 
-/// Every `command` string inside the `SessionStart` hook groups.
-fn comandos_session_start(settings: &Value) -> Vec<String> {
-    let mut comandos = Vec::new();
+/// The binary of an ancla hook object, in either stored form: the
+/// no-console form (`command` is the bare binary and `args` starts with
+/// `ancla`) or the legacy one-line form parsed by
+/// [`binario_de_comando_ancla`]. Both are recognized so an install written
+/// by an older `relay` is healthy instead of duplicated.
+fn binario_de_hook_ancla(hook: &Value) -> Option<String> {
+    let command = hook.get("command")?.as_str()?;
+    let args = hook.get("args").and_then(Value::as_array);
+    if let Some(args) = args.filter(|a| !a.is_empty()) {
+        return match args.first().and_then(Value::as_str) {
+            Some("ancla") => {
+                let binario = command.trim();
+                let binario = binario
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(binario);
+                Some(binario.to_string())
+            }
+            _ => None,
+        };
+    }
+    binario_de_comando_ancla(command)
+}
+
+/// Whether a SessionStart group's `matcher` also fires after compaction:
+/// no matcher (or an empty one) fires for every source; otherwise the
+/// matcher must name `compact`. A `startup`-only matcher never re-anchors
+/// after compacting, so a hook under it alone does not count as healthy.
+fn matcher_dispara_al_compactar(matcher: Option<&Value>) -> bool {
+    match matcher {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => matcher_texto_dispara_al_compactar(s),
+        Some(Value::Array(a)) => {
+            a.is_empty()
+                || a.iter()
+                    .any(|m| m.as_str().is_some_and(matcher_texto_dispara_al_compactar))
+        }
+        Some(_) => false,
+    }
+}
+
+fn matcher_texto_dispara_al_compactar(matcher: &str) -> bool {
+    let matcher = matcher.trim();
+    matcher.is_empty()
+        || matcher == ".*"
+        || matcher == ".+"
+        || matcher
+            .split(['|', ','])
+            .any(|parte| parte.trim().eq_ignore_ascii_case("compact"))
+}
+
+/// The `matcher` of a group as text, for the `--check` message.
+fn descripcion_matcher(matcher: Option<&Value>) -> String {
+    match matcher {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("|"),
+        Some(otro) => otro.to_string(),
+    }
+}
+
+/// One ancla hook found in a SessionStart group: its binary, whether the
+/// group matcher fires after compaction, and whether the binary is gone.
+#[derive(Debug, Clone)]
+struct EntradaAncla {
+    binario: String,
+    compacta: bool,
+    roto: bool,
+    matcher: String,
+}
+
+fn entradas_en_grupos(grupos: &[Value], project: &Path) -> Vec<EntradaAncla> {
+    let mut entradas = Vec::new();
+    for grupo in grupos {
+        let matcher = grupo.get("matcher");
+        let compacta = matcher_dispara_al_compactar(matcher);
+        let descripcion = descripcion_matcher(matcher);
+        let Some(hooks) = grupo.get("hooks").and_then(Value::as_array) else {
+            continue;
+        };
+        for hook in hooks {
+            if let Some(binario) = binario_de_hook_ancla(hook) {
+                let roto = token_points_at_missing_file(&binario, project);
+                entradas.push(EntradaAncla {
+                    binario,
+                    compacta,
+                    roto,
+                    matcher: descripcion.clone(),
+                });
+            }
+        }
+    }
+    entradas
+}
+
+fn entradas_ancla(settings: &Value, project: &Path) -> Vec<EntradaAncla> {
     let grupos = settings
         .get("hooks")
         .and_then(|hooks| hooks.get("SessionStart"))
         .and_then(Value::as_array);
-    if let Some(grupos) = grupos {
-        for grupo in grupos {
-            if let Some(hooks) = grupo.get("hooks").and_then(Value::as_array) {
-                for hook in hooks {
-                    if let Some(command) = hook.get("command").and_then(Value::as_str) {
-                        comandos.push(command.to_string());
-                    }
-                }
-            }
-        }
-    }
-    comandos
+    grupos
+        .map(|g| entradas_en_grupos(g, project))
+        .unwrap_or_default()
 }
 
 /// What the `SessionStart` ancla hook looks like in one settings value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HookAncla {
-    /// An ancla hook runs and its binary exists.
+    /// An ancla hook runs, its binary exists, and it also fires after
+    /// compaction (no `matcher`, or one that includes `compact`).
     Bien,
     /// No ancla hook at all.
     Falta,
     /// The first ancla hook whose binary does not exist.
     Roto(String),
+    /// Every ancla hook sits under a matcher that never fires after
+    /// compaction; the payload is that matcher.
+    SinCompactar(String),
 }
 
 fn estado_hook_ancla(settings: &Value, project: &Path) -> HookAncla {
-    let binarios: Vec<String> = comandos_session_start(settings)
-        .iter()
-        .filter_map(|c| binario_de_comando_ancla(c))
-        .collect();
-    if binarios.is_empty() {
+    let entradas = entradas_ancla(settings, project);
+    if entradas.is_empty() {
         return HookAncla::Falta;
     }
-    match binarios
-        .iter()
-        .find(|b| token_points_at_missing_file(b, project))
-    {
-        Some(roto) => HookAncla::Roto(roto.clone()),
-        None => HookAncla::Bien,
+    if let Some(roto) = entradas.iter().find(|e| e.roto) {
+        return HookAncla::Roto(roto.binario.clone());
+    }
+    match entradas.iter().find(|e| e.compacta) {
+        Some(_) => HookAncla::Bien,
+        None => HookAncla::SinCompactar(
+            entradas
+                .first()
+                .map(|e| e.matcher.clone())
+                .unwrap_or_default(),
+        ),
     }
 }
 
@@ -222,6 +317,11 @@ fn mensaje_hook(path: &Path, project: &Path, estado: &HookAncla) -> Option<Strin
         )),
         HookAncla::Roto(binario) => Some(format!(
             "el hook SessionStart de ancla apunta a {binario}, que no existe: sin instalar en {} (corre `relay install {}`)",
+            path.display(),
+            project.display()
+        )),
+        HookAncla::SinCompactar(matcher) => Some(format!(
+            "el hook SessionStart de ancla no corre tras compactar (matcher \"{matcher}\"): sin instalar en {} (corre `relay install {}`)",
             path.display(),
             project.display()
         )),
@@ -241,12 +341,15 @@ pub fn hook_roto(project: &Path) -> Option<String> {
     }
 }
 
-/// Point the first broken ancla hook at the native binary, in place.
-/// Returns false when there is nothing broken to rewrite.
+/// Point every broken ancla hook that sits in a group firing after
+/// compaction at the native binary, in place and in the no-console form.
+/// Returns true when something was rewritten. A broken hook under a
+/// matcher that never fires after compaction is not repaired in place:
+/// [`aplicar_hook_ancla`] removes it and appends a fresh group instead.
 fn reparar_hook_roto(
     root: &mut serde_json::Map<String, Value>,
     project: &Path,
-    esperado: &str,
+    skill: &Path,
 ) -> bool {
     let grupos = root
         .get_mut("hooks")
@@ -256,33 +359,80 @@ fn reparar_hook_roto(
     let Some(grupos) = grupos else {
         return false;
     };
+    let mut reparado = false;
     for grupo in grupos {
+        if !matcher_dispara_al_compactar(grupo.get("matcher")) {
+            continue;
+        }
         let hooks = grupo.get_mut("hooks").and_then(Value::as_array_mut);
         let Some(hooks) = hooks else {
             continue;
         };
         for hook in hooks {
-            let comando = hook
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let roto = binario_de_comando_ancla(comando)
+            let roto = binario_de_hook_ancla(hook)
                 .is_some_and(|b| token_points_at_missing_file(&b, project));
             if roto {
                 if let Some(hook) = hook.as_object_mut() {
-                    hook.insert("command".to_string(), Value::String(esperado.to_string()));
+                    hook.insert("type".to_string(), Value::String("command".to_string()));
+                    hook.insert(
+                        "command".to_string(),
+                        Value::String(relay_binary(skill).to_string_lossy().into_owned()),
+                    );
+                    hook.insert(
+                        "args".to_string(),
+                        serde_json::json!(["ancla", "${CLAUDE_PROJECT_DIR}"]),
+                    );
                 }
-                return true;
+                reparado = true;
             }
         }
     }
-    false
+    reparado
 }
 
-/// Fuse the ancla SessionStart hook into `root`: keep a working one, repair
-/// a broken one in place, append a fresh group (without `matcher`, so it
-/// also fires after compaction) when none exists. Every other group and
-/// key survives untouched.
+/// Remove every ancla hook sitting in a group whose matcher never fires
+/// after compaction. Neighbour hooks and that group's matcher survive
+/// untouched; only the old ancla hook comes out.
+fn retirar_hooks_ancla_sin_compactar(root: &mut serde_json::Map<String, Value>) {
+    let grupos = root
+        .get_mut("hooks")
+        .and_then(Value::as_object_mut)
+        .and_then(|hooks| hooks.get_mut("SessionStart"))
+        .and_then(Value::as_array_mut);
+    let Some(grupos) = grupos else {
+        return;
+    };
+    for grupo in grupos {
+        if matcher_dispara_al_compactar(grupo.get("matcher")) {
+            continue;
+        }
+        if let Some(hooks) = grupo.get_mut("hooks").and_then(Value::as_array_mut) {
+            hooks.retain(|hook| binario_de_hook_ancla(hook).is_none());
+        }
+    }
+}
+
+/// Whether `root` already holds a working ancla hook that fires after
+/// compaction, in either stored form.
+fn queda_ancla_sana(root: &serde_json::Map<String, Value>, project: &Path) -> bool {
+    let grupos = root
+        .get("hooks")
+        .and_then(|hooks| hooks.get("SessionStart"))
+        .and_then(Value::as_array);
+    grupos.is_some_and(|g| {
+        entradas_en_grupos(g, project)
+            .iter()
+            .any(|e| e.compacta && !e.roto)
+    })
+}
+
+/// Fuse the ancla SessionStart hook into `root`: keep a working one that
+/// fires after compaction (either stored form), repair a broken one in
+/// place when its group fires after compaction, take a hook under a
+/// matcher that never fires there out of its group (neighbours and their
+/// matcher untouched) and append a fresh group without `matcher` when no
+/// healthy compact-firing hook remains. Every other group and key
+/// survives untouched.
 fn aplicar_hook_ancla(
     root: &mut serde_json::Map<String, Value>,
     project: &Path,
@@ -292,8 +442,9 @@ fn aplicar_hook_ancla(
     if matches!(actual, HookAncla::Bien) {
         return;
     }
-    let esperado = comando_ancla(skill);
-    if matches!(actual, HookAncla::Roto(_)) && reparar_hook_roto(root, project, &esperado) {
+    reparar_hook_roto(root, project, skill);
+    retirar_hooks_ancla_sin_compactar(root);
+    if queda_ancla_sana(root, project) {
         return;
     }
     let hooks = root
@@ -311,7 +462,7 @@ fn aplicar_hook_ancla(
         }
         if let Some(grupos) = grupos.as_array_mut() {
             grupos.push(serde_json::json!({
-                "hooks": [{"type": "command", "command": esperado}],
+                "hooks": [hook_ancla(skill)],
             }));
         }
     }
@@ -755,9 +906,18 @@ mod pruebas {
             "the unrelated SessionStart group survives"
         );
         assert_eq!(
-            after["hooks"]["SessionStart"][1]["hooks"][0]["command"],
-            comando_ancla(&skill),
-            "the ancla hook is appended without a matcher"
+            Path::new(
+                after["hooks"]["SessionStart"][1]["hooks"][0]["command"]
+                    .as_str()
+                    .expect("command")
+            ),
+            relay_binary(&skill).as_path(),
+            "no-console form: command is the bare binary"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][1]["hooks"][0]["args"],
+            serde_json::json!(["ancla", "${CLAUDE_PROJECT_DIR}"]),
+            "no-console form: args carry ancla and the project dir"
         );
         assert!(
             after["hooks"]["SessionStart"][1].get("matcher").is_none(),
@@ -806,8 +966,8 @@ mod pruebas {
             "an empty SessionStart gains only the ancla group"
         );
         assert_eq!(
-            after["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-            comando_ancla(&skill)
+            after["hooks"]["SessionStart"][0]["hooks"][0],
+            hook_ancla(&skill)
         );
     }
 
@@ -852,16 +1012,33 @@ mod pruebas {
     }
 
     #[test]
-    fn un_binario_con_espacios_se_cita_y_se_reconoce() {
+    fn un_binario_con_espacios_se_guarda_sin_consola_y_se_reconoce() {
         let base = tempfile::tempdir().unwrap();
         let skill = base.path().join("con espacio").join("skill");
         std::fs::create_dir_all(skill.join("bin")).unwrap();
         std::fs::write(relay_binary(&skill), "").unwrap();
-        let comando = comando_ancla(&skill);
         let binario = relay_binary(&skill).display().to_string();
-        assert!(comando.starts_with(&format!("\"{binario}\"")), "{comando}");
+        // No-console form: the bare path (spaces included) is the JSON
+        // string itself; no shell quoting is needed or wanted.
+        let hook = hook_ancla(&skill);
+        assert_eq!(hook["command"].as_str(), Some(binario.as_str()));
         assert_eq!(
-            binario_de_comando_ancla(&comando).as_deref(),
+            hook["args"],
+            serde_json::json!(["ancla", "${CLAUDE_PROJECT_DIR}"])
+        );
+        assert_eq!(
+            binario_de_hook_ancla(&hook).as_deref(),
+            Some(binario.as_str())
+        );
+        // The legacy one-line form, quoted path included, still parses.
+        let legacy = format!("\"{binario}\" ancla \"$CLAUDE_PROJECT_DIR\"");
+        assert_eq!(
+            binario_de_comando_ancla(&legacy).as_deref(),
+            Some(binario.as_str())
+        );
+        let hook_legacy = serde_json::json!({"type": "command", "command": legacy});
+        assert_eq!(
+            binario_de_hook_ancla(&hook_legacy).as_deref(),
             Some(binario.as_str())
         );
     }
@@ -891,14 +1068,32 @@ mod pruebas {
         assert_eq!(hook_roto(&project).as_deref(), Some(roto.as_str()));
         ensure(&project, &skill).unwrap();
         let after = read_settings(&project);
+        // The broken hook sat under matcher "startup", which never fires
+        // after compaction: it comes out of that group (matcher and the
+        // sibling hook untouched) and a fresh no-matcher group is added.
         assert_eq!(
-            after["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-            comando_ancla(&skill),
-            "the broken ancla hook is repaired in place"
+            after["hooks"]["SessionStart"][0]["matcher"], "startup",
+            "the neighbour group's matcher survives"
         );
         assert_eq!(
-            after["hooks"]["SessionStart"][0]["hooks"][1]["command"], "otro",
+            after["hooks"]["SessionStart"][0]["hooks"]
+                .as_array()
+                .map(Vec::len),
+            Some(1),
+            "only the old ancla hook left the startup group: {after}"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["hooks"][0]["command"], "otro",
             "the sibling hook survives"
+        );
+        assert!(
+            after["hooks"]["SessionStart"][1].get("matcher").is_none(),
+            "the fresh group has no matcher: it fires after compaction"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][1]["hooks"][0],
+            hook_ancla(&skill),
+            "the fresh hook uses the no-console form"
         );
         assert_eq!(estado(&project, &skill), None);
         let again = ensure(&project, &skill).unwrap();
@@ -917,6 +1112,109 @@ mod pruebas {
             hook_roto(&project),
             None,
             "a missing hook is not the broken case"
+        );
+    }
+
+    #[test]
+    fn un_hook_solo_startup_sano_no_cuenta_y_ensure_lo_mueve_sin_tocar_vecinos() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_binary(base.path());
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").unwrap();
+        let project = base.path().join("proyecto");
+        let binario = relay_binary(&skill);
+        // Healthy binary, but under matcher "startup" alone it never
+        // fires after compaction: not installed for our purposes.
+        write_settings(
+            &project,
+            &serde_json::json!({
+                "hooks": {"SessionStart": [{"matcher": "startup", "hooks": [
+                    {"type": "command", "command": format!("{} ancla \"$CLAUDE_PROJECT_DIR\"", binario.display())},
+                    {"type": "command", "command": "otro"},
+                ]}]},
+            }),
+        );
+        let problema = estado(&project, &skill).expect("startup-only is a problem");
+        assert!(
+            problema.contains("compactar") && problema.contains("startup"),
+            "{problema}"
+        );
+        ensure(&project, &skill).unwrap();
+        let after = read_settings(&project);
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["matcher"], "startup",
+            "the neighbour group keeps its matcher"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["hooks"],
+            serde_json::json!([{"type": "command", "command": "otro"}]),
+            "only the old ancla hook left; the neighbour stays: {after}"
+        );
+        assert!(
+            after["hooks"]["SessionStart"][1].get("matcher").is_none(),
+            "the fresh group fires after compaction too"
+        );
+        assert_eq!(estado(&project, &skill), None);
+        let again = ensure(&project, &skill).unwrap();
+        assert!(!again.changed, "a second pass does not duplicate the hook");
+    }
+
+    #[test]
+    fn legacy_y_nueva_forma_sanos_se_reconocen_cuando_disparan_al_compactar() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_binary(base.path());
+        let project = base.path().join("proyecto");
+        let binario = relay_binary(&skill).display().to_string();
+        let legacy = format!("{binario} ancla \"$CLAUDE_PROJECT_DIR\"");
+        let sano = |settings: &Value| estado_hook_ancla(settings, &project);
+        // Legacy one-line form, no matcher.
+        assert_eq!(
+            sano(&serde_json::json!({"hooks": {"SessionStart": [
+                {"hooks": [{"type": "command", "command": legacy}]},
+            ]}})),
+            HookAncla::Bien
+        );
+        // Legacy form under matcher "compact", and "startup|compact".
+        for matcher in ["compact", "startup|compact"] {
+            assert_eq!(
+                sano(&serde_json::json!({"hooks": {"SessionStart": [
+                    {"matcher": matcher, "hooks": [{"type": "command", "command": legacy}]},
+                ]}})),
+                HookAncla::Bien,
+                "matcher {matcher} fires after compaction"
+            );
+        }
+        // No-console form, no matcher.
+        assert_eq!(
+            sano(&serde_json::json!({"hooks": {"SessionStart": [
+                {"hooks": [hook_ancla(&skill)]},
+            ]}})),
+            HookAncla::Bien
+        );
+        // Legacy form under "startup" alone: present but never compacts.
+        assert_eq!(
+            sano(&serde_json::json!({"hooks": {"SessionStart": [
+                {"matcher": "startup", "hooks": [{"type": "command", "command": legacy}]},
+            ]}})),
+            HookAncla::SinCompactar("startup".to_string())
+        );
+        // Ensure does not duplicate a healthy legacy hook.
+        write_settings(
+            &project,
+            &serde_json::json!({"hooks": {"SessionStart": [
+                {"hooks": [{"type": "command", "command": legacy}]},
+            ]}}),
+        );
+        ensure(&project, &skill).unwrap();
+        let after = read_settings(&project);
+        assert_eq!(
+            after["hooks"]["SessionStart"].as_array().map(Vec::len),
+            Some(1),
+            "the legacy hook is kept, not duplicated: {after}"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["hooks"][0]["command"], legacy,
+            "the legacy hook object is untouched"
         );
     }
 

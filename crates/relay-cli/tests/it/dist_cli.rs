@@ -302,12 +302,13 @@ fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
         !repo.join(".claude/settings.json").exists(),
         "el archivo compartido no se toca"
     );
-    // El mismo install deja el hook SessionStart de ancla, sin matcher.
+    // El mismo install deja el hook SessionStart de ancla, sin matcher y
+    // en la forma sin consola: command es el binario pelado y args lleva
+    // `ancla` y `${CLAUDE_PROJECT_DIR}` por separado.
     let skill_canon = relay_core::fs::canonical(&skill).expect("canonical");
-    let esperado = format!(
-        "{} ancla \"$CLAUDE_PROJECT_DIR\"",
-        relay_core::fs::ruta_programa_instalado(&skill_canon).display()
-    );
+    let esperado = relay_core::fs::ruta_programa_instalado(&skill_canon)
+        .display()
+        .to_string();
     let grupos = local["hooks"]["SessionStart"]
         .as_array()
         .expect("SessionStart");
@@ -317,6 +318,11 @@ fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
         "sin matcher, corre tras compactar"
     );
     assert_eq!(grupos[0]["hooks"][0]["command"], esperado);
+    assert_eq!(
+        grupos[0]["hooks"][0]["args"],
+        serde_json::json!(["ancla", "${CLAUDE_PROJECT_DIR}"]),
+        "args por separado: sin linea de consola que pierda las barras en Windows"
+    );
     // Correrlo dos veces no lo duplica.
     let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia], &env);
     assert_eq!(code, 0, "{out}{err}");
@@ -437,6 +443,94 @@ fn install_check_reporta_el_hook_de_ancla_ausente_y_el_roto() {
         out.contains("no existe") && out.contains(bogus.display().to_string().as_str()),
         "el check nombra el binario que no existe: {out}"
     );
+
+    // Con matcher "startup" solo, el hook no corre tras compactar:
+    // --check lo dice y sale 1, aunque el binario exista.
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    let skill_canon = relay_core::fs::canonical(&skill).expect("canonical");
+    let binario_canon = relay_core::fs::ruta_programa_instalado(&skill_canon)
+        .display()
+        .to_string();
+    let mut local = lee(&settings);
+    local["hooks"]["SessionStart"] = serde_json::json!([{"matcher": "startup", "hooks": [
+        {"type": "command", "command": format!("{} ancla \"$CLAUDE_PROJECT_DIR\"", binario_canon)},
+        {"type": "command", "command": "otro"},
+    ]}]);
+    escribe(&settings, &local);
+    let (code, out, err) = relay(
+        &["install", &arg, "--adapters-dir", &vacia_arg, "--check"],
+        &env,
+    );
+    assert_eq!(
+        code, 1,
+        "con matcher startup solo, --check sale 1: {out}{err}"
+    );
+    assert!(
+        out.contains("compactar") && out.contains("startup"),
+        "el check nombra el matcher que no compacta: {out}"
+    );
+    // Install retira solo el hook de ancla viejo de ese grupo: el vecino
+    // y su matcher quedan intactos, y agrega el grupo sin matcher.
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    let local = lee(&settings);
+    let grupos = local["hooks"]["SessionStart"].as_array().expect("grupos");
+    assert_eq!(
+        grupos.len(),
+        2,
+        "el grupo startup y el nuevo sin matcher: {local}"
+    );
+    assert_eq!(
+        grupos[0]["matcher"], "startup",
+        "el matcher vecino queda intacto"
+    );
+    assert_eq!(
+        grupos[0]["hooks"],
+        serde_json::json!([{"type": "command", "command": "otro"}]),
+        "solo salio el hook de ancla viejo: {local}"
+    );
+    assert!(
+        grupos[1].get("matcher").is_none(),
+        "sin matcher, corre tras compactar"
+    );
+    assert_eq!(grupos[1]["hooks"][0]["command"], binario_canon);
+    assert_eq!(
+        grupos[1]["hooks"][0]["args"],
+        serde_json::json!(["ancla", "${CLAUDE_PROJECT_DIR}"])
+    );
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(
+        lee(&settings)["hooks"]["SessionStart"]
+            .as_array()
+            .expect("grupos")
+            .len(),
+        2,
+        "el segundo install no duplica el hook"
+    );
+    // La forma antigua de una linea, sana y sin matcher, pasa el check.
+    let mut local = lee(&settings);
+    local["hooks"]["SessionStart"] = serde_json::json!([{"hooks": [
+        {"type": "command", "command": format!("{} ancla \"$CLAUDE_PROJECT_DIR\"", binario_canon)},
+    ]}]);
+    escribe(&settings, &local);
+    let (code, out, err) = relay(
+        &["install", &arg, "--adapters-dir", &vacia_arg, "--check"],
+        &env,
+    );
+    assert_eq!(code, 0, "la forma antigua sana pasa el check: {out}{err}");
+    // Y la forma nueva, sana y sin matcher, tambien.
+    let mut local = lee(&settings);
+    local["hooks"]["SessionStart"] = serde_json::json!([{"hooks": [
+        {"type": "command", "command": binario_canon, "args": ["ancla", "${CLAUDE_PROJECT_DIR}"]},
+    ]}]);
+    escribe(&settings, &local);
+    let (code, out, err) = relay(
+        &["install", &arg, "--adapters-dir", &vacia_arg, "--check"],
+        &env,
+    );
+    assert_eq!(code, 0, "la forma nueva sana pasa el check: {out}{err}");
 
     // Y si se borra el binario al que apunta, el check tambien lo nota.
     let (code, out, err) = instala(&env);

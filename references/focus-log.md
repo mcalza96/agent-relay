@@ -151,11 +151,19 @@ objective. Where the runtime can inject text into the context, let it:
 
 - **Claude Code:** `relay ancla` on `SessionStart`, without `matcher`, so it also fires after
   every compaction. The hook is installed by `relay install <proyecto>`, which writes it in
-  `.claude/settings.local.json` (the per-machine file, untouched shared settings) as
-  `<skill>/bin/relay ancla "$CLAUDE_PROJECT_DIR"`, next to the `buzon-relay` plugin keys and
-  without duplicating it on a second run or touching other hooks or keys. `relay install
-  <proyecto> --check` says when the hook is missing or points at a binary that no longer
-  exists, and exits `1`, the same code it uses when the plugin is missing.
+  `.claude/settings.local.json` (the per-machine file, untouched shared settings) in the
+  no-console form Claude Code documents: `"command": "<skill>/bin/relay"` plus
+  `"args": ["ancla", "${CLAUDE_PROJECT_DIR}"]`, next to the `buzon-relay` plugin keys and
+  without duplicating it on a second run or touching other hooks or keys. (A single quoted
+  shell line would lose its backslashes on Windows, where the hook runs in Git Bash.) The
+  older one-line form `<skill>/bin/relay ancla "$CLAUDE_PROJECT_DIR"` is still recognized as
+  installed, in both install and check, so existing setups are not duplicated. A hook under
+  a `startup`-only `matcher` does not count as installed, because it never fires after
+  compaction: install takes that hook out of its group (neighbours and their matcher
+  untouched) and writes the fresh no-matcher group instead. `relay install
+  <proyecto> --check` says when the hook is missing, points at a binary that no longer
+  exists, or sits under a matcher that never fires after compaction, and exits `1`, the
+  same code it uses when the plugin is missing.
   `relay ancla` is the ONLY entry that formats and prints an anchor: warnings first, then
   the project objective, the epic objective when `--epic` names it, and the directives in
   force newest first, one per line as `- D-51 (ámbito): texto` without the table columns
