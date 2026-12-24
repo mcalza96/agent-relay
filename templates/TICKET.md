@@ -1,13 +1,13 @@
 # <ID> · <Title: what works when this closes>
 
-Epic <NAME> · Lane **<LANE>** · Agent: **<agent>** · Depends on: <ID> closed ✓ · Decided by: <human, date>
+Epic <NAME> · Agent: **<agent>** · Depends on: <ID> closed ✓ · Decided by: <human, date>
 
 ## Why
 
 Two to five lines. Give the measured problem, with a pointer to the report that measured it.
 Say which files the dev must read first, and which ones it must **not** read (hidden sets).
 
-## Scope (lane <LANE>)
+## Scope
 
 - `path/to/file.py`: only `<function>`, around lines ~120–180.
 - `path/to/test_file.py`: only the class `<TestX>`.
@@ -43,7 +43,7 @@ Say which files the dev must read first, and which ones it must **not** read (hi
   diffs or listings. Times come from `date`. See `references/evidence.md` of the skill.
 - Gates: if a test shows that another gate needs to change, **STOP** and report.
 - Speed: run each suite once to a file, then filter that file.
-- Forbidden: commits, overrides, model or settings changes, publishing, and the lanes of others.
+- Forbidden: commits, overrides, model or settings changes, publishing.
 
 ## Report
 

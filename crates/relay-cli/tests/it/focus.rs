@@ -551,6 +551,133 @@ fn la_referencia_dice_que_install_pone_el_hook_y_el_tope() {
     );
 }
 
+/// Repo file by path relative to the workspace root (guides and templates).
+fn leer_repo(rel: &str) -> String {
+    let ruta = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    std::fs::read_to_string(&ruta).unwrap_or_else(|e| panic!("{rel} legible: {e}"))
+}
+
+#[test]
+fn check_usa_la_fecha_del_nombre_sin_cabecera() {
+    let dir = gestion();
+    // The newest directive in force is dated 2026-12-21.
+    std::fs::write(
+        dir.join("focus").join("PROJECT.md"),
+        PROJECT.replace("2026-12-09", "2026-12-21"),
+    )
+    .unwrap();
+    let decisiones = dir.join("decisiones");
+    std::fs::create_dir_all(&decisiones).unwrap();
+    let vigente = "estado: vigente\n";
+    for (nombre, texto) in [
+        ("bravo-2026-11-21.md", vigente),
+        ("zulu-2026-12-24.md", vigente),
+        ("sindate.md", vigente),
+        ("2026-12-24-tango.md", vigente),
+        ("2026-11-21-uva.md", vigente),
+        ("lima-2026-12-25.md", "estado: vigente\nfecha: pronto\n"),
+        ("mike-2026-12-24.md", "estado: vigente\nfecha: 2026-11-01\n"),
+        ("viejo-2026-12-24.md", "estado: cumplida\n"),
+        ("nube-2026-13-40.md", vigente),
+    ] {
+        std::fs::write(decisiones.join(nombre), texto).unwrap();
+    }
+    let (rc, texto, _) = relay(&["focus", "check"], &dir);
+    assert_eq!(rc, 0, "check siempre sale 0 aunque marque:\n{texto}");
+    for esperada in [
+        "zulu-2026-12-24.md (2026-12-24) sin fila que lo cite",
+        "2026-12-24-tango.md (2026-12-24) sin fila que lo cite",
+        "lima-2026-12-25.md (2026-12-25) sin fila que lo cite",
+    ] {
+        assert!(texto.contains(esperada), "marca {esperada}:\n{texto}");
+    }
+    for nombre in [
+        "bravo-2026-11-21",
+        "sindate",
+        "2026-11-21-uva",
+        "mike-2026-12-24",
+        "viejo-2026-12-24",
+        "nube-2026-13-40",
+    ] {
+        assert!(
+            !texto.contains(&format!("FLAG {nombre}")),
+            "no marca {nombre}:\n{texto}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn la_guia_no_presenta_lanes_como_areas_de_archivos() {
+    let modo = leer_repo("references/file-mode.md");
+    assert!(
+        modo.contains(
+            "tickets pueden tocar el mismo archivo y la cola de merge resuelve el choque"
+        ),
+        "file-mode dice qué resuelve el choque"
+    );
+    for (rel, prohibida) in [
+        ("references/file-mode.md", "A lane is a set of files"),
+        ("references/file-mode.md", "Declare the lanes"),
+        ("references/prompts.md", "lanes the agent must not touch"),
+        ("references/inbox.md", "files of another lane"),
+        ("templates/TICKET.md", "<LANE>"),
+        ("templates/PROMPT.md", "<LANE>"),
+        ("templates/PROMPT.md", "outside lane"),
+        ("templates/REVIEW.md", "outside the lane"),
+        ("templates/FOCUS.md", "a lane"),
+    ] {
+        let texto = leer_repo(rel);
+        assert!(
+            !texto.contains(prohibida),
+            "{rel} ya no presenta lanes como áreas: sigue {prohibida:?}"
+        );
+    }
+}
+
+#[test]
+fn la_columna_lane_es_el_buzon_responsable() {
+    let modo = leer_repo("references/file-mode.md");
+    assert!(
+        modo.contains("`Lane` column holds the mailbox responsible for the row"),
+        "file-mode documenta la columna Lane como el buzón responsable"
+    );
+    let plantilla = leer_repo("templates/STATUS.md");
+    assert!(
+        plantilla.contains("| Ticket | Lane |"),
+        "la plantilla conserva el nombre de la columna"
+    );
+    assert!(
+        plantilla.contains("holds the mailbox"),
+        "la plantilla documenta Lane como el buzón responsable"
+    );
+}
+
+#[test]
+fn la_referencia_dice_lo_que_focus_check_hace() {
+    let texto = leer_repo("references/focus-log.md");
+    assert!(
+        texto.contains("still exits `0`"),
+        "focus check sale con 0 aunque marque"
+    );
+    assert!(
+        texto.contains("never carries the verdict"),
+        "el veredicto va en las líneas FLAG, no en el código de salida"
+    );
+    assert!(
+        texto.contains("sin fila que lo cite"),
+        "nombra el FLAG de decisiones sin fila"
+    );
+    for prohibida in ["retorna `1`", "en `--stale-days`", "has gone quiet"] {
+        assert!(
+            !texto.contains(prohibida),
+            "focus-log ya no dice {prohibida:?}"
+        );
+    }
+}
+
 #[test]
 fn archivar_no_toma_el_valor_de_epic_como_path() {
     let dir = gestion();

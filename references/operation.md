@@ -188,7 +188,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | Ceremony | What happens | When |
 |---|---|---|
 | Refinement | Split tickets into parts with `STOP` points where the human must decide | Before starting |
-| Planning | Tickets, with lanes (`references/file-mode.md`) and dependencies | Start of a phase |
+| Planning | Tickets and dependencies (`references/file-mode.md`) | Start of a phase |
 | Plan attack | Four blind attackers (figures, feasibility, logic and gates, scope) attack the plan; the supervisor re-verifies each finding, writes v2, and runs a second round if the design changed (`references/plan-attack.md`) | After planning, before any card is assigned, **only for complex work** |
 | Daily | Board plus the dev's heartbeat or session log, `relay inbox check`, and `relay recursos barrer <inbox> --dry-run` | When reporting to the human |
 | Review | Supervisor verification and verdict | Each report |
@@ -220,7 +220,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 
 | Path | What it holds |
 |---|---|
-| `references/file-mode.md` | `STATUS.md`, tickets, lanes, claims |
+| `references/file-mode.md` | `STATUS.md`, tickets, claims |
 | `references/evidence.md` | Report format and the supervisor's verification procedure |
 | `references/gates.md` | Changing gates without overfitting, hidden sets, evaluators |
 | `references/commands.md` | Lista generada de todos los comandos de `relay`, con su grupo (uso diario e internos) |

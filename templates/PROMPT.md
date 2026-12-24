@@ -14,7 +14,7 @@ of what you touched. Only a design or scope decision is a STOP — a file is not
 Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.
 
 **Read first, in this order:**
-1. `<path>/EPIC.md`: lanes, suite commands, and the rules that never break.
+1. `<path>/EPIC.md`: suite commands, and the rules that never break.
 2. `<path>/PROMPT-AGENT.md`: the evidence, speed, and gate rules. They are mandatory.
 3. The ticket.
 
@@ -24,7 +24,7 @@ Un test nuevo debe fallar en main con una aserción sobre el resultado esperado,
 that run in the container use `<exec prefix>`.
 
 **Forbidden:**
-- touching files outside lane `<LANE>`;
+- touching files outside the ticket's scope;
 - mutating stashes (shared across worktrees) or writing application code in the principal checkout;
 - overrides;
 - capturas, previews con sesión, cookies firmadas o cuentas de prueba: lo que necesite login va en

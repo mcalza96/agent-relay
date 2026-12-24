@@ -1,8 +1,8 @@
 //! `relay ancla [<proyecto>]`: session-start anchor.
 //!
-//! Anchor composed by `relay-board::ancla`; pending block reuses `relay
-//! pendientes` child (same binary). Failed child degrades to
-//! `[pendientes] no calculado`.
+//! Anchor composed here ([`ancla_completa`], the one function behind `relay ancla`
+//! and the wake paths); pending block reuses `relay pendientes` child
+//! (same binary). Failed child degrades to `[pendientes] no calculado`.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,6 @@ use super::focus::{aviso_lineas, epica_de, epica_nombrada, gestion_del_foco};
 /// characters, so the anchor must never reach that.
 pub const TOPE_ANCLA_CHARS: usize = 9_500;
 const SEPARADOR: &str = "\n\n";
-pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
 pub const ETIQUETA: &str = "[pendientes]";
 pub const NO_CALCULADO: &str = "[pendientes] no calculado";
 pub const COLA: &str = "… y {n} más: `relay pendientes`";
@@ -386,16 +385,6 @@ fn banderas(
     flags
 }
 
-/// Pending block via `relay pendientes` child.
-pub(crate) fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> String {
-    let raiz = raiz_pendientes(ent, proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
-    let cuerpo = hijo_pendientes(&raiz, buzon);
-    match cuerpo {
-        None => NO_CALCULADO.to_string(),
-        Some(texto) => recorta(&format!("{ETIQUETA}\n{}", texto.trim()), TOPE_BLOQUE_BYTES),
-    }
-}
-
 /// Pending block via `relay pendientes` child. Same binary ([`exe_real`]:
 /// canonical path, so a symlinked `relay` spawns the real one). Failed
 /// child degrades to `NO_CALCULADO`.
@@ -463,17 +452,33 @@ pub fn run(args: &[String]) -> i32 {
     let raiz = relay_core::fs::canonical(&raiz).unwrap_or(raiz);
     let sistema = Sistema;
     let buzon = sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
-    let buzon = buzon.trim();
-    let foco = match focus_dir(&sistema, &raiz) {
-        Ok(foco) => foco,
+    let buzon = buzon.trim().to_string();
+    match ancla_completa(&sistema, &raiz, &buzon, epica_arg.as_deref()) {
+        Ok(salida) => {
+            println!("{salida}");
+            0
+        }
         Err(e) => {
             eprintln!("relay ancla: {e}");
-            return 1;
+            1
         }
-    };
-    let epica = match epica_arg {
-        Some(nombre) => Some(epica_nombrada(&gestion_del_foco(&foco), &nombre)),
-        None => epica_de(&raiz),
+    }
+}
+
+/// The whole anchor text for `raiz` and mailbox `buzon`: the one composition
+/// behind `relay ancla` and every wake path, so a waking session gets the
+/// very same focus text the command prints. `epica` names an epic under the
+/// gestion; without it the epic of `raiz` itself applies when there is one.
+pub(crate) fn ancla_completa(
+    ent: &dyn Entorno,
+    raiz: &Path,
+    buzon: &str,
+    epica: Option<&str>,
+) -> Result<String, relay_board::ancla::Error> {
+    let foco = focus_dir(ent, raiz)?;
+    let epica = match epica {
+        Some(nombre) => Some(epica_nombrada(&gestion_del_foco(&foco), nombre)),
+        None => epica_de(raiz),
     };
     let mut avisos: Vec<String> = Vec::new();
     if let Some(aviso) = aviso_lineas(&foco) {
@@ -522,26 +527,22 @@ pub fn run(args: &[String]) -> i32 {
     // The supervisor is the PO: without a mailbox in the environment, its
     // commitments are still the ones to show.
     let titular = if buzon.is_empty() {
-        buzon_po(&raiz).unwrap_or_default()
+        buzon_po(raiz).unwrap_or_default()
     } else {
         buzon.to_string()
     };
-    let comprometidos = compromisos(&sistema, &raiz, &titular);
-    let raiz_pendientes = raiz_pendientes(&sistema, &raiz).unwrap_or_else(|_| raiz.clone());
+    let comprometidos = compromisos(ent, raiz, &titular);
+    let raiz_pendientes = raiz_pendientes(ent, raiz).unwrap_or_else(|_| raiz.to_path_buf());
     let pendientes = hijo_pendientes(&raiz_pendientes, buzon);
-    let banderas = banderas(&sistema, &raiz, epica.as_deref());
-    println!(
-        "{}",
-        salida_ancla_acotada(
-            &avisos,
-            &objetivos,
-            filas,
-            &banderas,
-            &comprometidos,
-            pendientes
-        )
-    );
-    0
+    let banderas = banderas(ent, raiz, epica.as_deref());
+    Ok(salida_ancla_acotada(
+        &avisos,
+        &objetivos,
+        filas,
+        &banderas,
+        &comprometidos,
+        pendientes,
+    ))
 }
 
 #[cfg(test)]
@@ -549,7 +550,7 @@ mod pruebas {
     use super::*;
 
     fn etiqueta(cuerpo: &str) -> String {
-        recorta(&format!("{ETIQUETA}\n{}", cuerpo.trim()), TOPE_BLOQUE_BYTES)
+        recorta(&format!("{ETIQUETA}\n{}", cuerpo.trim()), 2 * 1024)
     }
 
     #[test]
@@ -561,7 +562,7 @@ mod pruebas {
     fn bloque_largo_recorta_por_bytes_con_cola() {
         let cuerpo = "línea con tildes áéíóú\n".repeat(100);
         let salida = etiqueta(&cuerpo);
-        assert!(salida.len() <= TOPE_BLOQUE_BYTES, "cabe en 2 KB");
+        assert!(salida.len() <= 2 * 1024, "cabe en 2 KB");
         assert!(
             salida.ends_with("`relay pendientes`"),
             "la cola nombra el comando"
@@ -697,7 +698,7 @@ mod pruebas {
         let cuerpo = format!(
             "{}\n{}",
             "x".repeat(100),
-            "y".repeat(TOPE_BLOQUE_BYTES - "[pendientes]\n".len() - 100 - 1)
+            "y".repeat(2 * 1024 - "[pendientes]\n".len() - 100 - 1)
         );
         assert_eq!(
             etiqueta(&cuerpo),

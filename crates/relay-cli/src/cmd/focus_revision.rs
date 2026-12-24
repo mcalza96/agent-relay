@@ -163,20 +163,26 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
                     if estado.trim() != "vigente" {
                         continue;
                     }
-                    let mut fecha = decision_header(&texto, "fecha")
-                        .unwrap_or_default()
-                        .get(..10)
-                        .unwrap_or("")
-                        .to_string();
                     let tallo = ruta_dec
                         .file_stem()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    if fecha.is_empty() || !fecha.chars().all(|c| c.is_ascii_digit() || c == '-') {
-                        // Fallback to a date in the stem, like Python.
-                        fecha = tallo.clone();
-                    }
-                    if fecha.is_empty() || fecha <= ultima {
+                    // A valid `fecha:` header wins; without one, the
+                    // YYYY-MM-DD the file name carries at its start or its
+                    // end. No date anywhere: never flagged as new.
+                    let cabecera = decision_header(&texto, "fecha")
+                        .unwrap_or_default()
+                        .get(..10)
+                        .unwrap_or("")
+                        .to_string();
+                    let fecha = if fecha_valida(&cabecera) {
+                        cabecera
+                    } else if let Some(en_nombre) = fecha_del_nombre(&tallo) {
+                        en_nombre
+                    } else {
+                        continue;
+                    };
+                    if fecha <= ultima {
                         continue;
                     }
                     if citado.contains(&tallo) {
@@ -216,6 +222,58 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
         println!("{f}");
     }
     0
+}
+
+/// Whether `texto` is a real `AAAA-MM-DD` date (zero-padded, month and
+/// day in range, leap years honored).
+fn fecha_valida(texto: &str) -> bool {
+    let b = texto.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b
+        .iter()
+        .enumerate()
+        .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    {
+        return false;
+    }
+    let anio: u32 = texto[..4].parse().unwrap_or(0);
+    let mes: u32 = texto[5..7].parse().unwrap_or(0);
+    let dia: u32 = texto[8..10].parse().unwrap_or(0);
+    let dias_en_mes = match mes {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if anio.is_multiple_of(4) && (!anio.is_multiple_of(100) || anio.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        _ => return false,
+    };
+    dia >= 1 && dia <= dias_en_mes
+}
+
+/// The `AAAA-MM-DD` a file stem carries at its very start or its very end,
+/// or `None` when neither edge holds a valid date. A digit glued to the
+/// candidate (`20261-01-01`) disqualifies it: it is part of a longer number.
+fn fecha_del_nombre(tallo: &str) -> Option<String> {
+    let inicial = tallo.get(..10).filter(|c| {
+        fecha_valida(c)
+            && tallo
+                .get(10..)
+                .is_none_or(|resto| !resto.starts_with(|ch: char| ch.is_ascii_digit()))
+    });
+    if let Some(fecha) = inicial {
+        return Some(fecha.to_string());
+    }
+    let inicio = tallo.len().checked_sub(10)?;
+    let fin = tallo.get(inicio..).filter(|c| {
+        fecha_valida(c)
+            && tallo
+                .get(..inicio)
+                .is_none_or(|previo| !previo.ends_with(|ch: char| ch.is_ascii_digit()))
+    });
+    fin.map(str::to_string)
 }
 
 pub(crate) fn decision_header(texto: &str, nombre: &str) -> Option<String> {

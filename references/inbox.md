@@ -93,9 +93,9 @@ Nothing trims a `STATUS.md` or a focus file on its own; `relay focus archivar` m
 
 ## When a session writes
 
-- **On closing a ticket that unblocks another lane:** to that lane, with the hash.
-- **Before touching files of another lane:** first check the board for that lane's work in
-  progress; if it is free, tell its owner which files and why, before starting.
+- **On closing a ticket that unblocks another mailbox:** to that mailbox, with the hash.
+- **Before touching files another session is working on:** first check the board for work
+  in progress on them; if it is free, tell its owner which files and why, before starting.
 - **When it needs an answer from another session to go on:** the question, and what waits on it.
 - A decision that belongs to the PO goes to the PO, not to another session.
 
@@ -172,7 +172,7 @@ hour, and nearly all of them were status echoes (D-282).
   needs a decision.
 - **No status in the mailbox.** A ticket that closed, launched or went back is a row in `STATUS.md`,
   which the PO reads. The mailbox says only what the board cannot: a block, a question, a hand-off
-  to another lane.
+  to another mailbox.
 - **No corrections of your own message.** Send the right one once; if you must correct, the new
   message says so in its first words and is an aviso.
 - **One message per turn to the same addressee.** Several things go in one message.

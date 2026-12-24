@@ -28,7 +28,7 @@ Supersedes: the ids this row makes obsolete, or `—` after checking the directi
 id named is marked `superseded by` this row and moves to `## Archived` in the same edit.
 Kinds: `objective`, `constraint`, `nuance` (the default), `decision`.
 Statuses: `in force`, `superseded by D-<n>`, `suspended by D-<n>`, `executed (<report>)`.
-Scopes: this file's level, or narrower (a ticket, a lane). Wider goes to the wider file.
+Scopes: this file's level, or narrower (a ticket). Wider goes to the wider file.
 States: `active`, `paused`, `closed (YYYY-MM-DD)`. An epic's objective lives in its EPIC.md.
 
 ## Open questions to the human

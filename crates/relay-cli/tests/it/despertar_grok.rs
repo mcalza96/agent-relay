@@ -81,6 +81,17 @@ exec sleep 60
         "[roles.po]\nbuzon = \"claude\"\n",
     )
     .unwrap();
+    fs::create_dir_all(gestion.join("focus").join("lines")).unwrap();
+    fs::write(
+        gestion.join("focus").join("PROJECT.md"),
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo centinela del proyecto\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | instrucción centinela del proyecto | 2026-12-09 | — | in force |\n",
+    )
+    .unwrap();
+    fs::write(
+        gestion.join("focus").join("lines").join("centinela.md"),
+        "# Focus of line centinela\n\n**Level:** line\n**State:** active\n**PM:** PM-a\n\n## Objective\n\n> CONTENIDO-DE-LINEA-CENTINELA\n",
+    )
+    .unwrap();
     fs::write(
         inbox.join("PM-a.md"),
         "# Inbox of PM-a\n\n\
@@ -117,6 +128,37 @@ exec sleep 60
     assert!(argv.contains("0190aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee"));
     assert!(argv.contains("composer-2.5"));
     assert!(argv.contains("[encargo]"));
+    assert!(
+        !argv.contains("CONTENIDO-DE-LINEA-CENTINELA"),
+        "el texto al despertar no trae el nivel de línea:\n{argv}"
+    );
+    assert!(
+        argv.contains("instrucción centinela del proyecto"),
+        "el texto al despertar trae el foco del proyecto:\n{argv}"
+    );
+    let ancla = Command::new(relay_bin())
+        .args(["ancla", &gestion.to_string_lossy()])
+        .env("AGENT_RELAY_BUZON", "PM-a")
+        .env_remove("AGENT_RELAY_GESTION")
+        .env_remove("GESTION")
+        .env_remove("PM_LINE")
+        .output()
+        .unwrap();
+    let ancla_txt = String::from_utf8_lossy(&ancla.stdout).trim().to_string();
+    assert!(
+        ancla.status.success(),
+        "relay ancla sobre la misma gestión: {}",
+        String::from_utf8_lossy(&ancla.stderr)
+    );
+    assert!(
+        argv.contains(&ancla_txt),
+        "el texto al despertar es el que entrega relay ancla:\n--- ancla ---\n{ancla_txt}\n--- argv ---\n{argv}"
+    );
+    assert_eq!(
+        argv.matches("[pendientes]").count(),
+        1,
+        "el bloque de pendientes va una sola vez, dentro del ancla:\n{argv}"
+    );
     let pid_file = inbox
         .join(".despertar")
         .join("0190aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee.pid");

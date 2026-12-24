@@ -69,8 +69,8 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
    report gives.
 5. **Check the scope.** Compare the diff with the ticket's criteria and
    with `## Decisiones fuera del ticket` (every path the ticket did not ask
-   for must be named there with a why), then check the files of other
-   lanes, the frozen inputs (use their hashes), and the gates. The ticket's
+   for must be named there with a why), then check that nothing outside
+   the ticket's scope changed, the frozen inputs (use their hashes), and the gates. The ticket's
    criteria decide scope. The report's `## Criterios` table names one row per
    ticket point (`Qué hacer` / `What to do` items, `Criterio de cierre` /
    `Close` / `Done when` bullets) with the

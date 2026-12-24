@@ -46,12 +46,12 @@ pub const TIPO_DESPERTADO: &str = "aviso.despertado";
 /// Fact recorded per message a wake left pending (busy or grouped).
 pub const TIPO_PENDIENTE: &str = "aviso.pendiente";
 
-/// Registry entry of `buzon`: `(harness, id, creating, line)`.
+/// Registry entry of `buzon`: `(harness, id, creating)`.
 ///
 /// A PM lives in `.pm-sessions.json`; a dev does not, so a `dev-<ticket>`
 /// mailbox falls back to its live launch session (the manual wake of an idle
 /// dev used to answer «no hay sesion registrada»).
-fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
+fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool)> {
     let en_registro = std::fs::read_to_string(inbox.join(".pm-sessions.json"))
         .ok()
         .and_then(|texto| serde_json::from_str::<Map<String, Value>>(&texto).ok())
@@ -62,11 +62,9 @@ fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<St
             let creando = e
                 .get("creating")
                 .is_some_and(|v| !v.is_null() && v != false);
-            let linea = e.get("linea").and_then(Value::as_str).map(str::to_string);
-            Some((harness, id, creando, linea))
+            Some((harness, id, creando))
         });
-    en_registro
-        .or_else(|| sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false, None)))
+    en_registro.or_else(|| sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false)))
 }
 
 /// `(harness, session)` of the live session behind a `dev-<ticket>` mailbox:
@@ -234,6 +232,20 @@ fn sin_sesion_msg(buzon: &str, harness: &str) -> String {
     format!("skipped: no hay sesion {harness} para {buzon} (hook+check)")
 }
 
+/// `texto` without its transient sections (`[compromiso]`, `[pendientes]`):
+/// the focus proper, trailing "Sin caber" footer included. The wake hashes
+/// and diffs this part, so churn in the pending block alone never
+/// re-delivers the anchor (`ANCLA-UNA-VEZ`).
+fn solo_foco(texto: &str) -> String {
+    texto
+        .split("\n\n")
+        .filter(|seccion| {
+            !seccion.starts_with("[compromiso]") && !seccion.starts_with("[pendientes]")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 pub(crate) fn repo_principal_gestion(gestion: &Path) -> PathBuf {
     crate::despertar_tokens::repo_principal(gestion)
         .map(PathBuf::from)
@@ -303,7 +315,7 @@ fn despertar_con_espera(
     buzon: &str,
     confirmar: Option<(Duration, Duration)>,
 ) -> String {
-    let Some((harness_name, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
+    let Some((harness_name, sid_reg, creando)) = entrada(inbox, buzon) else {
         return sin_sesion_msg(buzon, HARNESS_OPENCODE);
     };
     let harness = if harness_name.is_empty() {
@@ -393,17 +405,17 @@ fn despertar_con_espera(
         *ids_vigentes.borrow_mut() = ids.clone();
         *pendiente_ancla.borrow_mut() = None;
         *pendiente_mapa.borrow_mut() = false;
-        // The static anchor (project + line), without the pending block.
-        let ancla = relay_board::ancla::buzon_po(&gestion).ok().and_then(|po| {
-            relay_board::ancla::texto_turno(&Sistema, &gestion, buzon, linea.as_deref(), &po)
-                .ok()
-                .map(|t| t.trim_end().to_string())
-        });
+        // The anchor is the very text `relay ancla` prints, its pending
+        // block included (`crate::ancla::ancla_completa`); the delivered-once hash
+        // below runs over its focus-only part (`solo_foco`).
+        let ancla = crate::ancla::ancla_completa(&Sistema, &gestion, buzon, None)
+            .ok()
+            .map(|t| t.trim_end().to_string());
         let Some(ancla) = ancla else {
             return (cuerpo, ids);
         };
         let registro = anclas_entregadas(inbox);
-        let h = huella(&ancla);
+        let h = huella(&solo_foco(&ancla));
         if !(forzar_ancla || debe_traer_ancla(&registro, buzon, &sid_reg, &h, compacto)) {
             return (cuerpo, ids);
         }
@@ -416,7 +428,6 @@ fn despertar_con_espera(
             _ => ancla.clone(),
         };
         *pendiente_ancla.borrow_mut() = Some((h, filas_ancla(&ancla)));
-        let bloque = crate::ancla::bloque(&Sistema, &gestion, buzon);
         // MAPA-COMPACTACION: on a compaction motive the anchor carries
         // the code map of the PM's in-flight request, once (the anchor
         // timestamp moves with this delivery, so the next wake probes
@@ -424,7 +435,13 @@ fn despertar_con_espera(
         // `[mapa] compactacion` adds nothing.
         let compactado = forzar_ancla
             || matches!(
-                motivo_ancla(&registro, buzon, &sid_reg, &huella(&ancla), compacto),
+                motivo_ancla(
+                    &registro,
+                    buzon,
+                    &sid_reg,
+                    &huella(&solo_foco(&ancla)),
+                    compacto
+                ),
                 Some(MotivoAncla::Compacto)
             );
         let seccion_mapa = if compactado {
@@ -446,10 +463,7 @@ fn despertar_con_espera(
             *pendiente_mapa.borrow_mut() = true;
         }
         let mapa_txt = seccion_mapa.map_or_else(String::new, |s| format!("\n\n{s}"));
-        (
-            format!("{entregada}\n\n{bloque}{mapa_txt}\n\n{cuerpo}"),
-            ids,
-        )
+        (format!("{entregada}{mapa_txt}\n\n{cuerpo}"), ids)
     };
     let mut decidir = |que: &str| {
         let _ = registrar(inbox, buzon, que, relay_core::entorno::epoch_now(), 0);
@@ -583,6 +597,23 @@ pub fn run(args: &[String]) -> i32 {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_foco_ignora_los_bloques_transitorios_y_conserva_el_pie() {
+        let texto = "avisos\n\n<!-- f -->\nobjetivo\n\n- D-1 (project): instrucción\n\n[compromiso]\nc1\n\n[pendientes]\nfilas: una\n\nSin caber en la salida: D-2 — f";
+        let foco = solo_foco(texto);
+        assert_eq!(
+            foco,
+            "avisos\n\n<!-- f -->\nobjetivo\n\n- D-1 (project): instrucción\n\nSin caber en la salida: D-2 — f",
+            "sin transitorios, con pie:\n{foco}"
+        );
+        let otro = texto.replace("filas: una", "filas: ninguna sin cerrar");
+        assert_eq!(
+            solo_foco(&otro),
+            foco,
+            "un cambio solo en pendientes no mueve la huella del foco"
+        );
+    }
 
     #[test]
     fn the_role_model_comes_from_the_registered_app_checkout() {
