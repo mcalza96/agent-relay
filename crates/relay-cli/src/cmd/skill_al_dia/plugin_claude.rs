@@ -1,8 +1,9 @@
 //! Native writer for the `buzon-relay` Claude plugin settings
 //! (BUZON-RELAY-NATIVO).
 //!
-//! The marketplace entry, `enabledPlugins` and
-//! `env.AGENT_RELAY_RELAY = ["<skill>/bin/relay"]` are fused into
+//! The marketplace entry, `enabledPlugins`, the `SessionStart` hook that
+//! runs `<skill>/bin/relay ancla "$CLAUDE_PROJECT_DIR"` after every
+//! compaction, and `env.AGENT_RELAY_RELAY = ["<skill>/bin/relay"]` are fused into
 //! `<project>/.claude/settings.local.json`, preserving every other key.
 //! Those values are absolute paths of this machine, so they go to the
 //! per-machine file, which [`ensure`] keeps git-ignored; the shared
@@ -129,11 +130,200 @@ fn native_value(skill: &Path) -> Value {
     Value::String(serde_json::to_string(&argv).unwrap_or_default())
 }
 
+/// The SessionStart command that re-anchors the session after every
+/// compaction (no `matcher`, so it also fires then).
+fn comando_ancla(skill: &Path) -> String {
+    let binario = relay_binary(skill).display().to_string();
+    // A path with spaces must stay one shell token; a plain path keeps the
+    // literal form `… ancla "$CLAUDE_PROJECT_DIR"`.
+    let binario = if binario.chars().any(char::is_whitespace) {
+        format!("\"{binario}\"")
+    } else {
+        binario
+    };
+    format!("{binario} ancla \"$CLAUDE_PROJECT_DIR\"")
+}
+
+/// The binary token of a `… ancla …` hook command, when the command is one.
+fn binario_de_comando_ancla(command: &str) -> Option<String> {
+    let texto = command.trim();
+    let (binario, resto) = if let Some(sin_comillas) = texto.strip_prefix('"') {
+        let fin = sin_comillas.find('"')?;
+        (&sin_comillas[..fin], sin_comillas[fin + 1..].trim_start())
+    } else {
+        let mut partes = texto.splitn(2, char::is_whitespace);
+        let binario = partes.next()?;
+        (binario, partes.next().unwrap_or("").trim_start())
+    };
+    if resto == "ancla" || resto.starts_with("ancla ") || resto.starts_with("ancla\t") {
+        Some(binario.to_string())
+    } else {
+        None
+    }
+}
+
+/// Every `command` string inside the `SessionStart` hook groups.
+fn comandos_session_start(settings: &Value) -> Vec<String> {
+    let mut comandos = Vec::new();
+    let grupos = settings
+        .get("hooks")
+        .and_then(|hooks| hooks.get("SessionStart"))
+        .and_then(Value::as_array);
+    if let Some(grupos) = grupos {
+        for grupo in grupos {
+            if let Some(hooks) = grupo.get("hooks").and_then(Value::as_array) {
+                for hook in hooks {
+                    if let Some(command) = hook.get("command").and_then(Value::as_str) {
+                        comandos.push(command.to_string());
+                    }
+                }
+            }
+        }
+    }
+    comandos
+}
+
+/// What the `SessionStart` ancla hook looks like in one settings value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HookAncla {
+    /// An ancla hook runs and its binary exists.
+    Bien,
+    /// No ancla hook at all.
+    Falta,
+    /// The first ancla hook whose binary does not exist.
+    Roto(String),
+}
+
+fn estado_hook_ancla(settings: &Value, project: &Path) -> HookAncla {
+    let binarios: Vec<String> = comandos_session_start(settings)
+        .iter()
+        .filter_map(|c| binario_de_comando_ancla(c))
+        .collect();
+    if binarios.is_empty() {
+        return HookAncla::Falta;
+    }
+    match binarios
+        .iter()
+        .find(|b| token_points_at_missing_file(b, project))
+    {
+        Some(roto) => HookAncla::Roto(roto.clone()),
+        None => HookAncla::Bien,
+    }
+}
+
+/// The one-line `--check` problem of the ancla hook, or `None` when fine.
+fn mensaje_hook(path: &Path, project: &Path, estado: &HookAncla) -> Option<String> {
+    match estado {
+        HookAncla::Bien => None,
+        HookAncla::Falta => Some(format!(
+            "falta el hook SessionStart de ancla: sin instalar en {} (corre `relay install {}`)",
+            path.display(),
+            project.display()
+        )),
+        HookAncla::Roto(binario) => Some(format!(
+            "el hook SessionStart de ancla apunta a {binario}, que no existe: sin instalar en {} (corre `relay install {}`)",
+            path.display(),
+            project.display()
+        )),
+    }
+}
+
+/// What `--check` adds when a hook points at a deleted binary even though
+/// the skill binary itself is missing (the omitted-plugin case): only the
+/// broken hook is named there, a merely absent one keeps the omission.
+pub fn hook_roto(project: &Path) -> Option<String> {
+    let path = settings_path(project);
+    let settings = read_settings_file(&path).ok()?;
+    let estado = estado_hook_ancla(&settings, project);
+    match estado {
+        HookAncla::Roto(_) => mensaje_hook(&path, project, &estado),
+        _ => None,
+    }
+}
+
+/// Point the first broken ancla hook at the native binary, in place.
+/// Returns false when there is nothing broken to rewrite.
+fn reparar_hook_roto(
+    root: &mut serde_json::Map<String, Value>,
+    project: &Path,
+    esperado: &str,
+) -> bool {
+    let grupos = root
+        .get_mut("hooks")
+        .and_then(Value::as_object_mut)
+        .and_then(|hooks| hooks.get_mut("SessionStart"))
+        .and_then(Value::as_array_mut);
+    let Some(grupos) = grupos else {
+        return false;
+    };
+    for grupo in grupos {
+        let hooks = grupo.get_mut("hooks").and_then(Value::as_array_mut);
+        let Some(hooks) = hooks else {
+            continue;
+        };
+        for hook in hooks {
+            let comando = hook
+                .get("command")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let roto = binario_de_comando_ancla(comando)
+                .is_some_and(|b| token_points_at_missing_file(&b, project));
+            if roto {
+                if let Some(hook) = hook.as_object_mut() {
+                    hook.insert("command".to_string(), Value::String(esperado.to_string()));
+                }
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Fuse the ancla SessionStart hook into `root`: keep a working one, repair
+/// a broken one in place, append a fresh group (without `matcher`, so it
+/// also fires after compaction) when none exists. Every other group and
+/// key survives untouched.
+fn aplicar_hook_ancla(
+    root: &mut serde_json::Map<String, Value>,
+    project: &Path,
+    skill: &Path,
+    actual: &HookAncla,
+) {
+    if matches!(actual, HookAncla::Bien) {
+        return;
+    }
+    let esperado = comando_ancla(skill);
+    if matches!(actual, HookAncla::Roto(_)) && reparar_hook_roto(root, project, &esperado) {
+        return;
+    }
+    let hooks = root
+        .entry("hooks".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !hooks.is_object() {
+        *hooks = serde_json::json!({});
+    }
+    if let Some(hooks) = hooks.as_object_mut() {
+        let grupos = hooks
+            .entry("SessionStart".to_string())
+            .or_insert_with(|| serde_json::json!([]));
+        if !grupos.is_array() {
+            *grupos = serde_json::json!([]);
+        }
+        if let Some(grupos) = grupos.as_array_mut() {
+            grupos.push(serde_json::json!({
+                "hooks": [{"type": "command", "command": esperado}],
+            }));
+        }
+    }
+}
+
 /// Merge the plugin keys into `settings` in memory: the marketplace
-/// directory (the installed skill), the enabled plugin, and the native
-/// relay argv when the key is missing or points at a missing file. Every
-/// other key and sibling entry is preserved.
+/// directory (the installed skill), the enabled plugin, the ancla
+/// SessionStart hook, and the native relay argv when the key is missing
+/// or points at a missing file. Every other key and sibling entry is
+/// preserved.
 fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome) {
+    let hook = estado_hook_ancla(settings, project);
     let mut next = settings.clone();
     if !next.is_object() {
         next = serde_json::json!({});
@@ -166,7 +356,7 @@ fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome
         if !env.is_object() {
             *env = serde_json::json!({});
         }
-        match env.as_object_mut() {
+        let corrected_env = match env.as_object_mut() {
             Some(env) => match env.get(RELAY_ENV) {
                 Some(current) if !relay_points_at_missing_file(current, project) => None,
                 current => {
@@ -176,7 +366,9 @@ fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome
                 }
             },
             None => None,
-        }
+        };
+        aplicar_hook_ancla(root, project, skill, &hook);
+        corrected_env
     } else {
         None
     };
@@ -383,14 +575,17 @@ pub fn estado(project: &Path, skill: &Path) -> Option<String> {
             manifest.display()
         ));
     }
-    if !relay_binary(skill).is_file() {
-        return Some(format!("falta {}", relay_binary(skill).display()));
-    }
     let path = settings_path(project);
     let settings = match read_settings_file(&path) {
         Ok(s) => s,
         Err(e) => return Some(e),
     };
+    if let Some(problema) = mensaje_hook(&path, project, &estado_hook_ancla(&settings, project)) {
+        return Some(problema);
+    }
+    if !relay_binary(skill).is_file() {
+        return Some(format!("falta {}", relay_binary(skill).display()));
+    }
     let (_, outcome) = reconciled(&settings, project, skill);
     outcome.changed.then(|| {
         format!(
@@ -555,7 +750,19 @@ mod pruebas {
         assert_eq!(argv.len(), 1, "{stored}");
         assert_eq!(Path::new(&argv[0]), relay_binary(&skill).as_path());
         assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
-        assert_eq!(after["hooks"], before["hooks"], "unrelated keys survive");
+        assert_eq!(
+            after["hooks"]["SessionStart"][0], before["hooks"]["SessionStart"][0],
+            "the unrelated SessionStart group survives"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][1]["hooks"][0]["command"],
+            comando_ancla(&skill),
+            "the ancla hook is appended without a matcher"
+        );
+        assert!(
+            after["hooks"]["SessionStart"][1].get("matcher").is_none(),
+            "no matcher: the hook also fires after compaction"
+        );
         assert_eq!(after["enabledPlugins"]["otro@market"], true);
         assert_eq!(after["enabledPlugins"][PLUGIN_KEY], true);
         assert_eq!(
@@ -593,7 +800,15 @@ mod pruebas {
         assert_eq!(argv.len(), 1, "{stored}");
         assert_eq!(Path::new(&argv[0]), relay_binary(&skill).as_path());
         assert_eq!(after["env"]["OTRA"], "1");
-        assert_eq!(after["hooks"], before["hooks"]);
+        assert_eq!(
+            after["hooks"]["SessionStart"].as_array().map(Vec::len),
+            Some(1),
+            "an empty SessionStart gains only the ancla group"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+            comando_ancla(&skill)
+        );
     }
 
     #[test]
@@ -633,6 +848,75 @@ mod pruebas {
         assert!(
             !project.join(".gitignore").exists(),
             "outside a git work tree nothing is appended"
+        );
+    }
+
+    #[test]
+    fn un_binario_con_espacios_se_cita_y_se_reconoce() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = base.path().join("con espacio").join("skill");
+        std::fs::create_dir_all(skill.join("bin")).unwrap();
+        std::fs::write(relay_binary(&skill), "").unwrap();
+        let comando = comando_ancla(&skill);
+        let binario = relay_binary(&skill).display().to_string();
+        assert!(comando.starts_with(&format!("\"{binario}\"")), "{comando}");
+        assert_eq!(
+            binario_de_comando_ancla(&comando).as_deref(),
+            Some(binario.as_str())
+        );
+    }
+
+    #[test]
+    fn estado_nombra_el_hook_ausente_y_ensure_repara_el_roto() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_binary(base.path());
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").unwrap();
+        let project = base.path().join("proyecto");
+        let borrado = base.path().join("borrado").join("relay");
+        write_settings(
+            &project,
+            &serde_json::json!({
+                "hooks": {"SessionStart": [{"matcher": "startup", "hooks": [
+                    {"type": "command", "command": format!("{} ancla \"$CLAUDE_PROJECT_DIR\"", borrado.display())},
+                    {"type": "command", "command": "otro"},
+                ]}]},
+            }),
+        );
+        let roto = estado(&project, &skill).expect("a broken hook is a problem");
+        assert!(
+            roto.contains("hook") && roto.contains("no existe"),
+            "{roto}"
+        );
+        assert_eq!(hook_roto(&project).as_deref(), Some(roto.as_str()));
+        ensure(&project, &skill).unwrap();
+        let after = read_settings(&project);
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+            comando_ancla(&skill),
+            "the broken ancla hook is repaired in place"
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][0]["hooks"][1]["command"], "otro",
+            "the sibling hook survives"
+        );
+        assert_eq!(estado(&project, &skill), None);
+        let again = ensure(&project, &skill).unwrap();
+        assert!(!again.changed, "a second pass does not duplicate the hook");
+        // Without any ancla hook, estado names the missing one.
+        write_settings(
+            &project,
+            &serde_json::json!({"hooks": {"SessionStart": []}}),
+        );
+        let falta = estado(&project, &skill).expect("a missing hook is a problem");
+        assert!(
+            falta.contains("falta el hook") && falta.contains("ancla"),
+            "{falta}"
+        );
+        assert_eq!(
+            hook_roto(&project),
+            None,
+            "a missing hook is not the broken case"
         );
     }
 

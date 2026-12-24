@@ -530,6 +530,24 @@ fn la_referencia_explica_la_seccion_resultados() {
 }
 
 #[test]
+fn la_referencia_dice_que_install_pone_el_hook_y_el_tope() {
+    let referencia = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/focus-log.md");
+    let texto = std::fs::read_to_string(&referencia).expect("focus-log.md legible");
+    assert!(
+        texto.contains("`relay install") && texto.contains("SessionStart"),
+        "el hook lo pone relay install"
+    );
+    assert!(
+        texto.contains("$CLAUDE_PROJECT_DIR"),
+        "el hook corre el ancla sobre el proyecto"
+    );
+    assert!(
+        texto.contains("9.500") && texto.contains("caracteres"),
+        "nombra el tope de la salida en caracteres"
+    );
+}
+
+#[test]
 fn archivar_no_toma_el_valor_de_epic_como_path() {
     let dir = gestion();
     let ejecutada = format!(

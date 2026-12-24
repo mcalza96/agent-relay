@@ -302,10 +302,158 @@ fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
         !repo.join(".claude/settings.json").exists(),
         "el archivo compartido no se toca"
     );
+    // El mismo install deja el hook SessionStart de ancla, sin matcher.
+    let skill_canon = relay_core::fs::canonical(&skill).expect("canonical");
+    let esperado = format!(
+        "{} ancla \"$CLAUDE_PROJECT_DIR\"",
+        relay_core::fs::ruta_programa_instalado(&skill_canon).display()
+    );
+    let grupos = local["hooks"]["SessionStart"]
+        .as_array()
+        .expect("SessionStart");
+    assert_eq!(grupos.len(), 1, "un solo grupo SessionStart: {local}");
+    assert!(
+        grupos[0].get("matcher").is_none(),
+        "sin matcher, corre tras compactar"
+    );
+    assert_eq!(grupos[0]["hooks"][0]["command"], esperado);
+    // Correrlo dos veces no lo duplica.
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia], &env);
+    assert_eq!(code, 0, "{out}{err}");
+    let local2: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo.join(".claude/settings.local.json")).expect("local"),
+    )
+    .expect("json");
+    assert_eq!(
+        local2["hooks"]["SessionStart"]
+            .as_array()
+            .expect("SessionStart")
+            .len(),
+        1,
+        "el segundo install no duplica el hook: {local2}"
+    );
 
     let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia, "--check"], &env);
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("plugin buzon-relay: instalado"), "{out}");
+}
+
+#[test]
+fn install_check_reporta_el_hook_de_ancla_ausente_y_el_roto() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    let skill = tmp.path().join("skill");
+    for d in [
+        &home,
+        &repo,
+        &skill.join("bin"),
+        &skill.join(".claude-plugin"),
+    ] {
+        std::fs::create_dir_all(d).expect("dir");
+    }
+    std::fs::write(skill.join("SKILL.md"), "# skill\n").expect("SKILL.md");
+    std::fs::write(relay_core::fs::ruta_programa_instalado(&skill), "").expect("bin/relay");
+    std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").expect("marketplace");
+    let arg = repo.to_string_lossy().to_string();
+    let vacia = tmp.path().join("ad-vacia");
+    let vacia_arg = vacia.to_string_lossy().to_string();
+    let env = [
+        ("HOME", home.to_str().expect("home")),
+        ("RELAY_REPO", skill.to_str().expect("skill")),
+    ];
+    let settings = repo.join(".claude/settings.local.json");
+    std::fs::create_dir_all(settings.parent().expect("parent")).expect("dir");
+    std::fs::write(
+        &settings,
+        serde_json::json!({
+            "hooks": {"SessionStart": [{"matcher": "startup", "hooks": [
+                {"type": "command", "command": "otro"},
+            ]}]},
+            "otraClave": true,
+        })
+        .to_string(),
+    )
+    .expect("settings previo");
+    let lee = |leer: &Path| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(leer).expect("settings")).expect("json")
+    };
+    let escribe = |leer: &Path, valor: &serde_json::Value| {
+        std::fs::write(leer, serde_json::to_string_pretty(valor).expect("json")).expect("settings");
+    };
+    let instala =
+        |env: &[(&str, &str)]| relay(&["install", &arg, "--adapters-dir", &vacia_arg], env);
+
+    // Con otro SessionStart previo: queda intacto y el hook se agrega una vez.
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    let local = lee(&settings);
+    let grupos = local["hooks"]["SessionStart"].as_array().expect("grupos");
+    assert_eq!(grupos.len(), 2, "el otro grupo y el de ancla: {local}");
+    assert_eq!(
+        grupos[0]["hooks"][0]["command"], "otro",
+        "el hook previo queda intacto"
+    );
+    assert_eq!(local["otraClave"], true, "las demás claves quedan intactas");
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(
+        lee(&settings)["hooks"]["SessionStart"]
+            .as_array()
+            .expect("grupos")
+            .len(),
+        2,
+        "el segundo install no duplica el hook"
+    );
+
+    // Sin el hook: --check lo dice y sale 1, como cuando falta el plugin.
+    let mut local = lee(&settings);
+    local["hooks"]["SessionStart"] = serde_json::json!([]);
+    escribe(&settings, &local);
+    let (code, out, err) = relay(
+        &["install", &arg, "--adapters-dir", &vacia_arg, "--check"],
+        &env,
+    );
+    assert_eq!(code, 1, "sin hook, --check sale 1: {out}{err}");
+    assert!(
+        out.contains("falta el hook") && out.contains("ancla"),
+        "el check nombra el hook que falta: {out}"
+    );
+
+    // Con el hook apuntando a un binario que no existe: --check lo dice.
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    let bogus = tmp.path().join("no-existe").join("relay");
+    let mut local = lee(&settings);
+    local["hooks"]["SessionStart"][0]["hooks"][0]["command"] =
+        serde_json::Value::String(format!("{} ancla \"$CLAUDE_PROJECT_DIR\"", bogus.display()));
+    escribe(&settings, &local);
+    let (code, out, err) = relay(
+        &["install", &arg, "--adapters-dir", &vacia_arg, "--check"],
+        &env,
+    );
+    assert_eq!(code, 1, "con el hook roto, --check sale 1: {out}{err}");
+    assert!(
+        out.contains("no existe") && out.contains(bogus.display().to_string().as_str()),
+        "el check nombra el binario que no existe: {out}"
+    );
+
+    // Y si se borra el binario al que apunta, el check tambien lo nota.
+    let (code, out, err) = instala(&env);
+    assert_eq!(code, 0, "{out}{err}");
+    std::fs::remove_file(relay_core::fs::ruta_programa_instalado(&skill)).expect("borrar bin");
+    let (code, out, err) = relay(
+        &["install", &arg, "--adapters-dir", &vacia_arg, "--check"],
+        &env,
+    );
+    assert_eq!(
+        code, 1,
+        "con el binario borrado, --check sale 1: {out}{err}"
+    );
+    assert!(
+        out.contains("no existe"),
+        "el check nombra la ausencia: {out}"
+    );
 }
 
 #[test]
