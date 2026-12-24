@@ -1498,9 +1498,79 @@ const DEMO_ENVS: &[(&str, &str)] = &[
     ("AGENT_RELAY_DEMO_TIMEOUT_S", "25"),
 ];
 
+/// Synthetic blocking reason an invented launcher refusal carries in the
+/// receipt's `error` field (never a real case's words).
+const MOTIVO_BLOQUEO_DEMO: &str =
+    "guardia sintética de ejemplo: una condición previa rechazó el pedido";
+
+/// Synthetic recorded return motive, distinct from the blocking reason.
+const MOTIVO_DEVUELTO_DEMO: &str = "devolución sintética de ejemplo: el revisor pidió otro intento";
+
+/// The `registrado` doc with PR 7 the simulated motor stamps.
+fn doc_demo_pr(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "ticket": "EXAMPLE-1",
+        "status": "delivered",
+        "pr": 7,
+        "pr_repo": "example/app",
+        "pr_head": "0123456789abcdef0123456789abcdef01234567",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "branch": format!("dev/{id}"),
+        "session": "ses-demo-test",
+        "base": "main",
+    })
+}
+
+/// The `sin_entrega` doc with a motive the simulated motor stamps.
+fn doc_demo_rechazo(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "ticket": "EXAMPLE-1",
+        "status": "sin_entrega",
+        "motivo": "gate rojo de la demostracion: hello.txt no traia hello",
+        "branch": format!("dev/{id}"),
+        "session": "ses-demo-test",
+        "base": "main",
+    })
+}
+
+/// The `superseded` (returned) doc: a recorded return motive plus a
+/// blocking `error`, both synthetic, so priority between them is visible.
+fn doc_demo_devuelto(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "ticket": "EXAMPLE-1",
+        "status": "superseded",
+        "motivo": MOTIVO_DEVUELTO_DEMO,
+        "error": MOTIVO_BLOQUEO_DEMO,
+        "branch": format!("dev/{id}"),
+        "session": "ses-demo-test",
+        "base": "main",
+    })
+}
+
 /// Plays the motor: waits for the EXAMPLE-1 queue entry, then stamps its
 /// receipt `registrado` with PR 7 (or `sin_entrega` with a motive).
 fn simular_motor_demo(mundo: &Mundo, con_pr: bool) {
+    impulsar_demo(
+        mundo,
+        if con_pr {
+            doc_demo_pr
+        } else {
+            doc_demo_rechazo
+        },
+    );
+}
+
+/// Plays the motor returning the order: stamps the `superseded` doc.
+fn simular_motor_demo_devuelto(mundo: &Mundo) {
+    impulsar_demo(mundo, doc_demo_devuelto);
+}
+
+/// Waits for the EXAMPLE-1 queue entry, then stamps its receipt with the
+/// doc `doc_de` builds for its id, through the receipt writer itself.
+fn impulsar_demo(mundo: &Mundo, doc_de: fn(&str) -> serde_json::Value) {
     let inbox = inbox_de(mundo);
     std::thread::spawn(move || {
         // The queue is the event store now, not a file: the demo order's
@@ -1536,30 +1606,7 @@ fn simular_motor_demo(mundo: &Mundo, con_pr: bool) {
         // The motor side, seeded as history over the queued order: the
         // importer walks the typed path (launch, delivery, PR) that a
         // single live stamp cannot jump in one step.
-        let doc = if con_pr {
-            serde_json::json!({
-                "id": id,
-                "ticket": "EXAMPLE-1",
-                "status": "delivered",
-                "pr": 7,
-                "pr_repo": "example/app",
-                "pr_head": "0123456789abcdef0123456789abcdef01234567",
-                "commit": "0123456789abcdef0123456789abcdef01234567",
-                "branch": format!("dev/{id}"),
-                "session": "ses-demo-test",
-                "base": "main",
-            })
-        } else {
-            serde_json::json!({
-                "id": id,
-                "ticket": "EXAMPLE-1",
-                "status": "sin_entrega",
-                "motivo": "gate rojo de la demostracion: hello.txt no traia hello",
-                "branch": format!("dev/{id}"),
-                "session": "ses-demo-test",
-                "base": "main",
-            })
-        };
+        let doc = doc_de(&id);
         for _intento in 0..100 {
             let res = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
                 Ok(mut base) => relay_core::ids::PedidoId::nuevo(id.clone())
@@ -1663,6 +1710,133 @@ fn demo_rechazo_muestra_el_motivo_y_sale_con_error() {
         "motivo del rechazo: {t}"
     );
     assert!(!t.contains("pull request:"), "sin enlace de PR: {t}");
+}
+
+/// Plays the launcher refusal: waits for the EXAMPLE-1 queue entry, then
+/// blocks it through the real `reserva::bloquear`, which stores the
+/// reason in the receipt's `error` field.
+fn simular_motor_demo_bloqueado(mundo: &Mundo) {
+    let inbox = inbox_de(mundo);
+    std::thread::spawn(move || {
+        for _intento in 0..900 {
+            let mut cola = relay_engine::lanzador::elegir::cola_pendiente(&inbox);
+            if let Some(pos) = cola
+                .iter()
+                .position(|c| c.campo("ticket") == Some("EXAMPLE-1"))
+            {
+                let mut c = cola.swap_remove(pos);
+                if relay_engine::lanzador::reserva::bloquear(
+                    &inbox,
+                    &mut c,
+                    MOTIVO_BLOQUEO_DEMO,
+                    "2026-12-23T00:00:00Z",
+                )
+                .is_ok()
+                {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+}
+
+/// Blocked demo order: the launcher's own `bloquear` stores its reason in
+/// `error`, and the stopped demo names that reason — in the text form
+/// and in `--json` — with a non-zero exit and no PR link.
+#[test]
+fn demo_bloqueada_por_el_lanzador_muestra_su_error_en_texto_y_en_json() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    simular_motor_demo_bloqueado(&mundo);
+
+    let o = relay(
+        &mundo,
+        &["setup", "--demo", "--yes", mundo.repo.to_str().unwrap()],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(
+        t.contains(MOTIVO_BLOQUEO_DEMO),
+        "razón guardada al bloquear: {t}"
+    );
+    assert!(!t.contains("pull request:"), "sin enlace de PR: {t}");
+
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--demo",
+            "--yes",
+            "--json",
+            mundo.repo.to_str().unwrap(),
+        ],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let json: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).expect("json parses");
+    assert_eq!(
+        json["motivo"].as_str(),
+        Some(MOTIVO_BLOQUEO_DEMO),
+        "motivo en json: {json}"
+    );
+    assert_eq!(json["pr"], serde_json::Value::Null, "{json}");
+    assert_eq!(json["pr_url"], serde_json::Value::Null, "{json}");
+}
+
+/// Returned demo order: its recorded return motive keeps priority over
+/// the receipt's `error` text, which the stored receipt also carries.
+#[test]
+fn demo_devuelta_muestra_su_motivo_registrado_y_no_el_error_del_recibo() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    simular_motor_demo_devuelto(&mundo);
+
+    let o = relay(
+        &mundo,
+        &[
+            "setup",
+            "--demo",
+            "--yes",
+            "--json",
+            mundo.repo.to_str().unwrap(),
+        ],
+        DEMO_ENVS,
+    );
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    let json: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).expect("json parses");
+    assert_eq!(
+        json["motivo"].as_str(),
+        Some(MOTIVO_DEVUELTO_DEMO),
+        "motivo registrado de la devolución: {json}"
+    );
+    assert!(
+        !t.contains(MOTIVO_BLOQUEO_DEMO),
+        "el error del recibo no desplaza al motivo: {t}"
+    );
+
+    let pedido = json["pedido"].as_str().expect("pedido en json");
+    let inbox = inbox_de(&mundo);
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("base");
+    let pid = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let recibo = relay_log::mostrar_recibo(&base, &inbox, &pid)
+        .expect("recibo legible")
+        .expect("fila del recibo");
+    assert_eq!(
+        recibo["error"].as_str(),
+        Some(MOTIVO_BLOQUEO_DEMO),
+        "el recibo también guarda el error: {recibo}"
+    );
+    assert_eq!(
+        recibo["motivo"].as_str(),
+        Some(MOTIVO_DEVUELTO_DEMO),
+        "el recibo guarda el motivo: {recibo}"
+    );
 }
 
 /// Point 4: repeating the demo while EXAMPLE-1 is open follows the same
