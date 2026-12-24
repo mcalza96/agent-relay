@@ -475,16 +475,85 @@ export function envioAlSupervisor(root, projectDir, buzon, texto) {
   return ["inbox", "send", root, "--to", buzonSupervisor(root), "--from", de, `"${texto}"`];
 }
 
+// SOLO-DUENO-CON-PREFIJO: un solo lector para los comandos reservados
+// al dueño (`relay away on`, `relay maqueta aprobar`) y al supervisor o
+// al dueño (`relay dev_worktree mergear`): dice si una orden de shell
+// ejecuta `relay <subcomando> <acción>` por segmento. Tras saltar
+// paréntesis, `!`, palabras de shell y asignaciones: si la primera
+// palabra no es un envoltorio (`env`, `command`, `exec`, `sudo`, `nohup`,
+// `nice`, `time`, `timeout`, `xargs`, `setsid`, `python`, `python3`,
+// `bash`, `sh`, `zsh`), solo cuenta si esa palabra es `relay`/`relay.py`
+// seguida de `<subcomando> <acción>`; si sí es un envoltorio, cuenta si
+// esa secuencia aparece en cualquier posición posterior (también pegada
+// a `-S`) o si una palabra posterior con espacios —la orden de `bash -c`
+// o de `env -S`, tras quitar un prefijo `-S`/`--split-string=`— se lee
+// recursivamente como orden. Sin envoltorio, nombrar el comando
+// (`echo relay …`, un texto entre comillas) no cuenta.
+const ENVOLTORIOS_RELAY = new Set([
+  "env", "command", "exec", "sudo", "nohup", "nice", "time", "timeout",
+  "xargs", "setsid", "python", "python3", "bash", "sh", "zsh",
+]);
+
+function esRelayEn(args, i, subcomando, accion) {
+  return i < args.length && /^relay(\.py)?$/.test(basename(args[i] || "")) &&
+    args[i + 1] === subcomando && args[i + 2] === accion;
+}
+
+function ejecutaRelayEnSegmento(words, subcomando, accion) {
+  const args = [...words];
+  let i = 0;
+  while (i < args.length) {
+    let w = args[i];
+    if (w.startsWith("(")) {
+      if (w === "(") { i++; continue; }
+      args[i] = w.replace(/^\(+/, "");
+      w = args[i];
+    }
+    if (w === "!") { i++; continue; }
+    if (/^(?:if|then|elif|else|while|until|do|\{)$/.test(w)) { i++; continue; }
+    if (/^\w+=/.test(w)) { i++; continue; }
+    break;
+  }
+  if (i >= args.length) return false;
+  if (!ENVOLTORIOS_RELAY.has(basename(args[i]))) {
+    return esRelayEn(args, i, subcomando, accion);
+  }
+  for (let j = i + 1; j < args.length; j++) {
+    const w = args[j];
+    if (/\s/.test(w)) {
+      let orden = w;
+      if (orden.startsWith("--split-string=")) orden = orden.slice("--split-string=".length);
+      else {
+        const prefijo = orden.match(/^-[a-zA-Z]*?S/);
+        if (prefijo) orden = orden.slice(prefijo[0].length);
+      }
+      if (ejecutaRelay(orden, subcomando, accion)) return true;
+      continue;
+    }
+    if (esRelayEn(args, j, subcomando, accion)) return true;
+    // `relay` pegado a -S: `-Srelay …`, `--split-string=relay …`.
+    let resto = null;
+    if (w.startsWith("--split-string=")) resto = w.slice("--split-string=".length);
+    else {
+      const m = w.match(/^-[a-zA-Z]*?S(.+)$/);
+      if (m) resto = m[1];
+    }
+    if (resto != null && /^relay(\.py)?$/.test(basename(resto)) &&
+      args[j + 1] === subcomando && args[j + 2] === accion) return true;
+  }
+  return false;
+}
+
+export function ejecutaRelay(cmd, subcomando, accion) {
+  return shellSegments((cmd || "").split("<<")[0])
+    .some(words => ejecutaRelayEnSegmento(words, subcomando, accion));
+}
+
 // MERGE-URGENTE-NOCHE: la ventana `away` la abre solo el dueño, desde su
 // terminal (o con `!`, que no pasa por el guard): ninguna sesión de agente,
 // PO incluido, se da autonomía a sí misma.
 export function isAwayOn(cmd) {
-  return shellSegments(cmd.split("<<")[0]).some(palabras => {
-    const args = [...palabras];
-    while (/^\w+=/.test(args[0] || "")) args.shift();
-    const i = /^python3?$/.test(basename(args[0] || "")) ? 1 : 0;
-    return /^relay(\.py)?$/.test(basename(args[i] || "")) && args[i + 1] === "away" && args[i + 2] === "on";
-  });
+  return ejecutaRelay(cmd, "away", "on");
 }
 
 export function enforceAwayOwnerOnly(root, event) {
@@ -501,12 +570,7 @@ export function enforceAwayOwnerOnly(root, event) {
 // de agente aprueba la maqueta contra la que va a construir, la misma
 // protección que `away on`.
 export function isMaquetaAprobar(cmd) {
-  return shellSegments(cmd.split("<<")[0]).some(palabras => {
-    const args = [...palabras];
-    while (/^\w+=/.test(args[0] || "")) args.shift();
-    const i = /^python3?$/.test(basename(args[0] || "")) ? 1 : 0;
-    return /^relay(\.py)?$/.test(basename(args[i] || "")) && args[i + 1] === "maqueta" && args[i + 2] === "aprobar";
-  });
+  return ejecutaRelay(cmd, "maqueta", "aprobar");
 }
 
 export function enforceMaquetaAprobarSoloDueno(root, event) {
@@ -538,13 +602,7 @@ export function enforcePublicarSoloDueno(root, event, projectDir) {
 }
 
 export function isMergearCommand(cmd) {
-  return shellSegments(cmd.split("<<")[0]).some(words => {
-    const args = [...words];
-    while (args.length && /^(?:\w+=|env$|command$|exec$|sudo$|nohup$)/.test(args[0])) args.shift();
-    const i = args.findIndex(word => basename(word) === "relay");
-    if (i >= 0) return args[i + 1] === "dev_worktree" && args[i + 2] === "mergear";
-    return false;
-  });
+  return ejecutaRelay(cmd, "dev_worktree", "mergear");
 }
 
 export function enforceMergearSoloPo(root, event, projectDir) {
