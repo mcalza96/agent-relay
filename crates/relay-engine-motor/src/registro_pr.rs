@@ -35,6 +35,10 @@ pub struct Registro<'a> {
     /// `(mailbox, harness, session)` of the registering process, if known.
     pub firma: Option<(&'a str, &'a str, &'a str)>,
     pub cupo: Value,
+    /// Free-disk measurement the tree checks read: production passes
+    /// [`relay_gate::tree::Disco::Maquina`]; tests inject `Fija`, so no
+    /// test reads the host disk (GATE-DISCO-AISLADO).
+    pub disco: relay_gate::tree::Disco,
     pub git: &'a dyn Git,
     pub forja: &'a mut dyn GitHub,
     pub relay: &'a Path,
@@ -375,7 +379,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         head: &head,
         inbox: root,
         candados_ok: r.candados_ok,
-        disco: relay_gate::tree::Disco::Maquina,
+        disco: r.disco,
         previo: previo_de_entrega(r, &entry, project, &head, &main),
     };
     checks_registro::exigir(project, r.git, &contexto)

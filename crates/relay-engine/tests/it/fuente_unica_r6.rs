@@ -124,6 +124,10 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         candados_ok: None,
         firma: None,
         cupo: Value::Null,
+        disco: relay_gate::tree::Disco::Fija {
+            libre_gb: f64::INFINITY,
+            min_gb: 0.0,
+        },
         git: &GitCli,
         forja: &mut gh,
         relay: Path::new("/no/existe/bin/relay"),

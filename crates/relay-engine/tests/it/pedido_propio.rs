@@ -289,6 +289,10 @@ fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FakeGitHub) -> Result<V
         candados_ok: None,
         firma: None,
         cupo: Value::Null,
+        disco: relay_gate::tree::Disco::Fija {
+            libre_gb: f64::INFINITY,
+            min_gb: 0.0,
+        },
         git: &GitCli,
         forja: gh,
         relay: Path::new("/no/existe/bin/relay"),
