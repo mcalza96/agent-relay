@@ -2447,7 +2447,8 @@ fn avance_error(motivo: String) -> AvanceDemo {
 }
 
 /// The stopping motive of a reading: the recorded one (a return's cause
-/// or the receipt's `motivo`/`causa`), else the state that stopped it.
+/// or the receipt's `motivo`/`causa`/`cause`, else the `error` a blocked
+/// order carries), else the state that stopped it.
 fn motivo_demo(avance: &AvanceDemo) -> String {
     avance.motivo.clone().unwrap_or_else(|| {
         format!(
@@ -2588,7 +2589,8 @@ fn avance_demo(inbox: &Path, pedido: &str, proyecto: &Path) -> AvanceDemo {
     if motivo.is_none() {
         motivo = texto("motivo")
             .or_else(|| texto("causa"))
-            .or_else(|| texto("cause"));
+            .or_else(|| texto("cause"))
+            .or_else(|| texto("error"));
     }
     let pr = relay_log::consultas::registered_pr_at(inbox, pedido)
         .ok()
