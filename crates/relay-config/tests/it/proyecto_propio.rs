@@ -61,6 +61,63 @@ fn el_proyecto_propio_declara_el_diff_de_mapas() {
     );
 }
 
+/// DUDAS-ANTES-DE-ENTREGAR: `[entrega] dudas` reads as the maximum of
+/// doubts asked for; absent (or the whole table absent) and explicit
+/// `0` both read as asking nothing, and a non-integer value is a clear
+/// config error naming the key.
+#[test]
+fn dudas_ausente_o_cero_no_pide_nada_y_un_entero_se_lee() {
+    let ruta = ruta_propio();
+    let sin_tabla = relay_config::proyecto::desde_texto("gate = \"true\"\n", &ruta)
+        .expect("sin [entrega] parsea");
+    assert_eq!(sin_tabla.entrega.map_or(0, |e| e.dudas_efectivas()), 0);
+    let con_cero =
+        relay_config::proyecto::desde_texto("[entrega]\ndudas = 0\n", &ruta).expect("con 0");
+    assert_eq!(
+        con_cero
+            .entrega
+            .expect("[entrega] declared")
+            .dudas_efectivas(),
+        0
+    );
+    let con_tres =
+        relay_config::proyecto::desde_texto("[entrega]\ndudas = 3\n", &ruta).expect("con 3");
+    assert_eq!(
+        con_tres
+            .entrega
+            .expect("[entrega] declared")
+            .dudas_efectivas(),
+        3
+    );
+    for malo in ["dudas = \"tres\"\n", "dudas = 1.5\n", "dudas = -1\n"] {
+        let err = relay_config::proyecto::desde_texto(&format!("[entrega]\n{malo}"), &ruta)
+            .expect_err("un valor no entero se rechaza");
+        assert!(err.to_string().contains("dudas"), "{err}");
+    }
+}
+
+/// DUDAS-ANTES-DE-ENTREGAR: this repo activates the key with
+/// `dudas = 3`, and its `[entrega]` documentation names the key.
+#[test]
+fn el_proyecto_propio_activa_las_dudas_con_tres() {
+    let ruta = ruta_propio();
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    let config =
+        relay_config::proyecto::desde_texto(&texto, &ruta).expect("own proyecto.toml parses");
+    assert_eq!(
+        config
+            .entrega
+            .expect("[entrega] is declared")
+            .dudas_efectivas(),
+        3,
+        "[entrega] dudas = 3 stays active in this project"
+    );
+    assert!(
+        texto.contains("`dudas`"),
+        "the [entrega] documentation names the dudas key"
+    );
+}
+
 /// ENTREGA-CHEQUEO-WINDOWS: this repo's own `gate_entrega` declares the
 /// guarded Windows check before clippy and not `quick`, so a delivery is
 /// judged by it while the worktree pre-runs (quick phases only) are not.

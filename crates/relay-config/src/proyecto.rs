@@ -588,6 +588,21 @@ pub struct EntregaCfg {
     /// prove a map query in the dev session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapas: Option<MapasCfg>,
+    /// `dudas` (DUDAS-ANTES-DE-ENTREGAR): the maximum number of doubts
+    /// the launch prompt asks the dev to note and test before the final
+    /// commit. Absent or `0` asks nothing and the prompt stays identical
+    /// to today; a non-integer value fails the config read (`u64`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dudas: Option<u64>,
+}
+
+impl EntregaCfg {
+    /// Effective maximum of doubts asked for: absent reads as `0`
+    /// (nothing asked), exactly like an explicit `0`.
+    #[must_use]
+    pub fn dudas_efectivas(&self) -> u64 {
+        self.dudas.unwrap_or(0)
+    }
 }
 
 /// `[entrega.mapas]` (ENTREGA-USO-MAPAS): `entregar` counts the dev

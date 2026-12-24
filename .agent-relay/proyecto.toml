@@ -331,6 +331,14 @@ runner = ["cargo nextest run", "cargo test", "nextest run"]
 [lectura]
 max_sin_rango = 300
 
+# DUDAS-ANTES-DE-ENTREGAR: `dudas` en `[entrega]` es el máximo de dudas
+# que el encargo pide anotar y probar antes del commit final (una línea
+# por duda en el reporte, bajo `## Dudas`). Ausente o `0` no pide nada y
+# el encargo queda idéntico; un valor que no es entero es un error de
+# configuración. Los tickets de solo lectura nunca reciben la instrucción.
+[entrega]
+dudas = 3
+
 # ENTREGA-USO-MAPAS: `entregar` cuenta las consultas de mapas de la sesión del
 # dev (MCP, anidadas en `execute` o la CLI en un comando de shell) contra los
 # archivos del commit. Sin esta sección no comprueba nada; un registro de

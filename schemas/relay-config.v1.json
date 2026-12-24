@@ -177,6 +177,15 @@
       "additionalProperties": false,
       "description": "`[entrega]`: project-declared checks of a delivery (`entregar`).\nAbsent table changes nothing.",
       "properties": {
+        "dudas": {
+          "description": "`dudas` (DUDAS-ANTES-DE-ENTREGAR): the maximum number of doubts\nthe launch prompt asks the dev to note and test before the final\ncommit. Absent or `0` asks nothing and the prompt stays identical\nto today; a non-integer value fails the config read (`u64`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "mapas": {
           "anyOf": [
             {

@@ -310,6 +310,32 @@ fn el_prompt_real_sin_mapa_declarado_no_pide_consultas() {
     assert!(!p.contains("revisa el diff contra main"), "{p}");
 }
 
+/// DUDAS-ANTES-DE-ENTREGAR: el lanzamiento inicial pide las dudas una
+/// sola vez cuando `[entrega] dudas` está declarado, y no las pide sin
+/// la clave (queda igual que hoy).
+#[test]
+fn el_prompt_real_con_dudas_declaradas_pide_anotarlas_y_probarlas() {
+    let m = montaje();
+    std::fs::create_dir_all(m.project.join(".agent-relay")).unwrap();
+    std::fs::write(
+        m.project.join(".agent-relay/proyecto.toml"),
+        "[entrega]\ndudas = 3\n",
+    )
+    .unwrap();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", false));
+    assert_eq!(p.matches("hasta 3 situaciones concretas").count(), 1, "{p}");
+    assert!(p.contains("## Dudas"), "{p}");
+    assert!(p.contains("corregida: <test>"), "{p}");
+}
+
+#[test]
+fn el_prompt_real_sin_dudas_no_pide_ninguna_duda() {
+    let m = montaje();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", false));
+    assert!(!p.contains("situaciones concretas"), "{p}");
+    assert!(!p.contains("## Dudas"), "{p}");
+}
+
 /// LANZAR-TRAE-DEVOLUCION criterio 2: la devolución anterior a un pedido
 /// `Mergeada` posterior del mismo ticket no se trae.
 #[test]
