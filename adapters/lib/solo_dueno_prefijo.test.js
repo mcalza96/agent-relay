@@ -76,6 +76,17 @@ const FORMAS_BLOQUEADAS = [
   args => `env -C /dir-inventada -S "relay ${args}"`,
   args => `env -iS "relay ${args}"`,
   args => `env -C /dir-inventada --split-string="relay ${args}"`,
+  args => `env -S relay ${args}`,
+  args => `env -Srelay ${args}`,
+  args => `env --split-string relay ${args}`,
+  args => `env FOO_INVENTADA=1 -S "relay ${args}"`,
+  args => `python3 -u relay.py ${args}`,
+  args => `python3 -- relay.py ${args}`,
+  args => `timeout 5 -- relay ${args}`,
+  args => `sudo echo relay ${args}`,
+  args => `env echo relay ${args}`,
+  args => `timeout 5 echo relay ${args}`,
+  args => `command -v relay ${args}`,
 ];
 
 const FORMAS_PERMITIDAS = [
@@ -85,11 +96,7 @@ const FORMAS_PERMITIDAS = [
   args => `grep -n "relay ${args}" archivo-inventado.txt`,
   args => `git commit -m "relay ${args}"`,
   args => `git commit -m 'nota inventada: relay ${args}'`,
-  args => `sudo echo relay ${args}`,
-  args => `env echo relay ${args}`,
   args => `bash -c "echo relay ${args}"`,
-  args => `timeout 5 echo relay ${args}`,
-  args => `command -v relay ${args}`,
   args => `echo then relay ${args}`,
   args => `env -u FOO_INVENTADA -S "echo relay ${args}"`,
 ];

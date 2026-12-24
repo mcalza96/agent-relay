@@ -477,75 +477,26 @@ export function envioAlSupervisor(root, projectDir, buzon, texto) {
 
 // SOLO-DUENO-CON-PREFIJO: un solo lector para los comandos reservados
 // al dueño (`relay away on`, `relay maqueta aprobar`) y al supervisor o
-// al dueño (`relay dev_worktree mergear`): dice si una orden de shell ejecuta
-// `relay <subcomando> <acción>`, reconociéndola detrás de asignaciones,
-// `python`/`python3`, palabras de shell que preceden a una orden (`if`,
-// `then`, `elif`, `else`, `while`, `until`, `do`, `{`) y envoltorios que
-// ejecutan otro comando (`env`, `command`, `exec`, `sudo`, `nohup`, `nice`,
-// `time`, `timeout`, `xargs`, `setsid`) —solos,
-// encadenados o con sus opciones y valores— y `bash -c "…"`/`sh -c "…"`,
-// leyendo la orden que llevan dentro. Nombrar el comando sin ejecutarlo
-// (`echo relay away on`, un texto entre comillas) no cuenta: solo vale la
-// posición del comando que se ejecuta de verdad en cada segmento.
-function saltarOpciones(args, i, conValorCorta, conValorLarga) {
-  while (i < args.length) {
-    const w = args[i];
-    if (w === "--") return i + 1;
-    if (!w.startsWith("-")) break;
-    if (w.startsWith("--")) {
-      const eq = w.indexOf("=");
-      const nombre = eq >= 0 ? w.slice(0, eq) : w;
-      i += eq < 0 && conValorLarga.has(nombre) ? 2 : 1;
-      continue;
-    }
-    let consumeSiguiente = false;
-    for (let j = 1; j < w.length; j++) {
-      if (conValorCorta.has(w[j])) { consumeSiguiente = j === w.length - 1; break; }
-    }
-    i += consumeSiguiente ? 2 : 1;
-  }
-  return i;
-}
-
-const ENVOLTORIOS_RELAY = {
-  env: { corta: new Set("uCS"), larga: new Set(["--unset", "--chdir", "--split-string", "--argv0"]) },
-  exec: { corta: new Set("a"), larga: new Set() },
-  sudo: { corta: new Set("ughptCDRTU"), larga: new Set(["--user", "--group", "--host", "--prompt", "--type", "--close-from", "--chdir", "--role", "--timeout"]) },
-  nice: { corta: new Set("n"), larga: new Set(["--adjustment"]) },
-  time: { corta: new Set("fo"), larga: new Set(["--format", "--output"]) },
-  timeout: { corta: new Set("ks"), larga: new Set(["--kill-after", "--signal"]) },
-  setsid: { corta: new Set(""), larga: new Set() },
-  xargs: { corta: new Set("adEILnPsJRS"), larga: new Set(["--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]) },
-};
+// al dueño (`relay dev_worktree mergear`): dice si una orden de shell
+// ejecuta `relay <subcomando> <acción>` por segmento. Tras saltar
+// paréntesis, `!`, palabras de shell y asignaciones: si la primera
+// palabra no es un envoltorio (`env`, `command`, `exec`, `sudo`, `nohup`,
+// `nice`, `time`, `timeout`, `xargs`, `setsid`, `python`, `python3`,
+// `bash`, `sh`, `zsh`), solo cuenta si esa palabra es `relay`/`relay.py`
+// seguida de `<subcomando> <acción>`; si sí es un envoltorio, cuenta si
+// esa secuencia aparece en cualquier posición posterior (también pegada
+// a `-S`) o si una palabra posterior con espacios —la orden de `bash -c`
+// o de `env -S`, tras quitar un prefijo `-S`/`--split-string=`— se lee
+// recursivamente como orden. Sin envoltorio, nombrar el comando
+// (`echo relay …`, un texto entre comillas) no cuenta.
+const ENVOLTORIOS_RELAY = new Set([
+  "env", "command", "exec", "sudo", "nohup", "nice", "time", "timeout",
+  "xargs", "setsid", "python", "python3", "bash", "sh", "zsh",
+]);
 
 function esRelayEn(args, i, subcomando, accion) {
   return i < args.length && /^relay(\.py)?$/.test(basename(args[i] || "")) &&
     args[i + 1] === subcomando && args[i + 2] === accion;
-}
-
-function especificacionEnv(args, i) {
-  // Busca -S/--split-string recorriendo las opciones como saltarOpciones:
-  // salta los valores de -u/-C/--unset/--chdir/--argv0 (separados o
-  // pegados) y lee las cortas agrupadas; el resto tras la S es la orden.
-  for (let j = i + 1; j < args.length; j++) {
-    const o = args[j];
-    if (o === "--" || !o.startsWith("-")) return null;
-    if (o.startsWith("--")) {
-      const eq = o.indexOf("=");
-      const nombre = eq >= 0 ? o.slice(0, eq) : o;
-      if (nombre === "--split-string") return eq >= 0 ? o.slice(eq + 1) : (args[j + 1] ?? null);
-      if (eq < 0 && (nombre === "--unset" || nombre === "--chdir" || nombre === "--argv0")) j++;
-      continue;
-    }
-    for (let k = 1; k < o.length; k++) {
-      if (o[k] === "S") return k < o.length - 1 ? o.slice(k + 1) : (args[j + 1] ?? null);
-      if (o[k] === "u" || o[k] === "C") {
-        if (k === o.length - 1) j++; // el valor es la palabra siguiente
-        break; // el resto del grupo, si lo hay, es el valor
-      }
-    }
-  }
-  return null;
 }
 
 function ejecutaRelayEnSegmento(words, subcomando, accion) {
@@ -561,49 +512,36 @@ function ejecutaRelayEnSegmento(words, subcomando, accion) {
     if (w === "!") { i++; continue; }
     if (/^(?:if|then|elif|else|while|until|do|\{)$/.test(w)) { i++; continue; }
     if (/^\w+=/.test(w)) { i++; continue; }
-    const base = basename(w);
-    if (/^python3?$/.test(base)) {
-      // `python relay.py …`: tras python solo vale el relay inmediato.
-      return esRelayEn(args, i + 1, subcomando, accion);
-    }
-    if (base === "bash" || base === "sh" || base === "zsh") {
-      let j = i + 1, interior = null;
-      while (j < args.length) {
-        const o = args[j];
-        if (o === "--") break;
-        if (/^-[a-zA-Z]*c$/.test(o)) { interior = args[j + 1]; break; }
-        if (o === "-o" || o === "-O") { j += 2; continue; }
-        if (o.startsWith("-")) { j++; continue; }
-        break;
+    break;
+  }
+  if (i >= args.length) return false;
+  if (!ENVOLTORIOS_RELAY.has(basename(args[i]))) {
+    return esRelayEn(args, i, subcomando, accion);
+  }
+  for (let j = i + 1; j < args.length; j++) {
+    const w = args[j];
+    if (/\s/.test(w)) {
+      let orden = w;
+      if (orden.startsWith("--split-string=")) orden = orden.slice("--split-string=".length);
+      else {
+        const prefijo = orden.match(/^-[a-zA-Z]*?S/);
+        if (prefijo) orden = orden.slice(prefijo[0].length);
       }
-      return interior != null && ejecutaRelay(interior, subcomando, accion);
-    }
-    if (base === "command") {
-      // `command -v|-V …` solo nombra el comando: no lo ejecuta.
-      let j = i + 1, soloNombra = false;
-      while (j < args.length && args[j].startsWith("-") && args[j] !== "--") {
-        if (/^-.*[vV]/.test(args[j])) soloNombra = true;
-        j++;
-      }
-      if (soloNombra) return false;
-      i = args[j] === "--" ? j + 1 : j;
+      if (ejecutaRelay(orden, subcomando, accion)) return true;
       continue;
     }
-    if (base === "nohup") { i += args[i + 1] === "--" ? 2 : 1; continue; }
-    const cfg = ENVOLTORIOS_RELAY[base];
-    if (!cfg) break;
-    if (base === "env") {
-      // `env -S "<orden>"`: la especificación misma es la orden a leer.
-      const spec = especificacionEnv(args, i);
-      if (spec != null) return ejecutaRelay(spec, subcomando, accion);
+    if (esRelayEn(args, j, subcomando, accion)) return true;
+    // `relay` pegado a -S: `-Srelay …`, `--split-string=relay …`.
+    let resto = null;
+    if (w.startsWith("--split-string=")) resto = w.slice("--split-string=".length);
+    else {
+      const m = w.match(/^-[a-zA-Z]*?S(.+)$/);
+      if (m) resto = m[1];
     }
-    i = saltarOpciones(args, i + 1, cfg.corta, cfg.larga);
-    if (base === "timeout") {
-      if (i >= args.length) return false; // sin duración no hay comando
-      i++; // la duración: el comando ejecutado es la palabra siguiente
-    }
+    if (resto != null && /^relay(\.py)?$/.test(basename(resto)) &&
+      args[j + 1] === subcomando && args[j + 2] === accion) return true;
   }
-  return esRelayEn(args, i, subcomando, accion);
+  return false;
 }
 
 export function ejecutaRelay(cmd, subcomando, accion) {
