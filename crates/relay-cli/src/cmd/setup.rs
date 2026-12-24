@@ -807,7 +807,7 @@ fn arreglo_motor_sin_sesion(casa: &Path, opciones: &Opciones) -> String {
     if opciones.casa.is_some() {
         format!(
             "run the motor loop in the foreground in a terminal that stays open \
-             (for example under tmux or nohup): `relay motor --casa {}`",
+             (for example under tmux or nohup): `relay motor run --casa {}`",
             casa.display()
         )
     } else {
@@ -5527,6 +5527,42 @@ mod pruebas {
 
     fn vars_sin_env() -> Vars {
         Vars(std::collections::HashMap::new())
+    }
+
+    #[test]
+    fn arreglo_motor_sin_sesion_con_casa_es_arranque_para_el_motor() {
+        let casa = Path::new("/tmp/casa-ejemplo");
+        let con_casa =
+            parsear(&["--casa".to_string(), "/tmp/casa-ejemplo".to_string()]).expect("flag casa");
+        let texto = arreglo_motor_sin_sesion(casa, &con_casa);
+        let comando = texto.split('`').nth(1).expect("comando entre backticks");
+        let args: Vec<&str> = comando.split_whitespace().collect();
+        assert_eq!(args[0], "relay", "{comando}");
+        assert_eq!(args[1], "motor", "{comando}");
+        assert_eq!(
+            crate::motor::destino(args.get(2).copied()),
+            crate::motor::Destino::Correr,
+            "{comando}"
+        );
+        assert_eq!(comando, "relay motor run --casa /tmp/casa-ejemplo");
+    }
+
+    #[test]
+    fn arreglo_motor_sin_sesion_sin_casa_sigue_diciendo_relay_motor() {
+        let sin_casa = parsear(&[]).expect("sin flag");
+        let texto = arreglo_motor_sin_sesion(Path::new("/tmp/casa-ejemplo"), &sin_casa);
+        assert_eq!(
+            texto,
+            "run the motor loop in the foreground in a terminal that stays open \
+             (for example under tmux or nohup): `relay motor`"
+        );
+        let comando = texto.split('`').nth(1).expect("comando entre backticks");
+        let args: Vec<&str> = comando.split_whitespace().collect();
+        assert_eq!(
+            crate::motor::destino(args.get(2).copied()),
+            crate::motor::Destino::Correr,
+            "{comando}"
+        );
     }
 
     #[test]
