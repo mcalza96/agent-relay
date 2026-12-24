@@ -242,6 +242,11 @@ pub(crate) fn plugin_estado_check(project: &Path) -> PluginEstado {
         return PluginEstado::SinSkill;
     };
     if !relay_core::fs::ruta_programa_instalado(&skill).is_file() {
+        // A dev checkout omits the plugin, but a project whose ancla hook
+        // already points at a deleted binary is a problem worth naming.
+        if let Some(problema) = super::skill_al_dia::plugin_claude::hook_roto(project) {
+            return PluginEstado::Problema(problema);
+        }
         return PluginEstado::Omitido(format!(
             "omitido ({} no es una skill instalada: falta bin/relay)",
             skill.display()
@@ -272,6 +277,12 @@ fn plugin_claude(project: &Path, check: bool) -> bool {
     // A dev checkout has no `bin/relay` for the plugin to call: only an
     // installed skill gets the plugin.
     if !relay_core::fs::ruta_programa_instalado(&skill).is_file() {
+        // Same broken-hook notice as the check half: a hook that points at
+        // a deleted binary is never silently omitted.
+        if let Some(problema) = super::skill_al_dia::plugin_claude::hook_roto(project) {
+            println!("plugin buzon-relay: {problema}");
+            return false;
+        }
         println!(
             "plugin buzon-relay: omitido ({} no es una skill instalada: falta bin/relay)",
             skill.display()

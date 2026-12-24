@@ -22,28 +22,45 @@ pub struct Directiva {
     pub linea: usize,
     /// Supersedes cell, when the table has the column.
     pub sustituye: Option<String>,
+    /// Scope cell (`Scope` column, or the third cell in the plain shape).
+    pub ambito: String,
+    /// Human's words cell (`Human's words` column, or the fourth cell).
+    pub texto: String,
 }
 
 const CLASES: [&str; 4] = ["constraint", "decision", "nuance", "objective"];
 const MAX_FILA: usize = 1500;
 
-/// `D-<n>` or `D-<XXn>` (full match).
+/// A directive id: `D-` plus alphanumerics and inner dashes (`D-51`,
+/// `D-3b`, `D-CIFRAS`, `D-PO1` in the real files), starting and ending
+/// on an alphanumeric.
 fn es_id(texto: &str) -> bool {
     let Some(resto) = texto.strip_prefix("D-") else {
         return false;
     };
-    let letras = resto.trim_start_matches(|c: char| c.is_ascii_uppercase());
-    !letras.is_empty() && letras.chars().all(|c| c.is_ascii_digit())
+    !resto.is_empty()
+        && resto.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && resto
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && resto
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
-/// Split a table row like the Python lint (naive `strip("|")` split).
+/// Split a table row through the one board reader (`\|` stays inside its
+/// cell). A row without outer pipes keeps the plain `strip("|")` split.
 fn celdas(linea: &str) -> Vec<String> {
-    linea
-        .trim()
-        .trim_matches('|')
-        .split('|')
-        .map(|c| c.trim().to_string())
-        .collect()
+    relay_core::status_table::cells(linea).unwrap_or_else(|| {
+        linea
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(|c| c.trim().to_string())
+            .collect()
+    })
 }
 
 /// Rows of the directives table over the anchor lines.
@@ -79,6 +96,8 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
                     estado: fila.get("Status").unwrap_or(&"").to_string(),
                     linea: n,
                     sustituye: fila.get("Supersedes").map(|s| s.to_string()),
+                    ambito: fila.get("Scope").unwrap_or(&"").to_string(),
+                    texto: fila.get("Human's words").unwrap_or(&"").to_string(),
                 });
             } else {
                 encontradas.push(Directiva {
@@ -88,6 +107,8 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
                     estado: cs[cs.len() - 1].clone(),
                     linea: n,
                     sustituye: None,
+                    ambito: cs.get(2).cloned().unwrap_or_default(),
+                    texto: cs.get(3).cloned().unwrap_or_default(),
                 });
             }
         }

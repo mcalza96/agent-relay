@@ -138,6 +138,110 @@ fn ancla_sin_epica_no_inventa_un_nivel() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// One long accented directive text per id, so a whole line is recognizable.
+fn texto_largo(n: usize) -> String {
+    format!(
+        "instrucción número {n} con tildes áéíóú ñ y más palabras para ocupar espacio {n}: repetir la frase completa sin cortarla nunca en la salida del ancla áéíóú"
+    )
+}
+
+#[test]
+fn ancla_larga_cabe_en_9500_sin_cortar_ninguna_instruccion() {
+    let dir = proyecto();
+    let objetivo = "objetivo entero con tildes áéíóú y ñ";
+    let mut filas = String::new();
+    for n in 1..=60usize {
+        filas.push_str(&format!(
+            "| D-{n} | constraint | project | {} | 2026-12-01 | — | in force |\n",
+            texto_largo(n)
+        ));
+    }
+    filas.push_str("| D-99 | nuance | project | texto superado que no debe salir | 2026-12-01 | — | superseded by D-60 |\n");
+    std::fs::write(
+        dir.join("focus").join("PROJECT.md"),
+        format!(
+            "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> {objetivo}\n\n## Directives in force\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n{filas}"
+        ),
+    )
+    .unwrap();
+    let (rc, texto) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "la salida llega entera:\n{texto}");
+    assert!(
+        texto.chars().count() <= 9_500,
+        "nunca pasa de 9.500 caracteres, mide {}:\n{texto}",
+        texto.chars().count()
+    );
+    assert!(texto.contains(objetivo), "el objetivo va entero");
+    let (_, pie) = texto
+        .split_once("Sin caber en la salida:")
+        .expect("las que no caben se nombran al final");
+    assert!(
+        pie.contains(&dir.join("focus").join("PROJECT.md").display().to_string()),
+        "el pie nombra la ruta: {pie}"
+    );
+    let nombrados: Vec<&str> = pie
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|t| t.starts_with("D-"))
+        .collect();
+    for n in 1..=60usize {
+        let id = format!("D-{n}");
+        let linea = format!("- {id} (project): {}", texto_largo(n));
+        let visible = texto.contains(&linea);
+        let nombrada = nombrados.contains(&id.as_str());
+        assert!(
+            visible != nombrada,
+            "{id}: visible={visible} nombrada={nombrada}, exactamente una de las dos"
+        );
+    }
+    assert!(!nombrados.contains(&"D-99"), "la superada no va al pie");
+    assert!(
+        !texto.contains("texto superado que no debe salir"),
+        "una fila superseded no sale"
+    );
+    let p60 = texto.find("- D-60 ").expect("la más nueva sale");
+    let p59 = texto.find("- D-59 ").expect("la segunda sale");
+    assert!(p60 < p59, "de la más nueva a la más antigua");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ancla_corta_trae_todas_las_instrucciones_sin_lista_final() {
+    let dir = proyecto();
+    std::fs::write(
+        dir.join("focus").join("PROJECT.md"),
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo corto\n\n## Directives in force\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | project | primera instrucción corta | 2026-12-01 | — | in force |\n| D-2 | constraint | T-07 | segunda instrucción corta | 2026-12-03 | — | in force |\n| D-3 | decision | project | tercera instrucción corta | 2026-12-02 | — | in force |\n| D-3b | nuance | project | instrucción con sufijo en el id | 2026-12-04 | — | in force |\n| D-9 | nuance | project | instrucción superada | 2026-12-02 | — | superseded by D-3 |\n",
+    )
+    .unwrap();
+    let (rc, texto) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "{texto}");
+    assert!(texto.contains("> objetivo corto"), "el objetivo va entero");
+    for linea in [
+        "- D-1 (project): primera instrucción corta",
+        "- D-2 (T-07): segunda instrucción corta",
+        "- D-3 (project): tercera instrucción corta",
+        "- D-3b (project): instrucción con sufijo en el id",
+    ] {
+        assert!(texto.contains(linea), "sale entera: {linea}\n{texto}");
+    }
+    let p2 = texto.find("- D-2 ").unwrap();
+    let p3 = texto.find("- D-3 ").unwrap();
+    let p1 = texto.find("- D-1 ").unwrap();
+    let p3b = texto.find("- D-3b ").unwrap();
+    assert!(
+        p3b < p2 && p2 < p3 && p3 < p1,
+        "orden de la más nueva a la más antigua:\n{texto}"
+    );
+    assert!(
+        !texto.contains("Sin caber"),
+        "sin lista final cuando cabe todo"
+    );
+    assert!(
+        !texto.contains("instrucción superada"),
+        "la superada no sale"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn el_buzon_del_turno_sigue_armando_el_bloque_de_pendientes() {
     let dir = proyecto();
