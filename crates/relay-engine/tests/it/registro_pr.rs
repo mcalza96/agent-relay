@@ -85,6 +85,12 @@ fn correr(c: &Caso, sha: &str, gh: &mut dyn relay_core::GitHub) -> Result<Value,
         candados_ok: None,
         firma: None,
         cupo: Value::Null,
+        // Injected: no test reads the host disk (GATE-DISCO-AISLADO); the
+        // checks under test must run even on a machine under the floor.
+        disco: relay_gate::tree::Disco::Fija {
+            libre_gb: f64::INFINITY,
+            min_gb: 0.0,
+        },
         git: &GitCli,
         forja: gh,
         relay: Path::new("/no/existe/bin/relay"),
@@ -585,7 +591,8 @@ fn previo_de_entrega_evita_repetir_el_diff_mcview() {
     con_check_exacta(&mut c);
     con_reporte(&c, "MOTOR-X", None);
     let mut gh = forja(&c.head);
-    assert!(correr_con_mcview_falso(&c, &marca(&c), &mut gh).is_ok());
+    let r = correr_con_mcview_falso(&c, &marca(&c), &mut gh);
+    assert!(r.is_ok(), "sin resultado: el control corre: {r:?}");
     assert!(marca(&c).exists(), "sin resultado: el control corre");
 
     // Sección fail-open (resultado rojo/ilegible): corre.

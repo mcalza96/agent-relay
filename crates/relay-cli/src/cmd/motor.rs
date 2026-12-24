@@ -504,6 +504,11 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         // Named expiries run their own scoped pass below
         // (VENCIMIENTO-ACOTADO) and never reach this.
         let mut vencimiento_sig: Option<String> = None;
+        // REINTENTO-A-SU-HORA: retry ends already woken in a wait, by
+        // inbox and raw `fin`; a launcher refusal writes a new end, which
+        // is a new key and wakes again — the same end never twice.
+        let mut reintento_disparados: std::collections::BTreeSet<(PathBuf, u64)> =
+            std::collections::BTreeSet::new();
         loop {
             if relay_engine_servicio::autoexec::debe_autoexec(&exe, &propio) {
                 let casa_s = casa.to_string_lossy();
@@ -647,6 +652,16 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 if !novedades.is_empty() {
                     pasada_acotada(casa, &exe, &mut memoria, &novedades, "evento", None);
                 }
+                // REINTENTO-A-SU-HORA: a refused launcher's retry deadline
+                // (`reintento.plazo`) wakes its inbox here, between full
+                // passes, instead of waiting for the next one. Nothing due
+                // means no pass and no subprocess: only each selected
+                // inbox's launcher is woken, by the existing `al_vencer`.
+                despertar_reintentos(
+                    casa,
+                    relay_core::entorno::epoch_now(),
+                    &mut reintento_disparados,
+                );
             }
         }
     })
@@ -654,6 +669,100 @@ fn correr(casa: &Path, cada: u64) -> i32 {
 
 /// How often the motor looks for new order events between full passes.
 const SONDEO: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// REINTENTO-A-SU-HORA (pure decision): the `(inbox, fin)` pairs to wake
+/// now — each registered project's retry end already past at `ahora` and
+/// not yet fired. A missing or unreadable plazo arrives as `None` and
+/// wakes nothing; a future end wakes nothing. Fired memory is kept in
+/// `disparados` and pruned to the ends still on disk, so the same end
+/// never wakes twice (in this wait or the next) while a refusal's new
+/// end, a different key, wakes again. No waiting, no processes: the
+/// caller fires [`relay_engine_base::lanzador::reintento::al_vencer`].
+fn inboxes_a_despertar(
+    candidatos: &[(PathBuf, Option<f64>)],
+    ahora: f64,
+    disparados: &mut std::collections::BTreeSet<(PathBuf, u64)>,
+) -> Vec<(PathBuf, f64)> {
+    // The fired key carries the end's bits: `f64` is not `Ord`.
+    let vigentes: std::collections::BTreeSet<(PathBuf, u64)> = candidatos
+        .iter()
+        .filter_map(|(inbox, fin)| fin.map(|f| (inbox.clone(), f.to_bits())))
+        .collect();
+    disparados.retain(|clave| vigentes.contains(clave));
+    let mut salen = Vec::new();
+    for (inbox, fin) in candidatos {
+        let Some(fin) = fin else {
+            continue;
+        };
+        if *fin > ahora {
+            continue;
+        }
+        if disparados.insert((inbox.clone(), fin.to_bits())) {
+            salen.push((inbox.clone(), *fin));
+        }
+    }
+    salen
+}
+
+/// Raw `fin` of the retry deadline of every registered, non-paused
+/// project (REINTENTO-A-SU-HORA): the same registration the full pass
+/// sweeps (`validas` in `daemon::tick`). A plazo file that is missing or
+/// cannot be read or parsed counts as `None` — nothing due, never an
+/// error. Local reads only.
+fn plazos_reintento(casa: &Path) -> Vec<(PathBuf, Option<f64>)> {
+    let registro = relay_config::leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
+    registro
+        .lista()
+        .into_iter()
+        .filter(|entrada| Path::new(&entrada.repo).is_dir() && !registro.pausada(&entrada.gestion))
+        .map(|entrada| {
+            let inbox = relay_config::raiz_inbox(Path::new(&entrada.gestion));
+            let camino = relay_engine_base::lanzador::tick::qdir(&inbox)
+                .join(relay_engine_base::lanzador::reintento::REINTENTO_PLAZO);
+            let fin = relay_engine_base::plazos::Arriendo::leer(&camino).map(|a| a.fin);
+            (inbox, fin)
+        })
+        .collect()
+}
+
+/// Wakes the launcher of each inbox whose retry end passed since the last
+/// look (REINTENTO-A-SU-HORA), through the existing `al_vencer` path, and
+/// persists the fired ends in the deadlines state so the next full pass
+/// does not wake the same end again. With nothing due this only reads
+/// local files: no full pass, no subprocess.
+fn despertar_reintentos(
+    casa: &Path,
+    ahora: f64,
+    disparados: &mut std::collections::BTreeSet<(PathBuf, u64)>,
+) {
+    let seleccion = inboxes_a_despertar(&plazos_reintento(casa), ahora, disparados);
+    if seleccion.is_empty() {
+        return;
+    }
+    let ruta_plazos = casa
+        .join(relay_engine_base::instalacion::DIR_ESTADO)
+        .join("plazos.json");
+    let mut plazos = relay_engine_base::plazos::Plazos::cargar(&ruta_plazos);
+    for (inbox, fin) in &seleccion {
+        let camino = relay_engine_base::lanzador::tick::qdir(inbox)
+            .join(relay_engine_base::lanzador::reintento::REINTENTO_PLAZO);
+        relay_engine_base::lanzador::reintento::al_vencer(&camino.to_string_lossy());
+        plazos.marcar_vencido(&camino.to_string_lossy(), *fin);
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(casa.join("motor.log"))
+        {
+            use std::io::Write as _;
+            let _ = writeln!(
+                log,
+                "reintento: plazo vencido en {}, lanzador despertado",
+                inbox.display()
+            );
+        }
+    }
+    let _ = plazos.guardar(&ruta_plazos);
+}
 
 /// Tickets a full pass acted on that neither an event nor the expiry
 /// that woke it named (PASADA-CUENTA-REAL): what only the full pass
@@ -862,5 +971,219 @@ mod pruebas_marca {
             vec!["T-DUE".to_string(), "T-OTRO".to_string()]
         );
         assert!(solo_completa(&[], Some("ticket:T-DUE")).is_empty());
+    }
+
+    /// REINTENTO-A-SU-HORA: a future end wakes nothing, a past end wakes
+    /// only its own inbox, and a missing/unreadable plazo (`None`) wakes
+    /// nothing.
+    #[test]
+    fn plazo_futuro_no_despierta_y_vencido_solo_su_inbox() {
+        let futuro = PathBuf::from("/g/futuro/inbox");
+        let vencido = PathBuf::from("/g/vencido/inbox");
+        let ausente = PathBuf::from("/g/ausente/inbox");
+        let candidatos = vec![
+            (futuro, Some(2_000.0)),
+            (vencido.clone(), Some(900.0)),
+            (ausente, None),
+        ];
+        let mut disparados = std::collections::BTreeSet::new();
+        assert_eq!(
+            inboxes_a_despertar(&candidatos, 1_000.0, &mut disparados),
+            vec![(vencido, 900.0)]
+        );
+    }
+
+    /// REINTENTO-A-SU-HORA: the same past end seen twice wakes once; a new
+    /// past end (the launcher refused again and rewrote it) wakes again.
+    #[test]
+    fn mismo_fin_despierta_una_vez_y_fin_nuevo_otra() {
+        let inbox = PathBuf::from("/g/inbox");
+        let mut disparados = std::collections::BTreeSet::new();
+        let primera = vec![(inbox.clone(), Some(900.0))];
+        assert_eq!(
+            inboxes_a_despertar(&primera, 1_000.0, &mut disparados),
+            vec![(inbox.clone(), 900.0)]
+        );
+        assert!(
+            inboxes_a_despertar(&primera, 1_000.0, &mut disparados).is_empty(),
+            "el mismo fin no despierta de nuevo"
+        );
+        let nuevo = vec![(inbox.clone(), Some(950.0))];
+        assert_eq!(
+            inboxes_a_despertar(&nuevo, 1_000.0, &mut disparados),
+            vec![(inbox, 950.0)]
+        );
+    }
+
+    /// REINTENTO-A-SU-HORA: an end woken in the wait is marked in the
+    /// persisted deadlines state, so the full pass's `tick` over the same
+    /// end fires nothing; a rewritten end fires there as always.
+    #[test]
+    fn lo_disparado_en_la_espera_no_dispara_en_la_pasada_completa() {
+        use relay_engine_base::plazos::{Accion, Plazo, Plazos};
+        let id = "/g/inbox/.lanzar/reintento.plazo";
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ruta = tmp.path().join("plazos.json");
+        let mut plazos = Plazos::nuevos();
+        plazos.registrar(vec![Plazo {
+            id: id.to_string(),
+            fin_base: 900.0,
+            dueno: Some(7),
+        }]);
+        plazos.marcar_vencido(id, 900.0);
+        plazos.guardar(&ruta).expect("guardar");
+        // A fresh load, as the full pass does: the same end stays silent.
+        let mut pasada = Plazos::cargar(&ruta);
+        pasada.registrar(vec![Plazo {
+            id: id.to_string(),
+            fin_base: 900.0,
+            dueno: Some(7),
+        }]);
+        assert!(pasada.tick(1_000.0).is_empty(), "ya disparado en la espera");
+        // The launcher refused again and wrote a new end: it fires.
+        pasada.registrar(vec![Plazo {
+            id: id.to_string(),
+            fin_base: 950.0,
+            dueno: Some(7),
+        }]);
+        assert_eq!(
+            pasada.tick(1_000.0),
+            vec![
+                Accion::Vence(id.to_string()),
+                Accion::Escala(id.to_string())
+            ]
+        );
+    }
+
+    /// REINTENTO-A-SU-HORA: the wait fires for a newer end (950) than the
+    /// stored, already-fired one (900): marking 950 resets the stored
+    /// entry to 950 as fired, so the full pass over 950 fires nothing.
+    #[test]
+    fn fin_nuevo_marcado_en_la_espera_no_dispara_en_la_pasada_completa() {
+        use relay_engine_base::plazos::{Accion, Plazo, Plazos};
+        let id = "/g/inbox/.lanzar/reintento.plazo";
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ruta = tmp.path().join("plazos.json");
+        let plazo = |fin_base: f64| Plazo {
+            id: id.to_string(),
+            fin_base,
+            dueno: Some(7),
+        };
+        // Stored state: 900 already fired by a previous full pass.
+        let mut plazos = Plazos::nuevos();
+        plazos.registrar(vec![plazo(900.0)]);
+        assert_eq!(
+            plazos.tick(1_000.0),
+            vec![
+                Accion::Vence(id.to_string()),
+                Accion::Escala(id.to_string())
+            ]
+        );
+        plazos.guardar(&ruta).expect("guardar");
+        // The launcher rewrote the end to 950; the wait fires for 950 and
+        // marks it over the stored 900.
+        let mut espera = Plazos::cargar(&ruta);
+        espera.marcar_vencido(id, 950.0);
+        espera.guardar(&ruta).expect("guardar");
+        // The full pass over 950 must fire nothing.
+        let mut pasada = Plazos::cargar(&ruta);
+        pasada.registrar(vec![plazo(950.0)]);
+        assert!(
+            pasada.tick(1_000.0).is_empty(),
+            "950 ya disparó en la espera"
+        );
+    }
+
+    /// Marking with a stale end (900) must not consume the newer deadline
+    /// now on disk (stored 950): it still fires on its own.
+    #[test]
+    fn marcar_vencido_con_otro_fin_no_consume_el_plazo() {
+        use relay_engine_base::plazos::{Accion, Plazo, Plazos};
+        let id = "/g/inbox/.lanzar/reintento.plazo";
+        let mut plazos = Plazos::nuevos();
+        plazos.registrar(vec![Plazo {
+            id: id.to_string(),
+            fin_base: 950.0,
+            dueno: Some(7),
+        }]);
+        plazos.marcar_vencido(id, 900.0);
+        assert_eq!(
+            plazos.tick(1_000.0),
+            vec![
+                Accion::Vence(id.to_string()),
+                Accion::Escala(id.to_string())
+            ]
+        );
+    }
+
+    /// REINTENTO-A-SU-HORA at the loader: a paused project is not even a
+    /// candidate, a missing plazo reads `None` and invalid text reads
+    /// `None` — none of them wake or fail; only the valid past end does.
+    #[test]
+    fn pausado_ausente_e_invalido_no_despiertan() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).expect("casa");
+        let proyecto = |nombre: &str| {
+            let repo = tmp.path().join(format!("repo-{nombre}"));
+            let gestion = tmp.path().join(format!("g-{nombre}"));
+            std::fs::create_dir_all(&repo).expect("repo");
+            let lanzar =
+                relay_engine_base::lanzador::tick::qdir(&relay_config::raiz_inbox(&gestion));
+            std::fs::create_dir_all(&lanzar).expect("lanzar");
+            (repo, gestion, lanzar)
+        };
+        let (repo_a, gestion_a, lanzar_a) = proyecto("a");
+        let (repo_b, gestion_b, lanzar_b) = proyecto("b");
+        let (_repo_c, _gestion_c, lanzar_c) = proyecto("c");
+        let (_repo_d, _gestion_d, _lanzar_d) = proyecto("d");
+        let plazo = |dir: &Path, fin: f64| {
+            std::fs::write(
+                dir.join(relay_engine_base::lanzador::reintento::REINTENTO_PLAZO),
+                serde_json::json!({"pid": 7, "fin": fin}).to_string(),
+            )
+            .expect("plazo");
+        };
+        plazo(&lanzar_a, 900.0);
+        plazo(&lanzar_b, 900.0);
+        std::fs::write(
+            lanzar_c.join(relay_engine_base::lanzador::reintento::REINTENTO_PLAZO),
+            "no es un plazo",
+        )
+        .expect("invalido");
+        let entrada = |repo: &Path, gestion: &Path| {
+            format!(
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+                repo.display(),
+                gestion.display()
+            )
+        };
+        let texto = format!(
+            "{}{}{}{}[[pausado]]\ngestion = '{}'\n",
+            entrada(&repo_a, &gestion_a),
+            entrada(&repo_b, &gestion_b),
+            entrada(&_repo_c, &_gestion_c),
+            entrada(&_repo_d, &_gestion_d),
+            gestion_b.display(),
+        );
+        std::fs::write(casa.join("proyectos.toml"), texto).expect("registro");
+        let inbox_a = relay_config::raiz_inbox(&gestion_a);
+        let inbox_c = relay_config::raiz_inbox(&_gestion_c);
+        let inbox_d = relay_config::raiz_inbox(&_gestion_d);
+        let candidatos = plazos_reintento(&casa);
+        assert_eq!(
+            candidatos,
+            vec![
+                (inbox_a.clone(), Some(900.0)),
+                (inbox_c, None),
+                (inbox_d, None),
+            ],
+            "pausado fuera; ausente e invalido leen None"
+        );
+        let mut disparados = std::collections::BTreeSet::new();
+        assert_eq!(
+            inboxes_a_despertar(&candidatos, 1_000.0, &mut disparados),
+            vec![(inbox_a, 900.0)]
+        );
     }
 }

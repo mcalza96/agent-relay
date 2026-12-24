@@ -289,4 +289,32 @@ impl Plazos {
         }
         acciones
     }
+
+    /// Marks the deadline `id` ending at `fin_base` as already fired and
+    /// escalated, so the next [`Plazos::tick`] over the same end stays
+    /// silent (REINTENTO-A-SU-HORA: the motor's wait between full passes
+    /// wakes a retry deadline early and must not wake it twice). A stored
+    /// older end is superseded by this one: the entry resets to the new
+    /// end with no accumulated sleep, as [`Plazos::registrar`] does for a
+    /// rewritten lease, and is then marked fired. A stored newer end is
+    /// left untouched, still waiting to fire on its own. The heap is not
+    /// touched; callers load fresh state and `registrar` rebuilds it.
+    pub fn marcar_vencido(&mut self, id: &str, fin_base: f64) {
+        let entrada = self.estado.entry(id.to_string()).or_default();
+        if entrada.fin_base > fin_base {
+            return;
+        }
+        if entrada.fin_base < fin_base {
+            *entrada = EstadoPlazo {
+                fin_base,
+                avisado: true,
+                escalado: true,
+                ..EstadoPlazo::default()
+            };
+            return;
+        }
+        entrada.fin_base = fin_base;
+        entrada.avisado = true;
+        entrada.escalado = true;
+    }
 }

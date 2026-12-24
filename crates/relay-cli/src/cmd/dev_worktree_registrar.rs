@@ -156,6 +156,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
             candados_ok: candados,
             firma: firma.as_ref().map(|(h, s)| (buzon, h.as_str(), s.as_str())),
             cupo: crate::deploy::cupo(&project),
+            disco: relay_gate::tree::Disco::Maquina,
             git: &GitCli,
             forja: &mut forja,
             relay: &relay,
