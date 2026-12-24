@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-const USO: &str = "uso: relay focus <anchor|check|claim|archivar> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
+const USO: &str = "uso: relay focus <anchor|check|claim|archivar|resultados|resultado> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
 
 /// Read a file, `None` when missing.
 pub(crate) fn leer(ruta: &Path) -> Option<String> {
@@ -223,6 +223,8 @@ pub fn run(args: &[String]) -> i32 {
         "check" => super::focus_revision::cmd_check(&args[1..]),
         "claim" => super::focus_escrituras::cmd_claim(&args[1..]),
         "archivar" => super::focus_escrituras::cmd_archivar(&args[1..]),
+        "resultados" => super::focus_resultados::cmd_resultados(&args[1..]),
+        "resultado" => super::focus_resultados::cmd_resultado(&args[1..]),
         _ => crate::salida::uso(USO),
     }
 }

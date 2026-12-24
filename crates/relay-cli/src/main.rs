@@ -72,6 +72,8 @@ mod dist_update;
 mod focus;
 #[path = "cmd/focus_escrituras.rs"]
 mod focus_escrituras;
+#[path = "cmd/focus_resultados.rs"]
+mod focus_resultados;
 #[path = "cmd/focus_revision.rs"]
 mod focus_revision;
 #[path = "cmd/gate_ejecutar.rs"]

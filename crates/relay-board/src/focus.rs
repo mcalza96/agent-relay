@@ -71,6 +71,163 @@ pub fn tickets_header(texto: &str) -> Vec<String> {
 /// Kinds a directive row may declare.
 pub const KINDS: [&str; 4] = ["objective", "constraint", "nuance", "decision"];
 
+/// One row of an epic's `## Resultados` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultadoFila {
+    pub id: String,
+    pub resultado: String,
+    pub estado: String,
+    pub evidencia: String,
+    /// 1-based line number inside the file text.
+    pub linea: usize,
+}
+
+/// States a `## Resultados` row may declare.
+pub const ESTADOS_RESULTADO: [&str; 2] = ["no cumple", "cumple"];
+
+/// `Estado` cell, normalized for comparison: lowercase, single spaces.
+pub fn estado_resultado_normalizado(estado: &str) -> String {
+    estado
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Whether an `Evidencia` cell says nothing: empty, or the placeholder
+/// dash the model table starts with (`—` in `epic-distribucion/EPIC.md`).
+pub fn evidencia_vacia(evidencia: &str) -> bool {
+    matches!(evidencia.trim(), "" | "—" | "–" | "-")
+}
+
+fn escapar_celda(texto: &str) -> String {
+    texto.replace('|', "\\|")
+}
+
+/// Rows of the `## Resultados` section, or `None` when the file has no
+/// such section. An unescaped `|` inside a cell does not break the row:
+/// cells past the fourth rejoin into `Evidencia` with `|`, and `\|`
+/// (the escaped form the writer emits) reads back as a plain `|`.
+pub fn resultados_de(texto: &str) -> Option<Vec<ResultadoFila>> {
+    let mut filas = Vec::new();
+    let mut en_seccion = false;
+    let mut vista_cabecera = false;
+    let mut hay_seccion = false;
+    for (i, linea) in texto.lines().enumerate() {
+        let t = linea.trim();
+        if t.starts_with("## ") || t == "##" {
+            let titulo = t.trim_start_matches('#').trim().to_lowercase();
+            if titulo == "resultados" || titulo.starts_with("resultados ") {
+                en_seccion = true;
+                hay_seccion = true;
+                vista_cabecera = false;
+                continue;
+            }
+            if en_seccion {
+                break;
+            }
+            continue;
+        }
+        if !en_seccion {
+            continue;
+        }
+        let Some(celdas) = relay_core::status_table::cells(t) else {
+            continue;
+        };
+        if celdas.len() >= 4
+            && celdas[0].eq_ignore_ascii_case("id")
+            && celdas[1].eq_ignore_ascii_case("resultado")
+            && celdas[2].eq_ignore_ascii_case("estado")
+            && celdas[3].eq_ignore_ascii_case("evidencia")
+        {
+            vista_cabecera = true;
+            continue;
+        }
+        if !vista_cabecera || celdas.len() < 4 {
+            continue;
+        }
+        if celdas.iter().all(|c| {
+            let c = c.trim();
+            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
+        }) {
+            continue;
+        }
+        let id = celdas[0].trim().to_string();
+        if id.is_empty() || id.eq_ignore_ascii_case("id") {
+            continue;
+        }
+        filas.push(ResultadoFila {
+            id,
+            resultado: celdas[1].trim().to_string(),
+            estado: celdas[2].trim().to_string(),
+            evidencia: celdas[3..].join("|").trim().to_string(),
+            linea: i + 1,
+        });
+    }
+    hay_seccion.then_some(filas)
+}
+
+/// `texto` with the `## Resultados` row `id` set to `estado` and
+/// `evidencia`. Only that line changes; every other line is kept byte
+/// for byte. A `|` in the evidence is written `\|` so it cannot break
+/// the table. Rejects an unknown state, an empty evidence (a placeholder
+/// dash included), a missing section/row, and a duplicated id.
+pub fn marcar_resultado(
+    texto: &str,
+    id: &str,
+    estado: &str,
+    evidencia: &str,
+) -> Result<String, String> {
+    let estado = estado_resultado_normalizado(estado);
+    if !ESTADOS_RESULTADO.contains(&estado.as_str()) {
+        return Err(format!(
+            "estado {estado:?} desconocido: expected cumple or no cumple"
+        ));
+    }
+    let evidencia: String = evidencia
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
+    let evidencia = evidencia.trim();
+    if evidencia_vacia(evidencia) {
+        return Err(format!(
+            "{id}: sin evidencia: '{estado}' requires a non-empty --evidencia"
+        ));
+    }
+    let Some(filas) = resultados_de(texto) else {
+        return Err(format!("{id}: el archivo no tiene sección ## Resultados"));
+    };
+    let mut lineas: Vec<String> = texto.split('\n').map(str::to_string).collect();
+    let mut encontradas: Vec<&ResultadoFila> = filas.iter().filter(|f| f.id == id).collect();
+    if encontradas.is_empty() {
+        // Ids are codes; a case-only difference still names the same row.
+        encontradas = filas
+            .iter()
+            .filter(|f| f.id.eq_ignore_ascii_case(id))
+            .collect();
+    }
+    match encontradas.len() {
+        0 => Err(format!("{id}: no está en ## Resultados")),
+        1 => {
+            let fila = encontradas[0];
+            let crlf = lineas[fila.linea - 1].ends_with('\r');
+            let mut nueva = format!(
+                "| {} | {} | {} | {} |",
+                fila.id,
+                escapar_celda(&fila.resultado),
+                estado,
+                escapar_celda(evidencia)
+            );
+            if crlf {
+                nueva.push('\r');
+            }
+            lineas[fila.linea - 1] = nueva;
+            Ok(lineas.join("\n"))
+        }
+        _ => Err(format!("{id}: id repetido en ## Resultados")),
+    }
+}
+
 /// Check one focus file text; returns flag lines (`check` per file).
 ///
 /// Mirrors `board/focus.py::check` messages (English) so `relay focus check`
@@ -177,6 +334,33 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
         }
         if kind == "objective" && estado_bajo == "in force" {
             en_fuerza.push(id.to_string());
+        }
+    }
+    // `## Resultados` rows: repeated ids, unknown states, `cumple`
+    // without evidence. Only when the section exists.
+    if let Some(filas) = resultados_de(texto) {
+        let mut vistos: HashMap<String, usize> = HashMap::new();
+        for fila in &filas {
+            if let Some(primera) = vistos.get(&fila.id) {
+                flags.push(format!(
+                    "line {}: {} repeats (id repetido, first at line {})",
+                    fila.linea, fila.id, primera
+                ));
+            } else {
+                vistos.insert(fila.id.clone(), fila.linea);
+            }
+            let estado_fila = estado_resultado_normalizado(&fila.estado);
+            if !ESTADOS_RESULTADO.contains(&estado_fila.as_str()) {
+                flags.push(format!(
+                    "line {}: {} has unknown estado {:?} (estado desconocido, expected cumple or no cumple)",
+                    fila.linea, fila.id, fila.estado
+                ));
+            } else if estado_fila == "cumple" && evidencia_vacia(&fila.evidencia) {
+                flags.push(format!(
+                    "line {}: {} is cumple without evidencia (cumple sin evidencia)",
+                    fila.linea, fila.id
+                ));
+            }
         }
     }
     // The project file states exactly one objective. An epic's EPIC.md may

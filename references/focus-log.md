@@ -132,6 +132,18 @@ focus/
 - **Devs and subagents never read or write the focus files.** What a dev needs from the objective
   is already in its ticket, written by the supervisor (`parent-focus.md`).
 
+## Resultados de la épica
+
+An `EPIC.md` may carry a `## Resultados` section: what must be true to call the epic achieved,
+as a table `| Id | Resultado | Estado | Evidencia |` where `Estado` is `no cumple` or `cumple`
+and everything starts at `no cumple`. It changes only with evidence:
+`relay focus resultado <EPIC.md> <Id> cumple --evidencia "<texto>"` marks a row (without
+evidence it is rejected; `no cumple --evidencia "<motivo>"` sends it back), and a `|` inside the
+evidence is written `\|` so the table does not break. `relay focus resultados <gestion> [<epica>]`
+prints, per epic, how many rows are `cumple` and lists the missing ones (`--json` for machines);
+an epic without the section is omitted without error. `relay focus check` flags a repeated id,
+an unknown state, or a `cumple` with no evidence.
+
 ## Make the re-read mechanical where the runtime allows it
 
 «Re-read after compaction» is a rule the supervisor forgets for the same reason it forgets the
