@@ -23,6 +23,7 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, area: Option<&'a str>) ->
         helper: "dw.py",
         area,
         puntos: None,
+        resultados: None,
         maqueta: None,
         solo_lectura: None,
         report_path: None,

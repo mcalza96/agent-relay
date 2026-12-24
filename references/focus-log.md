@@ -144,6 +144,17 @@ prints, per epic, how many rows are `cumple` and lists the missing ones (`--json
 an epic without the section is omitted without error. `relay focus check` flags a repeated id,
 an unknown state, or a `cumple` with no evidence.
 
+A ticket says which results it contributes to in its header, with the same shape as
+`**Depende de:**`: `**Aporta a:** <R-id>` (one or several ids separated by comma). At launch the
+program reads those rows, at that moment, from the `## Resultados` of the ticket's own epic and
+puts the id and the literal text of each into the dev's encargo — never a summary, never a copy
+written in the ticket; an id that no longer exists is named «no encontrado» and stops nothing.
+The encargo also says the scope is the ticket's (which may cover only part of a result) and that
+a contradiction between ticket and result is noted in the report, quoting both phrases. Without
+the header, or without the section, the encargo is unchanged. `relay status alta` warns, without
+refusing, when the epic has results and the ticket names none, names one that does not exist, or
+names one that already `cumple`.
+
 ## Make the re-read mechanical where the runtime allows it
 
 «Re-read after compaction» is a rule the supervisor forgets for the same reason it forgets the

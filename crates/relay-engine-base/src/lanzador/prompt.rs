@@ -24,6 +24,12 @@ pub struct Contexto<'a> {
     /// (or blank) adds nothing. The dev must cover every point in the
     /// report's `## Criterios` table.
     pub puntos: Option<&'a str>,
+    /// Ready-made `- <id>: <texto literal>` lines of the epic results
+    /// the ticket declares in `**Aporta a:**`, read by the caller from
+    /// the epic's `## Resultados` at launch time (a missing id already
+    /// named «no encontrado»); `None` (or blank) adds nothing, so the
+    /// prompt stays byte-identical.
+    pub resultados: Option<&'a str>,
     /// Route relative to the gestion of the mockup the ticket declares
     /// and the owner approved (`maquetas/<archivo>.html`), resolved by
     /// the caller through the launch verdict; `None` (or blank) adds
@@ -220,6 +226,19 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              en la base.",
         );
     }
+    // A rework prompt is armed here once and again at launch: skip the
+    // section when the raw prompt already carries it, never duplicate.
+    if let Some(resultados) = c.resultados.map(str::trim).filter(|r| !r.is_empty()) {
+        if !texto.contains("## Resultados de la épica que cubre este ticket") {
+            texto.push_str("\n\n## Resultados de la épica que cubre este ticket\n");
+            texto.push_str(resultados);
+            texto.push_str(
+                "\nEl alcance es el del ticket, que puede cubrir solo una parte del \
+                 resultado. Si el ticket contradice el resultado, anótalo en tu reporte \
+                 citando las dos frases.\n",
+            );
+        }
+    }
     if let Some(maqueta) = c.maqueta.map(str::trim).filter(|m| !m.is_empty()) {
         let ruta = if c.gestion.trim().is_empty() {
             maqueta.to_string()
@@ -332,6 +351,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -367,6 +387,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -410,6 +431,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -452,6 +474,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -486,6 +509,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: Some("- 1: tabla de criterios\n- C1: el prompt lleva la lista"),
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -518,6 +542,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -528,6 +553,86 @@ mod pruebas {
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
         assert!(!texto.contains("Criterios que debes cubrir"), "{texto}");
+    }
+
+    fn contexto_base() -> Contexto<'static> {
+        Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            resultados: None,
+            maqueta: None,
+            solo_lectura: None,
+            report_path: None,
+            report_is_filled: false,
+            mapas: None,
+            dudas: 0,
+            devoluciones: &[],
+        }
+    }
+
+    /// The epic results the ticket contributes to reach the dev verbatim,
+    /// with how to use them (scope is the ticket's; note a contradiction).
+    #[test]
+    fn the_epic_results_reach_the_dev_with_how_to_use_them() {
+        let mut c = contexto_base();
+        c.resultados = Some(
+            "- SINT-R1: Primera condición sintética con informe | adjunto\n\
+             - SINT-R9: no encontrado en la `## Resultados` de la épica",
+        );
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("## Resultados de la épica que cubre este ticket"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("- SINT-R1: Primera condición sintética con informe | adjunto"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("- SINT-R9: no encontrado en la `## Resultados` de la épica"),
+            "un id que no existe se nombra, no detiene: {texto}"
+        );
+        assert!(
+            texto.contains("puede cubrir solo una parte del resultado"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("anótalo en tu reporte citando las dos frases"),
+            "{texto}"
+        );
+        // Arming an already-armed prompt (rework relaunched at launch)
+        // never duplicates the section.
+        let otra_vez = armar(&texto, &c);
+        assert_eq!(
+            otra_vez
+                .matches("## Resultados de la épica que cubre este ticket")
+                .count(),
+            1,
+            "{otra_vez}"
+        );
+    }
+
+    /// Without the header (or with a blank section) the prompt is the
+    /// same byte for byte as without the field at all.
+    #[test]
+    fn without_results_the_prompt_is_byte_identical() {
+        let sin = contexto_base();
+        let mut vacio = contexto_base();
+        vacio.resultados = Some("  \n");
+        assert_eq!(
+            armar("TO: dev-T\n\nhaz T\n", &sin),
+            armar("TO: dev-T\n\nhaz T\n", &vacio)
+        );
     }
 
     /// DEV-LARGO-EN-BACKGROUND: the one-shot dev is told not to raise the
@@ -548,6 +653,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -583,6 +689,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: Some("/g/epic-x/reports/T.md"),
@@ -651,6 +758,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: Some("/g/epic-x/reports/T.md"),
@@ -687,6 +795,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -717,6 +826,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: None,
             solo_lectura: None,
             report_path: None,
@@ -811,6 +921,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             area: None,
             puntos: None,
+            resultados: None,
             maqueta: Some("maquetas/ejemplo.html"),
             solo_lectura: None,
             report_path: None,

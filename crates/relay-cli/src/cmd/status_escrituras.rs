@@ -316,6 +316,22 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
             return 2;
         }
     }
+    // DICE-RESULTADO: warn (never refuse) when the epic has `## Resultados`
+    // and the ticket names none, a missing one, or one that already
+    // `cumple`. The epic is the ticket file's own (`EPIC.md` beside
+    // `tickets/`); the rows come from the one reader, `resultados_de`.
+    let avisos_resultados: Vec<String> = candidatas[0]
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|epica| std::fs::read_to_string(epica.join("EPIC.md")).ok())
+        .and_then(|texto_epica| relay_board::focus::resultados_de(&texto_epica))
+        .map(|filas| {
+            relay_board::focus::avisos_resultados(
+                &filas,
+                relay_rules::ticket::aporta_a_declarados(&texto_ticket).as_deref(),
+            )
+        })
+        .unwrap_or_default();
     // Normalized exactly like `cmd_depende` (`ids.join(",")`, `—` when none),
     // so the row matches a later `depende` write.
     let depende = if ids.is_empty() {
@@ -370,6 +386,9 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
                 if !copias.is_empty() {
                     println!("{ticket}: dependencias del cuerpo: {}", copias.join(","));
                 }
+            }
+            for aviso in &avisos_resultados {
+                println!("aviso: {ticket}: {aviso}");
             }
             println!("{ticket}: alta en {} (pending {hoy})", ruta.display());
             mapa_del_alta(gestion, &titulo);
