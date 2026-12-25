@@ -392,6 +392,19 @@ pub fn ultimo_inicio_intento(base: &Connection, pedido: &str) -> Option<String> 
     consulta.query_row([pedido], |fila| fila.get(0)).ok()
 }
 
+/// Close stamp (`ts`) of the order: the newest `Cerrado` event, when the
+/// order reached it. The death reap compares it against another attempt's
+/// start to tell a superseded twin from a relaunch after the close.
+pub fn ultimo_cierre(base: &Connection, pedido: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT ts FROM eventos WHERE pedido = ?1 \
+             AND tipo = 'Cerrado' ORDER BY id DESC LIMIT 1",
+        )
+        .ok()?;
+    consulta.query_row([pedido], |fila| fila.get(0)).ok()
+}
+
 /// Event families that never move an order: mailbox traffic and notice
 /// bookkeeping (`mensaje.*`, `aviso.*`). The motor's event wake ignores
 /// them (MOTOR-SIN-PASADA T1): about four of every five rows are these.

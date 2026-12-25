@@ -43,7 +43,7 @@ pub use consultas::{
     ids_recibos, lanzamientos, lanzamientos_todos, launch_read_count, launches_at, linea_pedido,
     mergeada_registrada, pedidos_de_pr, pendientes_de, prs_of_ticket, prs_of_ticket_at, queue_rows,
     registered_pr_at, reset_launch_read_counts, resumen_pr, resumen_ticket, rojos_merge,
-    row_suffix, row_ts, sesiones, sesiones_todas, tickets_desde, ultimo_evento,
+    row_suffix, row_ts, sesiones, sesiones_todas, tickets_desde, ultimo_cierre, ultimo_evento,
     ultimo_gate_terminado, ultimo_id_evento, ultimo_inicio_intento, vivos, QueueRow, RegisteredPr,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};

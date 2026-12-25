@@ -15,12 +15,14 @@ use relay_engine_base::lanzador::tick::qdir;
 /// Sessions already reaped, one per line.
 pub const FALLIDAS: &str = ".failed";
 
-/// One dev whose session ended failed without a report.
+/// One dev whose session ended failed without a report. No recipient of
+/// its own: the notice goes out by its class (`bloqueo`), which resolves
+/// to the supervisor; a `pm` copied from the launch record would name a
+/// retired mailbox (or the word `None`) and skip that route.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Muerto {
     pub id: String,
     pub ticket: String,
-    pub pm: String,
     pub sesion: String,
     pub error: String,
 }
@@ -41,10 +43,81 @@ impl Muerto {
 }
 
 fn texto(e: &Value, k: &str) -> String {
-    e.get(k)
-        .and_then(Value::as_str)
-        .unwrap_or("None")
-        .to_string()
+    e.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// Epoch of a record's own stamp (`ts` first, then the receipt's
+/// `created`): launch time on a working record, close time on a closed
+/// one when read from its frozen line.
+fn instante(e: &Value) -> Option<f64> {
+    relay_engine::reglas::epoch(e.get("ts"))
+        .or_else(|| relay_engine::reglas::epoch(e.get("created")))
+}
+
+/// Whether `e` closed integrated: its receipt already reached `Cerrado`
+/// (the same reading [`en_trabajo`] reverses), the state the board
+/// trusts as «ticket integrado».
+fn cerrado_integrado(e: &Value) -> bool {
+    let status = e.get("status").and_then(Value::as_str).unwrap_or("");
+    let sufijo = e.get("_sufijo").and_then(Value::as_str).unwrap_or("");
+    Estado::desde_legacy(status, sufijo) == Ok(Estado::Cerrado)
+}
+
+/// Start of `e`: the event store's newest attempt-start stamp when the
+/// base is present, else the record's own stamp.
+fn inicio_de(base: Option<&rusqlite::Connection>, e: &Value) -> Option<f64> {
+    let desde_eventos = base
+        .and_then(|b| {
+            let id = e.get("id").and_then(Value::as_str)?;
+            relay_log::ultimo_inicio_intento(b, id)
+        })
+        .and_then(|s| relay_engine::reglas::epoch(Some(&Value::String(s))));
+    desde_eventos.or_else(|| instante(e))
+}
+
+/// Close of `e`: the event store's newest `Cerrado` stamp when the base
+/// is present, else the record's own stamp.
+fn cierre_de(base: Option<&rusqlite::Connection>, e: &Value) -> Option<f64> {
+    let desde_eventos = base
+        .and_then(|b| {
+            let id = e.get("id").and_then(Value::as_str)?;
+            relay_log::ultimo_cierre(b, id)
+        })
+        .and_then(|s| relay_engine::reglas::epoch(Some(&Value::String(s))));
+    desde_eventos.or_else(|| instante(e))
+}
+
+/// Whether another order of the same ticket closed integrated after `e`
+/// (at `pos_e`) launched: the twin that finished makes this death notice
+/// a false positive. A ticket closed before this launch and relaunched
+/// is not suppressed. Stamps rule when both read; the records' order in
+/// the reading stands in only when a stamp is missing.
+fn gemelo_cerrado_despues(
+    base: Option<&rusqlite::Connection>,
+    registros: &[Value],
+    pos_e: usize,
+    e: &Value,
+) -> bool {
+    let ticket = texto(e, "ticket");
+    if ticket.is_empty() {
+        return false;
+    }
+    let id_e = texto(e, "id");
+    let inicio = inicio_de(base, e);
+    registros.iter().enumerate().any(|(pos_o, o)| {
+        if pos_o == pos_e
+            || texto(o, "id") == id_e
+            || texto(o, "ticket") != ticket
+            || revisores::es_entrada(o)
+            || !cerrado_integrado(o)
+        {
+            return false;
+        }
+        match (inicio, cierre_de(base, o)) {
+            (Some(inicio), Some(cierre)) => cierre > inicio,
+            _ => pos_o > pos_e,
+        }
+    })
 }
 
 /// Whether the receipt still stands in the working phase: the request state
@@ -74,10 +147,14 @@ fn en_trabajo(e: &Value) -> bool {
 /// Only a live dev is reaped: a receipt already out of the working phase
 /// (delivered, discarded, closed, superseded, ...) or a review round's
 /// receipt never produces the notice. The discard already reports its own
-/// stop, and a delivered request needs no death notice.
+/// stop, and a delivered request needs no death notice. Nor does a dev
+/// whose ticket another order closed integrated after this one launched
+/// (see [`gemelo_cerrado_despues`]); a ticket closed before the launch
+/// and relaunched still does.
 pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Muerto> {
     let q = qdir(root);
     let registros = relay_log::launches_at(root);
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     let marca = q.join(FALLIDAS);
     let mut vistas: BTreeSet<String> = std::fs::read_to_string(&marca)
         .unwrap_or_default()
@@ -85,8 +162,8 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         .map(|l| l.trim().to_string())
         .collect();
     let mut out = Vec::new();
-    for e in registros {
-        if revisores::es_entrada(&e) || !en_trabajo(&e) {
+    for (pos, e) in registros.iter().enumerate() {
+        if revisores::es_entrada(e) || !en_trabajo(e) {
             continue;
         }
         let Some(sesion) = e
@@ -101,10 +178,23 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         }
         if let Some(error) = fallida(sesion) {
             vistas.insert(sesion.to_string());
+            // A twin of the same ticket closed integrated after this
+            // launch: the ticket is already done, so no death notice.
+            // A ticket closed before this launch (and relaunched) still
+            // notices.
+            if gemelo_cerrado_despues(base.as_ref(), &registros, pos, e) {
+                continue;
+            }
+            let id = texto(e, "id");
+            let mut ticket = texto(e, "ticket");
+            if ticket.is_empty() {
+                // No absent data is ever written as «None»: without a
+                // ticket the notice names the order id.
+                ticket.clone_from(&id);
+            }
             out.push(Muerto {
-                id: texto(&e, "id"),
-                ticket: texto(&e, "ticket"),
-                pm: texto(&e, "pm"),
+                id,
+                ticket,
                 sesion: sesion.to_string(),
                 error,
             });
