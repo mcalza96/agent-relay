@@ -819,12 +819,20 @@ pub fn criterios(git: &dyn Git, d: &Delivery) -> Result<(), String> {
     }
 }
 
+/// The ticket file's text (`None` without a readable ticket file): the
+/// single reader the launch prompt reuses to build its area map over
+/// what the ticket actually cites (MAPA-LEE-EL-TICKET).
+#[must_use]
+pub fn texto_del_ticket(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = ruta_ticket(gestion, ticket)?;
+    std::fs::read_to_string(ruta).ok()
+}
+
 /// The ticket's points as `- <id>: <title>` lines for the dev prompt
 /// (`None` without a ticket file or without points).
 #[must_use]
 pub fn puntos_para_prompt(gestion: &Path, ticket: &str) -> Option<String> {
-    let ruta = ruta_ticket(gestion, ticket)?;
-    let texto = std::fs::read_to_string(ruta).ok()?;
+    let texto = texto_del_ticket(gestion, ticket)?;
     let puntos = puntos_del_ticket(&texto);
     if puntos.is_empty() {
         return None;
