@@ -359,6 +359,10 @@ fn run_background(root: &str) -> i32 {
 
 /// [`run_background`] with the skill dir injected (tests).
 fn run_background_in(skill: &str, root: &str) -> i32 {
+    if lock_path(skill).is_none() {
+        println!("{}", linea_fondo(skill, "skill al día"));
+        return 0;
+    }
     // Wait out a momentary holder instead of dropping the advance: with
     // the lock in hand the run below continues as always, and a skill
     // another advance already brought to main finishes «al día» without
@@ -785,6 +789,30 @@ mod pruebas {
         let po = std::fs::read_to_string(inbox.join("PO.md")).unwrap_or_default();
         assert!(po.contains("[bloqueo]"), "the supervisor is warned: {po}");
         assert!(po.contains("candado"), "the warning names the lock: {po}");
+    }
+
+    /// No git checkout (binary-only install): the background run ends
+    /// «al día» at once, exit 0, with nothing in the PO box — there is no
+    /// other advance to wait for.
+    #[test]
+    fn fondo_sin_checkout_termina_al_dia_sin_avisar() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = dir.path().join("skill");
+        let skill_str = skill.to_string_lossy().into_owned();
+        let inbox = dir.path().join("inbox");
+        let inbox_str = inbox.to_string_lossy().into_owned();
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(inbox.join(".relay")).unwrap();
+        let mut codigo = -1;
+        with_isolated_skill_env(|| {
+            codigo = run_background_in(&skill_str, &inbox_str);
+        });
+        assert_eq!(codigo, 0, "a binary-only install ends al día");
+        let po = std::fs::read_to_string(inbox.join("PO.md")).unwrap_or_default();
+        assert!(
+            !po.contains("[bloqueo]") && !po.contains("candado"),
+            "no warning without a checkout: {po}"
+        );
     }
 
     /// The scheduler always launches, even while the clone lock is held:
