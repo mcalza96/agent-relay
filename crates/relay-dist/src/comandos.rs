@@ -101,9 +101,9 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "setup", uso: "guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--demo] [--json]", grupo: Grupo::Diario },
     Comando { nombre: "registrar", uso: "register this session (native): --rol <rol> [--harness H] [--sesion ID]", grupo: Grupo::Diario },
     Comando { nombre: "verificar", uso: "session gate (native): [proyecto]", grupo: Grupo::Interno },
-    // CANAL-COMANDO: lo corre una persona para configurar el canal de
-    // alarma por comando de su máquina.
-    Comando { nombre: "canal", uso: "canal de alarma por comando (native): comando -- <programa> [args…] | probar | estado | quitar", grupo: Grupo::Diario },
+    // CANAL-COMANDO: a person runs it to set up the alarm channel of
+    // their machine.
+    Comando { nombre: "canal", uso: "user-command alarm channel (native): comando -- <program> [args…] | probar | estado | quitar", grupo: Grupo::Diario },
 ];
 
 /// Start marker of the generated daily block in `SKILL.md`: everything

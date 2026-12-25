@@ -195,9 +195,8 @@ const BUILD_HEAD: Option<&str> = option_env!("RELAY_BUILD_HEAD");
 /// Local plumbing exempt from the skill freshness gate: these stay local
 /// and offline-safe (commit hook, merge driver, editor plugins).
 const EXENTOS_PUERTA: &[&str] = &[
-    // CANAL-COMANDO: `canal` escribe la config de máquina; es la vía de
-    // configuración local, como `config`, y no debe depender de la
-    // frescura de la skill instalada.
+    // CANAL-COMANDO: `canal` writes machine configuration, like `config`,
+    // and must not depend on how fresh the installed skill is.
     "canal",
     "config",
     "gate",

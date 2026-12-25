@@ -2,9 +2,9 @@
 //! file (`~/.agent-relay/canal.toml`, [`CONFIG_NOMBRE`]) and the channel
 //! state next to it. `config.toml` is never read or written here.
 //!
-//! No `canal.toml` means nothing changes: [`leer_en`] is empty
-//! (fail-open, like the rest of the machine configuration) and sending
-//! does not run. `excluir` leaves a project out by its path. Nothing
+//! No `canal.toml` means nothing changes: [`leer_en`] is empty and
+//! sending does not run. A malformed one is reported and never
+//! overwritten. `excluir` leaves a project out by its path. Nothing
 //! here goes through `local.toml` or `LOCAL_KEYS`: it is a machine
 //! decision, not a repository one.
 //!
@@ -16,10 +16,10 @@
 //! ([`relay_core::fs::write_atomic`]) under the machine lock
 //! ([`relay_core::fs::lock_path`] on [`CANDADO_NOMBRE`]).
 //!
-//! El comando corre sin shell, con el texto por stdin y stdout/stderr
-//! descartados ([`Stdio::null`], nunca tuberías: un nieto vivo no puede
-//! colgar la espera). A los 20 s ([`PLAZO`]) se corta su árbol de procesos
-//! ([`relay_core::proceso::terminar_arbol`]).
+//! The command runs without a shell, with the text on stdin and
+//! stdout/stderr discarded ([`Stdio::null`], never pipes: a live
+//! grandchild cannot hang the wait). At 20 s ([`PLAZO`]) its process tree
+//! is terminated ([`relay_core::proceso::terminar_arbol`]).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,35 +30,35 @@ use std::time::{Duration, Instant};
 /// this module never touches).
 pub const CONFIG_NOMBRE: &str = "canal.toml";
 
-/// Archivo de estado del canal, junto a la config de máquina.
+/// Channel state file, next to the machine configuration.
 pub const ESTADO_NOMBRE: &str = "canal-estado.toml";
 
-/// Candado de máquina del canal: serializa la escritura de la config y
-/// del estado entre procesos.
+/// Machine lock of the channel: serializes configuration and state
+/// writes across processes.
 pub const CANDADO_NOMBRE: &str = "canal.lock";
 
-/// Plazo del envío: a los 20 s se corta el árbol del comando.
+/// Send deadline: past it the command's process tree is terminated.
 pub const PLAZO: Duration = Duration::from_secs(20);
 
 /// Channel configuration read from `canal.toml`; empty without the file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlarmaConfig {
-    /// `canal` declarado (`"comando"` es el único que envía hoy).
+    /// Declared `canal` (`"comando"` is the only one that sends today).
     pub canal: Option<String>,
-    /// `comando`: programa y argumentos, sin shell.
+    /// `comando`: program and arguments, no shell.
     pub comando: Vec<String>,
-    /// `excluir`: rutas de repositorio fuera del canal.
+    /// `excluir`: repository paths left out of the channel.
     pub excluir: Vec<String>,
 }
 
 impl AlarmaConfig {
-    /// Hay canal activo solo con `canal = "comando"` y comando no vacío.
+    /// Active only with `canal = "comando"` and a non-empty command.
     #[must_use]
     pub fn activa(&self) -> bool {
         self.canal.as_deref() == Some("comando") && !self.comando.is_empty()
     }
 
-    /// Si `repo` está en `excluir` (misma ruta, resuelta o tal cual).
+    /// Whether `repo` is in `excluir` (same path, resolved or as written).
     #[must_use]
     pub fn excluido_para(&self, repo: &Path) -> bool {
         self.excluir
@@ -66,15 +66,15 @@ impl AlarmaConfig {
             .any(|e| misma_ruta_tolera(Path::new(e), repo))
     }
 
-    /// El canal aplica a `repo`: activo y no excluido.
+    /// The channel applies to `repo`: active and not excluded.
     #[must_use]
     pub fn incluye(&self, repo: &Path) -> bool {
         self.activa() && !self.excluido_para(repo)
     }
 }
 
-/// Igualdad de rutas tolerante: resuelve symlinks cuando existen y, si
-/// no, compara las grafías sin verbatim y sin separadores finales.
+/// Tolerant path equality: resolves symlinks when both exist, else
+/// compares the spellings without verbatim prefix or trailing separators.
 fn misma_ruta_tolera(a: &Path, b: &Path) -> bool {
     if relay_core::fs::misma_ruta(a, b) {
         return true;
@@ -94,49 +94,57 @@ fn misma_ruta_tolera(a: &Path, b: &Path) -> bool {
     grafia(a) == grafia(b)
 }
 
-/// Reads `dir/canal.toml` (the machine dir, `~/.agent-relay`). A
-/// missing or broken file counts as empty: without it nothing changes.
-#[must_use]
-pub fn leer_en(dir: &Path) -> AlarmaConfig {
-    let Ok(texto) = std::fs::read_to_string(dir.join(CONFIG_NOMBRE)) else {
-        return AlarmaConfig::default();
-    };
-    desde_texto(&texto)
+/// Reads `dir/canal.toml` (the machine dir, `~/.agent-relay`). A missing
+/// file is an empty configuration; an unreadable or malformed one is an
+/// error, so nobody mistakes a broken channel for an absent one.
+pub fn leer_en(dir: &Path) -> Result<AlarmaConfig, String> {
+    let ruta = dir.join(CONFIG_NOMBRE);
+    match std::fs::read_to_string(&ruta) {
+        Ok(texto) => {
+            desde_texto(&texto).map_err(|e| format!("could not read {}: {e}", ruta.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AlarmaConfig::default()),
+        Err(e) => Err(format!("could not read {}: {e}", ruta.display())),
+    }
 }
 
 /// The channel configuration of an already-read TOML text: `canal`,
-/// `comando` and `excluir` are root keys of `canal.toml`; unexpected
-/// types count as empty, field by field.
-fn desde_texto(texto: &str) -> AlarmaConfig {
-    let Ok(tabla) = texto.parse::<toml::Table>() else {
-        return AlarmaConfig::default();
+/// `comando` and `excluir` are root keys of `canal.toml`. A key of the
+/// wrong type is an error: rewriting the file would lose it.
+fn desde_texto(texto: &str) -> Result<AlarmaConfig, String> {
+    let tabla = texto
+        .parse::<toml::Table>()
+        .map_err(|e| e.message().to_string())?;
+    let canal = match tabla.get("canal") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .ok_or_else(|| "`canal` must be a string".to_string())?
+                .trim()
+                .to_string(),
+        )
+        .filter(|s| !s.is_empty()),
     };
-    AlarmaConfig {
-        canal: tabla
-            .get("canal")
-            .and_then(toml::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
-        comando: lista_de_texto(tabla.get("comando")),
-        excluir: lista_de_texto(tabla.get("excluir")),
-    }
+    Ok(AlarmaConfig {
+        canal,
+        comando: lista_de_texto(&tabla, "comando")?,
+        excluir: lista_de_texto(&tabla, "excluir")?,
+    })
 }
 
-fn lista_de_texto(valor: Option<&toml::Value>) -> Vec<String> {
-    let Some(arreglo) = valor.and_then(toml::Value::as_array) else {
-        return Vec::new();
+fn lista_de_texto(tabla: &toml::Table, clave: &str) -> Result<Vec<String>, String> {
+    let Some(valor) = tabla.get(clave) else {
+        return Ok(Vec::new());
     };
-    // Un arreglo con algo que no es texto no es un comando utilizable:
-    // rige vacío entero, nunca a medias.
-    let mut salida = Vec::with_capacity(arreglo.len());
-    for item in arreglo {
-        match item.as_str() {
-            Some(s) => salida.push(s.to_string()),
-            None => return Vec::new(),
-        }
-    }
-    salida
+    valor
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .ok_or_else(|| format!("`{clave}` must be a list of strings"))
 }
 
 /// The full `canal.toml` text for `comando`, serialized with `toml`:
@@ -182,7 +190,7 @@ pub fn configurar_en(dir: &Path, comando: &[String]) -> Result<(), String> {
     }
     let _candado = candado(dir)?;
     let ruta = dir.join(CONFIG_NOMBRE);
-    let excluir = leer_en(dir).excluir;
+    let excluir = leer_en(dir)?.excluir;
     let nuevo = texto_config(comando, &excluir)?;
     relay_core::fs::write_atomic(&ruta, nuevo)
         .map_err(|e| format!("could not write {}: {e}", ruta.display()))?;
@@ -214,16 +222,16 @@ fn limpiar_error_bajo_candado(dir: &Path) -> Result<(), String> {
     escribir_estado(dir, &estado)
 }
 
-/// Último envío y último error del canal, en un solo archivo de estado.
+/// Last send and last error of the channel, in a single state file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EstadoCanal {
-    /// Cuándo fue el último envío que terminó bien.
+    /// When the last successful send happened.
     pub ultimo_envio: Option<String>,
-    /// Motivo del último envío fallido.
+    /// Reason of the last failed send.
     pub ultimo_error: Option<String>,
 }
 
-/// Lee el estado del canal en `dir`; ausente o roto rige vacío.
+/// Reads the channel state in `dir`; missing or broken counts as empty.
 #[must_use]
 pub fn leer_estado_en(dir: &Path) -> EstadoCanal {
     let Ok(texto) = std::fs::read_to_string(dir.join(ESTADO_NOMBRE)) else {
@@ -251,10 +259,9 @@ fn ahora_texto() -> String {
     relay_core::reloj::fmt_cuando(epoch)
 }
 
-/// Registra el resultado de un envío en el único archivo de estado, bajo
-/// el candado de máquina y con escritura atómica: un éxito fija
-/// `ultimo_envio` y limpia el error; un fallo fija `ultimo_error` y
-/// conserva el último envío.
+/// Records a send result in the state file, under the machine lock and
+/// atomically: a success sets `ultimo_envio` and clears the error; a
+/// failure sets `ultimo_error` and keeps the last send.
 pub fn registrar_en(dir: &Path, ok: bool, error: Option<&str>) -> Result<(), String> {
     let _candado = candado(dir)?;
     let mut estado = leer_estado_en(dir);
@@ -289,10 +296,10 @@ fn escribir_estado(dir: &Path, estado: &EstadoCanal) -> Result<(), String> {
         .map_err(|e| format!("could not write the channel state: {e}"))
 }
 
-/// Corre `comando` sin shell: `texto` por stdin, stdout y stderr
-/// descartados. Pasado `plazo` se corta el árbol entero del proceso. El
-/// escritor de stdin va en su propio hilo y nadie lo espera sin plazo:
-/// un nieto que herede stdin no puede colgar el envío.
+/// Runs `comando` without a shell: `texto` on stdin, stdout and stderr
+/// discarded. Past `plazo` the whole process tree is terminated. Stdin is
+/// written from its own thread and never awaited without a deadline: a
+/// grandchild inheriting stdin cannot hang the send.
 pub fn ejecutar_con_plazo(comando: &[String], texto: &str, plazo: Duration) -> Result<(), String> {
     let (programa, args) = comando
         .split_first()
@@ -359,16 +366,18 @@ fn cortar_arbol(pid: u32) {
     }
 }
 
-/// Envía `texto` por el canal configurado en `dir` (plazo [`PLAZO`]) y
-/// registra el resultado en el estado. Sin canal activo es un error y
-/// también queda registrado como último error.
+/// Sends `texto` through the channel configured in `dir` (deadline
+/// [`PLAZO`]) and records the result. No active channel is an error, also
+/// recorded as the last error.
 pub fn enviar_en(dir: &Path, texto: &str) -> Result<(), String> {
     enviar_con_plazo_en(dir, texto, PLAZO)
 }
 
-/// [`enviar_en`] con plazo inyectado (tests).
+/// [`enviar_en`] with an injected deadline (tests).
 pub fn enviar_con_plazo_en(dir: &Path, texto: &str, plazo: Duration) -> Result<(), String> {
-    let config = leer_en(dir);
+    let config = leer_en(dir).inspect_err(|motivo| {
+        let _ = registrar_en(dir, false, Some(motivo));
+    })?;
     if !config.activa() {
         let motivo = "canal not configured: missing canal = \"comando\" and comando in \
                       ~/.agent-relay/canal.toml (relay canal comando -- <program> [args…])"
@@ -425,11 +434,11 @@ mod pruebas {
     #[test]
     fn sin_tabla_no_hay_canal() {
         let dir = dir_temporal("sin-tabla");
-        assert_eq!(leer_en(&dir), AlarmaConfig::default());
+        assert_eq!(leer_en(&dir).unwrap(), AlarmaConfig::default());
         // Even a `[alarma]` table in config.toml means nothing now:
         // the channel lives in canal.toml or not at all.
         std::fs::write(dir.join("config.toml"), CONFIG_AJENA).unwrap();
-        let cfg = leer_en(&dir);
+        let cfg = leer_en(&dir).unwrap();
         assert!(!cfg.activa());
         assert!(cfg.comando.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -443,7 +452,7 @@ mod pruebas {
             "canal = \"comando\"\ncomando = [\"prog\", \"a\"]\nexcluir = [\"/repos/uno\"]\n",
         )
         .unwrap();
-        let cfg = leer_en(&dir);
+        let cfg = leer_en(&dir).unwrap();
         assert!(cfg.activa());
         assert_eq!(cfg.comando, ["prog", "a"]);
         assert!(cfg.excluido_para(Path::new("/repos/uno")));
@@ -471,7 +480,7 @@ mod pruebas {
             tabla.get("canal").and_then(toml::Value::as_str),
             Some("comando")
         );
-        let cfg = leer_en(&dir);
+        let cfg = leer_en(&dir).unwrap();
         assert!(cfg.activa());
         assert_eq!(cfg.comando, ["prog", "a b"]);
         quitar_en(&dir).unwrap();
@@ -484,7 +493,7 @@ mod pruebas {
             CONFIG_AJENA,
             "quitar does not touch config.toml either"
         );
-        assert!(!leer_en(&dir).activa());
+        assert!(!leer_en(&dir).unwrap().activa());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -497,7 +506,7 @@ mod pruebas {
         )
         .unwrap();
         configurar_en(&dir, &["nuevo".to_string()]).unwrap();
-        let cfg = leer_en(&dir);
+        let cfg = leer_en(&dir).unwrap();
         assert_eq!(cfg.comando, ["nuevo"]);
         assert_eq!(cfg.excluir, ["/repos/uno"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -530,7 +539,7 @@ mod pruebas {
     fn configurar_crea_canal_toml_si_no_existe() {
         let dir = dir_temporal("crear");
         configurar_en(&dir, &["prog".to_string()]).unwrap();
-        let cfg = leer_en(&dir);
+        let cfg = leer_en(&dir).unwrap();
         assert!(cfg.activa());
         assert_eq!(cfg.comando, ["prog"]);
         assert!(dir.join(CONFIG_NOMBRE).exists());
@@ -664,6 +673,36 @@ mod pruebas {
                 .contains("did not finish"),
             "{estado:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_canal_toml_is_reported_and_never_overwritten() {
+        for roto in [
+            "excluir = [\"/repos/uno\"\ncanal = ",
+            "canal = \"comando\"\ncomando = [1]\n",
+            "excluir = \"/repos/uno\"\n",
+        ] {
+            let dir = dir_temporal("canal-roto");
+            let ruta = dir.join(CONFIG_NOMBRE);
+            std::fs::write(&ruta, roto).unwrap();
+            assert!(leer_en(&dir).unwrap_err().contains(CONFIG_NOMBRE));
+            assert!(configurar_en(&dir, &["prog".to_string()]).is_err());
+            assert!(enviar_en(&dir, "hola").is_err());
+            assert_eq!(std::fs::read_to_string(&ruta).unwrap(), roto);
+            assert!(leer_estado_en(&dir).ultimo_error.is_some());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn command_arguments_survive_the_round_trip() {
+        let dir = dir_temporal("ida-y-vuelta");
+        let comando: Vec<String> = ["C:\\bin\\p.exe", "a \"b\" 'c'", "uno\ndos\t", "ñandú"]
+            .map(str::to_string)
+            .to_vec();
+        configurar_en(&dir, &comando).unwrap();
+        assert_eq!(leer_en(&dir).unwrap().comando, comando);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

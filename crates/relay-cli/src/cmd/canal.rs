@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-/// Texto exacto del envío de prueba: lo que `probar` manda por stdin.
+/// Exact text of the test send: what `probar` writes to stdin.
 pub const TEXTO_PRUEBA: &str = "relay canal: test message\n";
 
 const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar";
@@ -67,8 +67,7 @@ fn comando(args: &[String], dir: &Path) -> i32 {
 fn probar(dir: &Path) -> i32 {
     match relay_config::alarma::enviar_en(dir, TEXTO_PRUEBA) {
         Ok(()) => {
-            let cfg = relay_config::alarma::leer_en(dir);
-            println!("canal: test sent to {}", cfg.comando.join(" "));
+            println!("canal: test sent");
             0
         }
         Err(motivo) => {
@@ -79,7 +78,13 @@ fn probar(dir: &Path) -> i32 {
 }
 
 fn estado(dir: &Path) -> i32 {
-    let cfg = relay_config::alarma::leer_en(dir);
+    let cfg = match relay_config::alarma::leer_en(dir) {
+        Ok(cfg) => cfg,
+        Err(motivo) => {
+            eprintln!("canal: error: {motivo}");
+            return 1;
+        }
+    };
     let estado = relay_config::alarma::leer_estado_en(dir);
     println!("canal: {}", cfg.canal.as_deref().unwrap_or("none"));
     if !cfg.comando.is_empty() {
@@ -146,7 +151,7 @@ mod pruebas {
         let dir = dir_temporal("configura");
         let args = v(&["comando", "--", "prog", "arg"]);
         assert_eq!(run_en(&args, Some(&dir)), 0);
-        let cfg = relay_config::alarma::leer_en(&dir);
+        let cfg = relay_config::alarma::leer_en(&dir).unwrap();
         assert!(cfg.activa());
         assert_eq!(cfg.comando, ["prog", "arg"]);
         assert_eq!(run_en(&v(&["estado"]), Some(&dir)), 0);
@@ -231,7 +236,7 @@ mod pruebas {
             ajena,
             "config.toml untouched"
         );
-        assert!(!relay_config::alarma::leer_en(&dir).activa());
+        assert!(!relay_config::alarma::leer_en(&dir).unwrap().activa());
         // quitar also clears the previous channel's last error.
         assert_eq!(
             relay_config::alarma::leer_estado_en(&dir).ultimo_error,
