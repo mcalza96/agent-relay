@@ -77,7 +77,8 @@ fn telegram(dir: &Path) -> i32 {
     println!("canal telegram: use a bot dedicated to relay (create one with @BotFather).");
     println!(
         "canal telegram: the token is stored in ~/.agent-relay/canal-telegram.toml \
-         with mode 0600; 0600 does not protect it from another process of the \
+         readable only by your user (mode 0600; on Windows, your profile \
+         permissions). That does not protect it from another process of the \
          same user, which is why the bot must be dedicated. Never pass the \
          token as an argument or give it to a dev agent."
     );

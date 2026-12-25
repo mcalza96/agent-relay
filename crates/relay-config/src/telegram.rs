@@ -218,7 +218,10 @@ fn base_permitida(base: &str) -> bool {
     }
     if let Some(resto) = base.strip_prefix("http://") {
         let host = resto.split(['/', '?', '#']).next().unwrap_or("");
-        return host == "localhost" || host.starts_with("127.0.0.1") || host.starts_with("[::1]");
+        let nombre = host
+            .rsplit_once(':')
+            .map_or(host, |(nombre, _puerto)| nombre);
+        return !host.contains('@') && matches!(nombre, "localhost" | "127.0.0.1" | "[::1]");
     }
     false
 }
@@ -688,6 +691,9 @@ mod pruebas {
                             continue;
                         }
                     };
+                    // Windows hands down the listener's non-blocking mode: without
+                    // this, a request that arrives a moment late is dropped.
+                    flujo.set_nonblocking(false).unwrap();
                     flujo
                         .set_read_timeout(Some(Duration::from_secs(3)))
                         .unwrap();
@@ -937,6 +943,9 @@ mod pruebas {
         };
         let fallo = cliente.llamar(TOKEN, "getMe", &[]).unwrap_err();
         assert!(fallo.mensaje.contains("non-https"), "{}", fallo.mensaje);
+        assert!(base_permitida("http://127.0.0.1:8080"));
+        assert!(!base_permitida("http://127.0.0.1.example.invalid"));
+        assert!(!base_permitida("http://127.0.0.1:80@example.invalid"));
         assert!(!fallo.mensaje.contains(TOKEN), "{}", fallo.mensaje);
     }
 
