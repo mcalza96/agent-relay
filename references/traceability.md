@@ -75,14 +75,14 @@ Decisions the numbers support:
 - **A return that costs more than the work:** fix the report format or the prompt, not the code.
 - **A single call that runs for minutes:** a hang or a missing timeout. Fix the tool, not the agent.
 - **Many re-reads of the same files:** the ticket lacked context. Add it to the ticket.
-- **One lane always slower:** its tickets need better context, or it needs faster tests.
+- **One mailbox always slower:** its tickets need better context, or it needs faster tests.
 
 ## 4. Guardrails
 
 - **Time informs; it is not a target.** Agents never see rankings. An agent pushed on speed skips
   verification.
 - **Compare like with like.** A proposal task and a code task are not comparable. Group by kind
-  and lane.
+  and mailbox (the `Lane` column of `STATUS.md`).
 - **Small samples mislead.** One day is a baseline, not a trend. Wait for weeks before drawing
   conclusions about agents.
 - **The records reveal rule breaks.** In the original project, a session's shell calls showed an

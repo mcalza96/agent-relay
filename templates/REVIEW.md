@@ -7,7 +7,7 @@
 - The session log was checked: the session `<id>` ran `<command>` at `<time>`, and it edited
   `<file>` at `<time>`.
 - The gate row over the delivered tree: `<phases>` → `<result>`. The suite is not run again.
-- Nothing outside the lane changed (hashes and mtimes).
+- Nothing outside the ticket's scope changed (hashes and mtimes).
 - Runtime records: the session was one-shot (`prompts=1`), and its logbook agrees with them
   (test runs, duration; `adapters/opencode.md`, «Measuring a session»). The verdict and the cause
   of any return are recorded here and in the ticket's row.

@@ -7,7 +7,7 @@ prompt points to, the dev does not know it.
 
 1. **First line: `TO: <agent>`.** With several agents and terminals open, a prompt without an
    addressee ends up with the wrong agent. This happened once, and the agent did work in another
-   lane.
+   task.
    For a dev prompt queued with `relay inbox lanzar`, the launcher writes `TO: dev-<ticket>` itself
    when the file lacks it.
 2. **Assume a brand-new session.** Don't write «as we discussed» or «continue». Give the ticket
@@ -18,7 +18,7 @@ prompt points to, the dev does not know it.
    (`test-speed.md`), and gates (`gates.md`). A pointer is fine only if the file is short and the
    prompt says «read it before starting».
 5. **Say what is forbidden**:
-   - lanes the agent must not touch;
+   - files outside the ticket's scope;
    - hidden sets it must not read;
    - commits, overrides, and model or settings changes;
    - publishing.

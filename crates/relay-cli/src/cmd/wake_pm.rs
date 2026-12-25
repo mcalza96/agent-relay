@@ -289,13 +289,9 @@ fn grok_registro_vigente(entrada: &Value) -> bool {
 }
 
 fn pm_arranque_grok(ent: &dyn Entorno, gestion: &Path, pm: &str) -> String {
-    relay_board::ancla::buzon_po(gestion)
+    crate::ancla::ancla_completa(ent, gestion, pm, None)
         .ok()
-        .and_then(|po| {
-            relay_board::ancla::texto_turno(ent, gestion, pm, None, &po)
-                .ok()
-                .map(|t| t.trim().to_string())
-        })
+        .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| format!("TO: {pm}"))
 }

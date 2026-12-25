@@ -118,13 +118,13 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mailbox_root_str", &[]),
     ("texto_string", &[]),
     // NR-CLI-TEXTO: the relay-cli JSON readers delegate to
-    // `relay_core::json::texto`; `texto_usuario` has its own module and
-    // `texto_ancla` in relay-board.
+    // `relay_core::json::texto`; `texto_usuario` has its own module.
+    // (`texto_ancla` is gone with the line-level anchor.)
     ("texto_marcado", &[]),
     ("text_field", &[]),
     ("expandir", &[]),
     ("texto_usuario", &["relay-cli/src/cmd/texto_usuario.rs"]),
-    ("texto_ancla", &["relay-board/src/ancla.rs"]),
+    ("texto_ancla", &[]),
     ("es_id_dep", &[]),
     // NR-CLI-TIEMPO: clock and civil-date copies in relay-cli are gone;
     // the primitives live in `relay_core::tiempo` / `entorno`.
@@ -230,7 +230,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("sin_leer", &[]),
     ("sin_leer_reciente", &["relay-cli/src/cmd/turn_end.rs"]),
     ("mid_sin_leer", &["relay-request/src/alarmas.rs"]),
-    // NR-HOMONIMOS-A2: ticket_de names nine questions (pedido prefix,
+    // NR-HOMONIMOS-A2: ticket_de names several questions (pedido prefix,
     // launch/queue record, receipt map, commitment outcome/object, board
     // cell, first live ticket); legitimate set, locked like es_id in A1.
     (
@@ -238,7 +238,6 @@ const TABLE: &[(&str, &[&str])] = &[
         &[
             "relay-avisos/src/compromiso.rs",
             "relay-avisos/src/siguiente.rs",
-            "relay-board/src/ancla_mapa.rs",
             "relay-engine/src/avanzar.rs",
             "relay-engine-servicio/src/novedades",
             "relay-engine-motor/src/registro_completar",

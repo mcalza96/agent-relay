@@ -36,7 +36,7 @@ a directive (`D-<n>`) with the human's words quoted:
 |---|---|---|
 | `objective` | Replaces or changes what the project or epic is for | New objective; the old one is marked `superseded by D-<n>` |
 | `constraint` | Something that must or must not happen, under the same objective | Added to the directives in force |
-| `nuance` | A refinement of how to do part of the work | Added, scoped to the part it refines (a ticket, a lane) |
+| `nuance` | A refinement of how to do part of the work | Added, scoped to the part it refines (a ticket) |
 | `decision` | The answer to a STOP point or a question | Added, linked to the ticket |
 
 - **The default is `nuance`.** A message is an `objective` change only when the human says so, or
@@ -67,12 +67,13 @@ a directive (`D-<n>`) with the human's words quoted:
   `relay focus claim D` (or `claim SIM`, or `claim migracion --files
   'db/migrations/*.sql'`), which hands out the next free number under a lock and records it in
   `focus/.ids`. Picking "max + 1" by hand let two sessions take the same id four times in one day.
-- **Lint after writing.** `relay focus check focus/` flags an anchor too long to read whole (mide
-  `focus/PROJECT.md` y cada `epic-*/EPIC.md` y retorna `1` si `lines>60` o `bytes>12000`, con
-  mensaje que indica archivo y tamaño), directive ids that repeat or point nowhere, zero or
-  several objectives in force, and active epics with no new directive in `--stale-days`. Exit 0
-  means nothing was flagged, `1` si el ancla supera `60` líneas o `12000` bytes (límite anchor:
-  `60` líneas o `12 KB`, `--max-anchor-lines`/`--max-anchor-bytes`).
+- **Lint after writing.** `relay focus check focus/` prints one `FLAG <archivo>: …` line per
+  finding — an anchor over `60` lines or `12000` bytes (`--max-anchor-lines`/`--max-anchor-bytes`,
+  defaults `60`/`12000`), directive ids that repeat, zero or several objectives in force, and
+  `decisiones/` files in force newer than the newest directive that no row cites — and exits
+  `0` whether it flagged anything or not. Exit `2` is only a usage error (a missing path, an
+  unknown flag; `--stale-days` was removed: there is no staleness window). Read the `FLAG`
+  lines: the exit code never carries the verdict.
 - **Check before acting.** If the next step doesn't serve the objective, or breaks a directive in
   force, the supervisor says so and asks instead of doing it.
 
@@ -97,14 +98,15 @@ and classify instead:
   decision in one file makes every reader load all of them.
 - Move superseded directives to `## Archived` at the end; everything from `## Archived` down is
   never printed. The words move unchanged.
-- La poda cubre también `decisiones/`: cada archivo lleva `estado:` (vigente | cumplida | reemplazada | temporal | mixta), `reemplazada-por:` cuando corresponde y `caduca:` en las temporales; `relay focus check` lo verifica (FLAG si falta `estado:`, si una reemplazada o cumplida está fuera de `decisiones/archivadas/`, o si una directiva en vigor o una decisión vigente cita algo reemplazado; la caducidad vigente sale como AVISO y la verifica el PO; si el PO la marca caducada/vencida en `caduca:`, es FLAG hasta archivar o actualizar).
+- La poda cubre también `decisiones/`: cada archivo lleva `estado:` (vigente | cumplida | reemplazada | temporal | mixta), `reemplazada-por:` cuando corresponde y `caduca:` en las temporales. De eso, `relay focus check` solo marca las decisiones `vigente` posteriores a la directiva más nueva sin fila que lo cite (`FLAG <archivo> (<fecha>) sin fila que lo cite`); el resto de la poda lo verifica el PO, no el comando.
 - **A closed ticket does not retire its decisions.** «Minimum order 100 USD», answered at a STOP
   point, governs the product long after that ticket closes: it stays `in force`. Only what ended
   with the work is archived: an executed authorization, or a nuance about how to do that one ticket
   («run the suite once»). When unsure, it stays `in force`: a heavy anchor costs tokens, a hidden
   rule costs drift.
 - If what remains still doesn't fit (more than 60 lines or 12 KB, `--max-anchor-lines`,
-  `--max-anchor-bytes`), `relay focus check` retorna `1` con `FLAG <archivo>: anchor is <n> lines/bytes (max ...)`. El trabajo tiene demasiados frentes abiertos: rule 7 applies.
+  `--max-anchor-bytes`), `relay focus check` prints `FLAG <archivo>: anchor is <n> lines/bytes (max ...)`
+  and still exits `0`. El trabajo tiene demasiados frentes abiertos: rule 7 applies.
 
 Measured in one project, 2026-11-02: one anchor held 67 lines but 29 KB, because one row had
 grown to 17 KB with 47 decisions appended to its cell; 13 of them were executed one-shot
@@ -127,8 +129,7 @@ focus/
 - **The epic file has one writer: the supervisor.** `PROJECT.md` is shared: the supervisor
   appends a row there only after the PO confirmed it belongs there, re-reads the file right before
   writing, and never edits a row it did not write.
-- **States:** `active`, `paused`, `closed (YYYY-MM-DD)`. Only the PO pauses or closes an epic; the
-  lint asks about an active epic that has gone quiet.
+- **States:** `active`, `paused`, `closed (YYYY-MM-DD)`. Only the PO pauses or closes an epic.
 - **Devs and subagents never read or write the focus files.** What a dev needs from the objective
   is already in its ticket, written by the supervisor (`parent-focus.md`).
 

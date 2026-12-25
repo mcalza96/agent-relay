@@ -148,77 +148,149 @@ pub fn anotar_mapa(root: &Path, sid: &str, ts: f64) {
     }
 }
 
-/// Row ids and statuses carried by the anchor text (never owner prose).
+/// Directive rows carried by the anchor text, as the wake delivers it:
+/// one line per in-force directive, `- D-1 (project): <text>` (or
+/// `- D-1: <text>` when it has no scope). The recorded value is the
+/// whole line, never owner prose beyond the directive itself, so a
+/// directive whose text changes under the same id counts as changed.
 #[must_use]
 pub fn filas_ancla(texto: &str) -> BTreeMap<String, String> {
     let mut filas = BTreeMap::new();
-    let mut columnas: Vec<String> = Vec::new();
     for linea in texto.lines() {
-        if !linea.starts_with('|') {
-            continue;
+        if let Some((id, valor)) = fila_directiva(linea) {
+            filas.insert(id, valor);
         }
-        let celdas: Vec<String> = linea
-            .trim()
-            .trim_matches('|')
-            .split('|')
-            .map(|c| c.trim().to_string())
-            .collect();
-        if celdas.first().is_some_and(|c| c == "Id") {
-            columnas = celdas;
-            continue;
-        }
-        let id = celdas.first().cloned().unwrap_or_default();
-        if !es_fila_d(&id) {
-            continue;
-        }
-        let estado = if columnas.iter().any(|c| c == "Status") && columnas.len() == celdas.len() {
-            let i = columnas.iter().position(|c| c == "Status").unwrap_or(0);
-            celdas.get(i).cloned().unwrap_or_default()
-        } else {
-            celdas.last().cloned().unwrap_or_default()
-        };
-        filas.insert(id, estado);
     }
     filas
 }
 
-/// `D-` plus optional capital letters plus digits (`D-12`, `D-AB34`).
-fn es_fila_d(id: &str) -> bool {
-    let resto = id.strip_prefix("D-").unwrap_or("###");
-    let letras = resto.trim_start_matches(|c: char| c.is_ascii_uppercase());
-    !letras.is_empty() && letras.chars().all(|c| c.is_ascii_digit())
+/// One delivered directive line: id and the whole trimmed line.
+fn fila_directiva(linea: &str) -> Option<(String, String)> {
+    let recortada = linea.trim();
+    let resto = recortada.strip_prefix("- ")?;
+    let fin = resto.find([' ', ':'])?;
+    let id = &resto[..fin];
+    if !es_fila_d(id) {
+        return None;
+    }
+    let despues = &resto[fin..];
+    let forma_valida =
+        despues.starts_with(": ") || (despues.starts_with(" (") && despues.contains("): "));
+    forma_valida.then(|| (id.to_string(), recortada.to_string()))
 }
 
-/// Only the rows that are new or changed since the last delivery.
+/// `D-` plus an alphanumeric id (`D-12`, `D-AB34`, `D-3b`), the same
+/// shape the focus homework accepts when it reads the directives.
+fn es_fila_d(id: &str) -> bool {
+    let Some(resto) = id.strip_prefix("D-") else {
+        return false;
+    };
+    !resto.is_empty()
+        && resto.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && resto
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && resto
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+}
+
+/// The `[pendientes]` section of the anchor text, if it carries one.
+fn bloque_pendientes(texto: &str) -> Option<&str> {
+    texto
+        .split("\n\n")
+        .find(|seccion| seccion.starts_with("[pendientes]"))
+}
+
+/// Only the rows that are new or changed since the last delivery,
+/// with the `[pendientes]` block of the new text kept alongside, as
+/// the wake on `main` appended it after the difference. When no
+/// directive row is new or changed, the whole text goes out.
 #[must_use]
 pub fn diferencia(texto: &str, previas: Option<&BTreeMap<String, String>>) -> String {
     let Some(entregadas) = previas else {
         return texto.to_string();
     };
-    let actuales = filas_ancla(texto);
     let nuevas: Vec<&str> = texto
         .lines()
         .filter(|linea| {
-            if !linea.starts_with('|') {
-                return false;
-            }
-            let id = linea
-                .trim()
-                .trim_matches('|')
-                .split('|')
-                .next()
-                .unwrap_or("")
-                .trim();
-            actuales
-                .get(id)
-                .is_some_and(|nuevo| entregadas.get(id) != Some(nuevo))
+            fila_directiva(linea).is_some_and(|(id, valor)| entregadas.get(&id) != Some(&valor))
         })
         .collect();
     if nuevas.is_empty() {
         return texto.to_string();
     }
-    format!(
+    let mut salida = format!(
         "Cambio de ancla desde tu último despertar (solo lo nuevo):\n\n{}",
         nuevas.join("\n")
-    )
+    );
+    if let Some(bloque) = bloque_pendientes(texto) {
+        salida.push_str("\n\n");
+        salida.push_str(bloque);
+    }
+    salida
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    const UNO: &str = "- D-1 (project): primera instrucción\n- D-2 (project): segunda instrucción\n\n[pendientes]\nPO: nada";
+
+    #[test]
+    fn filas_leen_el_formato_entregado_y_no_el_de_tabla() {
+        let filas = filas_ancla(UNO);
+        assert_eq!(filas.len(), 2);
+        assert_eq!(filas["D-1"], "- D-1 (project): primera instrucción");
+        assert!(filas_ancla("| Id | Status |\n| D-1 | open |\n").is_empty());
+        assert!(filas_ancla("- nota D-1 sin forma\nPO: nada").is_empty());
+        let raras = filas_ancla("- D-3b (project): con sufijo\n- D-4: sin ámbito");
+        assert_eq!(raras.len(), 2, "{raras:?}");
+    }
+
+    #[test]
+    fn diferencia_trae_solo_la_nueva_y_conserva_pendientes() {
+        let previas = filas_ancla(UNO);
+        let entregado = "- D-1 (project): primera instrucción\n- D-2 (project): segunda instrucción\n- D-3 (project): tercera instrucción\n\n[pendientes]\nPO: nada";
+        let salida = diferencia(entregado, Some(&previas));
+        assert!(
+            salida.contains("- D-3 (project): tercera instrucción"),
+            "{salida}"
+        );
+        assert!(!salida.contains("- D-1 "), "{salida}");
+        assert!(!salida.contains("- D-2 "), "{salida}");
+        assert!(salida.contains("[pendientes]\nPO: nada"), "{salida}");
+    }
+
+    #[test]
+    fn registro_vacio_previo_trae_todas_las_directivas_y_pendientes() {
+        // A record written before this format was read holds no rows
+        // (or old status values): every directive counts as new once,
+        // but the objectives and warnings still stay out.
+        let previas = BTreeMap::new();
+        let salida = diferencia(UNO, Some(&previas));
+        assert!(
+            salida.contains("- D-1 (project): primera instrucción"),
+            "{salida}"
+        );
+        assert!(
+            salida.contains("- D-2 (project): segunda instrucción"),
+            "{salida}"
+        );
+        assert!(salida.contains("[pendientes]\nPO: nada"), "{salida}");
+    }
+
+    #[test]
+    fn misma_directiva_con_otro_texto_cuenta_como_cambiada() {
+        let previas = filas_ancla(UNO);
+        let cambiado = "- D-1 (project): primera instrucción retocada\n- D-2 (project): segunda instrucción\n\n[pendientes]\nPO: nada";
+        let salida = diferencia(cambiado, Some(&previas));
+        assert!(
+            salida.contains("- D-1 (project): primera instrucción retocada"),
+            "{salida}"
+        );
+        assert!(!salida.contains("- D-2 "), "{salida}");
+    }
 }

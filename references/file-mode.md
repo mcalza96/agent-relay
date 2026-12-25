@@ -6,7 +6,7 @@ The board is a markdown table that every agent can read. Its rows are derived fr
 
 ```
 <epic>/
-  EPIC.md            # goal, lanes, rules that never break, suite commands, DoD
+  EPIC.md            # goal, rules that never break, suite commands, DoD
   STATUS.md          # the board (template in templates/STATUS.md)
   PROMPT-AGENT.md    # shared rules every dev prompt points to
   CLOSING-PLAN.md    # only once the epic needs one (references/closing.md)
@@ -22,6 +22,8 @@ epic; `references/focus-log.md`).
 ## `STATUS.md` rules
 
 - One row per ticket, with these columns: ticket, lane, depends on, state, agent, report, updated.
+- The `Lane` column holds the mailbox responsible for the row (the buzón that owns the
+  ticket), not a set of files. Its name and format stay as they are: live boards use them.
 - To create a ticket, write `epic-*/tickets/<ID>.md` and add its row with
   `relay status alta <raíz> <ID> --titulo "..." --pm <buzón> [--depende "..."]`: it writes
   `pending` with today's date, rejects an ID that already has a row in any STATUS (or has no
@@ -43,21 +45,12 @@ epic; `references/focus-log.md`).
 - Deferred tickets stay visible in the table, marked `deferred (<why>)`, so nobody picks them up.
 - The `Ticket` column holds **only `ID` + short title** (one phrase, no bitácora, no hashes, no counts, no gates). The bitácora lives in `reports/<ID>.md`. This is new in SKILL-E: old rows with long bitácora stay as-is, new rows follow this rule.
 
-## Lanes
+## Archivos en común
 
-Las lanes las declara el PO en `EPIC.md`; el motor las respeta al lanzar. No hay una sesión por
-línea: el supervisor es una sola y los devs de cada encargo siguen siendo one-shot.
-
-A lane is a set of files that only one agent may touch at a time. Two agents writing the same file
-overwrite each other, and the board never notices.
-
-- Declare the lanes in `EPIC.md` with their exact paths, for example:
-  - `CORE`: the pipeline scripts;
-  - `SOURCES`: the source registry;
-  - `TESTS-SPEED`: the test runner.
-- Each ticket names its lane and lists the files it may touch, with approximate line ranges.
-- Tickets in the same lane run one after another. Tickets in different lanes can run in parallel.
-- When a ticket must touch a file from another lane, it says so explicitly, and the motor sequences it.
+Dos tickets pueden tocar el mismo archivo y la cola de merge resuelve el choque. No hay áreas
+de archivos reservadas por ticket ni por sesión: cada worktree parte de `main`, el supervisor
+reubica lo entregado sobre el `main` vigente y la cola de merge decide el orden. El supervisor
+es una sola sesión y los devs de cada encargo siguen siendo one-shot.
 
 ## Cierre de rama
 

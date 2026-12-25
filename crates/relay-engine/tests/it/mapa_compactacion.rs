@@ -185,7 +185,7 @@ fn without_compactacion_or_program_nothing_is_added_and_anchor_stands() {
     // the anchor exactly once (existing ANCLA-UNA-VEZ behavior).
     let casa = tempfile::tempdir().unwrap();
     let root = casa.path();
-    let texto = "| Id | Status |\n| D-1 | open |\n";
+    let texto = "- D-1 (project): primera instrucción\n";
     let h = huella(texto);
     anotar_ancla(root, "PM-x", "ses-1", &h, 1_000.0, &filas_ancla(texto));
     let registro = anclas_entregadas(root);
