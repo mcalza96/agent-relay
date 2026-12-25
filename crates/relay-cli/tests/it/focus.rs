@@ -507,6 +507,168 @@ fn check_avisa_id_repetido_estado_desconocido_y_cumple_sin_evidencia() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Epic with one `cumple`, one `no cumple` and one `retirado`
+/// (invented ids/text): the summary counts only the in-force rows.
+const EPICA_CON_RETIRADO: &str = "# Épica sintética retirada\n\n## Resultados\n\n| Id | Resultado | Estado | Evidencia |\n|---|---|---|---|\n| P1 | La primera condición sintética | cumple | informe sintético |\n| P2 | La segunda condición sintética | no cumple | — |\n| P4 | La cuarta condición descartada sintética | retirado | descartada por el dueño sintético |\n";
+
+#[test]
+fn resultado_retirado_con_motivo_cambia_solo_esa_linea_y_sin_motivo_no_cambia() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir);
+    std::fs::write(&ruta, EPICA_CON_RESULTADOS).unwrap();
+    let ruta_txt = ruta.display().to_string();
+    // Sin motivo se rechaza y el archivo no cambia.
+    let (rc, texto, error) = relay_en(&["focus", "resultado", &ruta_txt, "P3", "retirado"], &dir);
+    assert_ne!(rc, 0, "retirado sin motivo se rechaza:\n{texto}{error}");
+    assert_eq!(
+        std::fs::read_to_string(&ruta).unwrap(),
+        EPICA_CON_RESULTADOS,
+        "el archivo no cambia al rechazar"
+    );
+    // Con motivo cambia solo esa línea.
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "resultado",
+            &ruta_txt,
+            "P3",
+            "retirado",
+            "--evidencia",
+            "descartada por el dueño sintético",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "marca P3 retirado:\n{texto}{error}");
+    let esperado = EPICA_CON_RESULTADOS.replace(
+        "| P3 | La tercera condición sintética | no cumple | — |",
+        "| P3 | La tercera condición sintética | retirado | descartada por el dueño sintético |",
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ruta).unwrap(),
+        esperado,
+        "solo cambia la fila de P3"
+    );
+    // `no cumple --evidencia` la devuelve a vigente.
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "resultado",
+            &ruta_txt,
+            "P3",
+            "no cumple",
+            "--evidencia",
+            "vuelve a estar vigente sintético",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "vuelve a vigente:\n{texto}{error}");
+    assert!(
+        std::fs::read_to_string(&ruta)
+            .unwrap()
+            .contains("| P3 | La tercera condición sintética | no cumple | vuelve a estar vigente sintético |"),
+        "la fila vuelve a no cumple con su motivo"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resultados_excluye_retirados_del_total_y_faltan_y_los_muestra_aparte() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir);
+    std::fs::write(&ruta, EPICA_CON_RETIRADO).unwrap();
+    let gestion = dir.display().to_string();
+    let (rc, texto, error) = relay_en(&["focus", "resultados", &gestion], &dir);
+    assert_eq!(rc, 0, "resultados corre:\n{texto}{error}");
+    assert!(
+        texto.contains("1 de 2 cumple"),
+        "el total excluye el retirado:\n{texto}"
+    );
+    let idx_retirados = texto
+        .find("retirados:")
+        .expect("sección aparte de retirados");
+    let antes = &texto[..idx_retirados];
+    assert!(antes.contains("P2"), "P2 falta:\n{texto}");
+    assert!(
+        !antes.contains("P4"),
+        "P4 no está entre los que faltan:\n{texto}"
+    );
+    assert!(
+        texto[idx_retirados..].contains("P4")
+            && texto[idx_retirados..].contains("descartada por el dueño sintético"),
+        "el retirado sale aparte con su motivo:\n{texto}"
+    );
+    // `--json`: total/faltan tampoco lo incluyen; resultados sí; lista nueva `retirados`.
+    let (rc, texto, error) = relay_en(&["focus", "resultados", &gestion, "--json"], &dir);
+    assert_eq!(rc, 0, "json:\n{texto}{error}");
+    let json: serde_json::Value = serde_json::from_str(&texto).expect("json válido");
+    let epica = &json["epicas"][0];
+    assert_eq!(epica["total"], 2, "total sin retirados:\n{texto}");
+    assert_eq!(epica["cumple"], 1);
+    let faltan = epica["faltan"].as_array().expect("faltan");
+    assert_eq!(faltan.len(), 1, "falta uno solo:\n{texto}");
+    assert_eq!(faltan[0]["id"], "P2");
+    assert_eq!(
+        epica["resultados"].as_array().expect("resultados").len(),
+        3,
+        "resultados sigue trayendo las tres:\n{texto}"
+    );
+    let retirados = epica["retirados"].as_array().expect("lista retirados");
+    assert_eq!(retirados.len(), 1, "{texto}");
+    assert_eq!(retirados[0]["id"], "P4");
+    assert_eq!(retirados[0]["estado"], "retirado");
+    assert_eq!(
+        retirados[0]["evidencia"],
+        "descartada por el dueño sintético"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_marca_retirado_sin_motivo_y_acepta_con_motivo() {
+    let dir = gestion_resultados();
+    let ruta = epica_alfa(&dir);
+    let ruta_txt = ruta.display().to_string();
+    let mala = "# Épica sintética\n\n## Resultados\n\n| Id | Resultado | Estado | Evidencia |\n|---|---|---|---|\n| P1 | Condición sintética retirada sin motivo | retirado | — |\n| P2 | Condición sintética de estado desconocido | a medias | — |\n";
+    std::fs::write(&ruta, mala).unwrap();
+    let (rc, texto, error) = relay_en(&["focus", "check", &ruta_txt], &dir);
+    assert_eq!(rc, 0, "check corre:\n{texto}{error}");
+    assert!(
+        texto.contains("P1")
+            && (texto.contains("retirado sin evidencia")
+                || texto.contains("retirado without evidencia")),
+        "marca la fila retirada sin motivo:\n{texto}"
+    );
+    assert!(
+        texto.contains("retirado") && texto.contains("cumple") && texto.contains("no cumple"),
+        "el mensaje de estado desconocido nombra los tres estados:\n{texto}"
+    );
+    // Con motivo no se marca.
+    std::fs::write(&ruta, EPICA_CON_RETIRADO).unwrap();
+    let (rc, texto, _) = relay_en(&["focus", "check", &ruta_txt], &dir);
+    assert_eq!(rc, 0);
+    assert!(
+        !texto.contains("retirado sin evidencia")
+            && !texto.contains("retirado without evidencia")
+            && !texto.contains("unknown estado"),
+        "el retirado válido no se marca:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn la_referencia_nombra_el_retirado_y_que_solo_el_dueno_retira() {
+    let referencia = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/focus-log.md");
+    let texto = std::fs::read_to_string(&referencia).expect("focus-log.md legible");
+    assert!(
+        texto.contains("retirado") && texto.contains("no cumple") && texto.contains("cumple"),
+        "nombra los tres estados junto a los otros dos"
+    );
+    assert!(
+        texto.contains("solo el dueño retira un resultado"),
+        "dice que solo el dueño retira un resultado"
+    );
+}
+
 #[test]
 fn la_referencia_explica_la_seccion_resultados() {
     let referencia = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/focus-log.md");

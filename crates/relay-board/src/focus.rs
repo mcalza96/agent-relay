@@ -83,7 +83,7 @@ pub struct ResultadoFila {
 }
 
 /// States a `## Resultados` row may declare.
-pub const ESTADOS_RESULTADO: [&str; 2] = ["no cumple", "cumple"];
+pub const ESTADOS_RESULTADO: [&str; 3] = ["no cumple", "cumple", "retirado"];
 
 /// `Estado` cell, normalized for comparison: lowercase, single spaces.
 pub fn estado_resultado_normalizado(estado: &str) -> String {
@@ -98,6 +98,20 @@ pub fn estado_resultado_normalizado(estado: &str) -> String {
 /// dash the model table starts with (`—` in `epic-distribucion/EPIC.md`).
 pub fn evidencia_vacia(evidencia: &str) -> bool {
     matches!(evidencia.trim(), "" | "—" | "–" | "-")
+}
+
+/// Whether a row is `retirado` (discarded by the owner): the one
+/// place the state rule lives, so readers do not repeat it. A
+/// withdrawn row no longer counts as missing or pending.
+#[must_use]
+pub fn es_retirado(estado: &str) -> bool {
+    estado_resultado_normalizado(estado) == "retirado"
+}
+
+/// Whether `fila` is `retirado`.
+#[must_use]
+pub fn fila_retirada(fila: &ResultadoFila) -> bool {
+    es_retirado(&fila.estado)
 }
 
 fn escapar_celda(texto: &str) -> String {
@@ -179,11 +193,18 @@ fn buscar_resultado<'a>(filas: &'a [ResultadoFila], id: &str) -> Option<&'a Resu
 /// Literal `- <id>: <texto>` lines for a dev encargo: the id and the
 /// result text exactly as [`resultados_de`] read them (never summarized
 /// or cut), and a named not-found line for an id the section does not
-/// carry — a missing id never stops the launch.
+/// carry — a missing id never stops the launch. A `retirado` row
+/// contributes only its id, that it is retirado, its motive and the
+/// instruction not to implement it; its result text never travels.
 #[must_use]
 pub fn lineas_resultado_encargo(filas: &[ResultadoFila], ids: &[String]) -> Vec<String> {
     ids.iter()
         .map(|id| match buscar_resultado(filas, id) {
+            Some(fila) if fila_retirada(fila) => format!(
+                "- {}: retirado en la `## Resultados` de la épica (motivo: {}); no lo implementes",
+                fila.id,
+                fila.evidencia.trim()
+            ),
             Some(fila) => format!("- {}: {}", fila.id, fila.resultado),
             None => format!("- {id}: no encontrado en la `## Resultados` de la épica"),
         })
@@ -191,15 +212,21 @@ pub fn lineas_resultado_encargo(filas: &[ResultadoFila], ids: &[String]) -> Vec<
 }
 
 /// Warnings for `status alta` (never a refusal): the epic has results
-/// and the ticket names none, names one that does not exist, or names
-/// one that already `cumple`. Empty when the epic has no rows or every
-/// named id exists and does not yet `cumple`.
+/// and the ticket names none, names one that does not exist, names
+/// one that already `cumple`, or names one that is `retirado`. Empty
+/// when the epic has no rows, when every row is `retirado` and the
+/// ticket names none, or when every named id exists and is still
+/// in force without `cumple`.
 #[must_use]
 pub fn avisos_resultados(filas: &[ResultadoFila], declarados: Option<&[String]>) -> Vec<String> {
     if filas.is_empty() {
         return Vec::new();
     }
     let Some(ids) = declarados.filter(|ids| !ids.is_empty()) else {
+        // Nothing pending to name: every result was withdrawn.
+        if filas.iter().all(fila_retirada) {
+            return Vec::new();
+        }
         return vec![
             "la épica tiene resultados y el ticket no nombra ninguno (`**Aporta a:**`)".to_string(),
         ];
@@ -208,6 +235,11 @@ pub fn avisos_resultados(filas: &[ResultadoFila], declarados: Option<&[String]>)
     for id in ids {
         match buscar_resultado(filas, id) {
             None => avisos.push(format!("{id} no existe en la `## Resultados` de la épica")),
+            Some(fila) if fila_retirada(fila) => {
+                avisos.push(format!(
+                    "{id} está retirado en la `## Resultados` de la épica"
+                ));
+            }
             Some(fila) if estado_resultado_normalizado(&fila.estado) == "cumple" => {
                 avisos.push(format!("{id} ya cumple en la `## Resultados` de la épica"));
             }
@@ -231,7 +263,7 @@ pub fn marcar_resultado(
     let estado = estado_resultado_normalizado(estado);
     if !ESTADOS_RESULTADO.contains(&estado.as_str()) {
         return Err(format!(
-            "estado {estado:?} desconocido: expected cumple or no cumple"
+            "estado {estado:?} desconocido: expected cumple, no cumple or retirado"
         ));
     }
     let evidencia: String = evidencia
@@ -387,7 +419,7 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
         }
     }
     // `## Resultados` rows: repeated ids, unknown states, `cumple`
-    // without evidence. Only when the section exists.
+    // or `retirado` without evidence. Only when the section exists.
     if let Some(filas) = resultados_de(texto) {
         let mut vistos: HashMap<String, usize> = HashMap::new();
         for fila in &filas {
@@ -402,12 +434,17 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
             let estado_fila = estado_resultado_normalizado(&fila.estado);
             if !ESTADOS_RESULTADO.contains(&estado_fila.as_str()) {
                 flags.push(format!(
-                    "line {}: {} has unknown estado {:?} (estado desconocido, expected cumple or no cumple)",
+                    "line {}: {} has unknown estado {:?} (estado desconocido, expected cumple, no cumple or retirado)",
                     fila.linea, fila.id, fila.estado
                 ));
             } else if estado_fila == "cumple" && evidencia_vacia(&fila.evidencia) {
                 flags.push(format!(
                     "line {}: {} is cumple without evidencia (cumple sin evidencia)",
+                    fila.linea, fila.id
+                ));
+            } else if estado_fila == "retirado" && evidencia_vacia(&fila.evidencia) {
+                flags.push(format!(
+                    "line {}: {} is retirado without evidencia (retirado sin evidencia)",
                     fila.linea, fila.id
                 ));
             }
@@ -556,6 +593,146 @@ mod pruebas {
         assert!(
             avisos_resultados(&[], None).is_empty(),
             "sin filas no hay aviso"
+        );
+    }
+
+    const RESULTADOS_CON_RETIRADO: &str = "# Épica sintética\n\n## Resultados\n\n\
+        | Id | Resultado | Estado | Evidencia |\n\
+        |---|---|---|---|\n\
+        | SINT-R1 | Primera condición sintética vigente | no cumple | — |\n\
+        | SINT-R2 | Segunda condición sintética descartada | retirado | motivo sintético del descarte |\n";
+
+    #[test]
+    fn marcar_resultado_retirado_exige_motivo_y_solo_toca_esa_linea() {
+        let antes = RESULTADOS_CON_RETIRADO.replace("retirado", "no cumple");
+        let nuevo = super::marcar_resultado(
+            RESULTADOS_CON_RETIRADO,
+            "SINT-R2",
+            "no cumple",
+            "vuelve a estar vigente por motivo sintético",
+        )
+        .expect("con motivo vuelve a vigente");
+        assert!(
+            nuevo.contains("| SINT-R2 | Segunda condición sintética descartada | no cumple | vuelve a estar vigente por motivo sintético |"),
+            "{nuevo}"
+        );
+        assert_eq!(
+            nuevo.lines().count(),
+            RESULTADOS_CON_RETIRADO.lines().count(),
+            "no se agregan ni quitan líneas"
+        );
+        let rechazado = super::marcar_resultado(antes.as_str(), "SINT-R2", "retirado", "—");
+        assert!(rechazado.is_err(), "sin motivo se rechaza: {rechazado:?}");
+        let retirado = super::marcar_resultado(
+            antes.as_str(),
+            "SINT-R2",
+            "retirado",
+            "descartada por el dueño sintético",
+        )
+        .expect("con motivo se retira");
+        assert!(
+            retirado.contains("| SINT-R2 | Segunda condición sintética descartada | retirado | descartada por el dueño sintético |"),
+            "{retirado}"
+        );
+        let desconocido =
+            super::marcar_resultado(antes.as_str(), "SINT-R2", "a medias", "motivo sintético");
+        let err = desconocido.expect_err("estado desconocido");
+        assert!(
+            err.contains("cumple") && err.contains("no cumple") && err.contains("retirado"),
+            "el mensaje nombra los tres estados: {err}"
+        );
+    }
+
+    #[test]
+    fn lineas_resultado_encargo_nombra_el_retirado_sin_traer_su_texto() {
+        let filas = super::resultados_de(RESULTADOS_CON_RETIRADO).expect("sección");
+        let lineas =
+            lineas_resultado_encargo(&filas, &["SINT-R1".to_string(), "SINT-R2".to_string()]);
+        assert_eq!(
+            lineas[0], "- SINT-R1: Primera condición sintética vigente",
+            "el vigente viaja literal: {lineas:?}"
+        );
+        assert!(lineas[1].contains("SINT-R2"), "{lineas:?}");
+        assert!(lineas[1].contains("retirado"), "{lineas:?}");
+        assert!(
+            lineas[1].contains("motivo sintético del descarte"),
+            "el motivo viaja: {lineas:?}"
+        );
+        assert!(
+            lineas[1].contains("no lo implementes"),
+            "dice que no lo implemente: {lineas:?}"
+        );
+        assert!(
+            !lineas[1].contains("Segunda condición sintética descartada"),
+            "el texto del retirado no viaja: {lineas:?}"
+        );
+    }
+
+    #[test]
+    fn avisos_resultados_avisa_el_retirado_y_call_con_todos_retirados() {
+        let filas = super::resultados_de(RESULTADOS_CON_RETIRADO).expect("sección");
+        let aviso = avisos_resultados(&filas, Some(&["SINT-R2".to_string()]));
+        assert!(
+            aviso
+                .iter()
+                .any(|a| a.contains("SINT-R2") && a.contains("retirado")),
+            "avisa el id retirado: {aviso:?}"
+        );
+        let solo = "# Épica sintética\n\n## Resultados\n\n\
+            | Id | Resultado | Estado | Evidencia |\n\
+            |---|---|---|---|\n\
+            | SINT-R7 | Condición sintética descartada | retirado | motivo sintético |\n";
+        let filas_solo = super::resultados_de(solo).expect("sección");
+        assert!(
+            avisos_resultados(&filas_solo, None).is_empty(),
+            "con todos retirados no avisa que no nombra ninguno"
+        );
+        assert!(
+            avisos_resultados(&filas_solo, Some(&[])).is_empty(),
+            "explícitamente ninguno tampoco avisa"
+        );
+        assert!(
+            avisos_resultados(&filas_solo, Some(&["SINT-R7".to_string()]))
+                .iter()
+                .any(|a| a.contains("SINT-R7") && a.contains("retirado")),
+            "nombrar el retirado sí avisa aunque sea el único resultado"
+        );
+        assert!(
+            super::es_retirado(" RETIRADO  ") && super::fila_retirada(&filas[1]),
+            "la regla del estado normaliza mayúsculas y espacios"
+        );
+        assert!(
+            !avisos_resultados(&filas, None).is_empty(),
+            "con un vigente sin nombrar sí avisa"
+        );
+    }
+
+    #[test]
+    fn check_texto_acepta_retirado_y_marca_sin_motivo() {
+        let texto = "# Épica sintética\n\n## Resultados\n\n\
+            | Id | Resultado | Estado | Evidencia |\n\
+            |---|---|---|---|\n\
+            | SINT-R1 | Condición sintética retirada válida | retirado | motivo sintético |\n\
+            | SINT-R2 | Condición sintética retirada sin motivo | retirado | — |\n";
+        let flags = check_texto("epic-x/EPIC.md", texto);
+        assert!(
+            flags.iter().any(|f| f.contains("SINT-R2")
+                && (f.contains("retirado sin evidencia")
+                    || f.contains("retirado without evidencia"))),
+            "marca la fila retirada sin motivo: {flags:?}"
+        );
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("SINT-R1")
+                    && (f.contains("unknown") || f.contains("desconocido"))),
+            "el retirado con motivo es un estado válido: {flags:?}"
+        );
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("SINT-R1") && f.contains("sin evidencia")),
+            "con motivo no se marca: {flags:?}"
         );
     }
 }
