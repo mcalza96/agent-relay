@@ -361,10 +361,9 @@ fn ancla_nombra_epicas_con_instrucciones_y_no_repite_la_incluida() {
     );
     let (rc, texto) = corre(&dir, None, &["--epic", "epic-ui"]);
     assert_eq!(rc, 0, "{texto}");
-    assert_eq!(
-        cuenta(&texto, "epic-ui/EPIC.md"),
-        1,
-        "con --epic esa épica no se repite en la línea:\n{texto}"
+    assert!(
+        !texto.contains("epic-ui (") && texto.contains("epic-dos (1)"),
+        "con --epic esa épica no se repite en la línea y la otra sigue:\n{texto}"
     );
     assert!(
         !texto.contains("- D-10 (epic): mandar la epica ui"),
