@@ -112,6 +112,84 @@ fn suma_sesiones_por_intento_y_clasifica() {
 }
 
 #[test]
+fn approved_from_another_harness_does_not_void_dev_tokens() {
+    let ahora = Ts::parse("2026-12-16T12:00:00-03:00").unwrap();
+    let v = Ventana::nueva(7, ahora);
+    let tienda = Tienda {
+        totales: HashMap::from([
+            ("s-dev".into(), t(100, 1000, 10)),
+            ("s-sup".into(), t(999, 999, 999)),
+        ]),
+        ventana: HashMap::new(),
+    };
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &tienda,
+    };
+    let harnesses: BTreeMap<String, String> =
+        BTreeMap::from([("s-sup".to_string(), "claude".to_string())]);
+    let eventos = vec![
+        ev("A", "Arrancado", "2026-12-15T10:00:00-03:00", Some("s-dev")),
+        ev("A", "Approved", "2026-12-15T11:00:00-03:00", Some("s-sup")),
+        ev("A", "Cerrado", "2026-12-15T12:00:00-03:00", Some("s-falta")),
+    ];
+    let inf = calcular(&eventos, &harnesses, &[], &lector, &v);
+    let a = inf.intentos.iter().find(|i| i.pedido == "A").unwrap();
+    assert_eq!(a.sesiones, vec!["s-dev".to_string()]);
+    assert_eq!(
+        a.tokens,
+        Some(Tokens {
+            entrada: 100,
+            cache: 1000,
+            salida: 10
+        })
+    );
+}
+
+#[test]
+fn own_request_is_not_a_dev_attempt() {
+    let ahora = Ts::parse("2026-12-16T12:00:00-03:00").unwrap();
+    let v = Ventana::nueva(7, ahora);
+    let tienda = Tienda {
+        totales: HashMap::from([("s1".into(), t(10, 100, 1)), ("s2".into(), t(20, 200, 2))]),
+        ventana: HashMap::new(),
+    };
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &tienda,
+    };
+    let eventos = vec![
+        ev(
+            "PO-9",
+            "Arrancado",
+            "2026-12-15T10:00:00-03:00",
+            Some("propio-PO-9"),
+        ),
+        ev("PO-9", "Entregado", "2026-12-15T11:00:00-03:00", None),
+        ev("A", "Arrancado", "2026-12-15T10:00:00-03:00", Some("s1")),
+        ev("A", "Entregado", "2026-12-15T11:00:00-03:00", None),
+        // A ficticia alongside a real dev session does not void the real one.
+        ev(
+            "B",
+            "Arrancado",
+            "2026-12-15T10:00:00-03:00",
+            Some("propio-B"),
+        ),
+        ev("B", "Arrancado", "2026-12-15T10:05:00-03:00", Some("s2")),
+        ev("B", "Entregado", "2026-12-15T11:00:00-03:00", None),
+    ];
+    let inf = calcular(&eventos, &BTreeMap::new(), &[], &lector, &v);
+    assert!(
+        !inf.intentos.iter().any(|i| i.pedido == "PO-9"),
+        "own request is not a dev attempt: {:?}",
+        inf.intentos
+    );
+    let b = inf.intentos.iter().find(|i| i.pedido == "B").unwrap();
+    assert_eq!(b.sesiones, vec!["s2".to_string()]);
+    assert_eq!(b.tokens.map(|x| x.es()), Some(22));
+}
+
+#[test]
 fn percentil_por_rango() {
     assert_eq!(percentil(&[], 0.5), None);
     assert_eq!(percentil(&[1, 2, 3, 4], 0.5), Some(2));

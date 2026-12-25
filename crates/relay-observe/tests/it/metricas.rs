@@ -643,6 +643,87 @@ fn m4_other_harness_without_a_reader_is_sin_dato_naming_it() {
 }
 
 #[test]
+fn m4_foreign_po_shows_dev_cost_and_names_the_missing_po() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // The PO lives in another harness: its tramo answers `sin dato`
+    // naming it, and the readable dev (and PM) cost still shows.
+    esc.seed_buzones(
+        r#"{"PM-x":{"harness":"opencode","id":"pm-1"},"PO":{"harness":"claude","id":"po-1"}}"#,
+    );
+    let ts = en_ventana();
+    let puerto = falso_puerto(&[
+        ("ses-a", vec![fila("ses-a", "r1", ts, 100, 10, 50)]),
+        ("ses-b", vec![fila("ses-b", "r2", ts, 20, 5, 30)]),
+        ("pm-1", vec![fila("pm-1", "p1", ts, 30, 10, 20)]),
+        ("po-1", vec![fila("po-1", "o1", ts, 10, 5, 10)]),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(!m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("10 e+s=200 cache=15"), "{}", m.valor);
+    assert!(
+        m.valor.contains("pm/ventana por PR: e+s=50.0 cache=10.0"),
+        "{}",
+        m.valor
+    );
+    assert!(
+        m.valor
+            .contains("po/ventana por PR: sin dato (harness sin lectura: claude)"),
+        "{}",
+        m.valor
+    );
+}
+
+#[test]
+fn m4_foreign_pm_keeps_readable_pm_and_dev_cost() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // A second PM mailbox in another harness: the readable PM part
+    // still prorates and the foreign part is named in the same tramo.
+    esc.seed_buzones(
+        r#"{"PM-x":{"harness":"opencode","id":"pm-1"},"PM-y":{"harness":"claude","id":"pm-2"},"PO":{"harness":"opencode","id":"po-1"}}"#,
+    );
+    let ts = en_ventana();
+    let puerto = falso_puerto(&[
+        ("ses-a", vec![fila("ses-a", "r1", ts, 100, 10, 50)]),
+        ("ses-b", vec![fila("ses-b", "r2", ts, 20, 5, 30)]),
+        ("pm-1", vec![fila("pm-1", "p1", ts, 30, 10, 20)]),
+        ("po-1", vec![fila("po-1", "o1", ts, 10, 5, 10)]),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.contains("10 e+s=200 cache=15"), "{}", m.valor);
+    assert!(
+        m.valor
+            .contains("pm/ventana por PR: e+s=50.0 cache=10.0 (sin dato: claude)"),
+        "{}",
+        m.valor
+    );
+    assert!(
+        m.valor.contains("po/ventana por PR: e+s=20.0 cache=5.0"),
+        "{}",
+        m.valor
+    );
+}
+
+#[test]
 fn m4_sessions_without_window_rows_stay_sin_dato_by_role() {
     let esc = Esc::vacio().git(MERGES, PR10);
     semilla_costo(&esc);
