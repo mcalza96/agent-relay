@@ -477,10 +477,6 @@ fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
 /// Sender of pass messages: a system sender never escalates and gets no reply.
 const REMITENTE: &str = "motor";
 
-/// Destination of the owner rung for a holder that already is the top
-/// role (the technical role, or the PO itself): the owner's mailbox when
-/// the executor names one distinct from the holder, else the technical
-/// mailbox as before. Escalating the PO to itself would tell nobody.
 /// Stores the supervisor alarm for an owner escalation before the
 /// mailbox notice is written (ALARMA-SALE-POR-CANAL point 6), when
 /// the channel is configured for this project. The send itself is
@@ -519,6 +515,10 @@ fn lanzar_envio_si_pendiente(raiz: &Path, ahora: i64, ejecutor: &dyn Ejecutor) {
     }
 }
 
+/// Destination of the owner rung for a holder that already is the top
+/// role (the technical role, or the PO itself): the owner's mailbox when
+/// the executor names one distinct from the holder, else the technical
+/// mailbox as before. Escalating the PO to itself would tell nobody.
 fn destino_dueno(ejecutor: &dyn Ejecutor, para: &str, tecnica: &str) -> String {
     ejecutor
         .dueno()
@@ -659,6 +659,20 @@ pub fn pasar(
     )?;
     let dia = cuando.get(..10).unwrap_or(&cuando);
     let libre = ejecutor.libre_gb(raiz);
+    // ALARMA-SALE-POR-CANAL: stored before the mailbox notice below, and
+    // looked at on every pass: its term is 24 h per machine, not the
+    // notice's calendar day, which would skip every other day.
+    if libre < crate::disco::minimo() && ejecutor.canal_activa_para(raiz) {
+        crate::alarma::asegurar_disco(
+            base,
+            raiz,
+            ahora,
+            &cuando,
+            dia,
+            libre,
+            crate::disco::minimo(),
+        )?;
+    }
     // The measuring (`du` over the home, worktrees, caches and temp) runs
     // at most once per notice: a reserved `disco-bajo:<dia>` key means the
     // notice already went out today, so the pass skips straight to the
@@ -667,20 +681,6 @@ pub fn pasar(
         if let Some((texto, clave)) =
             crate::disco::aviso(libre, crate::disco::minimo(), dia, &ejecutor.top_extras())
         {
-            // ALARMA-SALE-POR-CANAL: the disk alarm is stored before
-            // the mailbox notice below is written, and only with a
-            // configured channel.
-            if ejecutor.canal_activa_para(raiz) {
-                crate::alarma::asegurar_disco(
-                    base,
-                    raiz,
-                    ahora,
-                    &cuando,
-                    dia,
-                    libre,
-                    crate::disco::minimo(),
-                )?;
-            }
             let buzon = buzon_de("tecnica", "", ejecutor);
             enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
         }

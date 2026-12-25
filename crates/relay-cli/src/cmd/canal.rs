@@ -17,7 +17,7 @@ use std::path::Path;
 /// Exact text of the test send: what `probar` writes to stdin.
 pub const TEXTO_PRUEBA: &str = "relay canal: test message\n";
 
-const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar | enviar-pendientes <root>";
+const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar";
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {

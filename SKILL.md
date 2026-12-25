@@ -48,7 +48,7 @@ decisions. This skill is tool-agnostic: any coding agent.
 - `relay init` — create a management directory (native, idempotent): <gestion>
 - `relay setup` — guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--demo] [--json]
 - `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
-- `relay canal` — user-command alarm channel (native): comando -- <program> [args…] | probar | estado | quitar | enviar-pendientes <root>
+- `relay canal` — user-command alarm channel (native): comando -- <program> [args…] | probar | estado | quitar
 <!-- <<< generado desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS) -->
 
 When each daily command runs, and what to do with its output, is «When to run what» below.

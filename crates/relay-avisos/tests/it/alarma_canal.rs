@@ -126,7 +126,7 @@ fn maquina_con_recorder(dir: &Path, script: &str) -> PathBuf {
 }
 
 #[test]
-fn supervisor_sin_senal_una_alarma_pendiente_que_no_se_repiteni_se_renombra() {
+fn supervisor_sin_senal_una_alarma_pendiente_que_no_se_repite() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let maquina = tmp.path().join("maquina");
@@ -150,6 +150,8 @@ fn supervisor_sin_senal_una_alarma_pendiente_que_no_se_repiteni_se_renombra() {
     assert!(texto.contains("jefa-x"), "{texto}");
     assert!(texto.contains("M-7"), "{texto}");
     assert!(texto.contains("1 obligación"), "{texto}");
+    assert!(texto.contains("sin dar señal"), "{texto}");
+    assert!(!texto.contains("sin proceso"), "{texto}");
     assert!(!texto.contains('@'), "no addresses: {texto}");
     assert!(
         !texto.contains(&inbox.to_string_lossy().to_string()),
@@ -216,6 +218,36 @@ fn con_ack_reciente_no_hay_alarma_y_el_aviso_queda_igual() {
     assert_eq!(dueno.len(), 1, "mailbox notice unchanged: {dueno:?}");
     assert!(alarmas(inbox).is_empty(), "alarm despite the ack");
     assert!(ejecutor.lanzamientos.borrow().is_empty());
+}
+
+/// The system closes notices by itself (a replaced or resolved one) and
+/// stamps them read: that is not the supervisor answering.
+#[test]
+fn a_system_note_is_not_a_signal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let ejecutor = DobleCanal::con_canal();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    abrir(&base, "jefa-x", "M-7", None);
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let cuando = relay_core::fmt_cuando(t0 + PLAZO_SECS);
+    relay_log::buzon::record_sent(&base, "jefa-x", "M-8", "motor", "[aviso] x", ABIERTA, 0)
+        .expect("notice");
+    assert!(Mailbox::new(inbox, "jefa-x")
+        .and_then(|m| m.anotar_no_leido("M-8", "sistema: reemplazado por M-9", &cuando))
+        .expect("system note"));
+    relay_log::buzon::record_ack(&base, "jefa-x", "M-6", ABIERTA, &cuando, "motor")
+        .expect("motor ack");
+    assert_eq!(
+        relay_log::buzon::ultima_senal(&base, "jefa-x").expect("signal"),
+        None
+    );
+
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &ejecutor, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert_eq!(alarmas(inbox).len(), 1, "a system ack silenced the alarm");
 }
 
 #[test]
@@ -572,6 +604,13 @@ fn disco_bajo_en_dos_proyectos_una_alarma_por_maquina_y_sin_rutas() {
         assert_eq!(rb.enviadas.len(), 0, "second project suppressed: {rb:?}");
         assert_eq!(rb.omitidas.len(), 1);
         let lanzamientos = ejecutor.lanzamientos.borrow().len();
+        // Still low past midnight: the day's mailbox notice goes out,
+        // the alarm waits for its 24 h and then fires that same day.
+        let enviado = t0 + 3_600;
+        for (t, filas) in [(enviado + 10 * 3_600, 1), (enviado + 24 * 3_600, 2)] {
+            pasar(&base_a, &inbox_a, t, &ejecutor, &|_: &str| false).expect("pass a, day 2");
+            assert_eq!(alarmas(&inbox_a).len(), filas, "rows at {t}");
+        }
         (
             lanzamientos,
             std::fs::read_to_string(&recibido).expect("recibido"),
@@ -605,7 +644,7 @@ fn disco_bajo_en_dos_proyectos_una_alarma_por_maquina_y_sin_rutas() {
         !recibido_txt.contains(&tmp.path().to_string_lossy().to_string()),
         "{recibido_txt}"
     );
-    assert_eq!(avisos_a, 1, "mailbox notice as today in a");
+    assert_eq!(avisos_a, 2, "one mailbox notice per day in a");
     assert_eq!(avisos_b, 1, "mailbox notice as today in b");
     assert!(suprimida_b, "b's row suppressed by the machine alarm");
 }

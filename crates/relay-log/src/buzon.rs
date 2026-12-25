@@ -170,7 +170,10 @@ pub fn record_ack(
 /// that mailbox, or the newest message it sent (sender in `actor`, as
 /// [`record_sent`] writes it), whichever is later. Session activity
 /// reports are not a signal: a live session that never reads its mail
-/// has none. `None` when the mailbox never acked nor sent.
+/// has none. Neither is an ack the system wrote: the motor's own, or
+/// the one stamped together with a system note (a replaced or resolved
+/// notice), which carries no actor. `None` when the mailbox never acked
+/// nor sent.
 pub fn ultima_senal(base: &Connection, mailbox: &str) -> Result<Option<i64>, Error> {
     let mut mejor: Option<i64> = None;
     let mut recoge = |ts: String| {
@@ -178,13 +181,33 @@ pub fn ultima_senal(base: &Connection, mailbox: &str) -> Result<Option<i64>, Err
             mejor = Some(mejor.map_or(epoca, |m: i64| m.max(epoca)));
         }
     };
+    let par = |fila: &rusqlite::Row<'_>| {
+        Ok((
+            fila.get::<_, Option<String>>(0)?.unwrap_or_default(),
+            fila.get::<_, String>(1)?,
+        ))
+    };
+    let mut anotados: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
     {
-        let mut consulta =
-            base.prepare("SELECT ts FROM eventos WHERE pedido = ?1 AND tipo = ?2")?;
-        let filas =
-            consulta.query_map(params![key(mailbox), ACK], |fila| fila.get::<_, String>(0))?;
-        for fila in filas {
-            recoge(fila?);
+        let mut consulta = base.prepare(
+            "SELECT json_extract(datos, '$.id'), ts FROM eventos
+             WHERE pedido = ?1 AND tipo = ?2 AND actor = 'sistema'",
+        )?;
+        for fila in consulta.query_map(params![key(mailbox), NOTED], par)? {
+            anotados.insert(fila?);
+        }
+    }
+    {
+        let mut consulta = base.prepare(
+            "SELECT json_extract(datos, '$.id'), ts FROM eventos
+             WHERE pedido = ?1 AND tipo = ?2 AND COALESCE(actor, '') <> 'motor'",
+        )?;
+        for fila in consulta.query_map(params![key(mailbox), ACK], par)? {
+            let ack = fila?;
+            if !anotados.contains(&ack) {
+                recoge(ack.1);
+            }
         }
     }
     {

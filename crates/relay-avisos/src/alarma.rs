@@ -158,19 +158,13 @@ pub fn texto_supervisor(
     n_obligaciones: usize,
     antigua: &Encargo,
 ) -> String {
-    let (titulo, quien) = if sin_proceso {
-        (
-            format!("[alarma supervisor-sin-proceso] proyecto {proyecto}"),
-            buzon,
-        )
+    let (causa, hecho) = if sin_proceso {
+        ("supervisor-sin-proceso", "sin proceso")
     } else {
-        (
-            format!("[alarma supervisor-sin-senal] proyecto {proyecto}"),
-            buzon,
-        )
+        ("supervisor-sin-senal", "sin dar señal")
     };
     format!(
-        "{titulo}: {quien} sin proceso hace {}; {} obligación(es) vencida(s) \
+        "[alarma {causa}] proyecto {proyecto}: {buzon} {hecho} hace {}; {} obligación(es) vencida(s) \
          escalada(s) al dueño; la más antigua es {} ({}).",
         duracion_texto(silencio_secs),
         n_obligaciones,
