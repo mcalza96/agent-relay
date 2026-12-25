@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-const USO: &str = "uso: relay focus <anchor|check|claim|archivar|resultados|resultado> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
+const USO: &str = "uso: relay focus <anchor|check|claim|archivar|resultados|resultado|reglas> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
 
 /// Read a file, `None` when missing.
 pub(crate) fn leer(ruta: &Path) -> Option<String> {
@@ -214,6 +214,26 @@ fn cmd_anchor(args: &[String]) -> i32 {
     0
 }
 
+/// `reglas <gestion> ticket`: the `ticket`-only rules whole, from the
+/// project and the active epics (the rows `relay ancla` only names).
+fn cmd_reglas(args: &[String]) -> i32 {
+    let (Some(ruta), Some(momento)) = (args.first(), args.get(1)) else {
+        return crate::salida::uso("uso: relay focus reglas <gestion> ticket");
+    };
+    if momento != "ticket" || args.len() > 2 {
+        return crate::salida::uso("uso: relay focus reglas <gestion> ticket");
+    }
+    let root = PathBuf::from(ruta);
+    let foco = dir_foco(&root);
+    let gestion = gestion_del_foco(&foco);
+    let filas = crate::ancla::filas_reglas_ticket(&foco, &gestion);
+    let texto = crate::ancla::texto_reglas_ticket(&filas);
+    if !texto.is_empty() {
+        println!("{texto}");
+    }
+    0
+}
+
 pub fn run(args: &[String]) -> i32 {
     let Some(sub) = args.first().map(String::as_str) else {
         return crate::salida::uso(USO);
@@ -225,6 +245,7 @@ pub fn run(args: &[String]) -> i32 {
         "archivar" => super::focus_escrituras::cmd_archivar(&args[1..]),
         "resultados" => super::focus_resultados::cmd_resultados(&args[1..]),
         "resultado" => super::focus_resultados::cmd_resultado(&args[1..]),
+        "reglas" => cmd_reglas(&args[1..]),
         _ => crate::salida::uso(USO),
     }
 }

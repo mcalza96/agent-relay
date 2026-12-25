@@ -90,6 +90,10 @@ and classify instead:
   archived on its own. The lint flags a row longer than 1,500 characters.
 - **A status on every row:** `in force`, `superseded by D-<n>`, `suspended by D-<n>`, or
   `executed (<report or commit>)`.
+- **Ticket-only rules carry `When: ticket`** (optional column before Status; empty or `—` means
+  always): `relay ancla` prints only their ids plus `relay focus reglas <gestion> ticket`, and
+  `relay status alta` shows them whole the first time a mailbox creates a ticket since its last
+  anchor. An unknown `When` value is flagged by `relay focus check` and treated as always.
 - **One-shot authorizations are archived when executed.** «Yes, apply migration 120», «yes, push
   only the cron», «yes, run the probe»: once the one-shot's report is verified, the row becomes
   `executed (<report>)` and moves to `## Archived` in the same turn. Its record is the report; in

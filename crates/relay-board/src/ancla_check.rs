@@ -26,6 +26,35 @@ pub struct Directiva {
     pub ambito: String,
     /// Human's words cell (`Human's words` column, or the fourth cell).
     pub texto: String,
+    /// `When` cell: empty when the table has no such column (always).
+    pub cuando: String,
+}
+
+impl Directiva {
+    /// Whether the row only applies when creating tickets.
+    #[must_use]
+    pub fn es_solo_ticket(&self) -> bool {
+        cuando_es_ticket(&self.cuando)
+    }
+
+    /// Whether the `When` value is one of the known values.
+    #[must_use]
+    pub fn cuando_conocido(&self) -> bool {
+        cuando_conocido(&self.cuando)
+    }
+}
+
+/// `ticket` in a `When` cell (surrounding space does not count).
+#[must_use]
+pub fn cuando_es_ticket(cuando: &str) -> bool {
+    cuando.trim().eq_ignore_ascii_case("ticket")
+}
+
+/// Known `When` values: always (empty, `—` or `-`) or `ticket`.
+#[must_use]
+pub fn cuando_conocido(cuando: &str) -> bool {
+    let v = cuando.trim();
+    v.is_empty() || v == "—" || v == "-" || cuando_es_ticket(v)
 }
 
 const CLASES: [&str; 4] = ["constraint", "decision", "nuance", "objective"];
@@ -98,6 +127,7 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
                     sustituye: fila.get("Supersedes").map(|s| s.to_string()),
                     ambito: fila.get("Scope").unwrap_or(&"").to_string(),
                     texto: fila.get("Human's words").unwrap_or(&"").to_string(),
+                    cuando: fila.get("When").map(|s| s.to_string()).unwrap_or_default(),
                 });
             } else {
                 encontradas.push(Directiva {
@@ -109,6 +139,7 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
                     sustituye: None,
                     ambito: cs.get(2).cloned().unwrap_or_default(),
                     texto: cs.get(3).cloned().unwrap_or_default(),
+                    cuando: String::new(),
                 });
             }
         }
@@ -257,6 +288,14 @@ pub fn revisar(texto: &str, max_lineas: usize, max_bytes: usize) -> Vec<String> 
             flags.push(format!(
                 "line {}: {} has kind '{}', expected one of constraint, decision, nuance, objective",
                 d.linea, d.id, d.clase
+            ));
+        }
+        if !d.cuando_conocido() {
+            flags.push(format!(
+                "line {}: {} has When '{}', expected empty, —, - or ticket (treated as always)",
+                d.linea,
+                d.id,
+                d.cuando.trim()
             ));
         }
         if !estado_ok(&d.estado) {

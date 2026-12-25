@@ -316,6 +316,34 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
             return 2;
         }
     }
+    if !filas::filas(gestion, Some(&ticket), "STATUS.md").is_empty() {
+        eprintln!("error: {ticket}: ya tiene fila en un STATUS");
+        return 2;
+    }
+    // Ticket-only focus rules reach whoever creates a ticket here, not
+    // every anchor: unseen since this mailbox's last `relay ancla`
+    // (marker fingerprint), print them whole, write nothing, exit 1.
+    // The marker is updated now, so repeating this command goes
+    // through; `relay ancla` clears it and a new rule changes the
+    // fingerprint, so either one shows them again.
+    {
+        let buzon_env = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
+        let buzon_marca = crate::ancla::buzon_de_marca(gestion, &buzon_env);
+        let filas_ticket = crate::ancla::filas_reglas_ticket(&gestion.join("focus"), gestion);
+        if !filas_ticket.is_empty() {
+            let huella = crate::ancla::huella_reglas_ticket(&filas_ticket);
+            if crate::ancla::marca_reglas_ticket(gestion, &buzon_marca).as_deref()
+                != Some(huella.as_str())
+            {
+                crate::ancla::guardar_marca_reglas_ticket(gestion, &buzon_marca, &huella);
+                println!("{}", crate::ancla::texto_reglas_ticket(&filas_ticket));
+                eprintln!(
+                    "{ticket}: no se creó la fila. Revisa el ticket contra las reglas de arriba y repite el mismo comando para crearla."
+                );
+                return 1;
+            }
+        }
+    }
     // DICE-RESULTADO: warn (never refuse) when the epic has `## Resultados`
     // and the ticket names none, a missing one, or one that already
     // `cumple`. The epic is the ticket file's own (`EPIC.md` beside
@@ -361,10 +389,6 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
             eprintln!("error: {ticket}: no se pudo crear {}", ruta.display());
             return 2;
         }
-    }
-    if !filas::filas(gestion, Some(&ticket), "STATUS.md").is_empty() {
-        eprintln!("error: {ticket}: ya tiene fila en un STATUS");
-        return 2;
     }
     let (actualizado, hoy) = sellos();
     let rel = candidatas[0]

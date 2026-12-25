@@ -74,7 +74,7 @@ struct SeccionesOpcionales {
 }
 
 /// One directive in force, ready to print as a single compact line.
-struct FilaAncla {
+pub(crate) struct FilaAncla {
     id: String,
     clase: String,
     ambito: String,
@@ -83,9 +83,15 @@ struct FilaAncla {
     fecha: String,
     linea: usize,
     archivo: usize,
+    cuando: String,
 }
 
 impl FilaAncla {
+    /// Whether the row only applies when creating tickets (`When: ticket`).
+    fn es_solo_ticket(&self) -> bool {
+        relay_board::ancla_check::cuando_es_ticket(&self.cuando)
+    }
+
     fn linea_visible(&self) -> String {
         let linea = if self.ambito.is_empty() {
             format!("- {}: {}", self.id, self.texto)
@@ -256,8 +262,155 @@ fn filas_de_foco(ruta: &Path, texto: &str, archivo: usize) -> Vec<FilaAncla> {
             fecha: d.fecha,
             linea: d.linea,
             archivo,
+            cuando: d.cuando,
         })
         .collect()
+}
+
+/// Gestion root of a focus file: the grandparent of `focus/PROJECT.md`
+/// or `epic-*/EPIC.md`; a bare `foco/PROJECT.md` keeps its parent.
+fn gestion_de_ruta(ruta: &Path) -> PathBuf {
+    ruta.parent()
+        .and_then(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| ruta.parent().map(Path::to_path_buf).unwrap_or_default())
+}
+
+/// The one anchor line naming the `ticket`-only ids and how to read
+/// them whole (`relay focus reglas <gestion> ticket`).
+fn linea_reglas_ticket(filas_ticket: &[FilaAncla]) -> Option<String> {
+    let primera = filas_ticket.first()?;
+    let gestion = gestion_de_ruta(&primera.ruta);
+    let ids: Vec<&str> = filas_ticket.iter().map(|f| f.id.as_str()).collect();
+    Some(format!(
+        "Reglas solo para crear tickets, no incluidas arriba: {} — relay focus reglas {} ticket",
+        ids.join(", "),
+        gestion.display()
+    ))
+}
+
+/// In-force `ticket`-only rows of the project and the active epics.
+pub(crate) fn filas_reglas_ticket(foco: &Path, gestion: &Path) -> Vec<FilaAncla> {
+    let mut filas: Vec<FilaAncla> = Vec::new();
+    let ruta_proyecto = foco.join("PROJECT.md");
+    if let Ok(texto) = std::fs::read_to_string(&ruta_proyecto) {
+        filas.extend(
+            filas_de_foco(&ruta_proyecto, &texto, 0)
+                .into_iter()
+                .filter(|f| f.es_solo_ticket()),
+        );
+    }
+    for ruta in epicas(gestion) {
+        let Ok(texto) = std::fs::read_to_string(&ruta) else {
+            continue;
+        };
+        if relay_board::focus::header(&texto, "State")
+            .unwrap_or_default()
+            .trim()
+            != "active"
+        {
+            continue;
+        }
+        filas.extend(
+            filas_de_foco(&ruta, &texto, 1)
+                .into_iter()
+                .filter(|f| f.es_solo_ticket()),
+        );
+    }
+    filas
+}
+
+/// The `ticket`-only rows whole, grouped by file (`<!-- ruta -->` head).
+pub(crate) fn texto_reglas_ticket(filas: &[FilaAncla]) -> String {
+    let mut secciones: Vec<String> = Vec::new();
+    for fila in filas {
+        let cabeza = format!("<!-- {} -->", fila.ruta.display());
+        match secciones.last_mut() {
+            Some(ultima) if ultima.starts_with(&cabeza) => {
+                ultima.push('\n');
+                ultima.push_str(&fila.linea_visible());
+            }
+            _ => secciones.push(format!("{cabeza}\n{}", fila.linea_visible())),
+        }
+    }
+    secciones.join("\n\n")
+}
+
+/// Fingerprint of the `ticket`-only rows shown (ids, scope, text, file).
+pub(crate) fn huella_reglas_ticket(filas: &[FilaAncla]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for fila in filas {
+        fila.id.hash(&mut h);
+        fila.ambito.hash(&mut h);
+        fila.texto.hash(&mut h);
+        fila.ruta.display().to_string().hash(&mut h);
+    }
+    format!("{:016x}", h.finish())
+}
+
+/// Mailbox name safe for the seen-rules marker file name.
+fn nombre_buzon_marca(buzon: &str) -> String {
+    let limpio: String = buzon
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if limpio.is_empty() {
+        "sin-buzon".to_string()
+    } else {
+        limpio
+    }
+}
+
+/// Effective mailbox for the marker: the session's own, else the PO's.
+pub(crate) fn buzon_de_marca(base: &Path, buzon: &str) -> String {
+    let propio = buzon.trim();
+    if !propio.is_empty() {
+        return propio.to_string();
+    }
+    let del_po = buzon_po(base).unwrap_or_default();
+    if del_po.trim().is_empty() {
+        "sin-buzon".to_string()
+    } else {
+        del_po.trim().to_string()
+    }
+}
+
+/// Marker file of the last shown `ticket` fingerprint, per mailbox.
+fn ruta_marca_reglas(gestion: &Path, buzon: &str) -> PathBuf {
+    gestion.join("inbox").join(format!(
+        ".reglas-ticket-{}.huella",
+        nombre_buzon_marca(buzon)
+    ))
+}
+
+/// Fingerprint recorded for this mailbox, if it already saw the rules.
+pub(crate) fn marca_reglas_ticket(gestion: &Path, buzon: &str) -> Option<String> {
+    let texto = std::fs::read_to_string(ruta_marca_reglas(gestion, buzon)).ok()?;
+    let huella = texto.trim();
+    (!huella.is_empty()).then(|| huella.to_string())
+}
+
+/// Records that this mailbox has now seen these `ticket` rules.
+pub(crate) fn guardar_marca_reglas_ticket(gestion: &Path, buzon: &str, huella: &str) {
+    let ruta = ruta_marca_reglas(gestion, buzon);
+    if let Some(padre) = ruta.parent() {
+        let _ = std::fs::create_dir_all(padre);
+    }
+    let _ = std::fs::write(&ruta, format!("{huella}\n"));
+}
+
+/// Clears the marker (`relay ancla` at session start re-arms the gate).
+pub(crate) fn borrar_marca_reglas_ticket(gestion: &Path, buzon: &str) {
+    let _ = std::fs::remove_file(ruta_marca_reglas(gestion, buzon));
 }
 
 /// Fixed last-noted reminder ([`linea_anota_lo_dicho`]) for
@@ -314,7 +467,7 @@ fn linea_anota_lo_dicho(ruta: &Path, filas: &[FilaAncla]) -> String {
 fn salida_ancla_acotada(
     avisos: &[String],
     objetivos: &[(PathBuf, String)],
-    mut filas: Vec<FilaAncla>,
+    filas: Vec<FilaAncla>,
     banderas: &[String],
     compromisos: &[String],
     opcionales: SeccionesOpcionales,
@@ -325,6 +478,12 @@ fn salida_ancla_acotada(
         linea_anota,
     } = opcionales;
     let limite = TOPE_ANCLA_CHARS.saturating_sub(1);
+    // `ticket`-only rows never print whole in the anchor: they come
+    // out of the fill loop below and leave one ids line (plus the
+    // command to read them whole) in their place.
+    let (filas_ticket, mut filas): (Vec<FilaAncla>, Vec<FilaAncla>) =
+        filas.into_iter().partition(|f| f.es_solo_ticket());
+    let linea_ticket = linea_reglas_ticket(&filas_ticket);
     // An `objective` row whose text already appears in the objective
     // shown for its own file is printed nowhere: not as a row and not
     // in the footer (it would compete for the space it already has).
@@ -405,6 +564,9 @@ fn salida_ancla_acotada(
         secciones.push(lineas_aviso_top.join("\n"));
     }
     secciones.extend(objetivos_seccion);
+    if let Some(linea) = &linea_ticket {
+        secciones.push(linea.clone());
+    }
     // Directives by kind, then newest first, whole or not at all: the
     // first one that does not fit (with every reserve still owed)
     // sends itself and every later one to the footer.
@@ -480,7 +642,16 @@ fn salida_ancla_acotada(
         }
     }
     if !pie.is_empty() {
-        secciones.push(pie);
+        // The overflow notice goes on the second line (right after the
+        // first section), not at the end where nobody saw it. Merged
+        // into the first section it costs one newline, less than the
+        // separator its reserve paid for, so the cap still holds.
+        if secciones.is_empty() {
+            secciones.push(pie);
+        } else {
+            secciones[0].push('\n');
+            secciones[0].push_str(&pie);
+        }
     }
     if let Some(linea) = &linea_epicas {
         if !linea.is_empty() {
@@ -678,6 +849,16 @@ pub fn run(args: &[String]) -> i32 {
     match ancla_completa(&sistema, &raiz, &buzon, epica_arg.as_deref()) {
         Ok(salida) => {
             println!("{salida}");
+            // Only the command (session start / after compaction)
+            // re-arms the ticket-rules gate; the wake paths that
+            // share `ancla_completa` never clear the marker.
+            if let Ok(foco) = focus_dir(&sistema, &raiz) {
+                let gestion = gestion_del_foco(&foco);
+                // Same base as `relay status alta`, so both name the
+                // same marker file.
+                let buzon_marca = buzon_de_marca(&gestion, &buzon);
+                borrar_marca_reglas_ticket(&gestion, &buzon_marca);
+            }
             0
         }
         Err(e) => {
@@ -743,7 +924,15 @@ pub(crate) fn ancla_completa(
                     ));
                 }
                 objetivos.push((ruta_epica.to_path_buf(), objetivo_de_foco(&texto)));
-                filas.extend(filas_de_foco(ruta_epica, &texto, 1));
+                let mut filas_epica = filas_de_foco(ruta_epica, &texto, 1);
+                if estado_epica != "active" {
+                    // `filas_reglas_ticket` skips this epic: its rules go
+                    // whole here, or nobody would print them.
+                    for fila in &mut filas_epica {
+                        fila.cuando.clear();
+                    }
+                }
+                filas.extend(filas_epica);
             }
             Err(_) => avisos.push(format!(
                 "[focus] no {}: the epic anchor is not written down.",
@@ -823,6 +1012,7 @@ mod pruebas {
             fecha: fecha.to_string(),
             linea,
             archivo: 0,
+            cuando: String::new(),
         }
     }
 
@@ -903,10 +1093,15 @@ mod pruebas {
             salida.contains("> el objetivo entero del proyecto"),
             "objetivo entero"
         );
+        // The footer now opens the anchor (second line when a fixed
+        // line heads it): take only its own line, not the rest.
         let pie = salida
             .rsplit("Sin caber en la salida:")
             .next()
-            .expect("pie presente");
+            .expect("pie presente")
+            .split("\n\n")
+            .next()
+            .expect("línea del pie");
         assert!(
             pie.contains(
                 &PathBuf::from("foco")
@@ -919,6 +1114,87 @@ mod pruebas {
         let linea60 = format!("- D-60 (project): {}", texto.trim());
         assert!(salida.contains(&linea60), "la más nueva sale entera");
         assert!(!pie.contains("- D-60"), "D-60 no se repite en el pie");
+    }
+
+    #[test]
+    fn ancla_omite_el_texto_de_reglas_ticket_y_deja_sus_ids_y_el_comando() {
+        let texto = "# Foco\n\n## Objective\n\n> objetivo\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-1 | constraint | project | regla normal visible | 2026-12-01 | — | — | in force |\n| D-51 | constraint | project | texto solo para disenar tickets secreto | 2026-12-02 | — | ticket | in force |\n| D-52 | decision | project | otra condicion de ticket | 2026-12-03 | — | ticket | in force |\n| D-53 | constraint | project | texto con When raro visible | 2026-12-04 | — | manana | in force |\n";
+        let ruta = PathBuf::from("gestion").join("focus").join("PROJECT.md");
+        let filas = filas_de_foco(&ruta, texto, 0);
+        assert_eq!(filas.len(), 4, "las cuatro filas en vigor se leen");
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(ruta, "> objetivo".to_string())],
+            filas,
+            &[],
+            &[],
+            SeccionesOpcionales {
+                pendientes: Some("PO: nada".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
+        );
+        assert!(
+            !salida.contains("texto solo para disenar tickets secreto"),
+            "la regla ticket no sale entera:\n{salida}"
+        );
+        assert!(
+            !salida.contains("otra condicion de ticket"),
+            "la segunda regla ticket tampoco:\n{salida}"
+        );
+        assert!(
+            salida.contains("D-51") && salida.contains("D-52"),
+            "los ids ticket sí salen:\n{salida}"
+        );
+        assert!(
+            salida.contains("relay focus reglas gestion ticket"),
+            "la línea nombra el comando con la gestión:\n{salida}"
+        );
+        assert!(
+            salida.contains("- D-1 (project): regla normal visible"),
+            "la regla normal sale entera:\n{salida}"
+        );
+        assert!(
+            salida.contains("texto con When raro visible"),
+            "un When desconocido se trata como siempre:\n{salida}"
+        );
+        assert!(caracteres(&salida) <= TOPE_ANCLA_CHARS, "cabe en el tope");
+    }
+
+    #[test]
+    fn el_aviso_sin_caber_va_en_la_segunda_linea() {
+        let texto = "instrucción larga con tildes áéíóú ".repeat(12);
+        let filas: Vec<FilaAncla> = (1..=60)
+            .map(|n| fila(&format!("D-{n}"), &texto, "2026-01-01", n))
+            .collect();
+        let anota = "Última instrucción anotada en foco/PROJECT.md: D-1 (2026-01-01).";
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(
+                PathBuf::from("foco").join("PROJECT.md"),
+                "> el objetivo entero del proyecto".to_string(),
+            )],
+            filas,
+            &[],
+            &[],
+            SeccionesOpcionales {
+                pendientes: Some("PO: algo".to_string()),
+                linea_epicas: None,
+                linea_anota: Some(anota.to_string()),
+            },
+        );
+        let mut lineas = salida.lines();
+        assert_eq!(lineas.next(), Some(anota), "la primera línea es la fija");
+        let segunda = lineas.next().expect("segunda línea");
+        assert!(
+            segunda.contains("Sin caber en la salida:") && segunda.contains("D-1"),
+            "el aviso va en la segunda línea, con ids:\n{salida}"
+        );
+        assert!(
+            segunda.contains("PROJECT.md"),
+            "el aviso nombra la ruta:\n{segunda}"
+        );
+        assert!(caracteres(&salida) <= TOPE_ANCLA_CHARS, "cabe en el tope");
     }
 
     #[test]

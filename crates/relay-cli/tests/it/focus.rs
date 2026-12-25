@@ -166,6 +166,51 @@ fn el_flag_line_ya_no_existe() {
 }
 
 #[test]
+fn reglas_ticket_imprime_proyecto_y_epicas_activas() {
+    let dir = gestion();
+    std::fs::write(
+        dir.join("focus").join("PROJECT.md"),
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo del proyecto\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-1 | objective | project | objetivo del proyecto | 2026-12-09 | — |  | in force |\n| D-70 | constraint | project | regla de ticket del proyecto ZZZ | 2026-12-10 | — | ticket | in force |\n| D-71 | constraint | project | regla normal del proyecto | 2026-12-11 | — | — | in force |\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("epic-ui").join("EPIC.md"),
+        "# Focus of epic ui\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> objetivo de la epica\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-72 | constraint | epic | regla de ticket de epica activa ZZZ | 2026-12-10 | — | ticket | in force |\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("epic-pausa")).unwrap();
+    std::fs::write(
+        dir.join("epic-pausa").join("EPIC.md"),
+        "# Focus of epic pausa\n\n**Level:** epic\n**State:** paused\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-73 | constraint | epic | regla de ticket de epica pausada ZZZ | 2026-12-10 | — | ticket | in force |\n",
+    )
+    .unwrap();
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.arg("focus").arg("reglas").arg(&dir).arg("ticket");
+    for var in ENV_TURNO {
+        cmd.env_remove(var);
+    }
+    let (rc, texto, error) = salida(&mut cmd);
+    assert_eq!(rc, 0, "focus reglas sale 0: {error}");
+    assert!(
+        texto.contains("- D-70 (project): regla de ticket del proyecto ZZZ"),
+        "la regla del proyecto sale entera:\n{texto}"
+    );
+    assert!(
+        texto.contains("- D-72 (epic): regla de ticket de epica activa ZZZ"),
+        "la de la épica activa sale entera:\n{texto}"
+    );
+    assert!(
+        !texto.contains("epica pausada ZZZ"),
+        "la de la épica pausada no sale:\n{texto}"
+    );
+    assert!(
+        !texto.contains("regla normal del proyecto"),
+        "las que no son ticket no salen:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn claim_no_pide_by_y_cuenta_las_epicas() {
     let dir = gestion();
     let (rc, texto, _) = relay(&["focus", "claim", "D", "--repo"], &dir);

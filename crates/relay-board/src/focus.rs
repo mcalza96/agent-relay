@@ -357,6 +357,7 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
     let ancla = anchor_lines(texto);
     let mut ids: HashMap<String, usize> = HashMap::new();
     let mut en_fuerza: Vec<String> = Vec::new();
+    let mut columna_when: Option<usize> = None;
     for (i, linea) in ancla.iter().enumerate() {
         let t = linea.trim();
         if !t.starts_with('|') || t.contains("---") {
@@ -373,7 +374,13 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
             continue;
         }
         let id = celdas[0].trim();
-        if id.eq_ignore_ascii_case("id") || id.is_empty() || !id.starts_with("D-") {
+        if id.eq_ignore_ascii_case("id") {
+            columna_when = celdas
+                .iter()
+                .position(|c| c.trim().eq_ignore_ascii_case("when"));
+            continue;
+        }
+        if id.is_empty() || !id.starts_with("D-") {
             continue;
         }
         let linea_n = i + 1;
@@ -383,6 +390,14 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
             ));
         } else {
             ids.insert(id.to_string(), linea_n);
+        }
+        if let Some(idx) = columna_when {
+            let cuando = celdas.get(idx).map_or("", |s| s.trim());
+            if !crate::ancla_check::cuando_conocido(cuando) {
+                flags.push(format!(
+                    "line {linea_n}: {id} has When {cuando:?}, expected empty, —, - or ticket (treated as always)"
+                ));
+            }
         }
         let kind = celdas.get(1).map_or("", |s| s.trim()).to_lowercase();
         if !KINDS.contains(&kind.as_str()) {
@@ -733,6 +748,36 @@ mod pruebas {
                 .iter()
                 .any(|f| f.contains("SINT-R1") && f.contains("sin evidencia")),
             "con motivo no se marca: {flags:?}"
+        );
+    }
+
+    #[test]
+    fn check_texto_marca_when_desconocido_y_acepta_ticket_vacio_y_guion() {
+        let texto = "# Foco sintético\n\n**Level:** project\n**State:** active\n\n\
+            | Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n\
+            |---|---|---|---|---|---|---|---|\n\
+            | D-1 | objective | project | objetivo sintético | 2026-01-01 | — |  | in force |\n\
+            | D-2 | constraint | project | regla de ticket sintética | 2026-01-02 | — | ticket | in force |\n\
+            | D-3 | constraint | project | regla con guion sintética | 2026-01-03 | — | — | in force |\n\
+            | D-4 | constraint | project | regla con When raro sintética | 2026-01-04 | — | manana | in force |\n";
+        let flags = check_texto("focus/PROJECT.md", texto);
+        assert!(
+            flags
+                .iter()
+                .any(|f| f.contains("D-4") && f.contains("When") && f.contains("manana")),
+            "el When desconocido se marca: {flags:?}"
+        );
+        for id in ["D-1", "D-2", "D-3"] {
+            assert!(
+                !flags.iter().any(|f| f.contains(id) && f.contains("When")),
+                "{id} con When vacío, ticket o — no se marca: {flags:?}"
+            );
+        }
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("superseded") && f.contains("D-4")),
+            "sin filas archivadas que marcar: {flags:?}"
         );
     }
 }
