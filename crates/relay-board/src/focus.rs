@@ -395,7 +395,7 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
             let cuando = celdas.get(idx).map_or("", |s| s.trim());
             if !crate::ancla_check::cuando_conocido(cuando) {
                 flags.push(format!(
-                    "line {linea_n}: {id} has When {cuando:?}, expected empty, — or ticket (treated as always)"
+                    "line {linea_n}: {id} has When {cuando:?}, expected empty, —, - or ticket (treated as always)"
                 ));
             }
         }

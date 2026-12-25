@@ -295,3 +295,66 @@ fn alta_con_reglas_ticket_sin_ver_imprime_no_escribe_y_a_la_segunda_pasa() {
     let salida = alta_con_buzon(&g, "NUEVO-C");
     assert_eq!(salida.status.code(), Some(0), "y a la segunda pasa");
 }
+
+#[test]
+fn ancla_desde_la_app_sin_buzon_rearma_el_alta_de_la_gestion() {
+    // The app and the gestion are different folders with their own config:
+    // only the gestion declares the PO mailbox, and the environment names
+    // none. `relay ancla <app>` must clear the marker `alta` reads.
+    let (_tmp, g) = gestion();
+    let app_tmp = tempfile::tempdir().expect("carpeta de la app");
+    let app = app_tmp.path();
+    std::fs::create_dir_all(app.join(".agent-relay")).expect(".agent-relay de la app");
+    std::fs::write(
+        app.join(".agent-relay").join("local.toml"),
+        format!("gestion = '{}'\n", g.display()),
+    )
+    .expect("local.toml de la app");
+    std::fs::write(
+        app.join(".agent-relay").join("proyecto.toml"),
+        "[roles.po]\nharness = \"claude\"\n",
+    )
+    .expect("proyecto.toml de la app, con PO y sin buzón");
+    std::fs::create_dir_all(g.join(".agent-relay")).expect(".agent-relay de la gestión");
+    std::fs::write(
+        g.join(".agent-relay").join("proyecto.toml"),
+        "[roles.po]\nbuzon = \"claude\"\n",
+    )
+    .expect("proyecto.toml de la gestión");
+    std::fs::create_dir_all(g.join("focus")).expect("focus");
+    std::fs::write(
+        g.join("focus").join("PROJECT.md"),
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-70 | constraint | project | regla de ticket ZZZ | 2026-12-10 | — | ticket | in force |\n",
+    )
+    .expect("PROJECT.md");
+
+    let primera = alta(&g, "NUEVO-A", &[]);
+    assert_eq!(primera.status.code(), Some(1), "muestra las reglas");
+    let segunda = alta(&g, "NUEVO-A", &[]);
+    assert_eq!(segunda.status.code(), Some(0), "a la segunda pasa");
+
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.arg("ancla").arg(app);
+    for var in [
+        "AGENT_RELAY_BUZON",
+        "PM_LINE",
+        "AGENT_RELAY_GESTION",
+        "GESTION",
+    ] {
+        cmd.env_remove(var);
+    }
+    let salida = cmd.output().expect("relay ancla corre");
+    assert_eq!(
+        salida.status.code(),
+        Some(0),
+        "ancla sale 0: {}",
+        String::from_utf8_lossy(&salida.stderr)
+    );
+
+    let tercera = alta(&g, "NUEVO-B", &[]);
+    assert_eq!(
+        tercera.status.code(),
+        Some(1),
+        "tras `relay ancla` desde la app las reglas vuelven a salir"
+    );
+}

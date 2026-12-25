@@ -854,7 +854,9 @@ pub fn run(args: &[String]) -> i32 {
             // share `ancla_completa` never clear the marker.
             if let Ok(foco) = focus_dir(&sistema, &raiz) {
                 let gestion = gestion_del_foco(&foco);
-                let buzon_marca = buzon_de_marca(&raiz, &buzon);
+                // Same base as `relay status alta`, so both name the
+                // same marker file.
+                let buzon_marca = buzon_de_marca(&gestion, &buzon);
                 borrar_marca_reglas_ticket(&gestion, &buzon_marca);
             }
             0
@@ -922,7 +924,15 @@ pub(crate) fn ancla_completa(
                     ));
                 }
                 objetivos.push((ruta_epica.to_path_buf(), objetivo_de_foco(&texto)));
-                filas.extend(filas_de_foco(ruta_epica, &texto, 1));
+                let mut filas_epica = filas_de_foco(ruta_epica, &texto, 1);
+                if estado_epica != "active" {
+                    // `filas_reglas_ticket` skips this epic: its rules go
+                    // whole here, or nobody would print them.
+                    for fila in &mut filas_epica {
+                        fila.cuando.clear();
+                    }
+                }
+                filas.extend(filas_epica);
             }
             Err(_) => avisos.push(format!(
                 "[focus] no {}: the epic anchor is not written down.",

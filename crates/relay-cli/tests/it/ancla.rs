@@ -469,3 +469,26 @@ fn ancla_sin_filas_vigentes_dice_que_no_hay_ninguna_y_sin_project_no_hay_linea()
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn epica_pausada_entrega_enteras_sus_reglas_ticket() {
+    // `focus reglas` and `alta` skip epics that are not active, so naming
+    // their ids there would point to a text nobody prints.
+    let dir = proyecto();
+    std::fs::write(
+        dir.join("epic-ui").join("EPIC.md"),
+        "# Focus of epic ui\n\n**Level:** epic\n**State:** paused\n\n## Objective\n\n> mandar la epica ui\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-10 | constraint | epic | regla de epica pausada ZZZ | 2026-12-09 | — | ticket | in force |\n",
+    )
+    .unwrap();
+    let (rc, texto) = corre(&dir, None, &["--epic", "epic-ui"]);
+    assert_eq!(rc, 0);
+    assert!(
+        texto.contains("- D-10 (epic): regla de epica pausada ZZZ"),
+        "la regla sale entera:\n{texto}"
+    );
+    assert!(
+        !texto.contains("Reglas solo para crear tickets"),
+        "no manda a buscarla donde no está:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

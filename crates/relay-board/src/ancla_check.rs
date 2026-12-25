@@ -292,7 +292,7 @@ pub fn revisar(texto: &str, max_lineas: usize, max_bytes: usize) -> Vec<String> 
         }
         if !d.cuando_conocido() {
             flags.push(format!(
-                "line {}: {} has When '{}', expected empty, — or ticket (treated as always)",
+                "line {}: {} has When '{}', expected empty, —, - or ticket (treated as always)",
                 d.linea,
                 d.id,
                 d.cuando.trim()
