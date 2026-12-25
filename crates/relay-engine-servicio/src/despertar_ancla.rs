@@ -168,7 +168,7 @@ pub fn filas_ancla(texto: &str) -> BTreeMap<String, String> {
 fn fila_directiva(linea: &str) -> Option<(String, String)> {
     let recortada = linea.trim();
     let resto = recortada.strip_prefix("- ")?;
-    let fin = resto.find(|c| c == ' ' || c == ':')?;
+    let fin = resto.find([' ', ':'])?;
     let id = &resto[..fin];
     if !es_fila_d(id) {
         return None;
