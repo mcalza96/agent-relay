@@ -184,16 +184,24 @@ objective. Where the runtime can inject text into the context, let it:
   <proyecto> --check` says when the hook is missing, points at a binary that no longer
   exists, or sits under a matcher that never fires after compaction, and exits `1`, the
   same code it uses when the plugin is missing.
-  `relay ancla` is the ONLY entry that formats and prints an anchor: warnings first, then
-  the project objective, the epic objective when `--epic` names it, and the directives in
-  force newest first, one per line as `- D-51 (ámbito): texto` without the table columns
-  (rows whose status is not `in force` never print). No directive is cut in half: the ones
-  that do not fit are named at the end by id, with the path of the file to read them in.
-  The whole output never exceeds 9.500 caracteres (caracteres, no bytes, newline included),
-  under the 10.000 that Claude Code accepts from a hook before keeping only a preview. It
-  also carries the bounded `[pendientes]` block and the `[ancla]` flags that enforce
-  the size cap (D6). Missing files or a paused epic come back as `[focus]` warnings, never as a
-  failure.
+  `relay ancla` is the ONLY entry that formats and prints an anchor: missing-file and
+  paused-epic warnings first, then the project objective, the epic objective when `--epic`
+  names it, and the directives in force by kind (`objective`, `constraint`, `decision`,
+  `nuance`, any other value last; newest first inside each kind), one per line as
+  `- D-51 (ámbito): texto` without the table columns (rows whose status is not `in force`
+  never print, and an `objective` row whose text already appears in the shown objective of
+  its own file is not repeated). No directive is cut in half: the ones that do not fit are
+  named at the end by id, with the path of the file to read them in. The whole output never
+  exceeds 9.500 caracteres (caracteres, no bytes, newline included), under the 10.000 that
+  Claude Code accepts from a hook before keeping only a preview. Up to 400 characters are
+  reserved for the bounded `[pendientes]` block before directives take space, so it still
+  shows its first lines when the anchor is crowded. One line names the other
+  `epic-*/EPIC.md` files that hold in-force rows, with their counts and how to read them
+  (`relay ancla <proyecto> --epic <épica>`); the included epic is not named there. The
+  format notices (`[focus] … is ignored`, `[ancla]`) are not focus: they go after
+  everything else, only if they fit, and their coming or going never re-delivers the
+  anchor on a wake. Missing files or a paused epic come back as `[focus]` warnings, never
+  as a failure.
 
 - **Other runtimes:** use their session-start or pre-compaction hook if they have one, running
   `relay ancla <proyecto> --epic <epic>`. If there is none, put in the supervisor's system prompt or

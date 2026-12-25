@@ -10,7 +10,7 @@ use relay_board::ancla::{buzon_po, focus_dir, leer, lineas_ancla, raiz_pendiente
 use relay_board::ancla_check::{directivas, revisar};
 use relay_core::entorno::{exe_real, Entorno, Sistema};
 
-use super::focus::{aviso_lineas, epica_de, epica_nombrada, gestion_del_foco};
+use super::focus::{aviso_lineas, epica_de, epica_nombrada, epicas, gestion_del_foco};
 
 /// Hard cap of the whole `relay ancla` output, in characters (not bytes):
 /// Claude Code keeps only a preview of a SessionStart hook over 10,000
@@ -62,6 +62,7 @@ pub fn recorta(texto: &str, tope: usize) -> String {
 /// One directive in force, ready to print as a single compact line.
 struct FilaAncla {
     id: String,
+    clase: String,
     ambito: String,
     texto: String,
     ruta: PathBuf,
@@ -103,6 +104,45 @@ fn costo_pie(base: usize, pie: &str) -> usize {
     } else {
         SEPARADOR.chars().count() + caracteres(pie)
     }
+}
+
+/// A format notice (`[focus] … is ignored` or `[ancla] …`): not focus, so
+/// it goes after everything else and only when it fits.
+fn es_aviso_formato(linea: &str) -> bool {
+    let t = linea.trim();
+    t.starts_with("[ancla]") || (t.starts_with("[focus]") && t.contains(" is ignored"))
+}
+
+/// Permanent-first rank of a `Kind` value: objective, constraint,
+/// decision, nuance, and any other value last.
+fn rango_clase(clase: &str) -> usize {
+    match clase.trim().to_ascii_lowercase().as_str() {
+        "objective" => 0,
+        "constraint" => 1,
+        "decision" => 2,
+        "nuance" => 3,
+        _ => 4,
+    }
+}
+
+/// Text with citation markers optionally dropped and whitespace collapsed,
+/// to tell whether an `objective` row already says the shown objective.
+fn normalizado(texto: &str, quitar_citas: bool) -> String {
+    texto
+        .lines()
+        .map(|l| {
+            let t = l.trim();
+            if quitar_citas {
+                t.trim_start_matches('>').trim()
+            } else {
+                t
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The overflow footer: one line per file naming the ids that did not fit,
@@ -195,6 +235,7 @@ fn filas_de_foco(ruta: &Path, texto: &str, archivo: usize) -> Vec<FilaAncla> {
         .filter(|d| d.estado.trim() == "in force")
         .map(|d| FilaAncla {
             id: d.id,
+            clase: d.clase,
             ambito: d.ambito,
             texto: d.texto,
             ruta: ruta.to_path_buf(),
@@ -205,11 +246,14 @@ fn filas_de_foco(ruta: &Path, texto: &str, archivo: usize) -> Vec<FilaAncla> {
         .collect()
 }
 
-/// The whole anchor under [`TOPE_ANCLA_CHARS`]: warnings, the project
-/// objective, the epic objective, then the in-force directives newest
-/// first (never cut in half; the rest are named in the final footer),
-/// then the bounded commitments/pending blocks. The trailing newline
-/// `run` prints is part of the cap, so the content stops one short.
+/// The whole anchor under [`TOPE_ANCLA_CHARS`]: non-format warnings
+/// first, the objectives, then the in-force directives by kind
+/// (objective, constraint, decision, nuance, other; newest first
+/// inside each kind, never cut in half; the rest are named in the
+/// footer), then commitments, the pending block, the footer, the
+/// other-epics line, and only at the very end the format notices
+/// ([`es_aviso_formato`]) that still fit. The trailing newline `run`
+/// prints is part of the cap, so the content stops one short.
 fn salida_ancla_acotada(
     avisos: &[String],
     objetivos: &[(PathBuf, String)],
@@ -217,41 +261,82 @@ fn salida_ancla_acotada(
     banderas: &[String],
     compromisos: &[String],
     pendientes: Option<String>,
+    linea_epicas: Option<String>,
 ) -> String {
     let limite = TOPE_ANCLA_CHARS.saturating_sub(1);
+    // An `objective` row whose text already appears in the objective
+    // shown for its own file is printed nowhere: not as a row and not
+    // in the footer (it would compete for the space it already has).
+    filas.retain(|fila| {
+        !(fila.clase.trim().eq_ignore_ascii_case("objective")
+            && !fila.texto.trim().is_empty()
+            && objetivos.iter().any(|(ruta, objetivo)| {
+                ruta == &fila.ruta
+                    && !objetivo.trim().is_empty()
+                    && normalizado(objetivo, true)
+                        .contains(normalizado(&fila.texto, false).as_str())
+            }))
+    });
     filas.sort_by(|a, b| {
-        b.fecha
-            .cmp(&a.fecha)
+        rango_clase(&a.clase)
+            .cmp(&rango_clase(&b.clase))
+            .then(b.fecha.cmp(&a.fecha))
             .then(a.archivo.cmp(&b.archivo))
             .then(b.linea.cmp(&a.linea))
     });
-    let pie_todas = pie_sin_caber(&filas.iter().collect::<Vec<_>>());
+    // Format notices leave the head: missing-anchor and paused-epic
+    // warnings stay on top, `[focus] … is ignored` and every `[ancla]`
+    // flag are deferred to the end of the output.
+    let mut lineas_aviso_top: Vec<String> = Vec::new();
+    let mut avisos_formato: Vec<String> = Vec::new();
+    for aviso in avisos {
+        if es_aviso_formato(aviso) {
+            avisos_formato.push(aviso.clone());
+        } else {
+            lineas_aviso_top.push(aviso.clone());
+        }
+    }
+    avisos_formato.extend(banderas.iter().cloned());
     let objetivos_seccion: Vec<String> = objetivos
         .iter()
         .filter(|(_, objetivo)| !objetivo.trim().is_empty())
         .map(|(ruta, objetivo)| format!("<!-- {} -->\n{}", ruta.display(), objetivo.trim_end()))
         .collect();
-    // Warnings first; each `[ancla]` flag joins only if the objectives and
-    // the overflow footer for every directive still fit after it.
-    let mut lineas_aviso: Vec<String> = avisos.to_vec();
-    for bandera in banderas {
-        let mut prueba = lineas_aviso.clone();
-        prueba.push(bandera.clone());
-        let mut secciones_prueba = vec![prueba.join("\n")];
-        secciones_prueba.extend(objetivos_seccion.clone());
-        let total = total_secciones(&secciones_prueba);
-        if total + costo_pie(total, &pie_todas) <= limite {
-            lineas_aviso = prueba;
+    // Pending block, whole for now: its measured length (capped at
+    // 400 characters) is reserved before any directive takes space,
+    // so a crowded anchor still shows at least its first lines.
+    let candidato = match &pendientes {
+        Some(cuerpo) => format!("{ETIQUETA}\n{}", cuerpo.trim()),
+        None => NO_CALCULADO.to_string(),
+    };
+    let reserva_pendientes = caracteres(&candidato).min(400);
+    let costo_epicas = |base: usize| -> usize {
+        match &linea_epicas {
+            Some(linea) => costo_pie(base, linea),
+            None => 0,
         }
-    }
+    };
+    // Characters still owed after `base`: the pending reserve, the
+    // overflow footer for `pie`, and the other-epics line.
+    let costo_reservas = |base: usize, pie: &str| -> usize {
+        let tras_pendientes = if base == 0 {
+            reserva_pendientes
+        } else {
+            SEPARADOR.chars().count() + reserva_pendientes
+        };
+        let base_pie = base + tras_pendientes;
+        tras_pendientes
+            + costo_pie(base_pie, pie)
+            + costo_epicas(base_pie + costo_pie(base_pie, pie))
+    };
     let mut secciones: Vec<String> = Vec::new();
-    if !lineas_aviso.is_empty() {
-        secciones.push(lineas_aviso.join("\n"));
+    if !lineas_aviso_top.is_empty() {
+        secciones.push(lineas_aviso_top.join("\n"));
     }
     secciones.extend(objetivos_seccion);
-    // Directives newest first, whole or not at all: the first one that does
-    // not fit (with the footer for the rest) sends itself and every older
-    // one to the footer.
+    // Directives by kind, then newest first, whole or not at all: the
+    // first one that does not fit (with every reserve still owed)
+    // sends itself and every later one to the footer.
     let mut visibles: Vec<String> = Vec::new();
     let mut corte = filas.len();
     for (i, fila) in filas.iter().enumerate() {
@@ -261,7 +346,7 @@ fn salida_ancla_acotada(
         let mut secciones_prueba = secciones.clone();
         secciones_prueba.push(prueba.join("\n"));
         let total = total_secciones(&secciones_prueba);
-        if total + costo_pie(total, &pie) <= limite {
+        if total + costo_reservas(total, &pie) <= limite {
             visibles = prueba;
         } else {
             corte = i;
@@ -280,7 +365,7 @@ fn salida_ancla_acotada(
         let mut secciones_prueba = secciones.clone();
         secciones_prueba.push(format!("[compromiso]\n{}", prueba.join("\n")));
         let total = total_secciones(&secciones_prueba);
-        if total + costo_pie(total, &pie) <= limite {
+        if total + costo_reservas(total, &pie) <= limite {
             aceptados = prueba;
         } else {
             break;
@@ -289,18 +374,19 @@ fn salida_ancla_acotada(
     if !aceptados.is_empty() {
         secciones.push(format!("[compromiso]\n{}", aceptados.join("\n")));
     }
-    // Pending block, trimmed by lines to the room that remains.
-    let candidato = match pendientes {
-        Some(cuerpo) => format!("{ETIQUETA}\n{}", cuerpo.trim()),
-        None => NO_CALCULADO.to_string(),
-    };
+    // Pending block, trimmed by lines to the room that remains once
+    // the footer and the other-epics line are paid for. `candidato`
+    // was already built above to measure the reserve.
     let ocupado = total_secciones(&secciones);
     let separador = if secciones.is_empty() {
         0
     } else {
         SEPARADOR.chars().count()
     };
-    let reserva = separador + costo_pie(ocupado + separador, &pie);
+    let base_tras_pendientes = ocupado + separador + caracteres(&candidato);
+    let reserva = separador
+        + costo_pie(base_tras_pendientes, &pie)
+        + costo_epicas(base_tras_pendientes + costo_pie(base_tras_pendientes, &pie));
     if ocupado + reserva < limite {
         let disponible = limite - ocupado - reserva;
         // The header plus one whole line must fit, or the block is
@@ -325,6 +411,27 @@ fn salida_ancla_acotada(
     if !pie.is_empty() {
         secciones.push(pie);
     }
+    if let Some(linea) = &linea_epicas {
+        if !linea.is_empty() {
+            secciones.push(linea.clone());
+        }
+    }
+    // Format notices last, one section, each only if it still fits:
+    // they never displace the footer, the pending block or the epics
+    // line, and alone they never push the output over the cap.
+    let mut formato_aceptado: Vec<String> = Vec::new();
+    for aviso in &avisos_formato {
+        let mut prueba = formato_aceptado.clone();
+        prueba.push(aviso.clone());
+        let mut secciones_prueba = secciones.clone();
+        secciones_prueba.push(prueba.join("\n"));
+        if total_secciones(&secciones_prueba) <= limite {
+            formato_aceptado = prueba;
+        }
+    }
+    if !formato_aceptado.is_empty() {
+        secciones.push(formato_aceptado.join("\n"));
+    }
     let mut salida = secciones.join(SEPARADOR);
     // Pathological head (warnings + objectives alone over the cap): keep
     // whole lines up to the cap rather than ever exceed it.
@@ -339,6 +446,57 @@ fn salida_ancla_acotada(
         }
     }
     salida
+}
+
+/// Whether two epic paths are the same file (canonical when both exist).
+fn misma_ruta(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (relay_core::fs::canonical(a), relay_core::fs::canonical(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a.parent() == b.parent() && a.file_name() == b.file_name(),
+    }
+}
+
+/// One line naming every `epic-*/EPIC.md` of the gestion that holds
+/// in-force rows and is not already in this output, with its count
+/// and how to read it. `None` when no such epic exists.
+fn linea_epicas(gestion: &Path, incluida: Option<&Path>) -> Option<String> {
+    let mut entradas: Vec<String> = Vec::new();
+    for ruta in epicas(gestion) {
+        if incluida.is_some_and(|inc| misma_ruta(&ruta, inc)) {
+            continue;
+        }
+        let Ok(texto) = std::fs::read_to_string(&ruta) else {
+            continue;
+        };
+        let cantidad = filas_de_foco(&ruta, &texto, 0).len();
+        if cantidad == 0 {
+            continue;
+        }
+        let nombre_epica = ruta
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sustantivo = if cantidad == 1 {
+            "fila in force"
+        } else {
+            "filas in force"
+        };
+        entradas.push(format!(
+            "{nombre_epica}/EPIC.md ({cantidad} {sustantivo}; relay ancla <proyecto> --epic {nombre_epica})"
+        ));
+    }
+    if entradas.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "Otras épicas con instrucciones in force: {}",
+            entradas.join(", ")
+        ))
+    }
 }
 
 /// `[ancla]` flags over the same files the anchor included.
@@ -535,6 +693,7 @@ pub(crate) fn ancla_completa(
     let raiz_pendientes = raiz_pendientes(ent, raiz).unwrap_or_else(|_| raiz.to_path_buf());
     let pendientes = hijo_pendientes(&raiz_pendientes, buzon);
     let banderas = banderas(ent, raiz, epica.as_deref());
+    let linea_epicas = linea_epicas(&gestion_del_foco(&foco), epica.as_deref());
     Ok(salida_ancla_acotada(
         &avisos,
         &objetivos,
@@ -542,6 +701,7 @@ pub(crate) fn ancla_completa(
         &banderas,
         &comprometidos,
         pendientes,
+        linea_epicas,
     ))
 }
 
@@ -574,8 +734,13 @@ mod pruebas {
     }
 
     fn fila(id: &str, texto: &str, fecha: &str, linea: usize) -> FilaAncla {
+        fila_con(id, texto, fecha, linea, "constraint")
+    }
+
+    fn fila_con(id: &str, texto: &str, fecha: &str, linea: usize, clase: &str) -> FilaAncla {
         FilaAncla {
             id: id.to_string(),
+            clase: clase.to_string(),
             ambito: "project".to_string(),
             texto: texto.to_string(),
             ruta: PathBuf::from("foco").join("PROJECT.md"),
@@ -602,6 +767,7 @@ mod pruebas {
             &[],
             &[],
             Some("PO: nada".to_string()),
+            None,
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -644,6 +810,7 @@ mod pruebas {
             &[],
             &[],
             Some("PO: algo".to_string()),
+            None,
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -735,7 +902,7 @@ mod pruebas {
         for (disponible, pendientes, cabe) in casos {
             let cuerpo = "x".repeat(limite - disponible - 2 - caracteres(&prefijo));
             let objetivos = vec![(ruta.clone(), cuerpo)];
-            let salida = salida_ancla_acotada(&[], &objetivos, vec![], &[], &[], pendientes);
+            let salida = salida_ancla_acotada(&[], &objetivos, vec![], &[], &[], pendientes, None);
             assert_eq!(
                 salida.contains(ETIQUETA),
                 cabe,
@@ -751,10 +918,306 @@ mod pruebas {
         }
         // Con 25 justos, `no calculado` entra entero y el bloque sale.
         let cuerpo = "x".repeat(limite - 25 - 2 - caracteres(&prefijo));
-        let salida = salida_ancla_acotada(&[], &[(ruta, cuerpo)], vec![], &[], &[], None);
+        let salida = salida_ancla_acotada(&[], &[(ruta, cuerpo)], vec![], &[], &[], None, None);
         assert!(
             salida.contains(NO_CALCULADO),
             "con el hueco justo el bloque sale entero"
         );
+    }
+
+    #[test]
+    fn constraint_antigua_entera_y_nuance_nueva_al_pie_al_no_caber() {
+        let texto_largo = "instrucción permanente con palabras completas ".repeat(10);
+        let mut filas = vec![fila_con("D-1", &texto_largo, "2025-01-01", 1, "constraint")];
+        for n in 2..=25usize {
+            filas.push(fila_con(
+                &format!("D-{n}"),
+                &texto_largo,
+                "2026-12-01",
+                n,
+                "nuance",
+            ));
+        }
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(
+                PathBuf::from("foco").join("PROJECT.md"),
+                "> el objetivo".to_string(),
+            )],
+            filas,
+            &[],
+            &[],
+            Some("PO: algo".to_string()),
+            None,
+        );
+        assert!(
+            caracteres(&salida) <= TOPE_ANCLA_CHARS,
+            "cabe: {}",
+            caracteres(&salida)
+        );
+        let linea_constraint = format!("- D-1 (project): {}", texto_largo.trim());
+        assert!(
+            salida.contains(&linea_constraint),
+            "la constraint antigua sale entera:\n{salida}"
+        );
+        let (_, pie) = salida
+            .split_once("Sin caber en la salida:")
+            .expect("pie con el resto");
+        assert!(
+            pie.contains("D-2"),
+            "una nuance más nueva queda nombrada en el pie: {pie}"
+        );
+        assert!(
+            salida.find("- D-1 ").expect("constraint") < salida.find("- D-25 ").expect("nuance"),
+            "la constraint va antes que cualquier nuance:\n{salida}"
+        );
+    }
+
+    #[test]
+    fn objective_igual_al_objetivo_no_se_repite_ni_va_al_pie() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(ruta.clone(), "> probar el ancla del proyecto".to_string())],
+            vec![
+                fila_con(
+                    "D-1",
+                    "probar el ancla del proyecto",
+                    "2026-12-01",
+                    1,
+                    "objective",
+                ),
+                fila_con(
+                    "D-2",
+                    "regla permanente distinta",
+                    "2026-12-02",
+                    2,
+                    "constraint",
+                ),
+            ],
+            &[],
+            &[],
+            Some("PO: nada".to_string()),
+            None,
+        );
+        assert_eq!(
+            salida.matches("probar el ancla del proyecto").count(),
+            1,
+            "el objetivo sale una sola vez:\n{salida}"
+        );
+        assert!(
+            !salida.contains("- D-1 "),
+            "la fila repetida no se imprime:\n{salida}"
+        );
+        assert!(!salida.contains("D-1"), "ni se nombra en el pie:\n{salida}");
+
+        // Con texto distinto, la fila objective sí se imprime.
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(ruta.clone(), "> probar el ancla del proyecto".to_string())],
+            vec![fila_con(
+                "D-3",
+                "un objetivo que no está arriba",
+                "2026-12-01",
+                1,
+                "objective",
+            )],
+            &[],
+            &[],
+            Some("PO: nada".to_string()),
+            None,
+        );
+        assert!(
+            salida.contains("- D-3 (project): un objetivo que no está arriba"),
+            "con texto distinto sale como fila:\n{salida}"
+        );
+
+        // Mismo texto, otro archivo: el objetivo de ese archivo manda.
+        let ruta_epica = PathBuf::from("foco").join("EPIC.md");
+        let mut fila_epica = fila_con(
+            "D-4",
+            "probar el ancla del proyecto",
+            "2026-12-01",
+            1,
+            "objective",
+        );
+        fila_epica.ruta = ruta_epica.clone();
+        let salida = salida_ancla_acotada(
+            &[],
+            &[
+                (ruta, "> probar el ancla del proyecto".to_string()),
+                (ruta_epica, "> mandar otra cosa".to_string()),
+            ],
+            vec![fila_epica],
+            &[],
+            &[],
+            Some("PO: nada".to_string()),
+            None,
+        );
+        assert!(
+            salida.contains("- D-4 (project): probar el ancla del proyecto"),
+            "en su archivo el texto no está en el objetivo y sale:\n{salida}"
+        );
+    }
+
+    #[test]
+    fn pendientes_reserva_su_primera_linea_con_el_espacio_copado() {
+        let texto = "instrucción larga con tildes áéíóú ".repeat(12);
+        let filas: Vec<FilaAncla> = (1..=60)
+            .map(|n| fila(&format!("D-{n}"), &texto, "2026-01-01", n))
+            .collect();
+        let cuerpo = format!(
+            "PO: primera línea de pendientes\n{}",
+            "fila de pendiente con texto completo\n".repeat(30)
+        );
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(
+                PathBuf::from("foco").join("PROJECT.md"),
+                "> el objetivo entero del proyecto".to_string(),
+            )],
+            filas,
+            &[],
+            &[],
+            Some(cuerpo),
+            None,
+        );
+        assert!(
+            caracteres(&salida) <= TOPE_ANCLA_CHARS,
+            "cabe: {}",
+            caracteres(&salida)
+        );
+        assert!(
+            salida.contains("Sin caber"),
+            "el espacio está copado:\n{salida}"
+        );
+        assert!(
+            salida.contains("[pendientes]\nPO: primera línea de pendientes"),
+            "la primera línea de pendientes sale completa pese al copo:\n{salida}"
+        );
+    }
+
+    #[test]
+    fn avisos_de_formato_al_final_solo_si_caben() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let avisos = vec![
+            "[focus] no /x/PROJECT.md: the project objective is not written down.".to_string(),
+            "[focus] /x/lines is ignored: there is no line level.".to_string(),
+        ];
+        let banderas = vec!["[ancla] PROJECT.md: anchor is 61 lines (max 60)".to_string()];
+        let salida = salida_ancla_acotada(
+            &avisos,
+            &[(ruta.clone(), "> el objetivo".to_string())],
+            vec![fila("D-1", "instrucción corta", "2026-01-01", 1)],
+            &banderas,
+            &[],
+            Some("PO: nada".to_string()),
+            Some("Otras épicas con instrucciones in force: epic-a/EPIC.md (2 filas in force; relay ancla <proyecto> --epic epic-a)".to_string()),
+        );
+        let primero = salida.find("[focus] no /x").expect("aviso de falta arriba");
+        let objetivo = salida.find("> el objetivo").expect("objetivo");
+        assert!(
+            primero < objetivo,
+            "la falta de archivo sigue arriba:\n{salida}"
+        );
+        let pos_pendientes = salida.find("[pendientes]").expect("pendientes");
+        let pos_formato = salida
+            .find("[focus] /x/lines is ignored")
+            .expect("formato sale si cabe");
+        assert!(
+            pos_formato > pos_pendientes && salida.find("[ancla]").expect("ancla") > pos_formato,
+            "los avisos de formato van después de todo lo demás:\n{salida}"
+        );
+        assert!(
+            salida.trim_end().ends_with("anchor is 61 lines (max 60)"),
+            "el formato cierra la salida:\n{salida}"
+        );
+
+        // Copado a propósito: aviso + objetivo dejan 20 caracteres de
+        // hueco, menos que un aviso de formato entero.
+        let limite = TOPE_ANCLA_CHARS - 1;
+        let prefijo = format!("<!-- {} -->\n", ruta.display());
+        let aviso_top = &avisos[0];
+        let cuerpo = "x".repeat(limite - 20 - caracteres(aviso_top) - 2 - caracteres(&prefijo));
+        let salida = salida_ancla_acotada(
+            &avisos,
+            &[(ruta, cuerpo)],
+            vec![],
+            &banderas,
+            &[],
+            Some("PO: algo".to_string()),
+            None,
+        );
+        assert!(
+            caracteres(&salida) <= TOPE_ANCLA_CHARS,
+            "cabe: {}",
+            caracteres(&salida)
+        );
+        assert!(
+            !salida.contains("is ignored"),
+            "sin hueco el aviso de formato se omite:\n{salida}"
+        );
+        assert!(
+            !salida.contains("[ancla]"),
+            "sin hueco la bandera se omite:\n{salida}"
+        );
+        assert!(
+            salida.starts_with("[focus] no /x/PROJECT.md"),
+            "la falta de archivo sigue arriba:\n{salida}"
+        );
+    }
+
+    #[test]
+    fn linea_epicas_nombra_solo_las_con_filas_y_excluye_la_incluida() {
+        let dir = std::env::temp_dir().join(format!(
+            "relay-ancla-epicas-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("reloj")
+                .as_nanos()
+        ));
+        let tabla = "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n";
+        let escribir = |epica: &str, cuerpo: &str| {
+            std::fs::create_dir_all(dir.join(epica)).expect("dir epica");
+            std::fs::write(
+                dir.join(epica).join("EPIC.md"),
+                format!("# Épica {epica}\n\n## Objective\n\n> objetivo {epica}\n\n{tabla}{cuerpo}"),
+            )
+            .expect("EPIC.md");
+        };
+        escribir(
+            "epic-a",
+            "| D-1 | constraint | project | primera regla | 2026-12-01 | — | in force |\n| D-2 | decision | project | segunda regla | 2026-12-02 | — | in force |\n| D-3 | nuance | project | superada | 2026-12-01 | — | superseded by D-1 |\n",
+        );
+        escribir(
+            "epic-b",
+            "| D-1 | constraint | project | superada | 2026-12-01 | — | superseded by D-9 |\n",
+        );
+        escribir(
+            "epic-c",
+            "| D-1 | constraint | project | regla incluida | 2026-12-01 | — | in force |\n",
+        );
+        let incluida = dir.join("epic-c").join("EPIC.md");
+        let linea = linea_epicas(&dir, Some(&incluida)).expect("hay una épica con filas");
+        assert!(
+            linea.contains("epic-a/EPIC.md"),
+            "nombra la épica con filas: {linea}"
+        );
+        assert!(linea.contains("2"), "con su cantidad: {linea}");
+        assert!(
+            linea.contains("relay ancla <proyecto> --epic epic-a"),
+            "y cómo leerla: {linea}"
+        );
+        assert!(
+            !linea.contains("epic-b"),
+            "sin filas in force no se nombra: {linea}"
+        );
+        assert!(
+            !linea.contains("epic-c"),
+            "la ya incluida no se repite: {linea}"
+        );
+        assert_eq!(linea.matches('\n').count(), 0, "una sola línea: {linea}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
