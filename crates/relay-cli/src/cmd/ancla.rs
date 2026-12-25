@@ -438,8 +438,9 @@ fn linea_anota_lo_dicho(ruta: &Path, filas: &[FilaAncla]) -> String {
     };
     let linea = format!(
         "{ultima} Antes de seguir, se comparan con el foco las instrucciones \
-         del dueño que trae el resumen; las que falten se anotan con sus \
-         palabras textuales en esa ruta o en el EPIC.md de su épica."
+         del dueño que trae el resumen; las que falten se anotan con \
+         `relay focus agregar` y sus palabras textuales en esa ruta o en \
+         el EPIC.md de su épica."
     );
     // A very long id (or date) must not push the line over 300
     // characters excluding the path: same three things, said shorter.
@@ -447,9 +448,9 @@ fn linea_anota_lo_dicho(ruta: &Path, filas: &[FilaAncla]) -> String {
         linea
     } else {
         format!(
-            "{ultima} Antes de seguir, compara con el foco lo que el dueño \
-             dijo en el resumen y anota lo que falte, con sus palabras \
-             textuales, en esa ruta o en el EPIC.md de su épica."
+            "{ultima} Compara el resumen con el foco; anota lo que falte \
+             con `relay focus agregar`, con sus palabras textuales, en \
+             esa ruta o en su EPIC.md."
         )
     }
 }
@@ -1777,6 +1778,32 @@ mod pruebas {
         assert!(
             linea.contains("resumen") && linea.contains("palabras textuales"),
             "sigue pidiendo comparar y anotar textual: {linea}"
+        );
+    }
+
+    #[test]
+    fn linea_anota_lo_dicho_nombra_focus_agregar_en_ambas_formas() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let normal = linea_anota_lo_dicho(&ruta, &[fila("D-4", "texto", "2026-01-03", 1)]);
+        assert!(
+            normal.contains("`relay focus agregar`"),
+            "la forma normal nombra el comando: {normal}"
+        );
+        assert!(
+            caracteres(&normal.replace(&ruta.display().to_string(), "")) <= 300,
+            "sin contar la ruta no pasa de 300: {}",
+            caracteres(&normal.replace(&ruta.display().to_string(), ""))
+        );
+        let id_largo = format!("D-{}", "x".repeat(80));
+        let larga = linea_anota_lo_dicho(&ruta, &[fila(&id_largo, "texto", "2026-01-03", 1)]);
+        assert!(
+            larga.contains("`relay focus agregar`"),
+            "la forma corta también nombra el comando: {larga}"
+        );
+        assert!(
+            caracteres(&larga.replace(&ruta.display().to_string(), "")) <= 300,
+            "la forma corta no pasa de 300 ni con un id largo: {}",
+            caracteres(&larga.replace(&ruta.display().to_string(), ""))
         );
     }
 

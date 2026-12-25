@@ -232,10 +232,11 @@ pub(crate) fn cmd_resultado(args: &[String]) -> i32 {
     };
     match relay_board::focus::marcar_resultado(&texto, &id, &estado, &evidencia) {
         Ok(nuevo) => {
-            if std::fs::write(&ruta, nuevo).is_err() {
+            let lineas: Vec<String> = nuevo.split('\n').map(str::to_string).collect();
+            if let Err(e) = relay_board::escribir::escribir_atomico(&ruta, &texto, &lineas) {
                 return crate::salida::falla(
                     "error",
-                    &format!("no se pudo escribir {}", ruta.display()),
+                    &format!("no se pudo escribir {}: {e}", ruta.display()),
                 );
             }
             println!("{id}: {estado} ({})", evidencia.trim());

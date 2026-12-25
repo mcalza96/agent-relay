@@ -934,3 +934,343 @@ fn archivar_no_toma_el_valor_de_epic_como_path() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn agregar_en_epica_usa_el_numero_global_e_imprime_id_y_archivo() {
+    let dir = gestion();
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--epic",
+            "epic-ui",
+            "--palabras",
+            "regla sintética nueva de prueba",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "agregar en la épica corre:\n{texto}{error}");
+    assert!(
+        texto.contains("D-11"),
+        "imprime el id: el máximo global es D-10 aunque el destino sea la épica:\n{texto}"
+    );
+    assert!(texto.contains("EPIC.md"), "imprime el archivo:\n{texto}");
+    let epica = std::fs::read_to_string(dir.join("epic-ui").join("EPIC.md")).unwrap();
+    let fila = epica.lines().find(|l| l.contains("D-11")).unwrap();
+    assert!(
+        fila.contains("| nuance | epic | regla sintética nueva de prueba |"),
+        "tipo por defecto nuance y alcance de la épica: {fila}"
+    );
+    assert!(
+        fila.contains("| — | in force |"),
+        "supersedes por defecto y en vigor: {fila}"
+    );
+    assert_eq!(
+        fila.matches('|').count(),
+        8,
+        "siete celdas como el encabezado: {fila}"
+    );
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--proyecto",
+            "--palabras",
+            "regla sintética del proyecto",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "agregar en el proyecto corre:\n{texto}{error}");
+    assert!(
+        texto.contains("D-12"),
+        "el número sigue siendo global: {texto}"
+    );
+    let proyecto = std::fs::read_to_string(dir.join("focus").join("PROJECT.md")).unwrap();
+    assert!(
+        proyecto.contains("| D-12 | nuance | project | regla sintética del proyecto |"),
+        "alcance del proyecto: {proyecto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_sin_destino_recuerda_epica_y_dueno_y_no_escribe() {
+    let dir = gestion();
+    let ruta = dir.join("epic-ui").join("EPIC.md");
+    let antes = std::fs::read_to_string(&ruta).unwrap();
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--palabras",
+            "regla sin destino sintética",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 2, "sin destino es error de uso:\n{texto}{error}");
+    assert!(
+        error.contains("épica") && error.contains("dueño"),
+        "recuerda que lo normal es la épica y que el proyecto lo dice el dueño:\n{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&ruta).unwrap(), antes);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_rechaza_sin_escribir_y_deja_el_archivo_identico() {
+    let dir = gestion();
+    let ruta = dir.join("epic-ui").join("EPIC.md");
+    let antes = std::fs::read_to_string(&ruta).unwrap();
+    let gestion_txt = dir.display().to_string();
+    for (extra, esperado, motivo) in [
+        (vec!["--palabras", "mandar la epica ui"], 1, "duplicada"),
+        (vec!["--palabras", ""], 1, "vacías"),
+        (
+            vec!["--palabras", "texto sintético", "--raro", "x"],
+            2,
+            "desconocida",
+        ),
+        (
+            vec!["--palabras", "texto sintético", "--tipo", "objective"],
+            2,
+            "objective",
+        ),
+    ] {
+        let mut args = vec!["focus", "agregar", &gestion_txt, "--epic", "epic-ui"];
+        args.extend(extra);
+        let (rc, texto, error) = relay_en(&args, &dir);
+        assert_eq!(rc, esperado, "{motivo}:\n{texto}{error}");
+        assert_eq!(
+            std::fs::read_to_string(&ruta).unwrap(),
+            antes,
+            "el rechazo {motivo} deja el archivo idéntico"
+        );
+    }
+    let (rc, _, _) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &gestion_txt,
+            "--epic",
+            "epic-nope",
+            "--palabras",
+            "texto sintético",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 1, "archivo inexistente es rechazo código 1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_reemplaza_y_archiva_en_una_escritura() {
+    let dir = gestion();
+    let ruta = dir.join("epic-ui").join("EPIC.md");
+    std::fs::write(
+        &ruta,
+        "# Focus of epic ui\n\n**Level:** epic\n**State:** active\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-10 | constraint | epic | regla vieja sintética | 2026-12-09 | — | — | in force |\n",
+    )
+    .unwrap();
+    let antes = std::fs::read_to_string(dir.join("focus").join("PROJECT.md")).unwrap();
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--epic",
+            "epic-ui",
+            "--palabras",
+            "regla nueva sintética",
+            "--reemplaza",
+            "D-10",
+            "--cuando",
+            "ticket",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "reemplazar corre:\n{texto}{error}");
+    assert!(
+        texto.contains("D-11") && texto.contains("D-10") && texto.contains("EPIC.md"),
+        "imprime el id, el archivo y la archivada:\n{texto}"
+    );
+    let epica = std::fs::read_to_string(&ruta).unwrap();
+    assert_eq!(epica.matches("## Archived").count(), 1, "{epica}");
+    let pos_arch = epica.find("## Archived").unwrap();
+    let pos_vieja = epica.find("regla vieja sintética").unwrap();
+    assert!(
+        pos_vieja > pos_arch,
+        "la vieja queda bajo ## Archived:\n{epica}"
+    );
+    assert!(
+        epica.contains("superseded by D-11"),
+        "la vieja queda superseded por la nueva:\n{epica}"
+    );
+    assert!(
+        epica.contains("| D-11 | nuance | epic | regla nueva sintética |")
+            && epica.contains("| D-10 | ticket | in force |"),
+        "la nueva nombra lo reemplazado y su When ticket:\n{epica}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("focus").join("PROJECT.md")).unwrap(),
+        antes,
+        "el otro archivo no se toca"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_crea_la_tabla_en_una_epica_sin_tabla() {
+    let dir = gestion();
+    let ruta = dir.join("epic-ui").join("EPIC.md");
+    std::fs::write(
+        &ruta,
+        "# E\n\nSin tabla todavía.\n\n## Archived\n\n| D-1 | nuance | epic | archivada sintética | 2025-01-01 | — | superseded by D-2 |\n",
+    )
+    .unwrap();
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--epic",
+            "epic-ui",
+            "--palabras",
+            "regla en tabla creada sintética",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "agregar sin tabla corre:\n{texto}{error}");
+    let epica = std::fs::read_to_string(&ruta).unwrap();
+    assert!(
+        epica.contains("| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |"),
+        "la tabla nace con el encabezado de la plantilla:\n{epica}"
+    );
+    assert!(
+        epica.contains("| nuance | epic | regla en tabla creada sintética |"),
+        "la fila va en la tabla creada: {epica}"
+    );
+    assert!(
+        epica.find("regla en tabla creada sintética").unwrap() < epica.find("## Archived").unwrap(),
+        "la tabla creada va antes de ## Archived:\n{epica}"
+    );
+    assert_eq!(epica.matches("## Archived").count(), 1, "{epica}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_conserva_los_finales_crlf_y_las_palabras_no_se_tocan() {
+    let dir = gestion();
+    let ruta = dir.join("epic-ui").join("EPIC.md");
+    let texto = EPIC.replace('\n', "\r\n");
+    std::fs::write(&ruta, &texto).unwrap();
+    let (rc, texto_salida, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--epic",
+            "epic-ui",
+            "--palabras",
+            "uno | dos\ntres sintético",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "agregar con CRLF corre:\n{texto_salida}{error}");
+    let epica = std::fs::read_to_string(&ruta).unwrap();
+    assert!(
+        epica.starts_with(&texto),
+        "el archivo original queda byte por byte:\n{epica:?}"
+    );
+    let fila = epica.split('\n').find(|l| l.contains("D-11")).unwrap();
+    assert!(
+        fila.contains("uno \\| dos tres sintético") && fila.ends_with('\r'),
+        "la fila nueva escapa el pipe, junta el salto y conserva el CRLF: {fila:?}"
+    );
+    let (rc, ancla, error) = relay_en(
+        &["ancla", &dir.display().to_string(), "--epic", "epic-ui"],
+        &dir,
+    );
+    assert_eq!(rc, 0, "el ancla corre:\n{ancla}{error}");
+    assert!(
+        ancla.contains("uno | dos tres sintético"),
+        "relay ancla entrega las palabras completas:\n{ancla}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_en_proyecto_en_la_raiz_no_se_bloquea() {
+    // A bare focus dir (PROJECT.md in the gestion root itself): the
+    // gestion lock and the atomic write's directory lock would be the
+    // same directory, taken twice.
+    let n = CONTADOR.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("relay-focus-raiz-{n}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("PROJECT.md"),
+        "# P\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | objetivo sintético | 2026-01-01 | — | in force |\n",
+    )
+    .unwrap();
+    let (rc, texto, error) = relay_en(
+        &[
+            "focus",
+            "agregar",
+            &dir.display().to_string(),
+            "--proyecto",
+            "--palabras",
+            "regla en la raiz sintética",
+        ],
+        &dir,
+    );
+    assert_eq!(rc, 0, "agrega sin bloquearse:\n{texto}{error}");
+    assert!(texto.contains("D-2"), "sigue el número global: {texto}");
+    let proyecto = std::fs::read_to_string(dir.join("PROJECT.md")).unwrap();
+    assert!(
+        proyecto.contains("| D-2 | nuance | project | regla en la raiz sintética |"),
+        "la fila quedó escrita: {proyecto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agregar_dos_procesos_a_la_vez_no_repiten_numero() {
+    let dir = gestion();
+    let gestion_txt = dir.display().to_string();
+    let mut hijos = Vec::new();
+    for palabras in ["proceso uno sintético", "proceso dos sintético"] {
+        let mut cmd = relay_core::testkit::bin::relay!();
+        cmd.arg("focus").arg("agregar").arg(&gestion_txt).args([
+            "--epic",
+            "epic-ui",
+            "--palabras",
+            palabras,
+        ]);
+        for var in ENV_TURNO {
+            cmd.env_remove(var);
+        }
+        hijos.push(cmd.spawn().unwrap());
+    }
+    for hijo in hijos {
+        let salida = hijo.wait_with_output().unwrap();
+        assert_eq!(
+            salida.status.code(),
+            Some(0),
+            "cada proceso agrega:\n{}",
+            String::from_utf8_lossy(&salida.stderr)
+        );
+    }
+    let epica = std::fs::read_to_string(dir.join("epic-ui").join("EPIC.md")).unwrap();
+    for esperado in [
+        "proceso uno sintético",
+        "proceso dos sintético",
+        "D-11",
+        "D-12",
+    ] {
+        assert!(epica.contains(esperado), "falta {esperado}:\n{epica}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

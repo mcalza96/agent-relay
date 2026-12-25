@@ -1,13 +1,13 @@
 //! `relay focus`: native focus files.
 //!
-//! `anchor|check|claim|archivar`. Two levels: project (`focus/PROJECT.md`) and
+//! `anchor|check|claim|archivar|agregar`. Two levels: project (`focus/PROJECT.md`) and
 //! epic (`epic-*/EPIC.md`). The old line level (`focus/lines/`) is ignored
 //! with one warning. IO lives here; pure transforms live in
 //! `relay-board::focus` / `foco_mantener`.
 
 use std::path::{Path, PathBuf};
 
-const USO: &str = "uso: relay focus <anchor|check|claim|archivar|resultados|resultado|reglas> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
+const USO: &str = "uso: relay focus <anchor|check|claim|archivar|agregar|resultados|resultado|reglas> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
 
 /// Read a file, `None` when missing.
 pub(crate) fn leer(ruta: &Path) -> Option<String> {
@@ -243,6 +243,7 @@ pub fn run(args: &[String]) -> i32 {
         "check" => super::focus_revision::cmd_check(&args[1..]),
         "claim" => super::focus_escrituras::cmd_claim(&args[1..]),
         "archivar" => super::focus_escrituras::cmd_archivar(&args[1..]),
+        "agregar" => super::focus_escrituras::cmd_agregar(&args[1..]),
         "resultados" => super::focus_resultados::cmd_resultados(&args[1..]),
         "resultado" => super::focus_resultados::cmd_resultado(&args[1..]),
         "reglas" => cmd_reglas(&args[1..]),

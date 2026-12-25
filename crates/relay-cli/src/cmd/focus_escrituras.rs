@@ -1,4 +1,4 @@
-//! `focus_escrituras`: the `relay focus claim|archivar` writes.
+//! `focus_escrituras`: the `relay focus claim|archivar|agregar` writes.
 
 use std::path::{Path, PathBuf};
 
@@ -75,11 +75,14 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
         if movidas == 0 {
             continue;
         }
-        if !seco && std::fs::write(&ruta, nuevo).is_err() {
-            return crate::salida::falla(
-                "error",
-                &format!("no se pudo escribir {}", ruta.display()),
-            );
+        if !seco {
+            let lineas: Vec<String> = nuevo.split('\n').map(str::to_string).collect();
+            if let Err(e) = relay_board::escribir::escribir_atomico(&ruta, &texto, &lineas) {
+                return crate::salida::falla(
+                    "error",
+                    &format!("no se pudo escribir {}: {e}", ruta.display()),
+                );
+            }
         }
         let rel = ruta
             .strip_prefix(&foco)
@@ -91,4 +94,298 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
         println!("{c}");
     }
     0
+}
+
+const USO_AGREGAR: &str = "uso: relay focus agregar <gestion> (--proyecto | --epic <epica>) \
+--palabras \"<texto>\" [--tipo constraint|nuance|decision] [--alcance \"<texto>\"] \
+[--reemplaza \"D-1, D-2\"] [--cuando ticket]";
+
+struct AgregarArgs {
+    gestion: String,
+    proyecto: bool,
+    epica: Option<String>,
+    palabras: String,
+    clase: String,
+    alcance: Option<String>,
+    reemplaza: Vec<String>,
+    cuando_ticket: bool,
+}
+
+/// Parse `focus agregar` args; `Err` carries the `uso` exit code (2), the
+/// same shape every other subcommand's usage errors take.
+fn parsear_agregar(args: &[String]) -> Result<AgregarArgs, i32> {
+    let mut gestion: Option<String> = None;
+    let mut proyecto = false;
+    let mut epica: Option<String> = None;
+    let mut palabras: Option<String> = None;
+    let mut clase: Option<String> = None;
+    let mut alcance: Option<String> = None;
+    let mut reemplaza = String::new();
+    let mut cuando: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].clone();
+        if a == "--proyecto" {
+            proyecto = true;
+            i += 1;
+            continue;
+        }
+        let con_valor = [
+            "--epic",
+            "--palabras",
+            "--tipo",
+            "--alcance",
+            "--reemplaza",
+            "--cuando",
+        ]
+        .iter()
+        .find_map(|flag| {
+            if a == *flag {
+                args.get(i + 1).cloned().map(|v| (*flag, v))
+            } else {
+                a.strip_prefix(&format!("{flag}="))
+                    .map(|v| (*flag, v.to_string()))
+            }
+        });
+        if let Some((flag, valor)) = con_valor {
+            if a == flag && args.get(i + 1).is_none() {
+                return Err(crate::salida::uso(USO_AGREGAR));
+            }
+            match flag {
+                "--epic" => epica = Some(valor),
+                "--palabras" => palabras = Some(valor),
+                "--tipo" => clase = Some(valor),
+                "--alcance" => alcance = Some(valor),
+                "--reemplaza" => reemplaza = valor,
+                _ => cuando = Some(valor),
+            }
+            i += if a == flag { 2 } else { 1 };
+            continue;
+        }
+        if a.starts_with('-') {
+            return Err(crate::salida::uso(&format!(
+                "opción desconocida: {a}\n{USO_AGREGAR}"
+            )));
+        }
+        if gestion.is_none() {
+            gestion = Some(a);
+            i += 1;
+            continue;
+        }
+        return Err(crate::salida::uso(USO_AGREGAR));
+    }
+    let Some(gestion) = gestion else {
+        return Err(crate::salida::uso(USO_AGREGAR));
+    };
+    if epica.as_deref() == Some("") {
+        return Err(crate::salida::uso(USO_AGREGAR));
+    }
+    match (proyecto, epica.is_some()) {
+        (true, true) => {
+            return Err(crate::salida::uso(&format!(
+                "un solo destino: --proyecto o --epic, no los dos\n{USO_AGREGAR}"
+            )));
+        }
+        (false, false) => {
+            return Err(crate::salida::uso(&format!(
+                "falta el destino: lo normal es la épica (--epic <epica>); \
+                 el proyecto (--proyecto) solo cuando lo dice el dueño\n{USO_AGREGAR}"
+            )));
+        }
+        _ => {}
+    }
+    let clase = clase.unwrap_or_else(|| "nuance".to_string());
+    match clase.as_str() {
+        "constraint" | "nuance" | "decision" => {}
+        "objective" => {
+            return Err(crate::salida::uso(&format!(
+                "--tipo objective no vale en agregar: el objetivo solo lo cambia el dueño\n{USO_AGREGAR}"
+            )));
+        }
+        otro => {
+            return Err(crate::salida::uso(&format!(
+                "--tipo {otro:?} no vale: expected constraint, nuance or decision\n{USO_AGREGAR}"
+            )));
+        }
+    }
+    let cuando_ticket = match cuando.as_deref() {
+        None => false,
+        Some(v) if v.eq_ignore_ascii_case("ticket") => true,
+        Some(v) => {
+            return Err(crate::salida::uso(&format!(
+                "--cuando {v:?} no vale: expected ticket\n{USO_AGREGAR}"
+            )));
+        }
+    };
+    let Some(palabras) = palabras else {
+        return Err(crate::salida::uso(USO_AGREGAR));
+    };
+    Ok(AgregarArgs {
+        gestion,
+        proyecto,
+        epica,
+        palabras,
+        clase,
+        alcance: alcance.filter(|a| !a.trim().is_empty()),
+        reemplaza: reemplaza
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        cuando_ticket,
+    })
+}
+
+fn misma_ruta(a: &Path, b: &Path) -> bool {
+    match (relay_core::fs::canonical(a), relay_core::fs::canonical(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// The focus file (project or another epic) holding a row whose first
+/// cell is `id`, for the `--reemplaza` error to name it.
+fn buscar_id_en_otros(id: &str, gestion: &Path, foco: &Path, fuera: &Path) -> Option<PathBuf> {
+    for ruta in [foco.join("PROJECT.md")].into_iter().chain(epicas(gestion)) {
+        if misma_ruta(&ruta, fuera) {
+            continue;
+        }
+        let Some(texto) = leer(&ruta) else { continue };
+        if texto.lines().any(|linea| {
+            relay_board::ancla_check::celdas(linea)
+                .first()
+                .is_some_and(|c| c.trim() == id)
+        }) {
+            return Some(ruta);
+        }
+    }
+    None
+}
+
+fn agregar_bajo_lock(
+    ruta: &Path,
+    nivel: &str,
+    gestion: &Path,
+    foco: &Path,
+    args: &AgregarArgs,
+) -> i32 {
+    let Some(texto) = leer(ruta) else {
+        return crate::salida::falla("error", &format!("no existe {}", ruta.display()));
+    };
+    let mut textos: Vec<String> = Vec::new();
+    for r in [foco.join("PROJECT.md")].into_iter().chain(epicas(gestion)) {
+        if let Some(t) = leer(&r) {
+            textos.push(t);
+        }
+    }
+    let refs: Vec<&str> = textos.iter().map(String::as_str).collect();
+    let numero = relay_board::foco_mantener::siguiente_numero(
+        &relay_board::foco_mantener::numeros_de(&refs, "D"),
+    );
+    let hoy = crate::status::sellos().1;
+    let pedidos: Vec<&str> = args.reemplaza.iter().map(String::as_str).collect();
+    let nueva = relay_board::foco_mantener::NuevaRegla {
+        numero,
+        clase: &args.clase,
+        palabras: &args.palabras,
+        fecha: &hoy,
+        alcance: args.alcance.as_deref(),
+        reemplaza: &pedidos,
+        cuando_ticket: args.cuando_ticket,
+        nivel,
+    };
+    match relay_board::foco_mantener::agregar_texto(&texto, &nueva) {
+        Err(motivo) => {
+            if motivo.contains("no está en este archivo") {
+                for pedido in &args.reemplaza {
+                    if motivo.contains(pedido.as_str()) {
+                        if let Some(otra) = buscar_id_en_otros(pedido, gestion, foco, ruta) {
+                            return crate::salida::falla(
+                                "error",
+                                &format!(
+                                    "{pedido} está en {}, no en {}; \
+                                     --reemplaza solo acepta reglas de este archivo",
+                                    otra.display(),
+                                    ruta.display()
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            crate::salida::falla("error", &motivo)
+        }
+        Ok(agregada) => {
+            let lineas: Vec<String> = agregada.texto.split('\n').map(str::to_string).collect();
+            match relay_board::escribir::escribir_atomico(ruta, &texto, &lineas) {
+                Ok(()) => {
+                    println!("{}: {}", agregada.id, ruta.display());
+                    if !agregada.archivados.is_empty() {
+                        println!("archivadas: {}", agregada.archivados.join(", "));
+                    }
+                    0
+                }
+                Err(relay_board::escribir::EscribirError::Cambio(_)) => crate::salida::falla(
+                    "error",
+                    &format!(
+                        "{} cambió mientras se escribía; repite el comando",
+                        ruta.display()
+                    ),
+                ),
+                Err(relay_board::escribir::EscribirError::Error(_)) => crate::salida::falla(
+                    "error",
+                    &format!("no se pudo escribir {}", ruta.display()),
+                ),
+            }
+        }
+    }
+}
+
+pub(crate) fn cmd_agregar(args: &[String]) -> i32 {
+    let args = match parsear_agregar(args) {
+        Ok(a) => a,
+        Err(codigo) => return codigo,
+    };
+    let gestion_arg = PathBuf::from(&args.gestion);
+    let foco = dir_foco(&gestion_arg);
+    if let Some(aviso) = aviso_lineas(&foco) {
+        eprintln!("{aviso}");
+    }
+    let gestion = gestion_del_foco(&foco);
+    let (ruta, nivel) = if args.proyecto {
+        (foco.join("PROJECT.md"), "project")
+    } else {
+        (
+            epica_nombrada(&gestion, args.epica.as_deref().unwrap_or("")),
+            "epic",
+        )
+    };
+    if !ruta.is_file() {
+        return crate::salida::falla("error", &format!("no existe {}", ruta.display()));
+    }
+    // The global number is computed and written under the gestion lock (a
+    // different directory from the atomic write's file lock), so two
+    // additions never hand out the same number. When the gestion root is
+    // the file's own directory (a bare focus dir), that lock would be the
+    // atomic write's lock taken twice, so it is skipped and the atomic
+    // re-read is what serializes the write.
+    let padre = ruta.parent().unwrap_or(&gestion);
+    let candado = if misma_ruta(&gestion, padre) {
+        None
+    } else {
+        match relay_core::fs::lock_dir(&gestion) {
+            Ok(c) => Some(c),
+            Err(_) => {
+                return crate::salida::falla(
+                    "error",
+                    &format!("no se pudo bloquear {}", gestion.display()),
+                );
+            }
+        }
+    };
+    let codigo = agregar_bajo_lock(&ruta, nivel, &gestion, &foco, &args);
+    if let Some(c) = &candado {
+        let _ = relay_core::fs::release(c);
+    }
+    codigo
 }
