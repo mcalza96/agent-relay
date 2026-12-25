@@ -152,9 +152,11 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
     };
     // Dev sessions per PR (same attribution as measure 2).
     let sesiones = f.sesiones_dev_por_pr(&prs);
-    // Every session must belong to the reader's harness (an empty record
-    // names the owning store, like the sampler's port): another harness
-    // without a reader answers `sin dato` naming it.
+    // Every dev session must belong to the reader's harness (an empty
+    // record names the owning store, like the sampler's port): another
+    // harness without a reader answers `sin dato` naming it. A foreign
+    // PM/PO harness never voids the readable dev cost: its own tramo
+    // below answers `sin dato` naming it.
     let mut ajenos: BTreeSet<String> = BTreeSet::new();
     for sids in sesiones.values() {
         for sid in sids {
@@ -171,7 +173,26 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
     // models collect alongside for the `sin tarifa` list below, through the
     // bounded model aggregate (never the rows).
     let (start, end) = (v.inicio.utc as f64, v.fin.utc as f64);
-    let (pm_suma, po_suma, foreign_pm_po) = suma_pm_po(&registry, &lector, start, end);
+    let (pm_suma, po_suma, _foreign_pm_po) = suma_pm_po(&registry, &lector, start, end);
+    // Foreign PM/PO harnesses by role (`suma_pm_po` merges them): each
+    // role's own tramo names its unread harness instead of blanking
+    // the whole measure.
+    let mut pm_ajenos: BTreeSet<String> = BTreeSet::new();
+    let mut po_ajenos: BTreeSet<String> = BTreeSet::new();
+    for entrada in &registry {
+        if entrada.harness == lector.harness {
+            continue;
+        }
+        match entrada.rol.as_str() {
+            "pm" => {
+                pm_ajenos.insert(entrada.harness.clone());
+            }
+            "po" => {
+                po_ajenos.insert(entrada.harness.clone());
+            }
+            _ => {}
+        }
+    }
     let (pm, po) = ((pm_suma.es, pm_suma.cache), (po_suma.es, po_suma.cache));
     let (n_pm, n_po) = (pm_suma.sesiones, po_suma.sesiones);
     // Every named, countable model seen in the window: those without a
@@ -182,7 +203,6 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             collect_window_models(&lector, &entrada.sesion, start, end, &mut vistos);
         }
     }
-    ajenos.extend(foreign_pm_po);
     if !ajenos.is_empty() {
         let lista: Vec<&String> = ajenos.iter().collect();
         return Medida::nueva(
@@ -228,16 +248,33 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             total.1 as f64 / n
         )
     };
-    if n_pm == 0 {
-        partes.push("pm/ventana por PR: sin dato (sin muestreo en ventana)".to_string());
-    } else {
-        partes.push(format!("pm/ventana por PR: {}", prorrateo(pm)));
-    }
-    if n_po == 0 {
-        partes.push("po/ventana por PR: sin dato (sin muestreo en ventana)".to_string());
-    } else {
-        partes.push(format!("po/ventana por PR: {}", prorrateo(po)));
-    }
+    // Each role keeps its own tramo: a foreign harness answers
+    // `sin dato` naming it there, never blanking the dev cost above;
+    // a readable part of the same role still prorates.
+    let tramo_rol =
+        |rol: &str, total: (i64, i64), leidas_rol: usize, ajenos_rol: &BTreeSet<String>| {
+            let nombres = ajenos_rol
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if ajenos_rol.is_empty() {
+                if leidas_rol == 0 {
+                    format!("{rol}/ventana por PR: sin dato (sin muestreo en ventana)")
+                } else {
+                    format!("{rol}/ventana por PR: {}", prorrateo(total))
+                }
+            } else if leidas_rol == 0 {
+                format!("{rol}/ventana por PR: sin dato (harness sin lectura: {nombres})")
+            } else {
+                format!(
+                    "{rol}/ventana por PR: {} (sin dato: {nombres})",
+                    prorrateo(total)
+                )
+            }
+        };
+    partes.push(tramo_rol("pm", pm, n_pm, &pm_ajenos));
+    partes.push(tramo_rol("po", po, n_po, &po_ajenos));
     // Models seen in the window without a known tariff list by name so
     // their tariff can be added; unattributable rows (no model) never list.
     let sin_tarifa: Vec<String> = vistos

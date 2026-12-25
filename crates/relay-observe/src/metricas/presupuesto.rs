@@ -133,13 +133,32 @@ pub fn calcular(
             continue;
         }
         let kinds: Vec<&str> = evs.iter().map(|e| e.kind.as_str()).collect();
-        let mut sesiones: Vec<String> = Vec::new();
+        // Only `Arrancado` sessions are dev sessions (same filter as
+        // `sesiones_dev_por_pr`): an `Approved` carries the supervisor's
+        // session, of another harness, and must not void the dev sum.
+        let mut arrancadas: Vec<String> = Vec::new();
         for e in &evs {
+            if e.kind != "Arrancado" {
+                continue;
+            }
             if let Some(s) = e.sesion.as_deref().filter(|s| !s.is_empty()) {
-                if !sesiones.iter().any(|x| x == s) {
-                    sesiones.push(s.to_string());
+                if !arrancadas.iter().any(|x| x == s) {
+                    arrancadas.push(s.to_string());
                 }
             }
+        }
+        // The synthetic `propio-<pedido>` session (own requests never had
+        // a dev) is read by no harness; the prefix predicate is the one
+        // `relay-engine` documents, replicated here because
+        // `relay-observe` does not depend on it. A pedido whose only
+        // `Arrancado` session is that ficticia is not a dev intento.
+        let sesiones: Vec<String> = arrancadas
+            .iter()
+            .filter(|s| !s.starts_with("propio-"))
+            .cloned()
+            .collect();
+        if !arrancadas.is_empty() && sesiones.is_empty() {
+            continue;
         }
         let tokens = suma(lector, &sesiones, harnesses);
         intentos.push(Intento {
