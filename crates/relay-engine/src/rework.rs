@@ -797,6 +797,9 @@ fn escribir_prompt(
         .as_ref()
         .and_then(|c| c.entrega.as_ref())
         .and_then(|e| e.mapas.as_ref());
+    // DICE-RESULTADO: a correction encargo carries the same literal
+    // epic results, read now from the epic's `## Resultados`.
+    let resultados_epica = crate::launch_check::resultados_para_prompt(gestion, &d.ticket);
     // DUDAS-ANTES-DE-ENTREGAR: a correction launch asks for the doubts
     // too, from the same `[entrega] dudas` key (absent reads as `0`).
     let dudas = config
@@ -818,6 +821,7 @@ fn escribir_prompt(
             helper: &helper,
             area: None,
             puntos: None,
+            resultados: resultados_epica.as_deref(),
             maqueta: crate::launch_check::maqueta_aprobada(gestion, &d.ticket).as_deref(),
             solo_lectura: None,
             report_path: reporte.as_deref(),
@@ -1326,6 +1330,58 @@ mod pruebas {
         );
         assert!(texto.contains("`## Dudas`"), "{texto}");
         assert!(texto.contains("no se reprodujo"), "{texto}");
+    }
+
+    /// DICE-RESULTADO: a correction (rework/dev­olución) encargo also
+    /// carries the literal epic results the ticket declares.
+    #[test]
+    fn el_prompt_de_rework_trae_los_resultados_de_la_epica() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("inbox");
+        let project = dir.path().join("app");
+        let gestion = dir.path();
+        let epica = gestion.join("epic-sintetica");
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        std::fs::create_dir_all(epica.join("tickets")).expect("tickets");
+        std::fs::write(
+            epica.join("EPIC.md"),
+            "# Épica sintética\n\n## Resultados\n\n\
+             | Id | Resultado | Estado | Evidencia |\n\
+             |---|---|---|---|\n\
+             | SINT-R1 | Condición sintética del rework | no cumple | — |\n",
+        )
+        .expect("epic");
+        std::fs::write(
+            epica.join("tickets/T-1.md"),
+            "# T-1\n\n**Aporta a:** SINT-R1\n",
+        )
+        .expect("ticket");
+        let d = Datos {
+            ticket: "T-1".into(),
+            pm: "PM-x".into(),
+            project,
+            rama: "dev/T-1".into(),
+            base: "a".repeat(40),
+            intento: "I-2".into(),
+            pr: None,
+            propio: false,
+        };
+        let retorno = Retorno::Supervisor(Devuelto {
+            motivo: "motivo de prueba".into(),
+            actor: "PO".into(),
+            fecha: "2026-12-23T00:00:00+00:00".into(),
+            causa: Some(ReturnCause::Supervisor),
+        });
+        let ruta = escribir_prompt(&root, "T-1--PM-x--1", 1, &d, &retorno, false).expect("prompt");
+        let texto = std::fs::read_to_string(&ruta).expect("prompt reads");
+        assert!(
+            texto.contains("## Resultados de la épica que cubre este ticket"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("- SINT-R1: Condición sintética del rework"),
+            "{texto}"
+        );
     }
 
     #[test]

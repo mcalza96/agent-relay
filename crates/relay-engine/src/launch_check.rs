@@ -636,6 +636,27 @@ pub fn maqueta_aprobada(gestion: &Path, ticket: &str) -> Option<String> {
     (sha_actual(gestion, &ruta).as_deref() == Some(aprobado.as_str())).then_some(ruta)
 }
 
+/// The epic results `ticket` declares in `**Aporta a:**`, as literal
+/// `- <id>: <texto>` lines for the dev prompt, read right now from the
+/// `## Resultados` of the ticket's own epic (`EPIC.md` beside its
+/// `tickets/` dir, through [`relay_board::focus::resultados_de`]):
+/// never a copy written in the ticket, never summarized. An id the
+/// section does not carry is named «no encontrado» and stops nothing.
+/// `None` — the prompt stays byte-identical — when the ticket declares
+/// no id (or an explicit none), has no ticket file, or its epic has no
+/// `## Resultados` section.
+#[must_use]
+pub fn resultados_para_prompt(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = relay_config::ruta_ticket(gestion, ticket)?;
+    let texto_ticket = std::fs::read_to_string(&ruta).ok()?;
+    let ids =
+        relay_rules::ticket::aporta_a_declarados(&texto_ticket).filter(|ids| !ids.is_empty())?;
+    let epica = ruta.parent()?.parent()?.join("EPIC.md");
+    let texto_epica = std::fs::read_to_string(&epica).ok()?;
+    let filas = relay_board::focus::resultados_de(&texto_epica)?;
+    Some(relay_board::focus::lineas_resultado_encargo(&filas, &ids).join("\n"))
+}
+
 /// The mockup refusal of `ticket`, or `None` when it declares no mockup
 /// (a ticket without the header launches as always) or the declared
 /// file exists, is approved and is unchanged since the approval. Every

@@ -84,6 +84,7 @@ mod setup_guiado;
 mod single_binary_layout;
 mod skill_al_dia_plugin;
 mod skill_tras_merge_cli;
+mod status_alta_aporta;
 mod status_alta_depende_cli;
 mod status_alta_deps;
 mod status_alta_mapa;

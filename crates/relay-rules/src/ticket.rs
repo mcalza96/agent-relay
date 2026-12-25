@@ -1,4 +1,6 @@
-//! The one reader of ticket fields: the dependencies a ticket declares.
+//! The one reader of ticket fields: the dependencies a ticket declares
+//! (`**Depende de:**`) and the epic results it contributes to
+//! (`**Aporta a:**`, same shape).
 //!
 //! Input is the raw markdown; I/O (reading the file, STATUS rows) stays
 //! caller-side.
@@ -13,6 +15,20 @@ pub fn deps_declaradas(texto: &str) -> Option<Vec<String>> {
             if let Some(valor) = campo_en(linea, nombre) {
                 return Some(depende_lista(&valor));
             }
+        }
+    }
+    None
+}
+
+/// Epic-result ids declared in the body (`**Aporta a:** <id>, <id>`), in the
+/// same format as [`deps_declaradas`]: comma-separated, packed on the
+/// header line, first declaration wins. `Some(vec![])` is an explicit
+/// «none» (`—`); `None` is no line.
+#[must_use]
+pub fn aporta_a_declarados(texto: &str) -> Option<Vec<String>> {
+    for linea in texto.lines() {
+        if let Some(valor) = campo_en(linea, "aporta a") {
+            return Some(depende_lista(&valor));
         }
     }
     None
@@ -152,6 +168,35 @@ mod pruebas {
         assert_eq!(deps_declaradas("# T-1\n\nsin línea\n"), None);
         assert_eq!(
             deps_declaradas("no ve `**Depends on:**` ni `**Deps:**`\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn aporta_a_declarados_reads_the_header_like_deps() {
+        for (texto, esperado) in [
+            ("# T-1\n\n**Aporta a:** SINT-R2\n", vec!["SINT-R2"]),
+            (
+                "# T-1\n\n**Aporta a:** SINT-R2, SINT-R3\n",
+                vec!["SINT-R2", "SINT-R3"],
+            ),
+            // Packed on the shared header line, before or after the deps.
+            (
+                "**Épica:** epic-x · **Aporta a:** SINT-R2 · **Depende de:** T-0\n",
+                vec!["SINT-R2"],
+            ),
+            (
+                "**Épica:** epic-x · **Depende de:** T-0 · **Aporta a:** SINT-R2, SINT-R3\n",
+                vec!["SINT-R2", "SINT-R3"],
+            ),
+            ("# T-1\n\n**Aporta a:** —\n", vec![]),
+        ] {
+            let esperado: Vec<String> = esperado.iter().map(|s| s.to_string()).collect();
+            assert_eq!(aporta_a_declarados(texto), Some(esperado), "{texto}");
+        }
+        assert_eq!(aporta_a_declarados("# T-1\n\nsin línea\n"), None);
+        assert_eq!(
+            aporta_a_declarados("no ve `**Aporta a:**` en prosa\n"),
             None
         );
     }

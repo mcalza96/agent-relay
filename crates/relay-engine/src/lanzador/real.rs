@@ -593,6 +593,19 @@ impl<G: Git> Mundo for Real<'_, G> {
                 crate::delivery_check::puntos_para_prompt(Path::new(gestion), ticket)
             }
         };
+        // DICE-RESULTADO: the epic results this ticket contributes to
+        // (`**Aporta a:**`), read now from the epic's `## Resultados`:
+        // every launch path reaching `armar` (manual, automatic and a
+        // relaunched rework prompt) carries them; a missing id is named
+        // «no encontrado», never a refusal.
+        let resultados = {
+            let gestion = texto(entry, "gestion");
+            if ticket.is_empty() || gestion.is_empty() {
+                None
+            } else {
+                crate::launch_check::resultados_para_prompt(Path::new(gestion), ticket)
+            }
+        };
         // `crear_reporte_inicial` above already ran: when the report
         // exists, its path (from `report_of`, the single path owner,
         // never a second builder) travels with the prompt so the dev
@@ -667,6 +680,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 helper: &helper,
                 area: area.as_deref(),
                 puntos: puntos.as_deref(),
+                resultados: resultados.as_deref(),
                 maqueta: maqueta.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 report_path: reporte.as_deref(),
