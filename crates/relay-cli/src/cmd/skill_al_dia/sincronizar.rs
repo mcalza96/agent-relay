@@ -2,6 +2,7 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::avisos::warn_blocked;
 use super::origen::merge_locked;
 use super::puerta::{dir_git, git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
 use super::rutas::{migrar_si_hace_falta, skill_dir};
@@ -36,7 +37,13 @@ pub(crate) fn try_lock(skill: &str) -> Option<std::fs::File> {
 
 /// Blocking clone lock, bounded.
 fn take_lock(skill: &str) -> Option<std::fs::File> {
-    let deadline = SystemTime::now() + std::time::Duration::from_secs(LOCK_WAIT_SECS);
+    take_lock_in(skill, std::time::Duration::from_secs(LOCK_WAIT_SECS))
+}
+
+/// [`take_lock`] with the wait bound injected (the background advance reads
+/// it from [`FONDO_ESPERA_MS`], so tests expire it without waiting 120 s).
+fn take_lock_in(skill: &str, espera: std::time::Duration) -> Option<std::fs::File> {
+    let deadline = SystemTime::now() + espera;
     loop {
         if let Some(held) = try_lock(skill) {
             return Some(held);
@@ -47,6 +54,37 @@ fn take_lock(skill: &str) -> Option<std::fs::File> {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+}
+
+/// Wait bound of the background advance, in ms when the env override is
+/// set (tests), else the 120 s cap.
+const FONDO_ESPERA_MS: &str = "AGENT_RELAY_FONDO_ESPERA_MS";
+
+fn espera_fondo() -> std::time::Duration {
+    std::env::var(FONDO_ESPERA_MS)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or_else(|| std::time::Duration::from_secs(LOCK_WAIT_SECS))
+}
+
+/// SHA of main the skill last fetched (`origin/main`), else its HEAD.
+fn main_sha(skill: &str) -> Option<String> {
+    git(skill, &["rev-parse", "origin/main"])
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(skill, &["rev-parse", "HEAD"]).ok())
+}
+
+/// One background-advance log line: local time plus the SHA of main it
+/// refers to, so `skill-fondo.log` traces when each run happened and
+/// against which main (including a run that its lock wait timed out).
+fn linea_fondo(skill: &str, texto: &str) -> String {
+    format!(
+        "{} {} {texto}",
+        relay_core::entorno::stamp_local(),
+        main_sha(skill).as_deref().unwrap_or("sin-sha")
+    )
 }
 
 /// HEAD the installed binary declares (`<skill>/bin/relay --build-head`);
@@ -71,8 +109,18 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
     let identity = relay_config::codesign_identity();
     match relay_dist::firma::publish(Path::new(skill), identity.as_deref()) {
         Ok(published) => match published.signature {
-            Signature::Signed { identity } => eprintln!("skill publish: signed as {identity}"),
-            Signature::Skipped { reason } => eprintln!("skill publish: {reason}"),
+            Signature::Signed { identity } => {
+                eprintln!(
+                    "{}",
+                    linea_fondo(skill, &format!("skill publish: signed as {identity}"))
+                )
+            }
+            Signature::Skipped { reason } => {
+                eprintln!(
+                    "{}",
+                    linea_fondo(skill, &format!("skill publish: {reason}"))
+                )
+            }
         },
         Err(e) => {
             let _ = git(skill, &["reset", "--hard", viejo]);
@@ -142,7 +190,13 @@ pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
 fn keep_entry(skill: &str) {
     if let Some(entry) = entry_link() {
         if let Some(binary) = repoint_entry(Path::new(skill), &entry) {
-            eprintln!("skill_al_dia: {} -> {}", entry.display(), binary.display());
+            eprintln!(
+                "{}",
+                linea_fondo(
+                    skill,
+                    &format!("skill_al_dia: {} -> {}", entry.display(), binary.display())
+                )
+            );
         }
     }
 }
@@ -175,7 +229,7 @@ const BACKGROUND_FLAG: &str = "--fondo";
 /// instead of queueing a second build behind it.
 const BACKGROUND_PASSES: usize = 5;
 
-/// Busy line when another advance already runs: no second build queues up.
+/// Busy line when the lock wait expires: another advance never finished.
 const BUSY_LINE: &str = "instalación en curso: otro avance en marcha";
 
 /// Scheduled line right after the detached spawn: the queue row already closed.
@@ -224,13 +278,17 @@ fn background_log(root: &Path) -> Option<PathBuf> {
 }
 
 /// Post-merge skill advance without blocking the queue row
-/// (MERGE-CIERRA-ANTES-DE-SKILL): single-flight through the clone lock,
-/// then a detached `relay skill_al_dia --fondo <root>` through
-/// `relay_core::proceso::soltar`. Best-effort like the old in-process call:
-/// a held skill leaves the merge intact and the row already closed `ok`.
-/// Under the suite nothing spawns. The build itself still serializes on the
-/// `relay-bin-build.lock` path of `firma::publish_in` (SKILL-INSTALA-SIN-COLA):
-/// no second build mechanism is created here.
+/// (MERGE-CIERRA-ANTES-DE-SKILL): always launches a detached
+/// `relay skill_al_dia --fondo <root>` through
+/// `relay_core::proceso::soltar`, without probing the clone lock first —
+/// a momentary holder (a gate pass in another command) must not swallow
+/// the advance. The detached run single-flights on the clone lock with a
+/// bounded wait, and warns the supervisor if that bound expires.
+/// Best-effort like the old in-process call: a held skill leaves the merge
+/// intact and the row already closed `ok`. Under the suite nothing spawns.
+/// The build itself still serializes on the `relay-bin-build.lock` path of
+/// `firma::publish_in` (SKILL-INSTALA-SIN-COLA): no second build mechanism
+/// is created here.
 pub fn schedule_detached_advance(root: &Path) -> String {
     migrar_si_hace_falta();
     let Ok(skill) = skill_dir() else {
@@ -240,10 +298,7 @@ pub fn schedule_detached_advance(root: &Path) -> String {
 }
 
 /// [`schedule_detached_advance`] with the skill dir injected (tests).
-pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
-    if try_lock(skill).is_none() {
-        return BUSY_LINE.to_string();
-    }
+pub(crate) fn schedule_detached_advance_in(_skill: &str, root: &Path) -> String {
     if relay_core::entorno::en_suite() {
         return SCHEDULED_LINE.to_string();
     }
@@ -282,16 +337,21 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
     }
 }
 
-/// Background advance of the installed skill (`--fondo`): single-flight
-/// through the clone lock, then fetch plus gate until the skill stops
+/// Background advance of the installed skill (`--fondo`): waits for the
+/// clone lock (bounded), then fetch plus gate until the skill stops
 /// moving, so a merge landing mid-build is taken by this same run and no
-/// second build queues up. One line out, exit 0 either way: the settle
-/// passes only confirm the checkout stopped moving, so the decisive line
-/// stands, like the old in-process advance.
+/// second build queues up. One stamped line out; exit 0, except when the
+/// lock wait expires: then it warns the supervisor and exits 1, so the
+/// omission is never silent. The settle passes only confirm the checkout
+/// stopped moving, so the decisive line stands, like the old in-process
+/// advance.
 fn run_background(root: &str) -> i32 {
     migrar_si_hace_falta();
     let Ok(skill) = skill_dir() else {
-        println!("skill al día");
+        println!(
+            "{} sin-sha skill al día",
+            relay_core::entorno::stamp_local()
+        );
         return 0;
     };
     run_background_in(&skill, root)
@@ -299,9 +359,22 @@ fn run_background(root: &str) -> i32 {
 
 /// [`run_background`] with the skill dir injected (tests).
 fn run_background_in(skill: &str, root: &str) -> i32 {
-    let Some(_held) = try_lock(skill) else {
-        println!("{BUSY_LINE}");
+    if lock_path(skill).is_none() {
+        println!("{}", linea_fondo(skill, "skill al día"));
         return 0;
+    }
+    // Wait out a momentary holder instead of dropping the advance: with
+    // the lock in hand the run below continues as always, and a skill
+    // another advance already brought to main finishes «al día» without
+    // compiling. Only a wait that truly expires warns and fails.
+    let Some(_held) = take_lock_in(skill, espera_fondo()) else {
+        let mensaje = "[bloqueo] avance de la skill en fondo vencido esperando el candado: otro avance no terminó y la skill puede quedar atrás de main".to_string();
+        warn_blocked(Some(root), &mensaje, main_sha(skill).as_deref());
+        println!(
+            "{}",
+            linea_fondo(skill, &format!("{BUSY_LINE}: espera vencida"))
+        );
+        return 1;
     };
     let mut line = "skill al día".to_string();
     for i in 0..BACKGROUND_PASSES {
@@ -319,7 +392,7 @@ fn run_background_in(skill: &str, root: &str) -> i32 {
     if let Some(notice) = super::plugin_claude::update_installed() {
         line = format!("{line}; {notice}");
     }
-    println!("{line}");
+    println!("{}", linea_fondo(skill, &line));
     0
 }
 
@@ -625,35 +698,164 @@ mod pruebas {
         );
     }
 
-    /// While one background advance holds the clone lock, a second one
-    /// exits at once instead of queueing another build.
+    /// Run `f` with the background lock wait bound injected in ms.
+    fn con_plazo_fondo(ms: &str, f: impl FnOnce()) {
+        let prev = std::env::var_os(FONDO_ESPERA_MS);
+        std::env::set_var(FONDO_ESPERA_MS, ms);
+        f();
+        match prev {
+            Some(v) => std::env::set_var(FONDO_ESPERA_MS, v),
+            None => std::env::remove_var(FONDO_ESPERA_MS),
+        }
+    }
+
+    /// A momentary lock holder (a gate pass in another command) must not
+    /// swallow the advance: the background run waits, and when the lock is
+    /// released it advances to the latest main.
+    #[cfg(unix)]
     #[test]
-    fn fondo_omite_si_otro_avance_corre() {
-        let dir = tempfile::tempdir().unwrap();
-        let skill = dir.path().join("skill").to_string_lossy().into_owned();
-        let inbox = dir.path().join("inbox").to_string_lossy().into_owned();
-        std::fs::create_dir_all(Path::new(&skill).join(".git")).unwrap();
-        std::fs::create_dir_all(&inbox).unwrap();
-        let _held = try_lock(&skill).expect("the test holds the clone lock");
+    fn fondo_espera_el_candado_y_avanza_al_soltarse() {
+        let (_repo, skill, inbox, seed) = skill_behind_origin();
+        let ultimo = git(&seed, &["rev-parse", "main"]).unwrap();
+        let held = try_lock(&skill).expect("the test holds the clone lock");
+        let hilo = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            drop(held);
+        });
+        let mut codigo = -1;
+        con_plazo_fondo("120000", || {
+            with_isolated_skill_env(|| {
+                codigo = run_background_in(&skill, &inbox);
+            });
+        });
+        hilo.join().unwrap();
+        assert_eq!(codigo, 0, "the waited advance finishes normally");
         assert_eq!(
-            run_background_in(&skill, &inbox),
-            0,
-            "a second advance exits without work"
+            git(&skill, &["rev-parse", "HEAD"]).unwrap(),
+            ultimo,
+            "after the wait the background run installs the latest main"
         );
     }
 
-    /// The scheduler skips the spawn while another advance runs: one skill
-    /// advance at a time, no repeated builds queue up.
+    /// When the holder itself already installed the latest main while the
+    /// background run waited, the run ends «al día» without compiling a
+    /// second time: HEAD stays at that main and the exit is 0.
+    #[cfg(unix)]
     #[test]
-    fn programar_omite_si_otro_avance_corre() {
+    fn fondo_ya_instalado_por_otro_avance_termina_al_dia() {
+        let (_repo, skill, inbox, seed) = skill_behind_origin();
+        let ultimo = git(&seed, &["rev-parse", "main"]).unwrap();
+        let held = try_lock(&skill).expect("the test holds the clone lock");
+        let skill_hilo = skill.clone();
+        let hilo = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let _ = git(&skill_hilo, &["fetch", "origin", "main"]);
+            let _ = git(&skill_hilo, &["merge", "--ff-only", "origin/main"]);
+            drop(held);
+        });
+        let mut codigo = -1;
+        con_plazo_fondo("120000", || {
+            with_isolated_skill_env(|| {
+                codigo = run_background_in(&skill, &inbox);
+            });
+        });
+        hilo.join().unwrap();
+        assert_eq!(codigo, 0, "an already-installed advance ends al día");
+        assert_eq!(
+            git(&skill, &["rev-parse", "HEAD"]).unwrap(),
+            ultimo,
+            "the waiting run leaves the installed main untouched"
+        );
+    }
+
+    /// Wait bound expired (injected tiny bound): the supervisor gets a
+    /// `[bloqueo]` warning in the PO box and the exit code is not 0.
+    #[test]
+    fn fondo_candado_vencido_avisa_y_sale_distinto_de_cero() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = dir.path().join("skill").to_string_lossy().into_owned();
+        let inbox = dir.path().join("inbox");
+        let inbox_str = inbox.to_string_lossy().into_owned();
+        std::fs::create_dir_all(Path::new(&skill).join(".git")).unwrap();
+        std::fs::create_dir_all(inbox.join(".relay")).unwrap();
+        let _held = try_lock(&skill).expect("the test holds the clone lock");
+        let mut codigo = 0;
+        con_plazo_fondo("1", || {
+            with_isolated_skill_env(|| {
+                codigo = run_background_in(&skill, &inbox_str);
+            });
+        });
+        assert_ne!(codigo, 0, "an expired wait must not report success");
+        let po = std::fs::read_to_string(inbox.join("PO.md")).unwrap_or_default();
+        assert!(po.contains("[bloqueo]"), "the supervisor is warned: {po}");
+        assert!(po.contains("candado"), "the warning names the lock: {po}");
+    }
+
+    /// No git checkout (binary-only install): the background run ends
+    /// «al día» at once, exit 0, with nothing in the PO box — there is no
+    /// other advance to wait for.
+    #[test]
+    fn fondo_sin_checkout_termina_al_dia_sin_avisar() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = dir.path().join("skill");
+        let skill_str = skill.to_string_lossy().into_owned();
+        let inbox = dir.path().join("inbox");
+        let inbox_str = inbox.to_string_lossy().into_owned();
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(inbox.join(".relay")).unwrap();
+        let mut codigo = -1;
+        with_isolated_skill_env(|| {
+            codigo = run_background_in(&skill_str, &inbox_str);
+        });
+        assert_eq!(codigo, 0, "a binary-only install ends al día");
+        let po = std::fs::read_to_string(inbox.join("PO.md")).unwrap_or_default();
+        assert!(
+            !po.contains("[bloqueo]") && !po.contains("candado"),
+            "no warning without a checkout: {po}"
+        );
+    }
+
+    /// The scheduler always launches, even while the clone lock is held:
+    /// a momentary holder must not swallow the post-merge advance.
+    #[test]
+    fn programar_con_candado_tomado_lanza_igual() {
         let dir = tempfile::tempdir().unwrap();
         let skill = dir.path().join("skill").to_string_lossy().into_owned();
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(Path::new(&skill).join(".git")).unwrap();
         let _held = try_lock(&skill).expect("the test holds the clone lock");
-        assert_eq!(
-            schedule_detached_advance_in(&skill, &inbox),
-            "instalación en curso: otro avance en marcha"
+        with_isolated_skill_env(|| {
+            assert_eq!(
+                schedule_detached_advance_in(&skill, &inbox),
+                "avance de la skill en fondo"
+            );
+        });
+    }
+
+    /// Background log lines carry the local time and the SHA of main.
+    #[cfg(unix)]
+    #[test]
+    fn linea_fondo_lleva_hora_y_sha_de_main() {
+        let (_repo, skill, _inbox, seed) = skill_behind_origin();
+        let ultimo = git(&seed, &["rev-parse", "main"]).unwrap();
+        git(&skill, &["fetch", "origin", "main"]).unwrap();
+        let linea = linea_fondo(&skill, "skill al día");
+        let hora = linea.split_whitespace().next().unwrap_or("");
+        assert!(
+            hora.len() >= 19
+                && hora.as_bytes()[4] == b'-'
+                && hora.as_bytes()[7] == b'-'
+                && hora.as_bytes()[10] == b'T'
+                && hora.as_bytes()[13] == b':',
+            "the line starts with a timestamp: {linea}"
+        );
+        assert!(
+            linea.contains(&ultimo),
+            "the line carries main's SHA: {linea}"
+        );
+        assert!(
+            linea.ends_with("skill al día"),
+            "the line keeps its text: {linea}"
         );
     }
 
