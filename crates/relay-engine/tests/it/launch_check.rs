@@ -572,3 +572,50 @@ fn resultados_para_prompt_lee_la_epica_en_el_momento() {
         None
     );
 }
+
+/// A `retirado` row named by the ticket travels only as id +
+/// retirado + motive + do-not-implement; its literal result text
+/// never does, while a vigente row still travels literally.
+#[test]
+fn resultados_para_prompt_nombra_el_retirado_sin_traer_su_texto() {
+    let g = gestion_con_tickets(
+        &[("EJ-R", "—", "pending")],
+        &[(
+            "EJ-R",
+            "# EJ-R\n\n**Épica:** epic-x · **Aporta a:** SINT-R1, SINT-R2\n",
+        )],
+    );
+    let epica = g.path().join("epic-x").join("EPIC.md");
+    std::fs::write(
+        &epica,
+        "# Épica sintética\n\n## Resultados\n\n\
+         | Id | Resultado | Estado | Evidencia |\n\
+         |---|---|---|---|\n\
+         | SINT-R1 | Texto vigente que sí viaja literal | no cumple | — |\n\
+         | SINT-R2 | Texto retirado que no debe viajar | retirado | motivo sintético del descarte |\n",
+    )
+    .unwrap();
+    let texto = relay_engine::launch_check::resultados_para_prompt(g.path(), "EJ-R")
+        .expect("con cabecera y sección hay líneas");
+    assert!(
+        texto.contains("- SINT-R1: Texto vigente que sí viaja literal"),
+        "el vigente viaja literal: {texto}"
+    );
+    assert!(texto.contains("SINT-R2"), "nombra el id retirado: {texto}");
+    assert!(
+        texto.contains("retirado"),
+        "dice que está retirado: {texto}"
+    );
+    assert!(
+        texto.contains("motivo sintético del descarte"),
+        "trae el motivo: {texto}"
+    );
+    assert!(
+        texto.contains("no lo implementes"),
+        "dice que no lo implemente: {texto}"
+    );
+    assert!(
+        !texto.contains("Texto retirado que no debe viajar"),
+        "el texto del resultado retirado no viaja: {texto}"
+    );
+}

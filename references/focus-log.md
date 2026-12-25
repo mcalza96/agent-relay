@@ -136,25 +136,33 @@ focus/
 ## Resultados de la épica
 
 An `EPIC.md` may carry a `## Resultados` section: what must be true to call the epic achieved,
-as a table `| Id | Resultado | Estado | Evidencia |` where `Estado` is `no cumple` or `cumple`
-and everything starts at `no cumple`. It changes only with evidence:
+as a table `| Id | Resultado | Estado | Evidencia |` where `Estado` is `no cumple`, `cumple`
+or `retirado`
+and everything starts at `no cumple`. Only the owner retires a result: solo el dueño retira un resultado.
+It changes only with evidence:
 `relay focus resultado <EPIC.md> <Id> cumple --evidencia "<texto>"` marks a row (without
-evidence it is rejected; `no cumple --evidencia "<motivo>"` sends it back), and a `|` inside the
+evidence it is rejected; `no cumple --evidencia "<motivo>"` sends it back, and
+`retirado --evidencia "<motivo>"` withdraws it, likewise with its motive), and a `|` inside the
 evidence is written `\|` so the table does not break. `relay focus resultados <gestion> [<epica>]`
 prints, per epic, how many rows are `cumple` and lists the missing ones (`--json` for machines);
-an epic without the section is omitted without error. `relay focus check` flags a repeated id,
-an unknown state, or a `cumple` with no evidence.
+`retirado` rows are not counted in the total nor listed among the missing, and are shown
+apart with their motive only when there is some; an epic without the section is omitted
+without error. `relay focus check` flags a repeated id,
+an unknown state, or a `cumple` or `retirado` with no evidence.
 
 A ticket says which results it contributes to in its header, with the same shape as
 `**Depende de:**`: `**Aporta a:** <R-id>` (one or several ids separated by comma). At launch the
 program reads those rows, at that moment, from the `## Resultados` of the ticket's own epic and
 puts the id and the literal text of each into the dev's encargo — never a summary, never a copy
 written in the ticket; an id that no longer exists is named «no encontrado» and stops nothing.
-The encargo also says the scope is the ticket's (which may cover only part of a result) and that
+A `retirado` row is named in the encargo with only its id, that it is retirado and its motive,
+with the instruction not to implement it; its result text is not included. The encargo
+also says the scope is the ticket's (which may cover only part of a result) and that
 a contradiction between ticket and result is noted in the report, quoting both phrases. Without
 the header, or without the section, the encargo is unchanged. `relay status alta` warns, without
-refusing, when the epic has results and the ticket names none, names one that does not exist, or
-names one that already `cumple`.
+refusing, when the epic has results and the ticket names none, names one that does not exist,
+names one that already `cumple`, or names one that is `retirado`; when every result of the epic
+is `retirado` it does not warn that the ticket names none.
 
 ## Make the re-read mechanical where the runtime allows it
 

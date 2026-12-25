@@ -8,7 +8,7 @@ use super::focus::{epica_nombrada, epicas, leer};
 
 const USO_RESULTADOS: &str = "uso: relay focus resultados <gestion> [<epica>] [--json]";
 const USO_RESULTADO: &str =
-    "uso: relay focus resultado <EPIC.md> <Id> cumple|\"no cumple\" --evidencia \"<texto>\"";
+    "uso: relay focus resultado <EPIC.md> <Id> cumple|\"no cumple\"|retirado --evidencia \"<texto>\"";
 
 struct VistaEpica {
     nombre: String,
@@ -27,8 +27,23 @@ impl VistaEpica {
     fn faltan(&self) -> Vec<&relay_board::focus::ResultadoFila> {
         self.filas
             .iter()
-            .filter(|f| relay_board::focus::estado_resultado_normalizado(&f.estado) != "cumple")
+            .filter(|f| {
+                relay_board::focus::estado_resultado_normalizado(&f.estado) != "cumple"
+                    && !relay_board::focus::fila_retirada(f)
+            })
             .collect()
+    }
+
+    fn retirados(&self) -> Vec<&relay_board::focus::ResultadoFila> {
+        self.filas
+            .iter()
+            .filter(|f| relay_board::focus::fila_retirada(f))
+            .collect()
+    }
+
+    /// In-force rows: every row except the `retirado` ones.
+    fn total(&self) -> usize {
+        self.filas.len() - self.retirados().len()
     }
 }
 
@@ -122,8 +137,9 @@ pub(crate) fn cmd_resultados(args: &[String]) -> i32 {
                     "ruta": v.ruta.display().to_string(),
                     "cumple": v.cumple(),
                     "cumplen": v.cumple(),
-                    "total": v.filas.len(),
+                    "total": v.total(),
                     "faltan": v.faltan().iter().map(|f| fila_json(f)).collect::<Vec<_>>(),
+                    "retirados": v.retirados().iter().map(|f| fila_json(f)).collect::<Vec<_>>(),
                     "resultados": v.filas.iter().map(fila_json).collect::<Vec<_>>(),
                 })
             })
@@ -136,9 +152,9 @@ pub(crate) fn cmd_resultados(args: &[String]) -> i32 {
             "{}: {} de {} cumple ({}/{})",
             vista.nombre,
             vista.cumple(),
-            vista.filas.len(),
+            vista.total(),
             vista.cumple(),
-            vista.filas.len()
+            vista.total()
         );
         let faltan = vista.faltan();
         if faltan.is_empty() {
@@ -151,6 +167,18 @@ pub(crate) fn cmd_resultados(args: &[String]) -> i32 {
                     fila.id,
                     fila.resultado,
                     relay_board::focus::estado_resultado_normalizado(&fila.estado)
+                );
+            }
+        }
+        let retirados = vista.retirados();
+        if !retirados.is_empty() {
+            println!("  retirados:");
+            for fila in retirados {
+                println!(
+                    "  - {}: {} (retirado: {})",
+                    fila.id,
+                    fila.resultado,
+                    fila.evidencia.trim()
                 );
             }
         }

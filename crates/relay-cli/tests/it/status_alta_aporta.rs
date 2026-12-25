@@ -22,7 +22,8 @@ fn gestion() -> (tempfile::TempDir, PathBuf) {
          | Id | Resultado | Estado | Evidencia |\n\
          |---|---|---|---|\n\
          | SINT-R1 | Condición sintética que ya cumple | cumple | informe sintético |\n\
-         | SINT-R2 | Condición sintética pendiente | no cumple | — |\n",
+         | SINT-R2 | Condición sintética pendiente | no cumple | — |\n\
+         | SINT-R3 | Condición sintética descartada | retirado | motivo sintético del descarte |\n",
     )
     .expect("EPIC.md");
     let cuerpos: &[(&str, &str)] = &[
@@ -33,6 +34,7 @@ fn gestion() -> (tempfile::TempDir, PathBuf) {
             "# APORTA-CUMPLE\n\n**Aporta a:** SINT-R1\n",
         ),
         ("APORTA-OK", "# APORTA-OK\n\n**Aporta a:** SINT-R2\n"),
+        ("APORTA-RETI", "# APORTA-RETI\n\n**Aporta a:** SINT-R3\n"),
     ];
     for (t, cuerpo) in cuerpos {
         std::fs::write(epica.join("tickets").join(format!("{t}.md")), cuerpo).expect("ticket");
@@ -114,6 +116,65 @@ fn alta_con_aporta_que_ya_cumple_avisa_y_crea_la_fila() {
     assert!(
         texto.contains("SINT-R1 ya cumple"),
         "avisa el resultado que ya cumple: {texto}"
+    );
+}
+
+/// Gestion whose only epic result is `retirado` (invented id/text).
+fn gestion_solo_retirados() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let g = tmp.path().join("gestion");
+    let epica = g.join("epic-ejemplo");
+    std::fs::create_dir_all(epica.join("tickets")).expect("tickets");
+    std::fs::create_dir_all(g.join("inbox")).expect("inbox");
+    std::fs::write(g.join("inbox").join("PM-calidad.md"), "").expect("buzon");
+    std::fs::write(
+        epica.join("EPIC.md"),
+        "# Épica sintética\n\n## Resultados\n\n\
+         | Id | Resultado | Estado | Evidencia |\n\
+         |---|---|---|---|\n\
+         | SINT-R3 | Condición sintética descartada | retirado | motivo sintético del descarte |\n",
+    )
+    .expect("EPIC.md");
+    std::fs::write(
+        epica.join("tickets").join("SIN-APORTA.md"),
+        "# SIN-APORTA\n",
+    )
+    .expect("ticket");
+    let status = "# STATUS · epic-ejemplo\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n";
+    std::fs::write(epica.join("STATUS.md"), status).expect("STATUS.md");
+    (tmp, g)
+}
+
+#[test]
+fn alta_con_aporta_retirado_avisa_y_crea_la_fila() {
+    let (_tmp, g) = gestion();
+    let salida = alta(&g, "APORTA-RETI");
+    let texto = salida_texto(&salida);
+    assert_eq!(salida.status.code(), Some(0), "sin rechazar: {texto}");
+    assert!(
+        hay_fila(&g, "APORTA-RETI"),
+        "la fila se crea igual: {texto}"
+    );
+    assert!(
+        texto.contains("SINT-R3") && texto.contains("retirado"),
+        "avisa el resultado retirado: {texto}"
+    );
+}
+
+#[test]
+fn alta_sin_aporta_con_todos_retirados_no_avisa_que_no_nombra_ninguno() {
+    let (_tmp, g) = gestion_solo_retirados();
+    let salida = alta(&g, "SIN-APORTA");
+    let texto = salida_texto(&salida);
+    assert_eq!(salida.status.code(), Some(0), "sin rechazar: {texto}");
+    assert!(hay_fila(&g, "SIN-APORTA"), "la fila se crea igual: {texto}");
+    assert!(
+        !texto.contains("no nombra ninguno"),
+        "no avisa que el ticket no nombra ninguno: {texto}"
+    );
+    assert!(
+        !texto.contains("aviso:"),
+        "sin resultados vigentes no hay aviso de resultados: {texto}"
     );
 }
 
