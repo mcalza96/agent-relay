@@ -118,7 +118,7 @@ pub struct FirmaCfg {
     /// When true, a PR that deletes functions needs the owner's OK:
     /// reviewers never sign it alone and `aprobar` asks for
     /// `--borrado-ok`. Absent (the default): nothing changes.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "es_falso")]
     pub borrados_al_dueno: bool,
 }
 
