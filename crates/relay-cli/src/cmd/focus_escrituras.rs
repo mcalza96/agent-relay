@@ -130,6 +130,21 @@ fn parsear_agregar(args: &[String]) -> Result<AgregarArgs, i32> {
             i += 1;
             continue;
         }
+        if [
+            "--epic",
+            "--palabras",
+            "--tipo",
+            "--alcance",
+            "--reemplaza",
+            "--cuando",
+        ]
+        .contains(&a.as_str())
+            && args.get(i + 1).is_none()
+        {
+            return Err(crate::salida::uso(&format!(
+                "falta el valor de {a}\n{USO_AGREGAR}"
+            )));
+        }
         let con_valor = [
             "--epic",
             "--palabras",
@@ -148,9 +163,6 @@ fn parsear_agregar(args: &[String]) -> Result<AgregarArgs, i32> {
             }
         });
         if let Some((flag, valor)) = con_valor {
-            if a == flag && args.get(i + 1).is_none() {
-                return Err(crate::salida::uso(USO_AGREGAR));
-            }
             match flag {
                 "--epic" => epica = Some(valor),
                 "--palabras" => palabras = Some(valor),
@@ -272,8 +284,13 @@ fn agregar_bajo_lock(
     let Some(texto) = leer(ruta) else {
         return crate::salida::falla("error", &format!("no existe {}", ruta.display()));
     };
-    let mut textos: Vec<String> = Vec::new();
+    // The destination itself always counts toward the maximum, even when
+    // its directory is not an `epic-*` the scan below would visit.
+    let mut textos: Vec<String> = vec![texto.clone()];
     for r in [foco.join("PROJECT.md")].into_iter().chain(epicas(gestion)) {
+        if misma_ruta(&r, ruta) {
+            continue;
+        }
         if let Some(t) = leer(&r) {
             textos.push(t);
         }
@@ -298,7 +315,13 @@ fn agregar_bajo_lock(
         Err(motivo) => {
             if motivo.contains("no está en este archivo") {
                 for pedido in &args.reemplaza {
-                    if motivo.contains(pedido.as_str()) {
+                    // The motivo names the missing id before the colon;
+                    // compare it whole (`D-1` must not match `D-10`).
+                    if motivo
+                        .split(':')
+                        .next()
+                        .is_some_and(|c| c.trim() == pedido.as_str())
+                    {
                         if let Some(otra) = buscar_id_en_otros(pedido, gestion, foco, ruta) {
                             return crate::salida::falla(
                                 "error",
@@ -363,29 +386,22 @@ pub(crate) fn cmd_agregar(args: &[String]) -> i32 {
     if !ruta.is_file() {
         return crate::salida::falla("error", &format!("no existe {}", ruta.display()));
     }
-    // The global number is computed and written under the gestion lock (a
-    // different directory from the atomic write's file lock), so two
-    // additions never hand out the same number. When the gestion root is
-    // the file's own directory (a bare focus dir), that lock would be the
-    // atomic write's lock taken twice, so it is skipped and the atomic
-    // re-read is what serializes the write.
-    let padre = ruta.parent().unwrap_or(&gestion);
-    let candado = if misma_ruta(&gestion, padre) {
-        None
-    } else {
-        match relay_core::fs::lock_dir(&gestion) {
-            Ok(c) => Some(c),
-            Err(_) => {
-                return crate::salida::falla(
-                    "error",
-                    &format!("no se pudo bloquear {}", gestion.display()),
-                );
-            }
+    // The global number is computed and written under the same lock for
+    // both destinations, so two additions never hand out the same number:
+    // a dedicated lock file in the gestion root, distinct from the
+    // directory lock `escribir_atomico` takes on the file's own directory,
+    // so holding it never blocks the atomic write itself (not even when
+    // the file lives in the gestion root, as in a bare focus dir).
+    let candado = match relay_core::fs::lock_path(&gestion.join(".relay-focus-agregar.lock")) {
+        Ok(c) => c,
+        Err(_) => {
+            return crate::salida::falla(
+                "error",
+                &format!("no se pudo bloquear {}", gestion.display()),
+            );
         }
     };
     let codigo = agregar_bajo_lock(&ruta, nivel, &gestion, &foco, &args);
-    if let Some(c) = &candado {
-        let _ = relay_core::fs::release(c);
-    }
+    let _ = relay_core::fs::release(&candado);
     codigo
 }
