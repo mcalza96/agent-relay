@@ -121,9 +121,12 @@ impl OjosReales {
     /// Whether this pedido no longer waits on the dev (shared by the
     /// finished-turn resume and the closed-turn wake): a lens whose
     /// verdict is already written is done, a proven-stopped dev is never
-    /// resumed, and delivered/verified or a final status means the dev
-    /// already delivered — the engine's own readers group those, no
-    /// second list here.
+    /// resumed, a live `entrega` row in the gate queue means the dev
+    /// already delivered and the gate owns the pedido until its verdict
+    /// (the receipt still reads `launched` meanwhile), and
+    /// delivered/verified or a final status means the dev already
+    /// delivered — the engine's own readers group those, no second list
+    /// here.
     fn pedido_ya_no_espera(&self) -> bool {
         if relay_engine::revisores::veredicto_escrito(&self.root, &self.pedido) {
             return true;
@@ -146,6 +149,22 @@ impl OjosReales {
         // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
         // background work; its shells were stopped with the session.
         if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
+            return true;
+        }
+        // A live gate row (`encolado`/`corriendo`) for this pedido: the
+        // delivery is queued or running and the turn ended on purpose,
+        // so waking the dev would spend its one cut resume and mark on
+        // a finished turn. `en_gate` is the single live-row reader, by
+        // pedido id: another pedido's row or an already-judged row does
+        // not count, and an unreadable queue reads `false` here, which
+        // keeps today's resume behavior.
+        if !self.pedido.is_empty()
+            && relay_engine_base::vida_lecturas::en_gate(
+                self.root.parent().unwrap_or(&self.root),
+                Some(&self.pedido),
+                None,
+            )
+        {
             return true;
         }
         relay_engine_motor::reconciliar::abierto(&recibo)
@@ -587,6 +606,118 @@ mod fondo_guard {
         assert!(
             vigilante.fondo(0).is_empty(),
             "tampoco reanuda trabajo del turno viejo tras el fin"
+        );
+    }
+
+    fn caja_con_recibo(pedido: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf) {
+        let gestion = tempfile::tempdir().unwrap();
+        let root = gestion.path().join("inbox");
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        dejar_recibo(&root, pedido, "launched");
+        let directorio = tempfile::tempdir().unwrap();
+        let ruta_directorio = directorio.path().to_path_buf();
+        (gestion, directorio, root, ruta_directorio)
+    }
+
+    fn dejar_gate(gestion: &Path, filas: &str) {
+        let dir = gestion.join(".sesiones");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("gate-cola.jsonl"), filas).unwrap();
+    }
+
+    fn fila_entrega(request_id: &str, estado: &str) -> String {
+        serde_json::json!({
+            "id": "G-1", "seq": 1, "tipo": "entrega", "estado": estado,
+            "ticket": "DEV-GATEPRUEBA", "request_id": request_id
+        })
+        .to_string()
+    }
+
+    /// A dev that already queued its delivery and ended its turn on
+    /// purpose: the receipt still reads `launched`, but the live gate
+    /// row owns the pedido, so the watcher neither wakes it nor spends
+    /// the one cut mark, queued or running alike.
+    #[test]
+    fn un_dev_con_entrega_viva_en_gate_no_se_despierta_ni_marca() {
+        let pedido = "DEV-GATEPRUEBA--20260101000000-7";
+        for estado in ["encolado", "corriendo"] {
+            let (gestion, _directorio, root, ruta_directorio) = caja_con_recibo(pedido);
+            dejar_gate(
+                gestion.path(),
+                &format!("{}\n", fila_entrega(pedido, estado)),
+            );
+            let mut vigilante = ojos(&root, &ruta_directorio, pedido);
+            vigilante.sid = "ses-gate".into();
+            assert!(
+                vigilante.pedido_cerrado(),
+                "fila {estado}: la entrega viva en gate ya no espera al dev"
+            );
+            assert!(
+                vigilante.fondo(0).is_empty(),
+                "fila {estado}: tampoco reanuda trabajo tras el fin"
+            );
+            Vigia::nuevo("ses-gate", "DEV-GATEPRUEBA", "PM-x", 60, 30.0, 10.0, false)
+                .tras_fin(&mut vigilante, 0);
+            assert!(
+                !vigilante
+                    .ya_reanudado(&relay_engine_base::lanzador::tick::clave_corte("ses-gate")),
+                "fila {estado}: sin marca de corte en .reanudados"
+            );
+        }
+    }
+
+    /// Another pedido's live row, or this pedido's row already judged
+    /// red, is not a delivery in flight: a truly cut dev still resumes
+    /// once and takes the mark, and a second pass does not repeat it.
+    #[test]
+    fn una_fila_ajena_o_ya_juzgada_no_apaga_el_reanudar_por_corte() {
+        let pedido = "DEV-GATEPRUEBA--20260101000000-7";
+        let otro = "DEV-OTRAPRUEBA--20260101000000-8";
+        for fila in [fila_entrega(otro, "encolado"), fila_entrega(pedido, "rojo")] {
+            let (gestion, _directorio, root, ruta_directorio) = caja_con_recibo(pedido);
+            dejar_gate(gestion.path(), &format!("{fila}\n"));
+            let mut vigilante = ojos(&root, &ruta_directorio, pedido);
+            vigilante.sid = "ses-gate".into();
+            assert!(
+                !vigilante.pedido_cerrado(),
+                "sin entrega viva de este pedido, el pedido sigue esperando al dev"
+            );
+            let mut vigia =
+                Vigia::nuevo("ses-gate", "DEV-GATEPRUEBA", "PM-x", 60, 30.0, 10.0, false);
+            vigia.tras_fin(&mut vigilante, 0);
+            let clave = relay_engine_base::lanzador::tick::clave_corte("ses-gate");
+            assert!(
+                vigilante.ya_reanudado(&clave),
+                "un dev cortado de verdad se reanuda una vez y marca"
+            );
+            vigia.tras_fin(&mut vigilante, 0);
+            let texto = std::fs::read_to_string(vigilante.reanudados()).unwrap_or_default();
+            assert_eq!(
+                texto.lines().filter(|linea| linea.trim() == clave).count(),
+                1,
+                "la segunda pasada no vuelve a marcar"
+            );
+        }
+    }
+
+    /// An unreadable gate queue says nothing: today's behavior stands
+    /// (the cut turn resumes once and takes the mark).
+    #[test]
+    fn sin_poder_leer_la_cola_del_gate_se_reanuda_como_hoy() {
+        let pedido = "DEV-GATEPRUEBA--20260101000000-7";
+        let (gestion, _directorio, root, ruta_directorio) = caja_con_recibo(pedido);
+        dejar_gate(gestion.path(), "{no es json\n");
+        let mut vigilante = ojos(&root, &ruta_directorio, pedido);
+        vigilante.sid = "ses-gate".into();
+        assert!(
+            !vigilante.pedido_cerrado(),
+            "cola ilegible: el pedido sigue esperando al dev, como hoy"
+        );
+        Vigia::nuevo("ses-gate", "DEV-GATEPRUEBA", "PM-x", 60, 30.0, 10.0, false)
+            .tras_fin(&mut vigilante, 0);
+        assert!(
+            vigilante.ya_reanudado(&relay_engine_base::lanzador::tick::clave_corte("ses-gate")),
+            "como hoy: el corte se reanuda y marca"
         );
     }
 
