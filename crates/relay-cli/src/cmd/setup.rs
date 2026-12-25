@@ -2555,6 +2555,13 @@ fn slug_remoto(proyecto: &Path) -> Option<String> {
 /// (`receipt_base::show`), `ultimo_retorno` and `registered_pr_at` are
 /// the owners' own readings.
 fn avance_demo(inbox: &Path, pedido: &str, proyecto: &Path) -> AvanceDemo {
+    // PR before the receipt: `PrAbierta` and the receipt commit in one
+    // transaction, so a receipt read after seeing the PR already carries
+    // `pr_repo`; the reverse order could pair the new PR number with the
+    // old receipt and lose the link.
+    let pr = relay_log::consultas::registered_pr_at(inbox, pedido)
+        .ok()
+        .and_then(|r| r.pr.map(|n| n.get()));
     let recibo = relay_engine_base::receipt_base::show(inbox, pedido);
     let texto = |clave: &str| {
         recibo
@@ -2592,9 +2599,6 @@ fn avance_demo(inbox: &Path, pedido: &str, proyecto: &Path) -> AvanceDemo {
             .or_else(|| texto("cause"))
             .or_else(|| texto("error"));
     }
-    let pr = relay_log::consultas::registered_pr_at(inbox, pedido)
-        .ok()
-        .and_then(|r| r.pr.map(|n| n.get()));
     let pr_url = pr.and_then(|n| {
         let slug = texto("pr_repo").or_else(|| slug_remoto(proyecto));
         slug.map(|s| format!("https://github.com/{s}/pull/{n}"))
@@ -6460,5 +6464,137 @@ mod pruebas {
             !git_ok(&bare, &["ls-tree", "--name-only", "main"]).contains("de-setup.txt"),
             "main sigue sin el commit: el rechazo se respetó"
         );
+    }
+
+    /// DEMO-MUESTRA-ENLACE: while one thread registers the PR of a seeded
+    /// order, this thread reads `avance_demo` without pause. A reading
+    /// that sees the PR must always carry its link, which here can only
+    /// come from the receipt's `pr_repo` (the project has no GitHub
+    /// remote): `PrAbierta` and the receipt commit in one transaction,
+    /// so reading the PR first guarantees the receipt read after it
+    /// already carries `pr_repo`. Repeated over several orders so the
+    /// race gets several chances to land in the middle of a reading.
+    #[test]
+    fn lectura_con_pr_nunca_deja_el_enlace_vacio_mientras_otro_hilo_registra_la_pr() {
+        const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        let proyecto = dir.path().join("proyecto-sin-remoto");
+        std::fs::create_dir_all(&proyecto).expect("proyecto sin remoto");
+        assert_eq!(
+            slug_remoto(&proyecto),
+            None,
+            "el proyecto de la prueba no tiene remoto de GitHub"
+        );
+
+        for n in 1..=8_u64 {
+            let id = format!("CARRERA-1--PO-x--{n}");
+            let pid = relay_core::ids::PedidoId::nuevo(&id).expect("pedido sintetico");
+            let doc = |status: &str| {
+                serde_json::json!({
+                    "id": id.as_str(), "ticket": "CARRERA-1",
+                    "branch": format!("dev/{id}"),
+                    "base": BASE, "intento": "I-1", "session": "ses-carrera",
+                    "status": status, "commit": HEAD, "por": "dev-carrera",
+                })
+            };
+            {
+                let mut base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("base");
+                for (k, status) in ["pending", "lanzado", "delivered", "verified"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    relay_log::registrar_recibo(
+                        &mut base,
+                        &inbox,
+                        &pid,
+                        &doc(status),
+                        "2026-12-25T00:00:00Z",
+                        "dev-carrera",
+                        &format!("carrera-semilla#{n}#{k}"),
+                    )
+                    .expect("semilla entregada sin PR");
+                }
+            }
+            let pr_numero = 40 + n;
+            let url_esperada = format!("https://github.com/ejemplo/carrera/pull/{pr_numero}");
+            let doc_pr = serde_json::json!({
+                "id": id.as_str(), "ticket": "CARRERA-1",
+                "branch": format!("dev/{id}"),
+                "base": BASE, "intento": "I-1", "session": "ses-carrera",
+                "status": "registrado", "commit": HEAD,
+                "pr": pr_numero, "pr_repo": "ejemplo/carrera", "pr_head": HEAD,
+                "por": "dev-carrera",
+            });
+            let salida = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let hilo_escritor = {
+                let inbox_h = inbox.clone();
+                let id_h = id.clone();
+                let salida_h = salida.clone();
+                std::thread::spawn(move || -> Result<(), String> {
+                    salida_h.wait();
+                    let pid_h =
+                        relay_core::ids::PedidoId::nuevo(&id_h).map_err(|e| e.to_string())?;
+                    let mut ultimo = String::new();
+                    for _ in 0..200 {
+                        let res = relay_log::conectar(&relay_log::ruta_db(&inbox_h))
+                            .map_err(|e| e.to_string())
+                            .and_then(|mut base| {
+                                relay_log::registrar_recibo(
+                                    &mut base,
+                                    &inbox_h,
+                                    &pid_h,
+                                    &doc_pr,
+                                    "2026-12-25T00:00:01Z",
+                                    "dev-carrera",
+                                    &format!("carrera-pr/{id_h}"),
+                                )
+                                .map_err(|e| e.to_string())
+                            });
+                        match res {
+                            Ok(_) => return Ok(()),
+                            Err(e) => {
+                                ultimo = e;
+                                std::thread::sleep(std::time::Duration::from_millis(2));
+                            }
+                        }
+                    }
+                    Err(ultimo)
+                })
+            };
+            salida.wait();
+            let mut lecturas = 0_usize;
+            let mut vista: Option<AvanceDemo> = None;
+            while lecturas < 20_000 && !hilo_escritor.is_finished() {
+                let avance = avance_demo(&inbox, &id, &proyecto);
+                lecturas += 1;
+                if avance.pr.is_some() {
+                    assert_eq!(
+                        avance.pr_url.as_deref(),
+                        Some(url_esperada.as_str()),
+                        "pedido {id} lectura {lecturas}: PR vista sin el enlace del recibo: {avance:?}"
+                    );
+                    vista = Some(avance);
+                    break;
+                }
+            }
+            hilo_escritor
+                .join()
+                .expect("hilo escritor")
+                .expect("registro de la PR en paralelo");
+            let avance = vista.unwrap_or_else(|| avance_demo(&inbox, &id, &proyecto));
+            assert_eq!(
+                avance.pr,
+                Some(pr_numero),
+                "pedido {id} tras {lecturas} lecturas"
+            );
+            assert_eq!(
+                avance.pr_url.as_deref(),
+                Some(url_esperada.as_str()),
+                "pedido {id}: {avance:?}"
+            );
+        }
     }
 }
