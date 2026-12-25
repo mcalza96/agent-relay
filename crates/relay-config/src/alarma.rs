@@ -484,6 +484,7 @@ pub fn ejecutar_con_plazo(comando: &[String], texto: &str, plazo: Duration) -> R
     let mut hijo = cmd
         .spawn()
         .map_err(|e| format!("could not run {programa}: {e}"))?;
+    let _arbol = relay_core::proceso::retener_arbol(&hijo);
     let pid = hijo.id();
     let mut stdin = hijo.stdin.take();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
@@ -855,14 +856,19 @@ mod pruebas {
             &[
                 sh(),
                 "-c".to_string(),
-                "sleep 60 & echo $! > \"$1\"; wait".to_string(),
+                // Git Bash numbers its own processes: on Windows the pid to
+                // look for is the one in `winpid`, stable once `sleep` runs.
+                "sleep 60 & p=$!; if [ -e /proc/$p/winpid ]; then sleep 1; \
+                 p=$(cat /proc/$p/winpid); fi; echo $p > \"$1\"; wait"
+                    .to_string(),
                 "sh".to_string(),
                 pidfile.to_string_lossy().into_owned(),
             ],
         )
         .unwrap();
         let inicio = Instant::now();
-        let error = enviar_con_plazo_en(&dir, "hola", Duration::from_millis(300)).unwrap_err();
+        let plazo = Duration::from_millis(if cfg!(windows) { 5000 } else { 300 });
+        let error = enviar_con_plazo_en(&dir, "hola", plazo).unwrap_err();
         assert!(error.contains("did not finish"), "{error}");
         assert!(
             inicio.elapsed() < Duration::from_secs(15),

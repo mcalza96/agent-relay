@@ -984,6 +984,37 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
     Ok(pid)
 }
 
+/// Holds the whole tree of a waited child: on Windows a kill-on-close job,
+/// so dropping this ends every descendant, also one whose parent already
+/// exited (a Git Bash background job), which the parent walk of
+/// [`terminar_arbol`] cannot find. On unix it holds nothing: the walk is
+/// enough there.
+#[must_use]
+pub struct ArbolRetenido {
+    #[cfg(windows)]
+    trabajo: Option<windows_sys::Win32::Foundation::HANDLE>,
+}
+
+/// Takes the tree of `hijo`; call it right after the spawn, before the
+/// child has time to start others.
+pub fn retener_arbol(hijo: &std::process::Child) -> ArbolRetenido {
+    #[cfg(not(windows))]
+    let _ = hijo;
+    ArbolRetenido {
+        #[cfg(windows)]
+        trabajo: windows::trabajo_para(hijo),
+    }
+}
+
+impl Drop for ArbolRetenido {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(trabajo) = self.trabajo.take() {
+            windows::cerrar_trabajo(trabajo);
+        }
+    }
+}
+
 /// Parent pid of this process: the `ppid` the cost rows record.
 ///
 /// Unix reads it from the OS; Windows walks the ToolHelp table for its own

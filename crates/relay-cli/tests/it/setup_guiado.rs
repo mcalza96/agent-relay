@@ -783,3 +783,31 @@ fn readme_menciona_los_revisores_que_setup_declara() {
         "README dice dónde se apagan: {readme}"
     );
 }
+
+/// SETUP-OFRECE-CANAL 4: the README explains the owner alarm channel
+/// in a few lines, in English, naming how to activate it and warning
+/// that the alarm text leaves this machine through the channel.
+#[test]
+fn readme_explica_el_canal_de_alarmas_con_la_advertencia() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("workspace root");
+    let readme = std::fs::read_to_string(raiz.join("README.md")).expect("README");
+    for esperado in [
+        "Owner alarm channel (optional)",
+        "owner-channel",
+        "relay canal telegram",
+        "relay canal comando -- <program> [args…]",
+        "relay canal quitar",
+    ] {
+        assert!(
+            readme.contains(esperado),
+            "README nombra {esperado}: {readme}"
+        );
+    }
+    assert!(
+        readme.contains("the alarm text leaves this machine"),
+        "README advierte que el texto sale de la máquina: {readme}"
+    );
+}

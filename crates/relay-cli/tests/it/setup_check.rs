@@ -423,9 +423,74 @@ fn check_completo_todo_ready_y_json_iguala_al_texto() {
         })
         .collect();
     assert_eq!(del_json, del_texto, "{t}\n{tj}");
-    assert_eq!(del_json.len(), 17, "{tj}");
+    assert_eq!(del_json.len(), 18, "{tj}");
     assert!(t.contains("[ready] disk:"), "{t}");
     assert!(t.contains("[ready] motor:"), "{t}");
+}
+
+/// SETUP-OFRECE-CANAL 3: la fila `owner-channel` — sin canal `ready`
+/// opcional, con canal sano `ready`, con el último envío fallido
+/// `warning` con su arreglo — y en los tres casos `--check` sale 0:
+/// el canal es opcional, nunca `pending`. El chequeo tampoco envía:
+/// el comando configurado crearía una marca si corriera, y no corre.
+/// `completar` corre `setup --yes`, que tampoco crea `canal.toml`.
+#[test]
+fn check_owner_channel_sin_canal_sano_y_fallido_sale_siempre_0() {
+    let mundo = mundo(Some("WRITE"));
+    completar(&mundo, true);
+    let casa = mundo.home.join(".agent-relay");
+    assert!(
+        !casa.join("canal.toml").exists(),
+        "--yes no pregunta ni crea canal.toml"
+    );
+    let args = ["setup", "--check", mundo.repo.to_str().unwrap()];
+
+    let o = relay(&mundo, &args, &[]);
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("[ready] owner-channel:"), "{t}");
+    assert!(
+        t.contains("optional"),
+        "sin canal dice que es opcional: {t}"
+    );
+
+    let marca = mundo.base.join("canal-enviado");
+    std::fs::write(
+        casa.join("canal.toml"),
+        format!(
+            "canal = \"comando\"\ncomando = [\"sh\", \"-c\", {:?}]\n",
+            format!("touch {}", marca.display())
+        ),
+    )
+    .expect("canal.toml sano");
+    std::fs::write(
+        casa.join("canal-estado.toml"),
+        "ultimo_envio = \"2026-12-25 10:00:00\"\n",
+    )
+    .expect("estado sano");
+    let o = relay(&mundo, &args, &[]);
+    let t = texto(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("[ready] owner-channel:"), "{t}");
+    assert!(t.contains("(comando)"), "{t}");
+    assert!(!marca.exists(), "--check no envía mensajes: {t}");
+
+    std::fs::write(
+        casa.join("canal-estado.toml"),
+        "ultimo_error = \"synthetic send failure\"\n",
+    )
+    .expect("estado fallido");
+    let o = relay(&mundo, &args, &[]);
+    let t = texto(&o);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "con el último envío fallido la fila avisa, no pende: {t}"
+    );
+    assert!(t.contains("[warning] owner-channel:"), "{t}");
+    assert!(t.contains("synthetic send failure"), "{t}");
+    assert!(t.contains("relay canal estado"), "{t}");
+    assert!(!marca.exists(), "--check no envía mensajes: {t}");
 }
 
 /// Gate `true` (regenerated and committed, so nothing else is stale):
@@ -1154,8 +1219,8 @@ fn probar_todo_en_orden_tres_ready_y_json_iguala() {
     let json: serde_json::Value = serde_json::from_str(&tj).expect("json parses");
     assert_eq!(json["next_step"], serde_json::Value::Null);
     let filas_json = json["checks"].as_array().expect("checks");
-    assert_eq!(filas_json.len(), 20, "{tj}");
-    let ultimas: Vec<(&str, &str)> = filas_json[17..]
+    assert_eq!(filas_json.len(), 21, "{tj}");
+    let ultimas: Vec<(&str, &str)> = filas_json[18..]
         .iter()
         .map(|c| {
             (

@@ -311,6 +311,18 @@ fn limitado(ahora: i64, proximo: i64) -> FalloEnvio {
     }
 }
 
+/// A failure while pairing: nothing is saved there, so a rate limit only
+/// says when to run the command again.
+fn fallo_al_conectar(fallo: FalloEnvio) -> String {
+    match fallo.reintentar_en {
+        Some(proximo) => format!(
+            "telegram: rate limited (429); run `relay canal telegram` again after {}",
+            relay_core::reloj::fmt_cuando(proximo)
+        ),
+        None => fallo.mensaje,
+    }
+}
+
 fn fallo_red() -> FalloEnvio {
     FalloEnvio::nuevo(
         "telegram: could not reach Telegram (network error); \
@@ -461,7 +473,9 @@ pub fn emparejar_con(
         programa: programa.to_string(),
         ahora,
     };
-    let me = cliente.llamar(token, "getMe", &[]).map_err(|f| f.mensaje)?;
+    let me = cliente
+        .llamar(token, "getMe", &[])
+        .map_err(fallo_al_conectar)?;
     let bot = me
         .get("username")
         .and_then(Value::as_str)
@@ -474,7 +488,7 @@ pub fn emparejar_con(
         .to_string();
     let webhook = cliente
         .llamar(token, "getWebhookInfo", &[])
-        .map_err(|f| f.mensaje)?;
+        .map_err(fallo_al_conectar)?;
     let url_webhook = webhook
         .get("url")
         .and_then(Value::as_str)
@@ -506,7 +520,7 @@ pub fn emparejar_con(
         }
         let updates = cliente
             .llamar(token, "getUpdates", &params)
-            .map_err(|f| f.mensaje)?;
+            .map_err(fallo_al_conectar)?;
         let mut aceptado: Option<String> = None;
         if let Some(lista) = updates.as_array() {
             for update in lista {
@@ -542,7 +556,7 @@ pub fn emparejar_con(
             "sendMessage",
             &[("chat_id", &chat_id), ("text", TEXTO_PRUEBA)],
         )
-        .map_err(|f| f.mensaje)?;
+        .map_err(fallo_al_conectar)?;
     crate::alarma::conectar_telegram_en(
         dir,
         &Secreto {
@@ -1336,6 +1350,14 @@ mod pruebas {
         assert!(crate::alarma::conectar_telegram_en(&dir, &secreto_de_prueba()).is_err());
         assert!(!ruta_secreto(&dir).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rate_limit_while_pairing_never_claims_a_saved_attempt() {
+        let texto = fallo_al_conectar(limitado(1_700_000_000, 1_700_000_120));
+        assert!(texto.contains("again after 2023-11-14"), "{texto}");
+        assert!(!texto.contains("saved"), "{texto}");
+        assert_eq!(fallo_al_conectar(fallo_red()), fallo_red().mensaje);
     }
 
     #[test]
