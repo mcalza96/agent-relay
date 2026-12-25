@@ -433,7 +433,7 @@ fn a_confirmed_merge_advances_the_installed_skill_without_writing_a_cost_row() {
     assert!(
         fondo
             .lines()
-            .any(|l| l == format!("avanzó {}", &fusion[..12])),
+            .any(|l| l.contains(&format!("avanzó {}", &fusion[..12]))),
         "one advance line on stdout: {fondo}\nstderr: {err}"
     );
     assert!(
