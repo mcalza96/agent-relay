@@ -508,3 +508,67 @@ fn maqueta_route_outside_maquetas_is_refused() {
         None
     );
 }
+
+/// DICE-RESULTADO: the encargo lines come from the epic's `## Resultados`
+/// read at call time (synthetic ids/text): two named ids, an escaped `|`,
+/// a missing id named «no encontrado», and `None` without the header or
+/// without the section.
+#[test]
+fn resultados_para_prompt_lee_la_epica_en_el_momento() {
+    let g = gestion_con_tickets(
+        &[("EJ-R", "—", "pending")],
+        &[(
+            "EJ-R",
+            "# EJ-R\n\n**Épica:** epic-x · **Aporta a:** SINT-R1, SINT-R2, SINT-R9\n",
+        )],
+    );
+    let epica = g.path().join("epic-x").join("EPIC.md");
+    let tabla = |primera: &str| {
+        format!(
+            "# Épica sintética\n\n## Resultados\n\n\
+             | Id | Resultado | Estado | Evidencia |\n\
+             |---|---|---|---|\n\
+             | SINT-R1 | {primera} | no cumple | — |\n\
+             | SINT-R2 | Segunda condición sintética | no cumple | — |\n"
+        )
+    };
+    std::fs::write(&epica, tabla("Primera condición con informe \\| adjunto")).unwrap();
+    let texto = relay_engine::launch_check::resultados_para_prompt(g.path(), "EJ-R")
+        .expect("con cabecera y sección hay líneas");
+    assert!(
+        texto.contains("- SINT-R1: Primera condición con informe | adjunto"),
+        "el texto completo, con el `|` escapado de la tabla: {texto}"
+    );
+    assert!(
+        texto.contains("- SINT-R2: Segunda condición sintética"),
+        "el segundo id nombrado también viaja: {texto}"
+    );
+    assert!(
+        texto.contains("- SINT-R9: no encontrado"),
+        "el id que no existe se nombra sin detener nada: {texto}"
+    );
+    // The epic changes before launch: the next read carries the new text.
+    std::fs::write(&epica, tabla("Primera condición reescrita")).unwrap();
+    let texto = relay_engine::launch_check::resultados_para_prompt(g.path(), "EJ-R")
+        .expect("sigue habiendo líneas");
+    assert!(
+        texto.contains("Primera condición reescrita"),
+        "se lee en el momento, no de una copia: {texto}"
+    );
+    // Without the section, or without the header, the encargo is untouched.
+    std::fs::write(&epica, "# Épica sintética sin resultados\n").unwrap();
+    assert_eq!(
+        relay_engine::launch_check::resultados_para_prompt(g.path(), "EJ-R"),
+        None
+    );
+    std::fs::write(&epica, tabla("Primera condición con informe \\| adjunto")).unwrap();
+    std::fs::write(
+        g.path().join("epic-x/tickets/EJ-R.md"),
+        "# EJ-R\n\nsin cabecera de resultados\n",
+    )
+    .unwrap();
+    assert_eq!(
+        relay_engine::launch_check::resultados_para_prompt(g.path(), "EJ-R"),
+        None
+    );
+}

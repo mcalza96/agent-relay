@@ -167,6 +167,56 @@ pub fn resultados_de(texto: &str) -> Option<Vec<ResultadoFila>> {
     hay_seccion.then_some(filas)
 }
 
+/// The row `id` names, exact first and case-insensitive after (ids are
+/// codes; `marcar_resultado` resolves the same way).
+fn buscar_resultado<'a>(filas: &'a [ResultadoFila], id: &str) -> Option<&'a ResultadoFila> {
+    filas
+        .iter()
+        .find(|f| f.id == id)
+        .or_else(|| filas.iter().find(|f| f.id.eq_ignore_ascii_case(id)))
+}
+
+/// Literal `- <id>: <texto>` lines for a dev encargo: the id and the
+/// result text exactly as [`resultados_de`] read them (never summarized
+/// or cut), and a named not-found line for an id the section does not
+/// carry — a missing id never stops the launch.
+#[must_use]
+pub fn lineas_resultado_encargo(filas: &[ResultadoFila], ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .map(|id| match buscar_resultado(filas, id) {
+            Some(fila) => format!("- {}: {}", fila.id, fila.resultado),
+            None => format!("- {id}: no encontrado en la `## Resultados` de la épica"),
+        })
+        .collect()
+}
+
+/// Warnings for `status alta` (never a refusal): the epic has results
+/// and the ticket names none, names one that does not exist, or names
+/// one that already `cumple`. Empty when the epic has no rows or every
+/// named id exists and does not yet `cumple`.
+#[must_use]
+pub fn avisos_resultados(filas: &[ResultadoFila], declarados: Option<&[String]>) -> Vec<String> {
+    if filas.is_empty() {
+        return Vec::new();
+    }
+    let Some(ids) = declarados.filter(|ids| !ids.is_empty()) else {
+        return vec![
+            "la épica tiene resultados y el ticket no nombra ninguno (`**Aporta a:**`)".to_string(),
+        ];
+    };
+    let mut avisos = Vec::new();
+    for id in ids {
+        match buscar_resultado(filas, id) {
+            None => avisos.push(format!("{id} no existe en la `## Resultados` de la épica")),
+            Some(fila) if estado_resultado_normalizado(&fila.estado) == "cumple" => {
+                avisos.push(format!("{id} ya cumple en la `## Resultados` de la épica"));
+            }
+            Some(_) => {}
+        }
+    }
+    avisos
+}
+
 /// `texto` with the `## Resultados` row `id` set to `estado` and
 /// `evidencia`. Only that line changes; every other line is kept byte
 /// for byte. A `|` in the evidence is written `\|` so it cannot break
@@ -396,7 +446,7 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod pruebas {
-    use super::{check_texto, es_fin_ancla};
+    use super::{avisos_resultados, check_texto, es_fin_ancla, lineas_resultado_encargo};
 
     const EPICA: &str = "# E\n\n**Level:** epic\n**State:** active\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | epic | x | 2026-12-09 | — | in force |\n";
 
@@ -452,5 +502,60 @@ mod pruebas {
         for dentro in ["## Estado", "# Archived", "## Archivo", "texto"] {
             assert!(!es_fin_ancla(dentro), "{dentro:?} sigue en el ancla");
         }
+    }
+
+    const RESULTADOS_SINTETICOS: &str = "# Épica sintética\n\n## Resultados\n\n\
+        | Id | Resultado | Estado | Evidencia |\n\
+        |---|---|---|---|\n\
+        | SINT-R1 | Primera condición sintética con informe \\| adjunto | cumple | informe sintético |\n\
+        | SINT-R2 | Segunda condición sintética | no cumple | — |\n";
+
+    #[test]
+    fn lineas_resultado_encargo_traen_el_texto_literal_y_el_no_encontrado() {
+        let filas = super::resultados_de(RESULTADOS_SINTETICOS).expect("sección");
+        let lineas =
+            lineas_resultado_encargo(&filas, &["SINT-R1".to_string(), "SINT-R9".to_string()]);
+        assert_eq!(
+            lineas,
+            [
+                "- SINT-R1: Primera condición sintética con informe | adjunto",
+                "- SINT-R9: no encontrado en la `## Resultados` de la épica",
+            ],
+            "el `|` escapado vuelve literal y el id ausente se nombra sin cortar el encargo"
+        );
+    }
+
+    #[test]
+    fn avisos_resultados_cubre_los_tres_casos_y_el_ok() {
+        let filas = super::resultados_de(RESULTADOS_SINTETICOS).expect("sección");
+        let sin_nombrar = avisos_resultados(&filas, None);
+        assert_eq!(sin_nombrar.len(), 1, "{sin_nombrar:?}");
+        assert!(
+            sin_nombrar[0].contains("no nombra ninguno"),
+            "{sin_nombrar:?}"
+        );
+        assert_eq!(
+            avisos_resultados(&filas, Some(&[])).len(),
+            1,
+            "explícitamente ninguno avisa igual"
+        );
+        let inexistente = avisos_resultados(&filas, Some(&["SINT-R9".to_string()]));
+        assert!(
+            inexistente.iter().any(|a| a.contains("SINT-R9 no existe")),
+            "{inexistente:?}"
+        );
+        let que_cumple = avisos_resultados(&filas, Some(&["SINT-R1".to_string()]));
+        assert!(
+            que_cumple.iter().any(|a| a.contains("SINT-R1 ya cumple")),
+            "{que_cumple:?}"
+        );
+        assert!(
+            avisos_resultados(&filas, Some(&["SINT-R2".to_string()])).is_empty(),
+            "un id que existe y no cumple no avisa"
+        );
+        assert!(
+            avisos_resultados(&[], None).is_empty(),
+            "sin filas no hay aviso"
+        );
     }
 }

@@ -527,6 +527,10 @@ fn la_referencia_explica_la_seccion_resultados() {
         texto.contains("--evidencia"),
         "la evidencia es obligatoria y se dice"
     );
+    assert!(
+        texto.contains("**Aporta a:**"),
+        "la cabecera **Aporta a:** se documenta junto a la sección"
+    );
 }
 
 #[test]
