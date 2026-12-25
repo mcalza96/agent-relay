@@ -45,14 +45,6 @@ pub const TEXTO_PRUEBA: &str = "relay canal: test message\n";
 /// `curl --max-time`: a send never waits the full 20 s channel deadline.
 const PLAZO_CURL_SECS: u64 = 15;
 
-/// Epoch seconds now.
-#[must_use]
-pub fn ahora_epoch() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-}
-
 /// The secret file of `dir` (the machine dir).
 #[must_use]
 pub fn ruta_secreto(dir: &Path) -> PathBuf {
@@ -578,7 +570,14 @@ pub fn emparejar_con(
 
 /// Pairs against the real Bot API through `curl`.
 pub fn emparejar(dir: &Path, token: &str, al_mostrar: &dyn Fn(&str)) -> Result<String, String> {
-    emparejar_con(dir, token, BASE_URL, "curl", &ahora_epoch, al_mostrar)
+    emparejar_con(
+        dir,
+        token,
+        BASE_URL,
+        "curl",
+        &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
+        al_mostrar,
+    )
 }
 
 /// The `telegram` channel: reads its secret file and sends plain
@@ -606,7 +605,7 @@ impl CanalTelegram {
         Self {
             base: base.to_string(),
             programa: "curl".to_string(),
-            ahora: ahora_epoch,
+            ahora: || i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         }
     }
 }
@@ -779,7 +778,7 @@ mod pruebas {
         CanalTelegram {
             base: base.to_string(),
             programa: "curl".to_string(),
-            ahora: ahora_epoch,
+            ahora: || i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         }
     }
 
@@ -885,7 +884,7 @@ mod pruebas {
         let cliente = Cliente {
             base: BASE_URL.to_string(),
             programa: "/ruta-que-no-existe/curl-sintetico".to_string(),
-            ahora: &ahora_epoch,
+            ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
         let fallo = cliente.llamar(TOKEN, "getMe", &[], false).unwrap_err();
         assert!(
@@ -920,7 +919,7 @@ mod pruebas {
         let cliente = Cliente {
             base: BASE_URL.to_string(),
             programa: falso.to_string_lossy().into_owned(),
-            ahora: &ahora_epoch,
+            ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
         let resultado = cliente.llamar(TOKEN, "getMe", &[], false).unwrap();
         assert_eq!(resultado["username"], "bot_falso");
@@ -947,7 +946,7 @@ mod pruebas {
         let cliente_roto = Cliente {
             base: BASE_URL.to_string(),
             programa: roto.to_string_lossy().into_owned(),
-            ahora: &ahora_epoch,
+            ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
         let fallo = cliente_roto.llamar(TOKEN, "getMe", &[], false).unwrap_err();
         assert!(fallo.mensaje.contains("network"), "{}", fallo.mensaje);
@@ -964,7 +963,7 @@ mod pruebas {
         let cliente = Cliente {
             base: "http://api.example.invalid".to_string(),
             programa: "curl".to_string(),
-            ahora: &ahora_epoch,
+            ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
         let fallo = cliente.llamar(TOKEN, "getMe", &[], false).unwrap_err();
         assert!(fallo.mensaje.contains("non-https"), "{}", fallo.mensaje);
@@ -1089,14 +1088,16 @@ mod pruebas {
             },
         )
         .unwrap();
-        let antes = ahora_epoch();
+        let antes = i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX);
         let fallo =
             crate::alarma::enviar_con_base_en(&dir, "hola", crate::alarma::PLAZO, &servidor.base)
                 .unwrap_err();
         let estado = crate::alarma::leer_estado_en(&dir);
         let proximo: i64 = estado.proximo_intento_telegram.unwrap().parse().unwrap();
         assert!(
-            (antes + 120..=ahora_epoch() + 120).contains(&proximo),
+            (antes + 120
+                ..=i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX) + 120)
+                .contains(&proximo),
             "saved next attempt from retry_after: {proximo}"
         );
         assert!(
@@ -1144,7 +1145,7 @@ mod pruebas {
             TOKEN,
             &servidor.base,
             "curl",
-            &ahora_epoch,
+            &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
             &move |enlace: &str| {
                 if let Some(c) = enlace.split("?start=").nth(1) {
                     *codigo_visto.lock().unwrap() = Some(c.to_string());
@@ -1212,8 +1213,15 @@ mod pruebas {
             }
         });
         let dir = dir_temporal("emparejar-webhook");
-        let fallo =
-            emparejar_con(&dir, TOKEN, &servidor.base, "curl", &ahora_epoch, &|_| {}).unwrap_err();
+        let fallo = emparejar_con(
+            &dir,
+            TOKEN,
+            &servidor.base,
+            "curl",
+            &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
+            &|_| {},
+        )
+        .unwrap_err();
         assert!(fallo.contains("webhook"), "{fallo}");
         assert!(fallo.contains("dedicated"), "{fallo}");
         assert!(!fallo.contains(TOKEN), "{fallo}");
@@ -1241,8 +1249,15 @@ mod pruebas {
         crate::alarma::configurar_en(&dir, &["prog".to_string()]).unwrap();
         let secreto_viejo = "token = \"viejo\"\nchat_id = \"111\"\n";
         std::fs::write(ruta_secreto(&dir), secreto_viejo).unwrap();
-        let fallo =
-            emparejar_con(&dir, TOKEN, &servidor.base, "curl", &ahora_epoch, &|_| {}).unwrap_err();
+        let fallo = emparejar_con(
+            &dir,
+            TOKEN,
+            &servidor.base,
+            "curl",
+            &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
+            &|_| {},
+        )
+        .unwrap_err();
         assert!(fallo.contains("invalid bot token"), "{fallo}");
         assert!(!fallo.contains(TOKEN), "{fallo}");
         assert_eq!(
@@ -1260,7 +1275,9 @@ mod pruebas {
 
     #[test]
     fn emparejar_codigo_equivocado_en_grupo_y_vencido_no_acepta_ni_toca_lo_anterior() {
-        let reloj = Arc::new(std::sync::atomic::AtomicI64::new(ahora_epoch()));
+        let reloj = Arc::new(std::sync::atomic::AtomicI64::new(
+            i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
+        ));
         let reloj_servidor = Arc::clone(&reloj);
         let codigo_visto: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let codigo_servidor = Arc::clone(&codigo_visto);
