@@ -173,3 +173,119 @@ fn alta_sin_linea_de_dependencias_se_comporta_como_hoy() {
         "sin línea en el cuerpo, la columna queda en —"
     );
 }
+
+fn corre_con_buzon(g: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.args(args).env("AGENT_RELAY_BUZON", "PM-calidad");
+    for var in ["PM_LINE", "AGENT_RELAY_GESTION", "GESTION"] {
+        cmd.env_remove(var);
+    }
+    let _ = g;
+    cmd.output().expect("el binario relay corre")
+}
+
+fn alta_con_buzon(g: &std::path::Path, ticket: &str) -> std::process::Output {
+    let g_txt = g.to_string_lossy().into_owned();
+    corre_con_buzon(
+        g,
+        &[
+            "status",
+            "alta",
+            &g_txt,
+            ticket,
+            "--titulo",
+            "Algo",
+            "--pm",
+            "PM-calidad",
+        ],
+    )
+}
+
+#[test]
+fn alta_con_reglas_ticket_sin_ver_imprime_no_escribe_y_a_la_segunda_pasa() {
+    let (_tmp, g) = gestion();
+    let proyecto_con = |extra_ticket: Option<&str>| {
+        let nueva = match extra_ticket {
+            Some(fila) => format!("{fila}\n"),
+            None => String::new(),
+        };
+        format!(
+            "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo del proyecto\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-1 | objective | project | objetivo del proyecto | 2026-12-09 | — |  | in force |\n| D-70 | constraint | project | regla de ticket del proyecto ZZZ | 2026-12-10 | — | ticket | in force |\n{nueva}"
+        )
+    };
+    std::fs::create_dir_all(g.join(".agent-relay")).expect(".agent-relay");
+    std::fs::create_dir_all(g.join("focus")).expect("focus");
+    std::fs::write(
+        g.join(".agent-relay").join("local.toml"),
+        format!("gestion = '{}'\n", g.display()),
+    )
+    .expect("local.toml");
+    std::fs::write(g.join("focus").join("PROJECT.md"), proyecto_con(None)).expect("PROJECT.md");
+
+    // Primera vez: imprime las reglas, no escribe la fila, sale con 1.
+    let salida = alta_con_buzon(&g, "NUEVO-A");
+    let stdout = String::from_utf8_lossy(&salida.stdout).into_owned();
+    assert_eq!(salida.status.code(), Some(1), "rc 1 al mostrar: {stdout}");
+    assert!(
+        stdout.contains("- D-70 (project): regla de ticket del proyecto ZZZ"),
+        "imprime la regla ticket entera:\n{stdout}"
+    );
+    assert_eq!(
+        depende_de(&g, "NUEVO-A"),
+        None,
+        "no escribió la fila en el primer intento"
+    );
+
+    // Repetir el mismo comando pasa y crea la fila.
+    let salida = alta_con_buzon(&g, "NUEVO-A");
+    assert_eq!(
+        salida.status.code(),
+        Some(0),
+        "a la segunda pasa: {}",
+        String::from_utf8_lossy(&salida.stderr)
+    );
+    assert!(depende_de(&g, "NUEVO-A").is_some(), "la fila quedó creada");
+
+    // `relay ancla` borra la marca: el siguiente alta las vuelve a mostrar.
+    let g_txt = g.to_string_lossy().into_owned();
+    let salida = corre_con_buzon(&g, &["ancla", &g_txt]);
+    assert_eq!(
+        salida.status.code(),
+        Some(0),
+        "ancla sale 0: {}",
+        String::from_utf8_lossy(&salida.stderr)
+    );
+    let salida = alta_con_buzon(&g, "NUEVO-B");
+    let stdout = String::from_utf8_lossy(&salida.stdout).into_owned();
+    assert_eq!(salida.status.code(), Some(1), "tras ancla vuelve a rc 1");
+    assert!(
+        stdout.contains("regla de ticket del proyecto ZZZ"),
+        "las vuelve a imprimir:\n{stdout}"
+    );
+    assert_eq!(depende_de(&g, "NUEVO-B"), None, "tampoco escribió fila");
+    let salida = alta_con_buzon(&g, "NUEVO-B");
+    assert_eq!(salida.status.code(), Some(0), "y a la segunda pasa");
+
+    // Una regla ticket nueva cambia la huella y se vuelven a mostrar.
+    std::fs::write(
+        g.join("focus").join("PROJECT.md"),
+        proyecto_con(Some(
+            "| D-74 | decision | project | regla de ticket nueva ZZZ | 2026-12-12 | — | ticket | in force |",
+        )),
+    )
+    .expect("PROJECT.md con la regla nueva");
+    let salida = alta_con_buzon(&g, "NUEVO-C");
+    let stdout = String::from_utf8_lossy(&salida.stdout).into_owned();
+    assert_eq!(
+        salida.status.code(),
+        Some(1),
+        "con regla nueva vuelve a rc 1"
+    );
+    assert!(
+        stdout.contains("regla de ticket nueva ZZZ"),
+        "imprime también la nueva:\n{stdout}"
+    );
+    assert_eq!(depende_de(&g, "NUEVO-C"), None, "sigue sin escribir");
+    let salida = alta_con_buzon(&g, "NUEVO-C");
+    assert_eq!(salida.status.code(), Some(0), "y a la segunda pasa");
+}
