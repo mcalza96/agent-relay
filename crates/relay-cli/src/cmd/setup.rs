@@ -3941,11 +3941,8 @@ fn ofrecer_canal(
          outside the agent session through Telegram or a command of your \
          own; the alarm text leaves this machine through that channel."
     );
-    println!("  1) telegram   2) comando <program> [args…]   nada (default)");
-    let respuesta = pedir(
-        "Configure the owner alarm channel? Type «telegram», «comando …» \
-         or nothing/«nada» for nothing: ",
-    );
+    println!("  1) telegram   2) comando <program> [args…]   Enter: nothing (default)");
+    let respuesta = pedir("Configure the owner alarm channel? [1/2/Enter]: ");
     let recortada = respuesta.trim();
     let (primera, resto) = match recortada.split_once(char::is_whitespace) {
         Some((p, r)) => (p, r.trim()),
@@ -3968,7 +3965,19 @@ fn ofrecer_canal(
                 );
                 return;
             }
-            let mut args = vec!["comando".to_string(), "--".to_string()];
+            // Splitting on spaces would break a quoted argument in silence.
+            if linea.contains(['"', '\'']) {
+                println!(
+                    "relay setup: quotes need your shell; configure it with \
+                     `relay canal comando -- <program> [args…]`. Nothing was configured."
+                );
+                return;
+            }
+            // The usage line shows `--`, so the user may type it too.
+            let mut args = vec!["comando".to_string()];
+            if comando.first().is_some_and(|primera| primera != "--") {
+                args.push("--".to_string());
+            }
             args.extend(comando);
             aplicar(&args)
         }
@@ -3988,7 +3997,9 @@ fn ofrecer_canal(
              `relay canal telegram` or `relay canal comando -- <program> [args…]`."
         );
     } else {
-        println!("relay setup: owner alarm channel configured");
+        println!(
+            "relay setup: owner alarm channel configured; send a test with `relay canal probar`"
+        );
     }
 }
 
@@ -4768,6 +4779,13 @@ mod pruebas {
                 "sin elección no hay canal.toml ({respuesta:?})"
             );
         }
+        // A quoted argument would be split wrong: nothing is applied.
+        ofrecer_canal(
+            true,
+            false,
+            &mut |_: &str| "comando notify --title \"two words\"".to_string(),
+            &mut |_args: &[String]| panic!("a quoted command is not applied"),
+        );
         // «comando» con la línea de comando vacía: tampoco aplica.
         let dir = tempfile::tempdir().expect("tempdir");
         let mut respuestas = ["comando".to_string(), "  ".to_string()].into_iter();
@@ -4824,6 +4842,21 @@ mod pruebas {
             texto.contains("prog-sintetico"),
             "el comando elegido quedó configurado: {texto}"
         );
+    }
+
+    #[test]
+    fn a_typed_separator_is_never_taken_as_the_program() {
+        for respuesta in ["comando -- prog arg", "2 prog arg"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            ofrecer_canal(
+                true,
+                false,
+                &mut |_: &str| respuesta.to_string(),
+                &mut |args: &[String]| super::super::canal::run_en(args, Some(dir.path())),
+            );
+            let config = relay_config::alarma::leer_en(dir.path()).expect("canal.toml");
+            assert_eq!(config.comando, ["prog", "arg"], "{respuesta}");
+        }
     }
 
     /// SETUP-OFRECE-CANAL 1: elegir Telegram llama a la función de

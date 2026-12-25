@@ -135,7 +135,13 @@ fn aplicar_tecla(
             clave.pop();
             TeclaClave::Sigue
         }
-        KeyCode::Char(c) if !c.is_control() => {
+        // Ctrl-W and the like are not text. AltGr reaches Windows as
+        // Ctrl+Alt and does type a character.
+        KeyCode::Char(c)
+            if !c.is_control()
+                && (!modificadores.contains(KeyModifiers::CONTROL)
+                    || modificadores.contains(KeyModifiers::ALT)) =>
+        {
             if clave.chars().count() < 512 {
                 clave.push(c);
             }
@@ -545,6 +551,8 @@ mod pruebas {
                 TeclaClave::Sigue
             );
         }
+        let ctrl_w = Event::Key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(aplicar_evento(&mut clave, &ctrl_w), TeclaClave::Sigue);
         assert_eq!(clave, "7");
         assert_eq!(
             aplicar_evento(&mut clave, &evento(KeyCode::Enter, KeyEventKind::Press)),
