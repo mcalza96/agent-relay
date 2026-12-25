@@ -664,6 +664,82 @@ pub fn trim_target_profile(target: &Path, keep: &str) -> u64 {
     freed
 }
 
+/// Trims a cargo profile's `incremental/` to the newest dir of each
+/// crate (INSTALAR-SIN-RESTOS): cargo gives every crate a fresh
+/// `<crate>-<hash>` dir per dependency/compiler/option change and never
+/// removes the old ones, so they grow without bound. The crate is the
+/// name up to its last `-`; the newest by modification time stays. Only
+/// direct children of `incremental/` are judged, never symlinks, never
+/// anything outside; a name without `-` or a non-directory is left
+/// alone. Returns freed bytes, best-effort: a missing `incremental/`
+/// or a failed removal frees what it can and never errors.
+#[must_use]
+pub fn trim_incremental_restos(profile: &Path) -> u64 {
+    let incremental = profile.join("incremental");
+    let Ok(entries) = std::fs::read_dir(&incremental) else {
+        return 0;
+    };
+    // (crate, name, modified, path) of every candidate dir.
+    let mut candidates: Vec<(String, String, std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some((crate_name, _hash)) = name.rsplit_once('-') else {
+            continue;
+        };
+        if crate_name.is_empty() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        candidates.push((crate_name.to_string(), name.to_string(), modified, path));
+    }
+    // Newest (mtime, then name for a deterministic tie-break) per crate.
+    let mut keep: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut newest: std::collections::BTreeMap<String, (std::time::SystemTime, String, PathBuf)> =
+        std::collections::BTreeMap::new();
+    for (crate_name, name, modified, path) in &candidates {
+        let slot = newest
+            .entry(crate_name.clone())
+            .or_insert_with(|| (*modified, name.clone(), path.clone()));
+        if (*modified, name) > (slot.0, &slot.1) {
+            *slot = (*modified, name.clone(), path.clone());
+        }
+    }
+    keep.extend(newest.values().map(|v| v.2.clone()));
+    let canon_incremental = canonical(&incremental).unwrap_or_else(|_| incremental.to_path_buf());
+    let mut freed = 0u64;
+    for (_crate_name, _name, _modified, path) in &candidates {
+        if keep.contains(path) {
+            continue;
+        }
+        // Never leave incremental/: the child must resolve inside it, so
+        // a swapped symlink cannot smuggle a target in.
+        let canon = canonical(path).unwrap_or_else(|_| path.clone());
+        if canon.parent() != Some(canon_incremental.as_path()) {
+            continue;
+        }
+        freed = freed.saturating_add({
+            let before = target_bytes(&canon);
+            let _ = std::fs::remove_dir_all(&canon);
+            let after = if canon.exists() {
+                target_bytes(&canon)
+            } else {
+                0
+            };
+            before.saturating_sub(after)
+        });
+    }
+    freed
+}
+
 /// Marks `path` executable (`0o755` on Unix; a no-op where the bit does
 /// not exist). Returns `Ok` on Windows so callers stay branch-free.
 pub fn make_executable(path: &Path) -> io::Result<()> {
@@ -1380,6 +1456,70 @@ mod pruebas {
         {
             assert!(target.join("enlace").is_symlink(), "links are never judged");
         }
+    }
+
+    #[test]
+    fn trim_incremental_keeps_the_newest_of_each_crate() {
+        let base = tempfile::tempdir().unwrap();
+        let profile = base.path().join("perfil");
+        let incremental = profile.join("incremental");
+        let viejo_mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let nuevo_mtime = viejo_mtime + std::time::Duration::from_secs(3600);
+        let mk = |name: &str, bytes: usize, mtime: std::time::SystemTime| {
+            let dir = incremental.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("blob"), vec![7u8; bytes]).unwrap();
+            fijar_mtime(&dir, mtime).unwrap();
+            dir
+        };
+        let viejo = mk("crateuno-hashviejo", 512, viejo_mtime);
+        let nuevo = mk("crateuno-hashnuevo", 256, nuevo_mtime);
+        let solo = mk("otrocrate-hashsolo", 128, viejo_mtime);
+        let sin_guion = mk("sin-guion-esto-no", 64, viejo_mtime);
+        // Name without '-' and a loose file are never judged.
+        let sin_dash = incremental.join("sindash");
+        std::fs::create_dir_all(&sin_dash).unwrap();
+        let suelto = incremental.join("archivo-suelto");
+        std::fs::write(&suelto, b"suelto").unwrap();
+        #[cfg(unix)]
+        let fuera = {
+            let dir = base.path().join("fuera");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("blob"), b"fuera").unwrap();
+            std::os::unix::fs::symlink(&dir, incremental.join("enlacecrate-hashnuevo")).unwrap();
+            dir
+        };
+        let freed = trim_incremental_restos(&profile);
+        assert_eq!(freed, 512, "only the stale crate dir frees its bytes");
+        assert!(!viejo.exists(), "the older dir of the crate goes");
+        assert!(nuevo.is_dir(), "the newest dir of the crate stays");
+        assert!(solo.is_dir(), "a crate with a single dir stays");
+        assert!(sin_guion.is_dir(), "only the newest of that crate too");
+        assert!(sin_dash.is_dir(), "a name without '-' is never touched");
+        assert!(suelto.is_file(), "a loose file is never touched");
+        #[cfg(unix)]
+        {
+            assert!(
+                incremental.join("enlacecrate-hashnuevo").is_symlink(),
+                "links are never judged"
+            );
+            assert!(
+                fuera.join("blob").is_file(),
+                "nothing outside incremental/ is touched"
+            );
+        }
+        // Tied mtimes: exactly one of the crate stays.
+        let empate_a = mk("empate-hashaaa", 64, viejo_mtime);
+        let empate_b = mk("empate-hashbbb", 64, viejo_mtime);
+        let _ = trim_incremental_restos(&profile);
+        assert!(
+            empate_a.is_dir() ^ empate_b.is_dir(),
+            "on a tie exactly one dir of the crate stays"
+        );
+        // Missing incremental/: 0 and no error.
+        let vacio = base.path().join("vacio");
+        std::fs::create_dir_all(&vacio).unwrap();
+        assert_eq!(trim_incremental_restos(&vacio), 0);
     }
 }
 

@@ -600,3 +600,65 @@ fn publish_recompila_un_binario_viejo_sin_build_head() {
         Some(git_en(skill, &["rev-parse", "HEAD"]))
     );
 }
+
+/// INSTALAR-SIN-RESTOS: two incremental dirs of one crate, aged apart
+/// with `fijar_mtime` (no sleeps). Returns (stale, newest).
+#[cfg(unix)]
+fn seed_incremental(skill: &Path) -> (PathBuf, PathBuf) {
+    let incremental = skill.join("target").join("skill").join("incremental");
+    let viejo_t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let nuevo_t = viejo_t + std::time::Duration::from_secs(3600);
+    let mk = |name: &str, cuando: std::time::SystemTime| {
+        let dir = incremental.join(name);
+        std::fs::create_dir_all(&dir).expect("incremental dir");
+        std::fs::write(dir.join("blob"), vec![9u8; 128]).expect("blob");
+        relay_core::fs::fijar_mtime(&dir, cuando).expect("fijar_mtime");
+        dir
+    };
+    (
+        mk("crateuno-hashviejo", viejo_t),
+        mk("crateuno-hashnuevo", nuevo_t),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_ok_deja_solo_el_incremental_mas_nuevo() {
+    let tmp = skill_dir();
+    let skill = tmp.path();
+    let (viejo, nuevo) = seed_incremental(skill);
+    let doble = skill.join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    firma::publish_in(skill, None, &cargo, std::time::Duration::from_secs(60)).expect("publish ok");
+    assert!(
+        !viejo.exists(),
+        "tras publicar, el incremental viejo se borra"
+    );
+    assert!(nuevo.is_dir(), "tras publicar, el incremental nuevo queda");
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_con_compilacion_fallida_no_borra_ningun_incremental() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = skill_dir();
+    let skill = tmp.path();
+    let (viejo, nuevo) = seed_incremental(skill);
+    let doble = skill.join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = doble.join("cargo");
+    std::fs::write(&cargo, "#!/bin/sh\nexit 1\n").expect("cargo que falla");
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let err = firma::publish_in(skill, None, &cargo, std::time::Duration::from_secs(60))
+        .expect_err("una compilacion fallida no publica");
+    assert!(!err.to_string().is_empty(), "el fallo se reporta");
+    assert!(
+        viejo.is_dir(),
+        "con la compilacion fallida no se borra el viejo"
+    );
+    assert!(
+        nuevo.is_dir(),
+        "con la compilacion fallida no se borra el nuevo"
+    );
+}

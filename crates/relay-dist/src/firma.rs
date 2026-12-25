@@ -461,6 +461,12 @@ fn publicar(
     let fuente = compile_in(skill, cargo, timeout)?;
     let binary = install(&fuente, skill)?;
     let signature = sign(&binary, identity)?;
+    // INSTALAR-SIN-RESTOS: only once compile, install and signing all
+    // succeeded (still under the build lock when there is a git dir),
+    // drop the stale incremental dirs of previous builds. Best-effort:
+    // `trim_incremental_restos` never errors, so a failed removal here
+    // can never fail the installation.
+    let _ = relay_core::fs::trim_incremental_restos(&skill.join("target").join(PERFIL));
     Ok(Published { binary, signature })
 }
 
