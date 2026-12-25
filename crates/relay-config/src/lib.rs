@@ -12,6 +12,7 @@
 //! binario instalado anterior (CONFIG-DESFASE-BINARIO).
 #![forbid(unsafe_code)]
 
+pub mod alarma;
 pub mod cache_arbol;
 pub mod local;
 pub mod pesado;

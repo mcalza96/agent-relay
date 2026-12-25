@@ -48,6 +48,7 @@ decisions. This skill is tool-agnostic: any coding agent.
 - `relay init` — create a management directory (native, idempotent): <gestion>
 - `relay setup` — guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--demo] [--json]
 - `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
+- `relay canal` — canal de alarma por comando (native): comando -- <programa> [args…] | probar | estado | quitar
 <!-- <<< generado desde la definición de comandos del CLI (SKILL-COMANDOS-GENERADOS) -->
 
 When each daily command runs, and what to do with its output, is «When to run what» below.
@@ -144,6 +145,7 @@ JSON file at the exact path its prompt gives it, and the motor records it.
 | Start of session, after a compaction, before a verdict | `relay focus anchor <PATH> --epic <EPIC.md>` | prints the project and epic anchors; `relay focus check <FILE>` flags what lets an objective drift |
 | I just edited `proyecto.toml` | `relay generar <app>` | regenerates the derived tree (including the command block above); commit it together with `proyecto.toml` |
 | Is the build cache declared and applied? | `relay config cache-arbol <app>` | names what is missing per tree; `relay config cache-arbol --aplicar <app> [tree]` adds it |
+| How do alarms reach my own command (e.g. a notifier)? | `relay canal comando -- <programa> [args…]` | writes `[alarma] canal = "comando"` in `~/.agent-relay/config.toml` (only that table; the rest stays byte for byte); `relay canal probar` sends the test text on stdin and exits non-zero if the command fails, is missing or overruns 20 s; `relay canal estado` shows the canal, last send and last error; `relay canal quitar` removes the table |
 | Is the owner's absence window open? Can an urgent PR merge? | `relay away status <inbox>` | the window state; merging is `relay away merge <inbox> --pr <N>`, only for a `<po>/*` branch with the window open and every check green |
 | Did the owner approve the mockup this ticket declares (`**Maqueta:** maquetas/<file>.html` in its header)? | `relay maqueta aprobar <gestion> maquetas/<file>.html` | owner only, from his own terminal (agent sessions are blocked, like `relay away on`); records the file's SHA-256 as an event. Only an existing, approved, unchanged mockup lets such a ticket launch — anything else refuses it naming this command — and the approved route travels in the dev's prompt |
 | Create a management directory | `relay init <gestion>` | creates it, idempotent |

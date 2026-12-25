@@ -15,6 +15,8 @@ mod avisos;
 mod away;
 #[path = "cmd/borde.rs"]
 mod borde;
+#[path = "cmd/canal.rs"]
+mod canal;
 #[path = "cmd/check_report.rs"]
 mod check_report;
 #[path = "cmd/compromiso.rs"]
@@ -193,6 +195,10 @@ const BUILD_HEAD: Option<&str> = option_env!("RELAY_BUILD_HEAD");
 /// Local plumbing exempt from the skill freshness gate: these stay local
 /// and offline-safe (commit hook, merge driver, editor plugins).
 const EXENTOS_PUERTA: &[&str] = &[
+    // CANAL-COMANDO: `canal` escribe la config de máquina; es la vía de
+    // configuración local, como `config`, y no debe depender de la
+    // frescura de la skill instalada.
+    "canal",
     "config",
     "gate",
     "generar",
@@ -490,6 +496,7 @@ fn main() {
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
         "maqueta" => tiempos::salir(maqueta::run(&remaining(&matches, subcommand))),
         "borde" => tiempos::salir(borde::run(&remaining(&matches, subcommand))),
+        "canal" => tiempos::salir(canal::run(&remaining(&matches, subcommand))),
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
         "presupuesto" => tiempos::salir(presupuesto::run(&remaining(&matches, subcommand))),
         "motor" => {

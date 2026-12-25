@@ -32,6 +32,7 @@
 - `relay init` — create a management directory (native, idempotent): <gestion>
 - `relay setup` — guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--demo] [--json]
 - `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
+- `relay canal` — canal de alarma por comando (native): comando -- <programa> [args…] | probar | estado | quitar
 
 ## Internos
 
