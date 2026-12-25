@@ -21,6 +21,7 @@ pub mod registro;
 pub mod retired;
 pub mod roles;
 pub mod rutas;
+pub mod telegram;
 pub mod topes;
 
 pub use proyecto::{
