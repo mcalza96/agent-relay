@@ -314,7 +314,7 @@ fn a_dev_that_died_without_reporting_is_reaped_once() {
     let m = muertos(d.path(), &fallida);
     assert_eq!(m.len(), 1);
     assert_eq!(m[0].aviso(), "[bloqueo] T2 dev s2 murió sin reportar: boom");
-    assert_eq!((m[0].id.as_str(), m[0].pm.as_str()), ("P2", "PM-a"));
+    assert_eq!((m[0].id.as_str(), m[0].ticket.as_str()), ("P2", "T2"));
     assert!(
         muertos(d.path(), &fallida).is_empty(),
         "a death is reported once"
@@ -343,6 +343,149 @@ fn a_delivered_discarded_or_reviewer_receipt_is_not_reaped() {
     assert_eq!(m.len(), 1);
     assert_eq!(m[0].sesion, "s4");
     assert_eq!(m[0].ticket, "T4");
+}
+
+/// Writes a minimal harness store whose `sesion` ended in a failed idle
+/// turn (the same shape the harness tests use), so the real tick's
+/// `ultimo_fallo` probe answers for it.
+fn tienda_con_fallo(base: &std::path::Path, sesion: &str) -> relay_harness::sesion::Opencode {
+    let path = base.join("opencode.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_v2 (id text primary key, parent_id text, title text, \
+         directory text, time_archived integer, time_busy integer, time_idle integer);\
+         create table session_message (session_id text, type text, data text, time_created integer);",
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_v2 (id, time_busy, time_idle) values (?1, 20, 20)",
+        rusqlite::params![sesion],
+    )
+    .unwrap();
+    db.execute(
+        "insert into session_message values (?1, 'idle', ?2, 20)",
+        rusqlite::params![sesion, r#"{"outcome":"failed","error":{"message":"boom"}}"#],
+    )
+    .unwrap();
+    relay_harness::sesion::Opencode::en(&path)
+}
+
+/// Runs the real tick's reap over one launch record and returns the
+/// dead-letter mailbox contents: the supervisor box declared in
+/// `proyecto.toml`, plus the boxes a stale `pm` would have named.
+fn reap_y_buzones(linea: serde_json::Value) -> (Vec<String>, Vec<String>, Vec<String>) {
+    use relay_engine::lanzador::uno::Tick;
+    use relay_engine_motor::lanzador::tick_real::TickReal;
+    use relay_git::arbol::GitCli;
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(".lanzar/log"), format!("{linea}\n")).unwrap();
+    let sesion = linea["session"].as_str().unwrap().to_string();
+    let git = GitCli;
+    let mut t = TickReal {
+        root: &root,
+        gestion: d.path().to_path_buf(),
+        project: None,
+        relay: None,
+        git: &git,
+        tienda: Some(tienda_con_fallo(d.path(), &sesion)),
+        candado: None,
+        candado_maquina: None,
+        candado_ms: 0,
+    };
+    Tick::reap(&mut t);
+    let textos = |buzon: &str| {
+        relay_notify::mailbox::Mailbox::new(&root, buzon)
+            .unwrap()
+            .messages()
+            .unwrap()
+            .into_iter()
+            .map(|m| m.text)
+            .collect::<Vec<_>>()
+    };
+    (textos("PO"), textos("None"), textos("PM-retirado"))
+}
+
+/// AVISO-DEV-MUERTO 1: a dead dev with no `pm` (and one whose record
+/// still carries a retired PM's) reaches the supervisor through the
+/// real send, never a mailbox named «None» or the retired PM.
+#[test]
+fn un_dev_muerto_sin_pm_o_con_pm_retirado_avisa_al_supervisor() {
+    for linea in [
+        json!({"id": "P1", "ticket": "T1", "session": "s1", "status": "lanzado"}),
+        json!({"id": "P1", "ticket": "T1", "pm": "PM-retirado", "session": "s1", "status": "lanzado"}),
+    ] {
+        let (supervisor, ninguno, retirado) = reap_y_buzones(linea);
+        assert_eq!(supervisor.len(), 1, "supervisor: {supervisor:?}");
+        assert!(
+            supervisor[0].contains("[bloqueo] T1 dev s1 murió sin reportar: boom"),
+            "{}",
+            supervisor[0]
+        );
+        assert!(ninguno.is_empty(), "buzón None: {ninguno:?}");
+        assert!(retirado.is_empty(), "PM retirado: {retirado:?}");
+    }
+}
+
+/// AVISO-DEV-MUERTO 2: without a ticket the notice names the order id;
+/// no absent datum is written as «None».
+#[test]
+fn sin_ticket_el_aviso_nombra_el_id_del_encargo() {
+    use relay_engine_entrega::lanzador::reap::muertos;
+    let d = tempfile::tempdir().unwrap();
+    let q = d.path().join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    std::fs::write(
+        q.join("log"),
+        format!(
+            "{}\n",
+            json!({"id": "P9", "session": "s9", "status": "lanzado"})
+        ),
+    )
+    .unwrap();
+    let m = muertos(d.path(), &|_: &str| Some("boom".to_string()));
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].ticket, "P9");
+    assert_eq!(m[0].aviso(), "[bloqueo] P9 dev s9 murió sin reportar: boom");
+    assert!(!m[0].aviso().contains("None"), "{}", m[0].aviso());
+}
+
+/// AVISO-DEV-MUERTO 3: a twin order of the same ticket closed
+/// integrated after this one launched silences the notice; a ticket
+/// closed before the launch and relaunched still notices.
+#[test]
+fn gemelo_cerrado_despues_del_lanzamiento_silencia_y_antes_no() {
+    use relay_engine_entrega::lanzador::reap::muertos;
+    let caso = |cierre_ts: &str| {
+        let d = tempfile::tempdir().unwrap();
+        let q = d.path().join(".lanzar");
+        std::fs::create_dir_all(&q).unwrap();
+        let lineas = [
+            json!({"id": "P2", "ticket": "T1", "session": "s2", "status": "lanzado", "ts": "2026-12-25T10:00:00Z"}),
+            json!({"id": "P1", "ticket": "T1", "session": "s1", "status": "closed", "ts": cierre_ts}),
+        ];
+        std::fs::write(
+            q.join("log"),
+            lineas.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        )
+        .unwrap();
+        let fallida = |s: &str| (s == "s2").then(|| "boom".to_string());
+        muertos(d.path(), &fallida)
+    };
+    assert!(
+        caso("2026-12-25T11:00:00Z").is_empty(),
+        "closed after the launch: no notice"
+    );
+    let m = caso("2026-12-25T09:00:00Z");
+    assert_eq!(m.len(), 1, "closed before the launch: relaunch notices");
+    assert_eq!(m[0].sesion, "s2");
 }
 
 #[test]
