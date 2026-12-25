@@ -124,6 +124,31 @@ fn an_added_assertion_or_an_unknown_head_never_asks_for_a_reason() {
     assert!(revisar(&GitCli, repo, "deadbeef", None, GLOBS).is_err());
 }
 
+// BORRAR-FUNCIONES-AL-DUENO (punto 2): `leer` agrega al mismo diff neto
+// las funciones borradas, sin otra llamada a git.
+#[test]
+fn leer_lista_las_funciones_borradas_del_diff_neto() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    let main = commit(
+        repo,
+        "src/a.py",
+        "def viejo():\n    pass\n\n\ndef queda():\n    pass\n",
+    );
+    git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    let head = commit(repo, "src/a.py", "def queda():\n    pass\n");
+    let lectura = relay_gate::borrados::leer(&GitCli, repo, &main, &head, GLOBS).unwrap();
+    assert_eq!(
+        lectura.funciones,
+        vec![relay_gate::candados::FuncionBorrada {
+            ruta: "src/a.py".to_string(),
+            nombre: "viejo".to_string(),
+        }],
+        "{lectura:?}"
+    );
+}
+
 // PREFIRMA-DIFF-NETO: a net diff git could not print is an error, never
 // "nothing deleted".
 #[test]

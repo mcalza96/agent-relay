@@ -281,6 +281,110 @@ fn cubre_candados_escanean_y_resumen() {
     );
 }
 
+fn diff_de_un_archivo(ruta: &str, cuerpo: &str) -> String {
+    format!("diff --git a/{ruta} b/{ruta}\n--- a/{ruta}\n+++ b/{ruta}\n{cuerpo}")
+}
+
+// BORRAR-FUNCIONES-AL-DUENO (punto 1): la regla pura por casos — borrada,
+// movida, renombrada en el bloque, dos quitadas con un nombre nuevo,
+// mismo nombre dos veces quitado y una agregado, en archivo de test, con
+// atributo de test y solo cambio de firma.
+#[test]
+fn funciones_borradas_casos_de_la_tabla() {
+    let pruebas: BTreeSet<String> = ["tests/test_x.py".to_string()].into();
+    let nombres = |diff: &str| {
+        candados::funciones_borradas_en_diff(diff, &pruebas)
+            .into_iter()
+            .map(|f| f.nombre)
+            .collect::<Vec<_>>()
+    };
+    let borrada = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,2 +1,1 @@\n-fn viejo() {}\n fn queda() {}\n",
+    );
+    assert_eq!(nombres(&borrada), ["viejo"], "{borrada}");
+    let movida = format!(
+        "{}{}",
+        diff_de_un_archivo(
+            "src/a.rs",
+            "@@ -1,2 +1,1 @@\n-fn viejo() {}\n fn queda() {}\n"
+        ),
+        diff_de_un_archivo(
+            "src/b.rs",
+            "@@ -1,1 +1,2 @@\n fn otro() {}\n+fn viejo() {}\n"
+        ),
+    );
+    assert!(nombres(&movida).is_empty(), "{movida}");
+    let renombrada = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,1 +1,1 @@\n-fn viejo() {}\n+fn nuevo() {}\n",
+    );
+    assert!(nombres(&renombrada).is_empty(), "{renombrada}");
+    let dos_y_una = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,2 +1,1 @@\n-fn uno() {}\n-fn dos() {}\n+fn tres() {}\n",
+    );
+    assert_eq!(nombres(&dos_y_una), ["dos"], "{dos_y_una}");
+    let doble_quitada = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,2 +1,1 @@\n-fn repetida() {}\n-fn repetida() {}\n+fn repetida() {}\n",
+    );
+    assert_eq!(nombres(&doble_quitada), ["repetida"], "{doble_quitada}");
+    let en_test = diff_de_un_archivo(
+        "tests/test_x.py",
+        "@@ -1,2 +1,1 @@\n-def test_viejo():\n def test_queda():\n",
+    );
+    assert!(nombres(&en_test).is_empty(), "{en_test}");
+    let con_atributo = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,3 +1,1 @@\n-#[test]\n-fn de_prueba() {}\n fn queda() {}\n",
+    );
+    assert!(nombres(&con_atributo).is_empty(), "{con_atributo}");
+    let solo_firma = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,1 +1,1 @@\n-fn cambia(a: i32) {}\n+fn cambia(a: &str) {}\n",
+    );
+    assert!(nombres(&solo_firma).is_empty(), "{solo_firma}");
+    let firma_y_renombre = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,2 +1,2 @@\n-fn cambia(a: i32) {}\n-fn viejo() {}\n\
+         +fn cambia(a: &str) {}\n+fn nuevo() {}\n",
+    );
+    assert!(nombres(&firma_y_renombre).is_empty(), "{firma_y_renombre}");
+}
+
+#[test]
+fn cada_forma_admitida_de_definicion_se_reconoce() {
+    let formas = [
+        ("fn Alfa() {}", "Alfa"),
+        ("pub fn Beta() {}", "Beta"),
+        ("pub(crate) async unsafe fn Gamma() {}", "Gamma"),
+        ("pub const fn Iota() {}", "Iota"),
+        ("def delta():", "delta"),
+        ("async def epsilon():", "epsilon"),
+        ("func Zeta() {", "Zeta"),
+        ("func (s Servidor) Metodo() {", "Metodo"),
+        ("function eta() {", "eta"),
+        ("export async function theta() {", "theta"),
+        ("export async function* Gen() {", "Gen"),
+    ];
+    for (linea, nombre) in formas {
+        let diff = diff_de_un_archivo("src/x.txt", &format!("@@ -1,1 +1,0 @@\n-{linea}\n"));
+        let borradas = candados::funciones_borradas_en_diff(&diff, &BTreeSet::new());
+        assert_eq!(borradas.len(), 1, "{linea}: {borradas:?}");
+        assert_eq!(borradas[0].nombre, nombre, "{linea}");
+        assert_eq!(borradas[0].ruta, "src/x.txt", "{linea}");
+    }
+    // Una expresión con la palabra dentro no es una definición.
+    for linea in ["let f = function() {};", "x = fnord(y)"] {
+        let diff = diff_de_un_archivo("src/x.txt", &format!("@@ -1,1 +1,0 @@\n-{linea}\n"));
+        assert!(
+            candados::funciones_borradas_en_diff(&diff, &BTreeSet::new()).is_empty(),
+            "{linea}"
+        );
+    }
+}
+
 // M-222 cubre `test_gate_ok_con_fallos.py`: exit 0 with JUnit failures
 // is still red, and the count rules it.
 #[test]

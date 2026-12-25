@@ -58,7 +58,11 @@ fn medir(
     head: &str,
 ) -> Result<Salida, String> {
     let globs = globs_de(project);
-    let Lectura { diff, hallados } = borrados::leer(git, project, main, head, &globs)?;
+    let Lectura {
+        diff,
+        hallados,
+        funciones: _,
+    } = borrados::leer(git, project, main, head, &globs)?;
     let (_, conflictos) = previa_fusion(git, project, base, head)?;
     let archivos = relay_rules::diff::parse_diff(&diff);
     let entrada = Entrada {
@@ -112,6 +116,18 @@ pub fn borrados_de_pr(
     base_recibo: &str,
     head: &str,
 ) -> Result<Vec<relay_gate::candados::Hallazgo>, String> {
+    lectura_de_pr(git, project, base_recibo, head).map(|l| l.hallados)
+}
+
+/// The whole net-work reading of `head` (diff, deleted assertions and
+/// deleted functions) in one git pass. `Err` is a git failure: the caller
+/// must not approve.
+pub fn lectura_de_pr(
+    git: &dyn Git,
+    project: &Path,
+    base_recibo: &str,
+    head: &str,
+) -> Result<Lectura, String> {
     let main = main_de(git, project, base_recibo)?;
-    borrados::leer(git, project, &main, head, &globs_de(project)).map(|l| l.hallados)
+    borrados::leer(git, project, &main, head, &globs_de(project))
 }

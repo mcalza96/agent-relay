@@ -1,5 +1,5 @@
 //! `relay dev_worktree aprobar <root> --pr N --sha SHA [--nota T]
-//! [--candados-ok MOTIVO] [--sin-preview] [--sin-revisores MOTIVO] [--completo]`:
+//! [--candados-ok MOTIVO] [--borrado-ok TEXTO] [--sin-preview] [--sin-revisores MOTIVO] [--completo]`:
 //! the signature is native. `--candados-ok` is the owner's: it needs a
 //! decision or typed authorization that cites it. `--sin-revisores` signs
 //! without waiting for the review lenses and records its motive.
@@ -13,7 +13,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub const USO: &str = "uso: relay dev_worktree aprobar <root> --pr N --sha SHA \
-    [--candados-ok \"<motivo>\"] [--sin-revisores \"<motivo>\"] [--sin-preview] [--nota \"<texto>\"]";
+    [--candados-ok \"<motivo>\"] [--borrado-ok \"<palabras del dueño>\"] \
+    [--sin-revisores \"<motivo>\"] [--sin-preview] [--nota \"<texto>\"]";
 
 fn falla(e: &str) -> i32 {
     eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
@@ -29,6 +30,7 @@ pub fn run(args: &[String]) -> i32 {
             "--sha",
             "--nota",
             "--candados-ok",
+            "--borrado-ok",
             "--sin-revisores",
         ],
     );
@@ -80,6 +82,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         .ok_or("--pr debe ser entero positivo")?;
     let sha = flag_validado(args, "--sha")?.ok_or("--sha es obligatorio")?;
     let candados = flag_validado(args, "--candados-ok")?;
+    let borrado = flag_validado(args, "--borrado-ok")?;
     let nota = flag_validado(args, "--nota")?;
     let sin_revisores = flag_validado(args, "--sin-revisores")?;
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
@@ -95,6 +98,11 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
             ticket: None,
         })?;
     }
+    let ventana_away = crate::away::ventana_hasta(
+        &root.to_string_lossy(),
+        relay_core::entorno::epoch_now() as i64,
+    )
+    .is_some();
     let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
     let identidad = crate::identidad::Identidad::de(&repo);
     let firmante = identidad.firmante(root);
@@ -105,6 +113,8 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         sha,
         nota,
         candados_ok: candados,
+        borrado_ok: borrado,
+        ventana_away,
         sin_preview: flag_present(args, "--sin-preview"),
         sin_revisores,
         buzon,
@@ -128,6 +138,7 @@ mod tests {
     fn la_ayuda_nombra_candados_ok_sin_revisores_sin_preview_y_nota() {
         for bandera in [
             "--candados-ok",
+            "--borrado-ok",
             "--sin-revisores",
             "--sin-preview",
             "--nota",

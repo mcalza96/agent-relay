@@ -237,6 +237,8 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
         sha: &sha,
         nota: None,
         candados_ok: None,
+        borrado_ok: None,
+        ventana_away: false,
         sin_preview: true,
         buzon: "claude",
         firmante: &firmante,

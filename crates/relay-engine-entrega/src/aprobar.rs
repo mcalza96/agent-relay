@@ -24,6 +24,14 @@ pub struct Aprobacion<'a> {
     pub sha: &'a str,
     pub nota: Option<&'a str>,
     pub candados_ok: Option<&'a str>,
+    /// `--borrado-ok "<palabras del dueño>"`: the owner's OK for the
+    /// functions this head deletes (`[firma] borrados_al_dueno` only).
+    pub borrado_ok: Option<&'a str>,
+    /// Whether the away window is open right now, as computed by
+    /// `relay-cli` (`away::ventana_hasta`) and passed in: with it open the
+    /// signing technical role covers deleted functions without
+    /// `--borrado-ok`.
+    pub ventana_away: bool,
     pub sin_preview: bool,
     /// `--sin-revisores "<motivo>"`: sign without waiting for the lenses.
     pub sin_revisores: Option<&'a str>,
@@ -86,9 +94,18 @@ pub(crate) fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String>
     Ok(ocupados)
 }
 
-/// The full retry command with `--candados-ok "<motivo>"`, keeping the
-/// other flags of this call so the signer repeats one decision, not two.
-fn comando_con_candados(a: &Aprobacion) -> String {
+/// The deleted functions a signature covers with `--borrado-ok` (or with
+/// the away window): the text to stamp and the functions it names.
+struct SelloBorrado {
+    texto: String,
+    funciones: Vec<relay_gate::candados::FuncionBorrada>,
+}
+
+/// The full retry command with the missing seals (`--candados-ok`,
+/// `--borrado-ok`) as placeholders and the ones already given as their
+/// text, keeping the other flags of this call so the signer repeats one
+/// decision, not two. Neither seal replaces the other.
+fn comando_con_candados(a: &Aprobacion, falta_candados: bool, falta_borrado: bool) -> String {
     fn entrecomillado(v: &str) -> String {
         format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
     }
@@ -107,7 +124,16 @@ fn comando_con_candados(a: &Aprobacion) -> String {
     if let Some(motivo) = a.sin_revisores.filter(|m| !m.is_empty()) {
         comando.push_str(&format!(" --sin-revisores {}", entrecomillado(motivo)));
     }
-    comando.push_str(" --candados-ok \"<motivo>\"");
+    if falta_candados {
+        comando.push_str(" --candados-ok \"<motivo>\"");
+    } else if let Some(motivo) = a.candados_ok.map(str::trim).filter(|m| !m.is_empty()) {
+        comando.push_str(&format!(" --candados-ok {}", entrecomillado(motivo)));
+    }
+    if falta_borrado {
+        comando.push_str(" --borrado-ok \"<palabras del dueño>\"");
+    } else if let Some(texto) = a.borrado_ok.map(str::trim).filter(|t| !t.is_empty()) {
+        comando.push_str(&format!(" --borrado-ok {}", entrecomillado(texto)));
+    }
     comando
 }
 
@@ -117,14 +143,77 @@ fn comando_con_candados(a: &Aprobacion) -> String {
 /// names every deleted assertion, its file and the full retry command;
 /// test-type violations fail with their own text (no motive covers them)
 /// and a git failure fails naming it. Nothing is signed on any of them.
-fn candados_antes_de_firmar(a: &Aprobacion, project: &Path) -> Result<(), String> {
+///
+/// With `[firma] borrados_al_dueno` the same single reading also judges
+/// the deleted functions: without `--borrado-ok` text (and without the
+/// away window) the signature is refused before anything is written,
+/// naming each function with its file and the full retry command; with
+/// either cover it returns what the signature must stamp. Neither seal
+/// replaces the other: when both are missing the refusal names both.
+fn candados_antes_de_firmar(
+    a: &Aprobacion,
+    project: &Path,
+) -> Result<Option<SelloBorrado>, String> {
+    let borrados_al_dueno = proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.firma)
+        .is_some_and(|f| f.borrados_al_dueno);
+    if borrados_al_dueno && a.borrado_ok.is_some_and(|t| t.trim().is_empty()) {
+        return Err("--borrado-ok necesita un texto no vacío (las palabras del dueño)".to_string());
+    }
     let explicito = a.candados_ok.map(str::trim).filter(|m| !m.is_empty());
     let vigente =
         relay_engine_base::firma_ops::candados_ok_vigente(a.root, a.pr, explicito, Some(a.sha))?;
     let globs = relay_engine::prefirma::globs_de(project);
-    match relay_gate::borrados::revisar(a.git, project, a.sha, vigente.as_deref(), &globs) {
-        Ok(relay_gate::borrados::Salida::Pasa(_)) => Ok(()),
-        Ok(relay_gate::borrados::Salida::Rechazo(texto, hallados)) => {
+    let (salida_lock, lectura) = match relay_gate::borrados::revisar_con_lectura(
+        a.git,
+        project,
+        a.sha,
+        vigente.as_deref(),
+        &globs,
+    ) {
+        Ok(par) => par,
+        Err(e) => {
+            return Err(format!(
+                "candados: fallo de git al revisar el head {}: {e}",
+                a.sha.get(..12).unwrap_or(a.sha)
+            ));
+        }
+    };
+    let funciones = if borrados_al_dueno {
+        lectura.funciones
+    } else {
+        Vec::new()
+    };
+    let borrado_explicito = a.borrado_ok.map(str::trim).filter(|t| !t.is_empty());
+    let borrado_cubierto = borrado_explicito.is_some() || a.ventana_away;
+    let falta_borrado = !funciones.is_empty() && !borrado_cubierto;
+    match salida_lock {
+        relay_gate::borrados::Salida::Pasa(_) => {
+            if falta_borrado {
+                let mut salida = String::from(
+                    "borrados al dueño: el PR borra funciones con \
+                     [firma] borrados_al_dueno activa; hace falta el \
+                     visto bueno del dueño",
+                );
+                salida.push_str("\nfunciones borradas:");
+                for funcion in &funciones {
+                    salida.push_str(&format!("\n- {}::{}", funcion.ruta, funcion.nombre));
+                }
+                salida.push_str(&format!(
+                    "\nRepite la firma con el comando completo: {}",
+                    comando_con_candados(a, false, true)
+                ));
+                return Err(salida);
+            }
+            Ok((!funciones.is_empty()).then(|| SelloBorrado {
+                texto: borrado_explicito
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "ventana away".to_string()),
+                funciones,
+            }))
+        }
+        relay_gate::borrados::Salida::Rechazo(texto, hallados) => {
             let mut salida = texto;
             if !hallados.is_empty() {
                 salida.push_str("\nasserts borrados:");
@@ -132,18 +221,30 @@ fn candados_antes_de_firmar(a: &Aprobacion, project: &Path) -> Result<(), String
                     salida.push_str(&format!("\n- {}: {}", hallazgo.ruta, hallazgo.linea));
                 }
             }
+            if !funciones.is_empty() {
+                salida.push_str("\nfunciones borradas:");
+                for funcion in &funciones {
+                    salida.push_str(&format!("\n- {}::{}", funcion.ruta, funcion.nombre));
+                }
+            }
             salida.push_str(&format!(
                 "\nRepite la firma con el comando completo: {}",
-                comando_con_candados(a)
+                comando_con_candados(a, true, falta_borrado)
             ));
             Err(salida)
         }
-        Ok(relay_gate::borrados::Salida::Tipos(texto)) => Err(texto),
-        Err(e) => Err(format!(
-            "candados: fallo de git al revisar el head {}: {e}",
-            a.sha.get(..12).unwrap_or(a.sha)
-        )),
+        relay_gate::borrados::Salida::Tipos(texto) => Err(texto),
     }
+}
+
+fn mapa_de_firma(a: &Aprobacion, firma: Option<&(String, String)>) -> Map<String, Value> {
+    let mut firma_map = Map::new();
+    if let Some((h, s)) = firma {
+        firma_map.insert("buzon".into(), json!(a.buzon));
+        firma_map.insert("harness".into(), json!(h));
+        firma_map.insert("sesion".into(), json!(s));
+    }
+    firma_map
 }
 
 fn sellar_candados(
@@ -151,12 +252,7 @@ fn sellar_candados(
     motivo: &str,
     firma: Option<&(String, String)>,
 ) -> Result<(), String> {
-    let mut firma_map = Map::new();
-    if let Some((h, s)) = firma {
-        firma_map.insert("buzon".into(), json!(a.buzon));
-        firma_map.insert("harness".into(), json!(h));
-        firma_map.insert("sesion".into(), json!(s));
-    }
+    let firma_map = mapa_de_firma(a, firma);
     relay_engine::sello_candados::sellar(
         a.root,
         a.pr,
@@ -165,6 +261,24 @@ fn sellar_candados(
         (!firma_map.is_empty()).then_some(&firma_map),
         None,
         "aprobar",
+    )
+}
+
+/// Stamps the `--borrado-ok` cover (owner's words or `ventana away`) with
+/// the deleted functions it covers on every receipt of the PR.
+fn sellar_borrado(
+    a: &Aprobacion,
+    sello: &SelloBorrado,
+    firma: Option<&(String, String)>,
+) -> Result<(), String> {
+    let firma_map = mapa_de_firma(a, firma);
+    relay_engine::sello_candados::sellar_borrado(
+        a.root,
+        a.pr,
+        a.sha,
+        &sello.texto,
+        &sello.funciones,
+        (!firma_map.is_empty()).then_some(&firma_map),
     )
 }
 
@@ -219,7 +333,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     // APROBAR-VE-CANDADOS: the lock judge answers before anything is
     // recorded -- no signature, stamp, preview-less row or drainer wake
     // when the head deletes assertions without a covering motive.
-    candados_antes_de_firmar(a, project)?;
+    let sello_borrado = candados_antes_de_firmar(a, project)?;
     if a.sin_preview {
         sin_preview_de_pr(a)?;
     }
@@ -252,6 +366,9 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     if let Some(motivo) = a.candados_ok.map(str::trim).filter(|m| !m.is_empty()) {
         sellar_candados(a, motivo, firma.as_ref())?;
     }
+    if let Some(sello) = &sello_borrado {
+        sellar_borrado(a, sello, firma.as_ref())?;
+    }
     let ahora_ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
@@ -267,6 +384,17 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     }
     if let Some(n) = a.nota.filter(|n| !n.is_empty()) {
         fila.insert("nota".into(), json!(n));
+    }
+    if let Some(sello) = &sello_borrado {
+        fila.insert("borrado_ok".into(), json!(sello.texto));
+        fila.insert(
+            "funciones_borradas".into(),
+            json!(sello
+                .funciones
+                .iter()
+                .map(|f| json!({"ruta": f.ruta, "nombre": f.nombre}))
+                .collect::<Vec<_>>()),
+        );
     }
     let head = relay_core::ids::Sha::nuevo(a.sha).map_err(|e| e.to_string())?;
     let actor = fila

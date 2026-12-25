@@ -1446,11 +1446,29 @@ fn tiene_asserts_borrados(entry: &Value, git: &dyn Git) -> Result<bool, String> 
         .map_err(|e| format!("deleted assertions not verified: {e}"))
 }
 
+/// The net-work reading of `entry`'s head (deleted assertions and deleted
+/// functions) in one git pass, or `None` when there is nothing to measure.
+/// `Err`: git could not answer, so the round stays undecided.
+fn lectura_borrados(
+    entry: &Value,
+    git: &dyn Git,
+) -> Result<Option<relay_gate::borrados::Lectura>, String> {
+    let head = texto(entry, "head");
+    let project = Path::new(texto(entry, "project"));
+    if texto(entry, "revisado").is_empty() || head.is_empty() || !project.is_dir() {
+        return Ok(None);
+    }
+    crate::prefirma::lectura_de_pr(git, project, texto(entry, "base"), head)
+        .map(Some)
+        .map_err(|e| format!("deleted assertions not verified: {e}"))
+}
+
 /// Why the verdict of `head` stays a shadow decision, if it does: `decide
 /// = off`, a head in a `[firma]` zone (an unknown diff counts as one), or
 /// an order no longer open for review at that head. Only an approval with no
-/// deleted assertions escapes the shadow: returns and escalations always stay
-/// in it. `Err`:
+/// deleted assertions escapes the shadow (and, with `[firma]
+/// borrados_al_dueno`, an approval whose head deletes functions): returns
+/// and escalations always stay in it. `Err`:
 /// the deleted assertions could not be read, so nothing is decided yet.
 fn sombra(
     root: &Path,
@@ -1499,6 +1517,37 @@ fn sombra(
         return Ok(Some(
             "shadow decision (decide = aprobar_fuera_de_zona: only approvals decide)".to_string(),
         ));
+    }
+    // BORRAR-FUNCIONES-AL-DUENO: with `[firma] borrados_al_dueno` a head
+    // that deletes functions never signs alone — away window or not (with
+    // the window open the technical role decides at `aprobar` instead).
+    let borrados_al_dueno = conf
+        .as_ref()
+        .and_then(|c| c.firma.as_ref())
+        .is_some_and(|f| f.borrados_al_dueno);
+    if borrados_al_dueno {
+        let lectura = lectura_borrados(entry, git)?;
+        if let Some(lectura) = lectura {
+            if !lectura.funciones.is_empty() {
+                let nombres = lectura
+                    .funciones
+                    .iter()
+                    .map(|f| format!("{}::{}", f.ruta, f.nombre))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Ok(Some(format!(
+                    "decisión sombra (decide = aprobar_fuera_de_zona: \
+                     funciones borradas al dueño: {nombres})"
+                )));
+            }
+            if !lectura.hallados.is_empty() {
+                return Ok(Some(
+                    "shadow decision (decide = aprobar_fuera_de_zona: deleted assertions)"
+                        .to_string(),
+                ));
+            }
+        }
+        return Ok(None);
     }
     if tiene_asserts_borrados(entry, git)? {
         return Ok(Some(
@@ -3387,6 +3436,11 @@ mod pruebas {
                                   decide = \"aprobar_fuera_de_zona\"\n\
                                   [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
+    const DECIDE_BORRADOS: &str =
+        "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+         decide = \"aprobar_fuera_de_zona\"\n\
+         [firma]\nzonas = [\"crates/relay-core/**\"]\nborrados_al_dueno = true\n";
+
     /// A git double whose diff of `head` against main touches `archivo`.
     fn git_con(head: &str, archivo: &str) -> relay_git::arbol::FalsoGit {
         relay_git::arbol::FalsoGit::default().con(
@@ -3638,6 +3692,65 @@ mod pruebas {
                 .contains("deleted assertions"),
             "{decididas:?}"
         );
+    }
+
+    // BORRAR-FUNCIONES-AL-DUENO (puntos 3 y 4): con la clave, una función
+    // borrada fuera de zona mantiene la aprobación en sombra y el motivo
+    // la nombra con su archivo.
+    #[test]
+    fn con_borrados_al_dueno_una_funcion_borrada_queda_en_sombra_y_se_nombra() {
+        let c = caso(Some(DECIDE_BORRADOS));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h).con(
+            &format!("diff --unified=3 {BASE} {h} --"),
+            Ok(BORRADO_FUNCION),
+        );
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
+            ],
+            &git,
+        );
+        assert!(
+            eventos(&c, "Approved").is_empty(),
+            "función borrada: sin aprobación automática"
+        );
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decides"], false);
+        let efecto = decididas[0]["efecto"].as_str().unwrap_or_default();
+        assert!(efecto.contains("viejo"), "{efecto}");
+        assert!(efecto.contains("src/a.rs"), "{efecto}");
+    }
+
+    // Punto 3: sin la clave (apagada por defecto) el mismo head se aprueba
+    // solo como hoy.
+    #[test]
+    fn sin_borrados_al_dueno_una_funcion_borrada_se_aprueba_como_hoy() {
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h).con(
+            &format!("diff --unified=3 {BASE} {h} --"),
+            Ok(BORRADO_FUNCION),
+        );
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
+            ],
+            &git,
+        );
+        let aprobadas = eventos(&c, "Approved");
+        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
+        assert_eq!(estado_p1(&c), "Approved");
     }
 
     // PREFIRMA-DIFF-NETO: a git failure while closing the round approves
@@ -4111,6 +4224,14 @@ mod pruebas {
 @@ -1,2 +1,1 @@\n\
  def test_x():\n\
 -    assert uno\n";
+
+    /// A diff removing one function definition from a non-test file.
+    const BORRADO_FUNCION: &str = "diff --git a/src/a.rs b/src/a.rs\n\
+--- a/src/a.rs\n\
++++ b/src/a.rs\n\
+@@ -1,2 +1,1 @@\n\
+-fn viejo() {}\n\
+ fn queda() {}\n";
 
     /// `git_con` plus the reads of the deleted-assertions scan and of the
     /// gate's own lock rule over the same head.

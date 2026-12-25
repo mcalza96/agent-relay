@@ -134,6 +134,8 @@ fn firmar_con(c: &Caso, nota: &str) -> Result<Value, String> {
         sha: SHA,
         nota: Some(nota),
         candados_ok: None,
+        borrado_ok: None,
+        ventana_away: false,
         sin_preview: false,
         buzon: "claude",
         firmante: &f,

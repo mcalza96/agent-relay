@@ -233,6 +233,10 @@
       "additionalProperties": false,
       "description": "`[firma]`: protected zones. Inside them the PO signs ([`politica`]);\noutside, the automatic reviewers decide and no signature is required.\n\nA missing or empty `zonas` fails closed (everything is a zone).",
       "properties": {
+        "borrados_al_dueno": {
+          "description": "When true, a PR that deletes functions needs the owner's OK:\nreviewers never sign it alone and `aprobar` asks for\n`--borrado-ok`. Absent (the default): nothing changes.",
+          "type": "boolean"
+        },
         "zonas": {
           "description": "Glob patterns (same matching as `ui`), relative to the repo root.",
           "items": {
