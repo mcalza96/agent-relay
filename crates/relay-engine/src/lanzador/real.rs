@@ -559,12 +559,25 @@ impl<G: Git> Mundo for Real<'_, G> {
             relay_engine_base::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
                 .as_deref()
                 == Some(relay_engine_base::proyeccion::status::SOLO_LECTURA);
-        // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
-        // el ticket (orient por objetivo citado, fail-open con motivo).
-        let (area, medicion_area) = relay_engine_base::lanzador::mapa::generar_area(
-            texto(entry, "_prompt_text"),
-            texto(entry, "directory"),
-        );
+        // MAPA-AREA-EN-ENCARGO + MAPA-LEE-EL-TICKET: el encargo trae el
+        // mapa del área que cita el ticket (orient por objetivo citado,
+        // fail-open con motivo), calculado sobre el contenido del
+        // ticket leído por su único lector; sin ticket legible, sobre
+        // el encargo, como hasta hoy.
+        let texto_ticket = {
+            let gestion = texto(entry, "gestion");
+            if ticket.is_empty() || gestion.is_empty() {
+                None
+            } else {
+                crate::delivery_check::texto_del_ticket(Path::new(gestion), ticket)
+                    .filter(|t| !t.trim().is_empty())
+            }
+        };
+        let fuente_area = texto_ticket
+            .as_deref()
+            .unwrap_or_else(|| texto(entry, "_prompt_text"));
+        let (area, medicion_area) =
+            relay_engine_base::lanzador::mapa::generar_area(fuente_area, texto(entry, "directory"));
         relay_engine_base::lanzador::mapa::registrar_area(self.root, &medicion_area);
         // LANZAR-TRAE-DEVOLUCION: todo lanzamiento del ticket trae las
         // devoluciones vigentes (también sin `--retry`): la devolución

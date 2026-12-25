@@ -1055,14 +1055,173 @@ const AREA_MAX_OBJETIVOS: usize = 8;
 /// La guía de una línea que abre la sección: el mapa no es alcance.
 const AREA_GUIA: &str = "El mapa es guía, no alcance: puedes tocar fuera de él.";
 
+/// Una cita sin su `:línea` final (y sin el punto de cierre de la frase):
+/// `crates/m/a.rs:123` cita la ruta `crates/m/a.rs`. Un `::` nunca es
+/// separador de línea: `mod::simbolo` y `a::123` quedan intactos.
+fn sin_linea(citado: &str) -> String {
+    let mut s = citado.trim().trim_end_matches('.').to_string();
+    while let Some(sin_punto) = s.strip_prefix("./") {
+        s = sin_punto.to_string();
+    }
+    while let Some(i) = s.rfind(':') {
+        if i == 0 || s[..i].ends_with(':') {
+            break;
+        }
+        let sufijo = &s[i + 1..];
+        if sufijo.is_empty() || !sufijo.chars().all(|c| c.is_ascii_digit()) {
+            break;
+        }
+        s.truncate(i);
+    }
+    s.trim_end_matches('.').to_string()
+}
+
+/// Lo que no puede ser ruta ni símbolo (MAPA-LEE-EL-TICKET): números,
+/// opciones con `-`, `/` sola, puntuación y fechas no tienen letra ni
+/// `_` que orient pueda resolver.
+fn es_cita(citado: &str) -> bool {
+    let es_ruta_o_simbolo =
+        |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | ':' | '-' | '+' | '@');
+    if citado.is_empty()
+        || citado.len() > 160
+        || citado.contains(char::is_whitespace)
+        || citado.starts_with('-')
+        || !citado.chars().all(es_ruta_o_simbolo)
+        || !citado.chars().any(|c| c.is_alphabetic() || c == '_')
+    {
+        return false;
+    }
+    // `a::`, `::b` y `a::::b` no nombran nada.
+    citado.split("::").all(|parte| !parte.is_empty())
+}
+
+/// Orden de elección (MAPA-LEE-EL-TICKET): rutas primero, después
+/// `a::b`, al final los nombres con `_` o mayúscula interior y las
+/// palabras simples. El orden estable conserva la aparición dentro
+/// de cada clase.
+fn prioridad(citado: &str) -> u8 {
+    if citado.contains("::") {
+        return 1;
+    }
+    if citado.contains('/') || citado.contains('.') {
+        return 0;
+    }
+    let mut resto = citado.chars();
+    let _ = resto.next();
+    if citado.contains('_') || resto.any(|c| c.is_uppercase()) {
+        2
+    } else {
+        3
+    }
+}
+
+/// Archivos del worktree (rutas relativas con `/`), sin bajar a
+/// directorios ocultos, `target` ni `node_modules`: completar una cita
+/// por su final no debe pagar el árbol de build. `None` sin un
+/// directorio que listar, caso en el que la cita se pasa tal cual.
+fn archivos_del_worktree(dir: &str) -> Option<Vec<String>> {
+    if dir.is_empty() {
+        return None;
+    }
+    let raiz = Path::new(dir);
+    if !raiz.is_dir() {
+        return None;
+    }
+    let mut hallados = Vec::new();
+    let mut pila = vec![raiz.to_path_buf()];
+    while let Some(actual) = pila.pop() {
+        let Ok(entradas) = std::fs::read_dir(&actual) else {
+            continue;
+        };
+        for entrada in entradas.flatten() {
+            let ruta = entrada.path();
+            let nombre = entrada.file_name().to_string_lossy().into_owned();
+            if ruta.is_dir() {
+                if nombre.starts_with('.') || nombre == "target" || nombre == "node_modules" {
+                    continue;
+                }
+                pila.push(ruta);
+            } else if ruta.is_file() {
+                if let Ok(rel) = ruta.strip_prefix(raiz) {
+                    hallados.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        if hallados.len() > 50_000 {
+            break;
+        }
+    }
+    Some(hallados)
+}
+
+/// Completa una ruta con los archivos del worktree si su final es
+/// único; si es ambigua o no existe, `None` (la cita no gasta cupo).
+/// Sin listado (sin worktree al que mirar) la ruta pasa tal cual,
+/// como hasta MAPA-LEE-EL-TICKET.
+fn resolver_ruta(ruta: &str, archivos: Option<&[String]>, dir: &str) -> Option<String> {
+    let limpia = ruta.strip_prefix("./").unwrap_or(ruta);
+    let Some(lista) = archivos else {
+        return Some(limpia.to_string());
+    };
+    if limpia.starts_with('/') && Path::new(limpia).is_file() {
+        return Some(limpia.to_string());
+    }
+    let buscada = limpia.trim_start_matches('/');
+    if lista.iter().any(|rel| rel == buscada) {
+        return Some(buscada.to_string());
+    }
+    if !dir.is_empty() && Path::new(dir).join(buscada).is_file() {
+        return Some(buscada.to_string());
+    }
+    let hallados: Vec<&String> = lista
+        .iter()
+        .filter(|rel| {
+            if buscada.contains('/') {
+                rel.ends_with(&format!("/{buscada}"))
+            } else {
+                rel.rsplit('/').next() == Some(buscada)
+            }
+        })
+        .collect();
+    match hallados.as_slice() {
+        [unico] => Some((*unico).clone()),
+        _ => None,
+    }
+}
+
+/// La cita ya completada contra el worktree, o `None` si su ruta no
+/// existe o es ambigua. `archivo.rs::simbolo` completa el archivo;
+/// un símbolo suelto o un `modulo::simbolo` pasan tal cual y es el
+/// programa quien dice si resuelve.
+fn resolver_cita(citado: &str, archivos: Option<&[String]>, dir: &str) -> Option<String> {
+    if let Some((archivo, simbolo)) = citado.split_once("::") {
+        let (archivo, simbolo) = (sin_linea(archivo), sin_linea(simbolo));
+        if archivo.is_empty() || simbolo.is_empty() {
+            return None;
+        }
+        if archivo.contains('/') || archivo.contains('.') {
+            let completa = resolver_ruta(&archivo, archivos, dir)?;
+            return Some(format!("{completa}::{simbolo}"));
+        }
+        return Some(format!("{archivo}::{simbolo}"));
+    }
+    if citado.contains('/') || citado.contains('.') {
+        resolver_ruta(citado, archivos, dir)
+    } else {
+        Some(citado.to_string())
+    }
+}
+
 /// Objetivos citados del ticket: tramos entre backticks sin espacios
 /// (rutas como `crates/m/a.rs`, módulos y símbolos como `mod::simbolo`
-/// o `registrar`), en orden de aparición y sin duplicados. Una frase
-/// citada con espacios no es un objetivo y queda fuera.
+/// o `registrar`), sin duplicados y sin lo que no puede ser ruta ni
+/// símbolo (números, opciones, `/`, puntuación), ordenados para
+/// elegir (rutas, `a::b`, nombres con `_` o mayúscula interior,
+/// palabras simples) y sin `:línea`. Sin tope aquí: el máximo cuenta
+/// solo las citas que resuelven contra el worktree y el programa
+/// (MAPA-LEE-EL-TICKET), así que es `generar_area_con` quien corta.
 #[must_use]
 pub fn objetivos_del_ticket(ticket: &str) -> Vec<String> {
-    let es_ruta_o_simbolo =
-        |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | ':' | '-' | '+' | '@');
     let mut vistos = std::collections::BTreeSet::new();
     let mut objetivos = Vec::new();
     let mut resto = ticket;
@@ -1071,20 +1230,15 @@ pub fn objetivos_del_ticket(ticket: &str) -> Vec<String> {
         let Some(fin) = tras.find('`') else { break };
         let citado = tras[..fin].trim();
         resto = &tras[fin + 1..];
-        if citado.is_empty()
-            || citado.len() > 160
-            || citado.contains(char::is_whitespace)
-            || !citado.chars().all(es_ruta_o_simbolo)
-        {
+        let citado = sin_linea(citado);
+        if !es_cita(&citado) {
             continue;
         }
-        if vistos.insert(citado.to_string()) {
-            objetivos.push(citado.to_string());
-            if objetivos.len() >= AREA_MAX_OBJETIVOS {
-                break;
-            }
+        if vistos.insert(citado.clone()) {
+            objetivos.push(citado);
         }
     }
+    objetivos.sort_by_key(|c| prioridad(c));
     objetivos
 }
 
@@ -1116,8 +1270,17 @@ pub fn crea_codigo(ticket: &str) -> bool {
 pub struct MedicionArea {
     /// Program the attempt names (`mcview`, salvo inyección de tests).
     pub proveedor: String,
-    /// Cited objectives the attempt ran over.
+    /// Cited objectives that resolved (against the worktree and the
+    /// program); the same number as `resueltas`, kept for readers that
+    /// predated MAPA-LEE-EL-TICKET.
     pub objetivos: usize,
+    /// Cited objectives that resolved.
+    pub resueltas: usize,
+    /// Resolved objectives actually visible in the kept section.
+    pub vistas: usize,
+    /// Cited objectives that did not resolve or whose run failed, in
+    /// the order they were considered.
+    pub fallidas: Vec<String>,
     /// Map chars kept in the prompt (zero when no section at all).
     pub chars: usize,
     /// Why the map was omitted (`None` when everything asked for
@@ -1127,13 +1290,127 @@ pub struct MedicionArea {
     pub ms: u128,
 }
 
-/// Argv de un `orient`: `twins` solo cuando el ticket crea código nuevo.
+/// Argv de un `orient`: con `--json` (MAPA-LEE-EL-TICKET: el resumen
+/// corto sale de la salida estructurada del mismo programa) y
+/// `twins` solo cuando el ticket crea código nuevo.
 fn argv_orient(objetivo: &str, twins: bool) -> Vec<String> {
-    let mut args = vec!["--orient".to_string(), objetivo.to_string()];
+    let mut args = vec![
+        "--json".to_string(),
+        "--orient".to_string(),
+        objetivo.to_string(),
+    ];
     if !twins {
         args.push("--no-twins".to_string());
     }
     args
+}
+
+fn recortar_texto(texto: &str, tope: usize) -> String {
+    let una: String = texto.split_whitespace().collect::<Vec<_>>().join(" ");
+    una.chars().take(tope).collect()
+}
+
+/// Nombres de una lista `--json` de `orient`: textos sueltos o los
+/// objetos con clave `file`, en orden.
+fn nombres_json(valor: &serde_json::Value, clave: &str) -> Vec<String> {
+    valor
+        .get(clave)
+        .and_then(serde_json::Value::as_array)
+        .map(|lista| {
+            lista
+                .iter()
+                .filter_map(|item| {
+                    item.as_str().map(str::to_string).or_else(|| {
+                        item.get("file")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// El resumen corto de una cita con la salida `--json` del programa:
+/// dónde está (`symbol_targets` o el primer archivo), quién lo usa
+/// (`incoming`) y de qué depende (`outgoing`), en tres líneas. `None`
+/// cuando la salida dice que no resolvió (clave `error` o sin ningún
+/// dato): esa cita no gasta cupo. Una salida que no es el JSON
+/// esperado (un doble de tests) se resume con sus propias líneas y
+/// el reparto de líneas de [`generar_area_con`] la acota.
+fn resumen_de_salida(salida: &str) -> Option<Vec<String>> {
+    let cuerpo: Vec<String> = salida
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    if cuerpo.is_empty() {
+        return None;
+    }
+    let Ok(valor) = serde_json::from_str::<serde_json::Value>(salida) else {
+        return Some(cuerpo);
+    };
+    let Some(objeto) = valor.as_object() else {
+        return Some(cuerpo);
+    };
+    if objeto.contains_key("error") {
+        return None;
+    }
+    let donde = valor
+        .get("symbol_targets")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|lista| lista.first())
+        .and_then(|primero| {
+            let archivo = primero.get("file")?.as_str()?;
+            match primero.get("line").and_then(serde_json::Value::as_u64) {
+                Some(linea) => Some(format!("{archivo}:{linea}")),
+                None => Some(archivo.to_string()),
+            }
+        })
+        .or_else(|| nombres_json(&valor, "files").into_iter().next())
+        .unwrap_or_default();
+    let entrantes = nombres_json(&valor, "incoming");
+    let salientes = nombres_json(&valor, "outgoing");
+    if donde.is_empty() && entrantes.is_empty() && salientes.is_empty() {
+        return None;
+    }
+    let total = |clave: &str, lista: &[String]| -> usize {
+        valor
+            .get(clave)
+            .and_then(serde_json::Value::as_u64)
+            .map(|n| n as usize)
+            .unwrap_or_else(|| lista.len())
+    };
+    let lista = |prefijo: &str, nombres: &[String], total_segun: usize, vacio: &str| -> String {
+        if nombres.is_empty() {
+            return vacio.to_string();
+        }
+        let mostrados: Vec<&str> = nombres.iter().take(3).map(String::as_str).collect();
+        let resto = total_segun.saturating_sub(mostrados.len());
+        let cola = if resto > 0 {
+            format!(" (+{resto} más)")
+        } else {
+            String::new()
+        };
+        let texto_mostrado = mostrados.join(", ");
+        recortar_texto(&format!("{prefijo}{texto_mostrado}{cola}"), 160)
+    };
+    Some(vec![
+        recortar_texto(&donde, 160),
+        lista(
+            "lo usa: ",
+            &entrantes,
+            total("incoming_total", &entrantes),
+            "sin usuarios firmes",
+        ),
+        lista(
+            "depende de: ",
+            &salientes,
+            total("outgoing_total", &salientes),
+            "sin dependencias firmes",
+        ),
+    ])
 }
 
 /// Corta las líneas al tope con aviso en la última: la cabeza más
@@ -1168,21 +1445,48 @@ pub fn generar_area_con(
     tope_lineas: usize,
 ) -> (Option<String>, MedicionArea) {
     let inicio = Instant::now();
-    let fin = |objetivos: usize, chars: usize, motivo: Option<&'static str>| MedicionArea {
-        proveedor: programa.to_string(),
-        objetivos,
-        chars,
-        motivo,
-        ms: inicio.elapsed().as_millis(),
+    let fin = |resueltas: usize,
+               vistas: usize,
+               fallidas: Vec<String>,
+               chars: usize,
+               motivo: Option<&'static str>|
+     -> MedicionArea {
+        MedicionArea {
+            proveedor: programa.to_string(),
+            objetivos: resueltas,
+            resueltas,
+            vistas,
+            fallidas,
+            chars,
+            motivo,
+            ms: inicio.elapsed().as_millis(),
+        }
     };
     let objetivos = objetivos_del_ticket(ticket);
     if objetivos.is_empty() {
-        return (None, fin(0, 0, Some("sin-objetivos")));
+        return (None, fin(0, 0, Vec::new(), 0, Some("sin-objetivos")));
     }
     let twins = crea_codigo(ticket);
-    let mut bloques: Vec<(String, String)> = Vec::new();
+    let archivos = archivos_del_worktree(dir);
+    let mut bloques: Vec<(String, Vec<String>)> = Vec::new();
+    let mut completadas_vistas = std::collections::BTreeSet::new();
+    let mut fallidas: Vec<String> = Vec::new();
     let mut motivo: Option<&'static str> = None;
-    for objetivo in &objetivos {
+    for citado in &objetivos {
+        if bloques.len() >= AREA_MAX_OBJETIVOS {
+            break;
+        }
+        let Some(objetivo) = resolver_cita(citado, archivos.as_deref(), dir) else {
+            fallidas.push(citado.clone());
+            if motivo.is_none() {
+                motivo = Some("fallo");
+            }
+            continue;
+        };
+        // Dos citas que completan a la misma ruta son una sola.
+        if !completadas_vistas.insert(objetivo.clone()) {
+            continue;
+        }
         let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
             if motivo.is_none() {
                 motivo = Some("timeout");
@@ -1196,43 +1500,84 @@ pub fn generar_area_con(
             break;
         }
         let espera = restante.min(Duration::from_secs(AREA_TOPE_S));
-        match correr(programa, &argv_orient(objetivo, twins), dir, espera) {
-            Ok(salida) => {
-                let cuerpo: Vec<&str> = salida
-                    .lines()
-                    .map(str::trim_end)
-                    .filter(|l| !l.trim().is_empty())
-                    .collect();
-                if cuerpo.is_empty() {
+        match correr(programa, &argv_orient(&objetivo, twins), dir, espera) {
+            Ok(salida) => match resumen_de_salida(&salida) {
+                Some(cuerpo) => bloques.push((objetivo, cuerpo)),
+                None => {
+                    fallidas.push(citado.clone());
                     if motivo.is_none() {
-                        motivo = Some("vacio");
+                        motivo = Some("fallo");
                     }
-                    continue;
                 }
-                bloques.push((objetivo.clone(), cuerpo.join("\n")));
-            }
+            },
             Err(m) => {
+                fallidas.push(citado.clone());
                 if motivo.is_none() {
                     motivo = Some(m);
                 }
             }
         }
     }
+    let resueltas = bloques.len();
     if bloques.is_empty() {
         let causa = motivo.unwrap_or("vacio");
         let linea = format!("Mapa del área omitido: motivo={causa}.");
         let chars = linea.chars().count();
-        return (Some(linea), fin(objetivos.len(), chars, Some(causa)));
+        return (Some(linea), fin(0, 0, fallidas, chars, Some(causa)));
     }
+    // Las líneas se reparten entre las citas que resolvieron: cada
+    // bloque recibe su cupo (encabezado incluido) y el aviso de
+    // truncado entra en la última si alguna salida no cupo.
+    let tope = tope_lineas.max(2);
+    let disponibles = tope.saturating_sub(1);
+    let base = disponibles / resueltas;
+    let extra_linea = disponibles % resueltas;
+    let total_original: usize = 1 + bloques
+        .iter()
+        .map(|(_, cuerpo)| 1 + cuerpo.len())
+        .sum::<usize>();
     let mut lineas = vec![AREA_GUIA.to_string()];
-    for (objetivo, cuerpo) in &bloques {
+    let mut vistas = 0usize;
+    let mut truncado = false;
+    for (i, (objetivo, cuerpo)) in bloques.iter().enumerate() {
+        let cupo = base + usize::from(i < extra_linea);
+        if cupo == 0 {
+            truncado = true;
+            continue;
+        }
         lineas.push(format!("### `{objetivo}`"));
-        lineas.extend(cuerpo.lines().map(str::to_string));
+        vistas += 1;
+        let cupo_cuerpo = cupo - 1;
+        if cuerpo.len() > cupo_cuerpo {
+            truncado = true;
+        }
+        lineas.extend(cuerpo.iter().take(cupo_cuerpo).cloned());
     }
-    let lineas = recortar_lineas(lineas, tope_lineas.max(2));
+    if truncado {
+        let aviso = format!(
+            "[mapa del área truncado: {} de {total_original} líneas]",
+            lineas.len().min(tope.saturating_sub(1))
+        );
+        if lineas.len() < tope {
+            lineas.push(aviso);
+        } else {
+            if lineas.pop().is_some_and(|ultima| ultima.starts_with("###")) {
+                vistas = vistas.saturating_sub(1);
+            }
+            lineas.push(aviso);
+        }
+    }
+    let lineas = if lineas.len() > tope {
+        recortar_lineas(lineas, tope)
+    } else {
+        lineas
+    };
     let seccion = lineas.join("\n");
     let chars = seccion.chars().count();
-    (Some(seccion), fin(objetivos.len(), chars, motivo))
+    (
+        Some(seccion),
+        fin(resueltas, vistas, fallidas, chars, motivo),
+    )
 }
 
 /// La sección `## Mapa del área` con el programa y los topes del ticket.
@@ -1253,17 +1598,29 @@ pub fn generar_area(ticket: &str, dir: &str) -> (Option<String>, MedicionArea) {
 /// characters.
 pub fn registrar_area(root: &Path, medicion: &MedicionArea) {
     let proveedor = nombre_proveedor(&medicion.proveedor);
+    let fallida_lista = if medicion.fallidas.is_empty() {
+        "-".to_string()
+    } else {
+        medicion.fallidas.join(",")
+    };
+    let fallida_lista: String = fallida_lista.chars().take(240).collect();
+    let detalle = format!(
+        "resueltas={} vistas={} fallidas={} fallida={fallida_lista}",
+        medicion.resueltas,
+        medicion.vistas,
+        medicion.fallidas.len()
+    );
     let linea = match (medicion.motivo, medicion.chars > 0) {
         (None, _) => format!(
-            "mapa-area proveedor={proveedor} objetivos={} chars={} ms={}",
+            "mapa-area proveedor={proveedor} objetivos={} {detalle} chars={} ms={}",
             medicion.objetivos, medicion.chars, medicion.ms
         ),
         (Some(motivo), true) => format!(
-            "mapa-area proveedor={proveedor} objetivos={} chars={} motivo={motivo} ms={}",
+            "mapa-area proveedor={proveedor} objetivos={} {detalle} chars={} motivo={motivo} ms={}",
             medicion.objetivos, medicion.chars, medicion.ms
         ),
         (Some(motivo), false) => format!(
-            "mapa-area omitido proveedor={proveedor} objetivos={} motivo={motivo} ms={}",
+            "mapa-area omitido proveedor={proveedor} objetivos={} {detalle} motivo={motivo} ms={}",
             medicion.objetivos, medicion.ms
         ),
     };
