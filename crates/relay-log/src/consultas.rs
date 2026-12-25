@@ -383,13 +383,24 @@ pub fn ultimo_evento(
 /// stamps must not stand in for the attempt in course
 /// (DEV-CAIDO-EN-CORRECCION).
 pub fn ultimo_inicio_intento(base: &Connection, pedido: &str) -> Option<String> {
+    ultimo_inicio_intento_tipo(base, pedido).map(|(ts, _tipo)| ts)
+}
+
+/// Like [`ultimo_inicio_intento`], but also returns the type of that
+/// newest attempt-start event: `Lanzado`/`Reintentado` mean the attempt
+/// in course has not opened a session yet (no `Arrancado`), so a cut
+/// mark left by an earlier attempt's session cannot be judged against
+/// it (CORTE-DE-OTRO-INTENTO).
+pub fn ultimo_inicio_intento_tipo(base: &Connection, pedido: &str) -> Option<(String, String)> {
     let mut consulta = base
         .prepare(
-            "SELECT ts FROM eventos WHERE pedido = ?1 \
+            "SELECT ts, tipo FROM eventos WHERE pedido = ?1 \
              AND tipo IN ('Lanzado', 'Reintentado', 'Arrancado') ORDER BY id DESC LIMIT 1",
         )
         .ok()?;
-    consulta.query_row([pedido], |fila| fila.get(0)).ok()
+    consulta
+        .query_row([pedido], |fila| Ok((fila.get(0)?, fila.get(1)?)))
+        .ok()
 }
 
 /// Close stamp (`ts`) of the order: the newest `Cerrado` event, when the
