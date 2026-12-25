@@ -26,7 +26,10 @@ fn uso() -> i32 {
     2
 }
 
-/// Head of `texto` trimmed to `tope` BYTES; tail names missing lines.
+/// Head of `texto` trimmed to `tope` CHARACTERS (the anchor cap's
+/// unit); tail names missing lines, except that the tail never costs
+/// the first kept line: with header + first line already kept, they
+/// go out without the tail rather than lose that line.
 #[must_use]
 pub fn recorta(texto: &str, tope: usize) -> String {
     let lineas: Vec<&str> = texto.lines().collect();
@@ -34,7 +37,7 @@ pub fn recorta(texto: &str, tope: usize) -> String {
     for linea in &lineas {
         let mut propuesta = visibles.clone();
         propuesta.push(linea);
-        if propuesta.join("\n").len() > tope {
+        if caracteres(&propuesta.join("\n")) > tope {
             break;
         }
         visibles = propuesta;
@@ -52,8 +55,11 @@ pub fn recorta(texto: &str, tope: usize) -> String {
         let cola = COLA.replace("{n}", &faltan.to_string());
         let mut propuesta = visibles.clone();
         propuesta.push(&cola);
-        if propuesta.join("\n").len() <= tope {
+        if caracteres(&propuesta.join("\n")) <= tope {
             return propuesta.join("\n");
+        }
+        if visibles.len() == 2 {
+            return visibles.join("\n");
         }
         visibles.pop();
     }
@@ -108,7 +114,7 @@ fn costo_pie(base: usize, pie: &str) -> usize {
 
 /// A format notice (`[focus] … is ignored` or `[ancla] …`): not focus, so
 /// it goes after everything else and only when it fits.
-fn es_aviso_formato(linea: &str) -> bool {
+pub(crate) fn es_aviso_formato(linea: &str) -> bool {
     let t = linea.trim();
     t.starts_with("[ancla]") || (t.starts_with("[focus]") && t.contains(" is ignored"))
 }
@@ -390,18 +396,18 @@ fn salida_ancla_acotada(
     if ocupado + reserva < limite {
         let disponible = limite - ocupado - reserva;
         // The header plus one whole line must fit, or the block is
-        // omitted: `recorta` alone would otherwise return the tail
-        // without the `[pendientes]` header. Byte lengths, because
-        // `disponible` is spent as a byte budget below.
+        // omitted: `recorta` alone would otherwise return
+        // the tail without the `[pendientes]` header. Both the reserve
+        // above and this admission measure CHARACTERS (the cap is in
+        // characters), so an accented first line is not charged its
+        // UTF-8 bytes against the reserve.
         let mut lineas_candidato = candidato.lines();
         let cabecera = lineas_candidato.next().unwrap_or_default();
         let minimo = match lineas_candidato.next() {
-            Some(primera) => cabecera.len() + 1 + primera.len(),
-            None => candidato.len(),
+            Some(primera) => caracteres(cabecera) + 1 + caracteres(primera),
+            None => caracteres(&candidato),
         };
         if disponible >= minimo {
-            // `recorta` caps bytes; bytes are never fewer than characters,
-            // so a byte budget of `disponible` also bounds the characters.
             let ajustado = recorta(&candidato, disponible);
             if ajustado.starts_with(ETIQUETA) && !ajustado.trim().is_empty() {
                 secciones.push(ajustado);
@@ -480,20 +486,13 @@ fn linea_epicas(gestion: &Path, incluida: Option<&Path>) -> Option<String> {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let sustantivo = if cantidad == 1 {
-            "fila in force"
-        } else {
-            "filas in force"
-        };
-        entradas.push(format!(
-            "{nombre_epica}/EPIC.md ({cantidad} {sustantivo}; relay ancla <proyecto> --epic {nombre_epica})"
-        ));
+        entradas.push(format!("{nombre_epica} ({cantidad})"));
     }
     if entradas.is_empty() {
         None
     } else {
         Some(format!(
-            "Otras épicas con instrucciones in force: {}",
+            "Otras épicas con instrucciones vigentes (relay ancla <proyecto> --epic <épica>): {}",
             entradas.join(", ")
         ))
     }
@@ -719,10 +718,14 @@ mod pruebas {
     }
 
     #[test]
-    fn bloque_largo_recorta_por_bytes_con_cola() {
+    fn bloque_largo_recorta_por_caracteres_con_cola() {
         let cuerpo = "línea con tildes áéíóú\n".repeat(100);
         let salida = etiqueta(&cuerpo);
-        assert!(salida.len() <= 2 * 1024, "cabe en 2 KB");
+        assert!(
+            caracteres(&salida) <= 2 * 1024,
+            "cabe en 2048 caracteres: {}",
+            caracteres(&salida)
+        );
         assert!(
             salida.ends_with("`relay pendientes`"),
             "la cola nombra el comando"
@@ -1098,6 +1101,39 @@ mod pruebas {
     }
 
     #[test]
+    fn primera_linea_acentuada_de_380_caracteres_cabe_en_caracteres() {
+        // 380 caracteres y 760 bytes: la reserva topa en 400 caracteres,
+        // así que en caracteres la primera línea cabe (cabecera + línea
+        // = 393) y en bytes no. Quedan líneas detrás y la cola no cabe
+        // con la primera: sale ella, sin cola, antes que omitida.
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let prefijo = format!("<!-- {} -->\n", ruta.display());
+        let limite = TOPE_ANCLA_CHARS - 1;
+        let disponible = 405;
+        let cuerpo = "x".repeat(limite - disponible - 2 - caracteres(&prefijo));
+        let primera = "á".repeat(380);
+        let pendientes = format!("{primera}\n{}", "y".repeat(50));
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(ruta, cuerpo)],
+            vec![],
+            &[],
+            &[],
+            Some(pendientes),
+            None,
+        );
+        assert!(
+            salida.contains(&format!("[pendientes]\n{primera}")),
+            "la primera línea acentuada sale completa:\n{salida}"
+        );
+        assert!(
+            caracteres(&salida) <= TOPE_ANCLA_CHARS,
+            "cabe en el tope: {}",
+            caracteres(&salida)
+        );
+    }
+
+    #[test]
     fn avisos_de_formato_al_final_solo_si_caben() {
         let ruta = PathBuf::from("foco").join("PROJECT.md");
         let avisos = vec![
@@ -1112,7 +1148,7 @@ mod pruebas {
             &banderas,
             &[],
             Some("PO: nada".to_string()),
-            Some("Otras épicas con instrucciones in force: epic-a/EPIC.md (2 filas in force; relay ancla <proyecto> --epic epic-a)".to_string()),
+            Some("Otras épicas con instrucciones vigentes (relay ancla <proyecto> --epic <épica>): epic-a (2)".to_string()),
         );
         let primero = salida.find("[focus] no /x").expect("aviso de falta arriba");
         let objetivo = salida.find("> el objetivo").expect("objetivo");
@@ -1198,16 +1234,28 @@ mod pruebas {
             "epic-c",
             "| D-1 | constraint | project | regla incluida | 2026-12-01 | — | in force |\n",
         );
+        escribir(
+            "epic-d",
+            "| D-1 | decision | project | regla suelta | 2026-12-01 | — | in force |\n",
+        );
         let incluida = dir.join("epic-c").join("EPIC.md");
         let linea = linea_epicas(&dir, Some(&incluida)).expect("hay una épica con filas");
         assert!(
-            linea.contains("epic-a/EPIC.md"),
-            "nombra la épica con filas: {linea}"
+            linea.contains("epic-a (2)"),
+            "nombra la épica con su cantidad: {linea}"
         );
-        assert!(linea.contains("2"), "con su cantidad: {linea}");
         assert!(
-            linea.contains("relay ancla <proyecto> --epic epic-a"),
-            "y cómo leerla: {linea}"
+            linea.contains("epic-d (1)"),
+            "la segunda épica, solo con su cantidad: {linea}"
+        );
+        assert!(
+            linea.contains("(relay ancla <proyecto> --epic <épica>):"),
+            "y cómo leerlas, con el comando una sola vez: {linea}"
+        );
+        assert_eq!(
+            linea.matches("relay ancla <proyecto> --epic").count(),
+            1,
+            "el comando aparece una sola vez, no por épica: {linea}"
         );
         assert!(
             !linea.contains("epic-b"),

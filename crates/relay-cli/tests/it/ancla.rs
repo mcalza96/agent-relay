@@ -326,15 +326,30 @@ fn ancla_nombra_epicas_con_instrucciones_y_no_repite_la_incluida() {
         "# Focus of epic vacia\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> nada vigente aquí\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | project | texto superado | 2026-12-01 | — | superseded by D-9 |\n",
     )
     .unwrap();
+    std::fs::create_dir_all(dir.join("epic-dos")).unwrap();
+    std::fs::write(
+        dir.join("epic-dos").join("EPIC.md"),
+        "# Focus of epic dos\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> mandar la epica dos\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | epic | regla de la epica dos | 2026-12-09 | — | in force |\n",
+    )
+    .unwrap();
     let (rc, texto) = corre(&dir, None, &[]);
     assert_eq!(rc, 0, "{texto}");
     assert!(
-        texto.contains("epic-ui/EPIC.md (1 fila in force"),
+        texto.contains("epic-ui (1)"),
         "nombra la épica con su cantidad:\n{texto}"
     );
     assert!(
-        texto.contains("relay ancla <proyecto> --epic epic-ui"),
-        "y cómo leerla:\n{texto}"
+        texto.contains("epic-dos (1)"),
+        "y la segunda, solo con su cantidad:\n{texto}"
+    );
+    assert!(
+        texto.contains("(relay ancla <proyecto> --epic <épica>):"),
+        "y cómo leerlas:\n{texto}"
+    );
+    assert_eq!(
+        cuenta(&texto, "relay ancla <proyecto> --epic"),
+        1,
+        "el comando aparece una sola vez, no por épica:\n{texto}"
     );
     assert!(
         !texto.contains("epic-vacia"),

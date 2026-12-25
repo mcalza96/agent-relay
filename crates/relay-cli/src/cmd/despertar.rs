@@ -32,6 +32,7 @@ use relay_notify::format::Message;
 use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Map, Value};
 
+use crate::ancla::es_aviso_formato;
 use crate::despertar_tokens::{aviso, Confirmando};
 
 /// Default harness when the registry omits one (opencode PMs).
@@ -230,13 +231,6 @@ fn modelo_del_rol(gestion: &Path, buzon: &str, harness: &str) -> Option<String> 
 
 fn sin_sesion_msg(buzon: &str, harness: &str) -> String {
     format!("skipped: no hay sesion {harness} para {buzon} (hook+check)")
-}
-
-/// A format notice line (`[focus] … is ignored` or `[ancla] …`): not
-/// focus, so appearing or vanishing must never re-deliver the anchor.
-fn es_aviso_formato(linea: &str) -> bool {
-    let t = linea.trim();
-    t.starts_with("[ancla]") || (t.starts_with("[focus]") && t.contains(" is ignored"))
 }
 
 /// `texto` without its transient sections (`[compromiso]`, `[pendientes]`)
