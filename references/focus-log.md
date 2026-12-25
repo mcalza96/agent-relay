@@ -61,13 +61,18 @@ a directive (`D-<n>`) with the human's words quoted:
   - at the start of every session, before answering anything;
   - right after a compaction, before the next action (the summary is not the anchor);
   - before writing or splitting a ticket, before a verdict, and before a closing plan.
-- **Write when the human steers**, in the same turn: the directive, in their words, with the date
-  from `date`.
-- **Right after a compaction, before following the summary, note what the owner said and it is not yet written down:** compare the owner's instructions the summary carries against the focus, and write any that are missing there in the owner's verbatim words, as the anchor's fixed line that names the last one already recorded reminds you to do before anything else.
-- **Claim every id, never pick it.** A new `D-<n>`, ticket id or migration number comes from
-  `relay focus claim D` (or `claim SIM`, or `claim migracion --files
-  'db/migrations/*.sql'`), which hands out the next free number under a lock and records it in
-  `focus/.ids`. Picking "max + 1" by hand let two sessions take the same id four times in one day.
+- **Write when the human steers**, in the same turn: the directive, in their words, with the command
+  `relay focus agregar <gestion> --epic <epica> --palabras "<texto>"` (or `--proyecto` when the
+  owner said so), which appends the row with the next global number — and archives what it replaces
+  with `--reemplaza "D-1, D-2"`. That command, not a hand-written row, is how a rule gets written.
+- **Right after a compaction, before following the summary, note what the owner said and it is not yet written down:** compare the owner's instructions the summary carries against the focus, and write any that are missing there, in the owner's verbatim words, with `relay focus agregar`, as the anchor's fixed line that names the last one already recorded reminds you to do before anything else.
+- **Claim every id, never pick it, but do not write with `claim`.** `relay focus claim D` only
+  shows the next number, without reserving it (solo muestra el siguiente número, sin reservarlo):
+  two sessions can receive the same one, so its output is never copied into a hand-written row.
+  The number is taken by `relay focus agregar` when it writes, under the gestion lock; a ticket
+  or migration number still comes from `relay focus claim` (`claim SIM`, or
+  `claim migracion --files 'db/migrations/*.sql'`). Picking "max + 1" by hand let two sessions
+  take the same id four times in one day.
 - **Lint after writing.** `relay focus check focus/` prints one `FLAG <archivo>: …` line per
   finding — an anchor over `60` lines or `12000` bytes (`--max-anchor-lines`/`--max-anchor-bytes`,
   defaults `60`/`12000`), directive ids that repeat, zero or several objectives in force, and

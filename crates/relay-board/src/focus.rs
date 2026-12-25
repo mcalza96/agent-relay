@@ -114,7 +114,7 @@ pub fn fila_retirada(fila: &ResultadoFila) -> bool {
     es_retirado(&fila.estado)
 }
 
-fn escapar_celda(texto: &str) -> String {
+pub(crate) fn escapar_celda(texto: &str) -> String {
     texto.replace('|', "\\|")
 }
 

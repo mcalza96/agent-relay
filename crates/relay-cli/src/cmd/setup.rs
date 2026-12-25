@@ -2562,15 +2562,6 @@ fn avance_demo(inbox: &Path, pedido: &str, proyecto: &Path) -> AvanceDemo {
     let pr = relay_log::consultas::registered_pr_at(inbox, pedido)
         .ok()
         .and_then(|r| r.pr.map(|n| n.get()));
-    let recibo = relay_engine_base::receipt_base::show(inbox, pedido);
-    let texto = |clave: &str| {
-        recibo
-            .as_ref()
-            .and_then(|d| d.get(clave))
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
-    };
     let mut estado: Option<String> = None;
     let mut motivo: Option<String> = None;
     if let Some(base) = relay_engine_base::receipt_base::base(inbox) {
@@ -2590,6 +2581,22 @@ fn avance_demo(inbox: &Path, pedido: &str, proyecto: &Path) -> AvanceDemo {
             }
         }
     }
+    // The receipt is read only after the projection and the return: the
+    // terminal state, its event and the receipt row commit in one
+    // transaction, so a projection already reading `Caido`/`Devuelto`
+    // guarantees the receipt read below carries the motive that stopped
+    // the order. Reading the receipt first could pair the new terminal
+    // state with the previous row (no motive recorded yet) and stop the
+    // demo motive-less.
+    let recibo = relay_engine_base::receipt_base::show(inbox, pedido);
+    let texto = |clave: &str| {
+        recibo
+            .as_ref()
+            .and_then(|d| d.get(clave))
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+    };
     if estado.is_none() {
         estado = texto("status");
     }
@@ -6593,6 +6600,125 @@ mod pruebas {
             assert_eq!(
                 avance.pr_url.as_deref(),
                 Some(url_esperada.as_str()),
+                "pedido {id}: {avance:?}"
+            );
+        }
+    }
+
+    /// While one thread imports a `sin_entrega` receipt (with its motive)
+    /// over a seeded order, this thread reads `avance_demo` without
+    /// pause. A reading that sees the terminal `Caido` state must always
+    /// carry the imported motive: the events, the projection and the
+    /// receipt row commit in one transaction, so reading the projection
+    /// before the receipt guarantees the receipt read after it already
+    /// carries `motivo`. Repeated over several orders so the race gets
+    /// several chances to land in the middle of a reading.
+    #[test]
+    fn lectura_con_caido_nunca_deja_el_motivo_vacio_mientras_otro_hilo_importa_el_rechazo() {
+        const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+        const MOTIVO: &str = "gate sintetico de ejemplo: hello.txt no traia hello";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        let proyecto = dir.path().join("proyecto-sin-remoto");
+        std::fs::create_dir_all(&proyecto).expect("proyecto sin remoto");
+
+        for n in 1..=8_u64 {
+            let id = format!("CARRERA-2--PO-x--{n}");
+            let pid = relay_core::ids::PedidoId::nuevo(&id).expect("pedido sintetico");
+            let doc = |status: &str| {
+                serde_json::json!({
+                    "id": id.as_str(), "ticket": "CARRERA-2",
+                    "branch": format!("dev/{id}"),
+                    "base": BASE, "intento": "I-1", "session": "ses-carrera",
+                    "status": status, "commit": HEAD, "por": "dev-carrera",
+                })
+            };
+            {
+                let mut base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("base");
+                for (k, status) in ["pending", "lanzado"].into_iter().enumerate() {
+                    relay_log::registrar_recibo(
+                        &mut base,
+                        &inbox,
+                        &pid,
+                        &doc(status),
+                        "2026-12-25T00:00:00Z",
+                        "dev-carrera",
+                        &format!("carrera-semilla-motivo#{n}#{k}"),
+                    )
+                    .expect("semilla lanzada sin motivo");
+                }
+            }
+            let doc_rechazo = serde_json::json!({
+                "id": id.as_str(), "ticket": "CARRERA-2",
+                "branch": format!("dev/{id}"),
+                "base": BASE, "intento": "I-1", "session": "ses-carrera",
+                "status": "sin_entrega", "motivo": MOTIVO, "commit": HEAD,
+            });
+            let salida = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let hilo_escritor = {
+                let inbox_h = inbox.clone();
+                let id_h = id.clone();
+                let doc_h = doc_rechazo.clone();
+                let salida_h = salida.clone();
+                std::thread::spawn(move || -> Result<(), String> {
+                    salida_h.wait();
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    let pid_h =
+                        relay_core::ids::PedidoId::nuevo(&id_h).map_err(|e| e.to_string())?;
+                    let mut ultimo = String::new();
+                    for _ in 0..200 {
+                        let res = relay_log::conectar(&relay_log::ruta_db(&inbox_h))
+                            .map_err(|e| e.to_string())
+                            .and_then(|mut base| {
+                                relay_log::importar_recibo(
+                                    &mut base,
+                                    &inbox_h,
+                                    &pid_h,
+                                    &doc_h,
+                                    "2026-12-25T00:00:01Z",
+                                    "test/motor-carrera",
+                                    &format!("carrera-motivo/{id_h}"),
+                                )
+                                .map_err(|e| e.to_string())
+                            });
+                        match res {
+                            Ok(_) => return Ok(()),
+                            Err(e) => {
+                                ultimo = e;
+                                std::thread::sleep(std::time::Duration::from_millis(2));
+                            }
+                        }
+                    }
+                    Err(ultimo)
+                })
+            };
+            salida.wait();
+            let mut lecturas = 0_usize;
+            while lecturas < 20_000 && !hilo_escritor.is_finished() {
+                let avance = avance_demo(&inbox, &id, &proyecto);
+                lecturas += 1;
+                if avance.estado == "Caido" {
+                    assert_eq!(
+                        avance.motivo.as_deref(),
+                        Some(MOTIVO),
+                        "pedido {id} lectura {lecturas}: Caido sin el motivo del recibo: {avance:?}"
+                    );
+                }
+            }
+            hilo_escritor
+                .join()
+                .expect("hilo escritor")
+                .expect("importacion del rechazo en paralelo");
+            let avance = avance_demo(&inbox, &id, &proyecto);
+            assert_eq!(
+                avance.estado, "Caido",
+                "pedido {id} tras {lecturas} lecturas"
+            );
+            assert_eq!(
+                avance.motivo.as_deref(),
+                Some(MOTIVO),
                 "pedido {id}: {avance:?}"
             );
         }
