@@ -358,32 +358,55 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
     let mut ids: HashMap<String, usize> = HashMap::new();
     let mut en_fuerza: Vec<String> = Vec::new();
     let mut columna_when: Option<usize> = None;
+    let mut encabezado: Option<usize> = None;
+    let mut es_reglas = false;
+    let mut en_resultados = false;
     for (i, linea) in ancla.iter().enumerate() {
-        let t = linea.trim();
-        if !t.starts_with('|') || t.contains("---") {
+        if let Some(titulo) = crate::ancla_check::titulo_seccion(linea) {
+            columna_when = None;
+            encabezado = None;
+            es_reglas = false;
+            en_resultados = titulo == "resultados" || titulo.starts_with("resultados ");
             continue;
         }
-        let mut celdas: Vec<&str> = t.split('|').map(str::trim).collect();
-        if celdas.first().is_some_and(|c| c.is_empty()) {
-            celdas.remove(0);
+        let t = linea.trim();
+        if !t.starts_with('|') {
+            continue;
         }
-        while celdas.last().is_some_and(|c| c.is_empty()) {
-            celdas.pop();
+        let celdas = crate::ancla_check::celdas(linea);
+        if celdas.first().is_some_and(|c| c.eq_ignore_ascii_case("id")) {
+            columna_when = celdas
+                .iter()
+                .position(|c| c.trim().eq_ignore_ascii_case("when"));
+            encabezado = Some(celdas.len());
+            es_reglas = crate::ancla_check::es_tabla_reglas(&celdas);
+            continue;
+        }
+        if en_resultados || crate::ancla_check::es_separador(&celdas) || celdas.is_empty() {
+            continue;
+        }
+        let linea_n = i + 1;
+        if let Some(esperadas) = encabezado {
+            if es_reglas {
+                if celdas.len() != esperadas && crate::ancla_check::es_id(&celdas[0]) {
+                    flags.push(format!(
+                        "line {linea_n}: {} has {} cells, the table has {esperadas}",
+                        celdas[0],
+                        celdas.len()
+                    ));
+                    continue;
+                }
+            } else {
+                continue;
+            }
         }
         if celdas.len() < 2 {
             continue;
         }
         let id = celdas[0].trim();
-        if id.eq_ignore_ascii_case("id") {
-            columna_when = celdas
-                .iter()
-                .position(|c| c.trim().eq_ignore_ascii_case("when"));
-            continue;
-        }
         if id.is_empty() || !id.starts_with("D-") {
             continue;
         }
-        let linea_n = i + 1;
         if let Some(primera) = ids.get(id) {
             flags.push(format!(
                 "line {linea_n}: {id} repeats (first at line {primera})"
@@ -779,5 +802,60 @@ mod pruebas {
                 .any(|f| f.contains("superseded") && f.contains("D-4")),
             "sin filas archivadas que marcar: {flags:?}"
         );
+    }
+
+    #[test]
+    fn check_texto_marca_fila_rota_una_sola_vez_y_acepta_pipe_y_guiones_en_texto() {
+        let texto = "# Foco sintetico\n\n**Level:** project\n**State:** active\n\n\
+            | Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n\
+            |---|---|---|---|---|---|---|---|\n\
+            | D-201 | objective | project | objetivo con \\| pipe sintetico | 2026-01-01 | — |  | in force |\n\
+            | D-202 | constraint | project | regla con --- guiones sinteticos | 2026-01-02 | — | ticket | in force |\n\
+            | D-203 | raro | project | texto roto sintetico |\n\
+            | D-204 | objective | project | objetivo roto sintetico |\n";
+        let flags = check_texto("focus/PROJECT.md", texto);
+        for id in ["D-203", "D-204"] {
+            let propias: Vec<&String> = flags.iter().filter(|f| f.contains(id)).collect();
+            assert_eq!(
+                propias.len(),
+                1,
+                "una sola advertencia para {id}: {flags:?}"
+            );
+            assert!(
+                propias[0].contains("has 4 cells, the table has 8"),
+                "el aviso nombra los conteos: {flags:?}"
+            );
+        }
+        for id in ["D-201", "D-202"] {
+            assert!(
+                !flags.iter().any(|f| f.contains(id)),
+                "{id} calza y no se marca (pipe escapado o --- en el texto): {flags:?}"
+            );
+        }
+        assert!(
+            !flags.iter().any(|f| f.contains("objectives in force")),
+            "la rota objetivo no cuenta: {flags:?}"
+        );
+    }
+
+    #[test]
+    fn check_texto_no_marca_un_resultado_como_fila_rota() {
+        let texto = "# Epica sintetica\n\n**Level:** epic\n**State:** active\n\n\
+            | Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n\
+            |---|---|---|---|---|---|---|\n\
+            | D-201 | objective | epic | objetivo sintetico | 2026-01-01 | — | in force |\n\n\
+            ## Resultados\n\n\
+            | D-206 | Condicion sin cabecera | cumple | informe | parte | otra |\n\
+            | Id | Resultado | Estado | Evidencia |\n\
+            |---|---|---|---|\n\
+            | D-205 | Condicion sintetica cumplida | cumple | informe sintetico |\n";
+        let flags = check_texto("epic-x/EPIC.md", texto);
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("D-205") || f.contains("D-206")),
+            "los resultados D-205 y D-206 no son reglas ni filas rotas: {flags:?}"
+        );
+        assert_eq!(flags, Vec::<String>::new(), "sin marcas: {flags:?}");
     }
 }

@@ -1219,6 +1219,37 @@ mod pruebas {
     }
 
     #[test]
+    fn una_fila_rota_llega_cruda_al_ancla_aunque_diga_ticket() {
+        let texto = "# Foco\n\n## Objective\n\n> objetivo\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-301 | objective | project | objetivo sintetico | 2026-01-01 | — | in force |\n| D-302 | decision | project | texto sintetico de cuatro celdas |\n| D-303 | ticket | project | texto sintetico que dice ticket |\n";
+        let filas = filas_de_foco(&PathBuf::from("foco").join("PROJECT.md"), texto, 0);
+        let visibles: Vec<String> = filas.iter().map(FilaAncla::linea_visible).collect();
+        assert!(
+            visibles.iter().any(|l| l == "- D-302 (project): fila mal escrita (4 celdas de 7): | D-302 | decision | project | texto sintetico de cuatro celdas |"),
+            "la fila corta llega cruda: {visibles:?}"
+        );
+        let del_ticket = filas.iter().find(|f| f.id == "D-303");
+        assert!(
+            del_ticket.is_some(),
+            "la fila que dice ticket tambien llega: {visibles:?}"
+        );
+        let del_ticket = del_ticket.unwrap();
+        assert!(
+            !del_ticket.es_solo_ticket(),
+            "no queda relegada a las reglas de ticket"
+        );
+        assert!(
+            visibles.iter().any(|l| l.contains("D-303")
+                && l.contains("fila mal escrita (4 celdas de 7): | D-303 | ticket |")),
+            "llega cruda entre las visibles: {visibles:?}"
+        );
+        let pie = pie_sin_caber(&filas.iter().collect::<Vec<_>>());
+        assert!(
+            pie.contains("D-302") && pie.contains("D-303"),
+            "si no cabe, su id sale en el aviso como cualquier otra: {pie}"
+        );
+    }
+
+    #[test]
     fn borde_exactamente_al_tope_no_recorta() {
         let cuerpo = format!(
             "{}\n{}",
