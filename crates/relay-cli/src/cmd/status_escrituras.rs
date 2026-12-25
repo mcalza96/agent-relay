@@ -337,6 +337,9 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
             {
                 crate::ancla::guardar_marca_reglas_ticket(gestion, &buzon_marca, &huella);
                 println!("{}", crate::ancla::texto_reglas_ticket(&filas_ticket));
+                eprintln!(
+                    "{ticket}: no se creó la fila. Revisa el ticket contra las reglas de arriba y repite el mismo comando para crearla."
+                );
                 return 1;
             }
         }

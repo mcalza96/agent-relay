@@ -226,6 +226,12 @@ fn alta_con_reglas_ticket_sin_ver_imprime_no_escribe_y_a_la_segunda_pasa() {
     let salida = alta_con_buzon(&g, "NUEVO-A");
     let stdout = String::from_utf8_lossy(&salida.stdout).into_owned();
     assert_eq!(salida.status.code(), Some(1), "rc 1 al mostrar: {stdout}");
+    let stderr = String::from_utf8_lossy(&salida.stderr).into_owned();
+    assert!(
+        stderr.contains("NUEVO-A: no se creó la fila")
+            && stderr.contains("repite el mismo comando"),
+        "dice que no escribió y cómo seguir:\n{stderr}"
+    );
     assert!(
         stdout.contains("- D-70 (project): regla de ticket del proyecto ZZZ"),
         "imprime la regla ticket entera:\n{stdout}"
