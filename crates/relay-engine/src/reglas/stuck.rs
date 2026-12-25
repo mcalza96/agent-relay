@@ -48,19 +48,31 @@ impl Stuck<'_> {
     /// back as before (receipt file mtime, then the row projection `ts`)
     /// and the attempt start stays unknown (`None`): the caller then
     /// conserves the pedido instead of guessing which attempt a gate
-    /// row belongs to.
-    fn inicios(&self, entry: &Value, datos: &Value, id: &str) -> Option<(f64, Option<f64>)> {
+    /// row belongs to. The third element is the type of that newest
+    /// recorded attempt start (`Lanzado`/`Reintentado`/`Arrancado`), or
+    /// `None` when the base records no start for this pedido at all:
+    /// with no `Arrancado` yet there is no session of the attempt in
+    /// course for a cut mark to judge (CORTE-DE-OTRO-INTENTO).
+    fn inicios(
+        &self,
+        entry: &Value,
+        datos: &Value,
+        id: &str,
+    ) -> Option<(f64, Option<f64>, Option<String>)> {
         let base = relay_engine_base::receipt_base::base(&self.inbox);
-        let evento = base
+        let ultimo = base
             .as_ref()
-            .and_then(|base| relay_log::consultas::ultimo_inicio_intento(base, id))
-            .and_then(|ts| relay_core::reloj::epoch_of(&ts).map(|e| e as f64));
+            .and_then(|base| relay_log::consultas::ultimo_inicio_intento_tipo(base, id));
+        let ultimo_tipo = ultimo.as_ref().map(|(_ts, tipo)| tipo.clone());
+        let evento = ultimo
+            .as_ref()
+            .and_then(|(ts, _tipo)| relay_core::reloj::epoch_of(ts).map(|e| e as f64));
         let intento = [evento, crate::stuck::started_of(entry, datos)]
             .into_iter()
             .flatten()
             .reduce(f64::max);
         if let Some(inicio_intento) = intento {
-            return Some((inicio_intento, Some(inicio_intento)));
+            return Some((inicio_intento, Some(inicio_intento), ultimo_tipo));
         }
         // FUENTE-UNICA-R3 item 9: presence is the base row
         // (`row_ts`/`estado_fila` vote) or the legacy file; the clock
@@ -78,7 +90,7 @@ impl Stuck<'_> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duracion| duracion.as_secs_f64())
             .or_else(|| fila_ts.and_then(|ts| relay_core::reloj::epoch_of(&ts).map(|e| e as f64)))
-            .map(|inicio| (inicio, None))
+            .map(|inicio| (inicio, None, ultimo_tipo))
     }
 
     fn entrada_decision(
@@ -90,7 +102,7 @@ impl Stuck<'_> {
     ) -> Option<(String, String)> {
         let estado = texto_lleno(datos, "status").unwrap_or("");
         let nombre = crate::stuck::canonical(estado)?;
-        let (inicio, intento_desde) = self.inicios(entry, datos, id)?;
+        let (inicio, intento_desde, ultimo_tipo) = self.inicios(entry, datos, id)?;
         let mut held = false;
         let mut live = false;
         let mut verdict = None;
@@ -126,16 +138,28 @@ impl Stuck<'_> {
         // margin, makes a dead marked session `Caido` in this same pass;
         // an accepted resume still inside its margin keeps the receipt
         // (the queued message has not made the session busy yet).
+        // CORTE-DE-OTRO-INTENTO: the mark belongs to the session the
+        // attempt that opened it started. When the newest recorded
+        // attempt start is `Reintentado`/`Lanzado` (no `Arrancado` yet)
+        // the attempt in course has opened no session, so the mark —
+        // still naming the previous attempt's session in the receipt —
+        // is ignored and the normal grace from that start rules. With
+        // no recorded start at all the mark counts as before; with
+        // `Arrancado` last, a spent mark still drops it at once.
         let sesion = texto_lleno(datos, "session")
             .or_else(|| texto_lleno(entry, "session"))
             .unwrap_or("");
         let corte = relay_engine_base::lanzador::tick::corte_de(&self.inbox, sesion, ahora);
-        let ya_reanudada = matches!(
-            corte,
-            relay_engine_base::lanzador::tick::Corte::Rechazada
-                | relay_engine_base::lanzador::tick::Corte::AceptadaExpirada
-        );
-        let corte_en_margen = corte == relay_engine_base::lanzador::tick::Corte::AceptadaEnMargen;
+        let corte_de_otro_intento =
+            matches!(ultimo_tipo.as_deref(), Some("Reintentado" | "Lanzado"));
+        let ya_reanudada = !corte_de_otro_intento
+            && matches!(
+                corte,
+                relay_engine_base::lanzador::tick::Corte::Rechazada
+                    | relay_engine_base::lanzador::tick::Corte::AceptadaExpirada
+            );
+        let corte_en_margen = !corte_de_otro_intento
+            && corte == relay_engine_base::lanzador::tick::Corte::AceptadaEnMargen;
         // A spent cut skips recent writes and a recent commit, never live
         // work: a resumed session in the shared service has no process of
         // its own, so a delivery in flight or live work under its

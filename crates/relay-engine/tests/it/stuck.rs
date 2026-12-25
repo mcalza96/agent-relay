@@ -1877,3 +1877,131 @@ fn a_live_lanzado_past_the_attempt_cap_fails_and_frees_its_slot() {
     assert_eq!(effects.receipts["r1"]["status"], "lanzado");
     assert!(effects.notices.is_empty());
 }
+
+/// CORTE-DE-OTRO-INTENTO point 1: a cut mark spent by the previous
+/// attempt's session must not drop a retry whose last recorded start is
+/// `Reintentado`/`Lanzado` (no `Arrancado` yet, so no session of this
+/// attempt to judge): the receipt stays `lanzado` under its normal
+/// grace, with a refused mark and with an accepted-but-spent one, even
+/// beside the previous attempt's red gate row.
+#[test]
+fn a_previous_attempts_cut_mark_keeps_a_retry_that_has_not_started_yet() {
+    for ultimo in ["Reintentado", "Lanzado"] {
+        for aceptada in [false, true] {
+            let (_dir, inbox) = mailbox();
+            let marcas = if aceptada {
+                format!(
+                    "corte:ses-ajena\ncorte-aceptada:ses-ajena:{}\n",
+                    (NOW - 3600.0) as i64
+                )
+            } else {
+                "corte:ses-ajena\n".to_string()
+            };
+            std::fs::write(inbox.join(".lanzar").join(".reanudados"), marcas).unwrap();
+            let first = NOW - 7200.0;
+            seed_attempt_starts(
+                &inbox,
+                "r-corte-otro",
+                &[
+                    (first, "Lanzado", "I-1"),
+                    (first + 300.0, "Arrancado", "I-1"),
+                    (NOW - 1.0, ultimo, "I-2"),
+                ],
+            );
+            write_gate(
+                inbox.parent().unwrap(),
+                &[
+                    json!({"id": "G-1", "seq": 1, "tipo": "entrega", "estado": "rojo",
+                         "ticket": "T-CORTE", "request_id": "r-corte-otro",
+                         "encolado_ts": first + 600.0}),
+                ],
+            );
+            let mut recibo = receipt("r-corte-otro", "lanzado", NOW - first);
+            recibo["session"] = json!("ses-ajena");
+            recibo["ticket"] = json!("T-CORTE");
+            let entries = vec![(
+                "r-corte-otro".into(),
+                entry(
+                    "r-corte-otro",
+                    "T-CORTE",
+                    json!({"ts": first, "session": "ses-ajena"}),
+                ),
+            )];
+            let (_, effects) = run_in(
+                FakeWorld {
+                    activity: true,
+                    ..Default::default()
+                },
+                one("r-corte-otro", recibo),
+                entries,
+                NOW,
+                Effects::default(),
+                &inbox,
+            );
+            assert_eq!(
+                effects.receipts["r-corte-otro"]["status"], "lanzado",
+                "ultimo={ultimo} aceptada={aceptada}"
+            );
+            assert!(
+                effects.notices.is_empty(),
+                "ultimo={ultimo} aceptada={aceptada}: {:?}",
+                effects.notices
+            );
+        }
+    }
+}
+
+/// CORTE-DE-OTRO-INTENTO point 2: with `Arrancado` as the last recorded
+/// start of the attempt in course, its own spent cut mark (accepted
+/// resume past its margin: a second cut) still drops it to `Caido` in
+/// the same sweep, grace notwithstanding.
+#[test]
+fn a_spent_cut_mark_still_drops_an_attempt_whose_last_start_is_arrancado() {
+    let (_dir, inbox) = mailbox();
+    std::fs::write(
+        inbox.join(".lanzar").join(".reanudados"),
+        format!(
+            "corte:ses-propia\ncorte-aceptada:ses-propia:{}\n",
+            (NOW - 120.0) as i64
+        ),
+    )
+    .unwrap();
+    let first = NOW - 7200.0;
+    seed_attempt_starts(
+        &inbox,
+        "r-corte-propio",
+        &[
+            (first, "Lanzado", "I-1"),
+            (first + 300.0, "Arrancado", "I-1"),
+            (NOW - 300.0, "Reintentado", "I-2"),
+            (NOW - 240.0, "Arrancado", "I-2"),
+        ],
+    );
+    let mut recibo = receipt("r-corte-propio", "lanzado", NOW - first);
+    recibo["session"] = json!("ses-propia");
+    recibo["ticket"] = json!("T-CORTE");
+    let entries = vec![(
+        "r-corte-propio".into(),
+        entry(
+            "r-corte-propio",
+            "T-CORTE",
+            json!({"ts": first, "session": "ses-propia"}),
+        ),
+    )];
+    let (_, effects) = run_in(
+        FakeWorld {
+            activity: true,
+            ..Default::default()
+        },
+        one("r-corte-propio", recibo),
+        entries,
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(
+        effects.receipts["r-corte-propio"]["status"],
+        stuck::CAIDO_STATUS
+    );
+    assert_eq!(effects.notices.len(), 1, "{:?}", effects.notices);
+}
