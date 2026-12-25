@@ -634,6 +634,52 @@ fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig
     }
 }
 
+/// What the machine probe observed for the `owner-channel` row: whether
+/// the machine already has an active owner alarm channel (`canal.toml`
+/// through `relay_config::alarma`, the owner of that reading), which
+/// kind it is, and the last send / last error from the channel state —
+/// read only, never a send and never the network. A channel file that
+/// cannot be read is kept as `error` so the row warns instead of
+/// calling the machine channel-less.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct LecturaCanal {
+    activa: bool,
+    tipo: Option<String>,
+    ultimo_envio: Option<String>,
+    ultimo_error: Option<String>,
+    error: Option<String>,
+}
+
+fn lectura_canal(casa: &Path) -> LecturaCanal {
+    let estado = relay_config::alarma::leer_estado_en(casa);
+    match relay_config::alarma::leer_en(casa) {
+        Ok(cfg) => LecturaCanal {
+            activa: cfg.activa(),
+            tipo: cfg.canal,
+            ultimo_envio: estado.ultimo_envio,
+            ultimo_error: estado.ultimo_error,
+            error: None,
+        },
+        Err(error) => LecturaCanal {
+            activa: false,
+            tipo: None,
+            ultimo_envio: estado.ultimo_envio,
+            ultimo_error: estado.ultimo_error,
+            error: Some(error),
+        },
+    }
+}
+
+/// Whether the machine already has a channel, for the closing offer:
+/// an active `canal.toml`, or a broken one (never offer to overwrite a
+/// file nobody could read).
+fn canal_ya_configurado(casa: &Path) -> bool {
+    match relay_config::alarma::leer_en(casa) {
+        Ok(cfg) => cfg.activa(),
+        Err(_) => true,
+    }
+}
+
 /// What the machine probe observed for the motor row: whether the
 /// service is installed and running (the one status reading in
 /// `relay_engine_base::instalacion::estado_servicio`, the same probes
@@ -668,6 +714,7 @@ struct LecturaMaquina {
     nucleos: usize,
     ram_gb: Option<f64>,
     motor: LecturaMotor,
+    canal: LecturaCanal,
     arreglo_motor: String,
     /// No systemd user session on this machine (`systemctl --user`
     /// cannot reach the user manager): the motor row names that lack
@@ -796,6 +843,61 @@ fn fila_cupos(m: &LecturaMaquina) -> FilaCheck {
     } else {
         fila_ready("quotas", observado)
     }
+}
+
+/// The `owner-channel` row: the machine's owner alarm channel is
+/// optional, so this row is never `pending` (a pending row fails the
+/// installation, and `--check` must keep its exit code in all three
+/// cases). Without a channel it is `ready` and says that activating one
+/// is optional, with the exact commands; with a healthy channel it is
+/// `ready`; with the last send failed it is `warning` with its fix.
+fn fila_owner_channel(c: &LecturaCanal) -> FilaCheck {
+    if let Some(error) = &c.error {
+        return fila(
+            "owner-channel",
+            EstadoCheck::Warning,
+            format!("owner alarm channel configuration could not be read: {error}"),
+            "fix the channel configuration named by `relay canal estado` \
+             (reconfigure it with `relay canal telegram` or \
+             `relay canal comando -- <program> [args…]`, or remove it with \
+             `relay canal quitar`), then re-run `relay setup --check`"
+                .to_string(),
+            "human",
+        );
+    }
+    if !c.activa {
+        return fila(
+            "owner-channel",
+            EstadoCheck::Ready,
+            "no owner alarm channel configured; optional: activate it with \
+             `relay canal telegram` or `relay canal comando -- <program> [args…]`"
+                .to_string(),
+            "optional: run `relay canal telegram` or \
+             `relay canal comando -- <program> [args…]` to receive owner \
+             alarms; the alarm text leaves this machine through the channel \
+             you choose"
+                .to_string(),
+            "human",
+        );
+    }
+    let tipo = c.tipo.as_deref().unwrap_or("unknown");
+    if let Some(error) = &c.ultimo_error {
+        return fila(
+            "owner-channel",
+            EstadoCheck::Warning,
+            format!("owner alarm channel ({tipo}) is configured but the last send failed: {error}"),
+            "check it with `relay canal estado`, fix or reconfigure it \
+             (`relay canal telegram` or `relay canal comando -- <program> [args…]`), \
+             then re-run `relay setup --check`"
+                .to_string(),
+            "human",
+        );
+    }
+    let envio = c.ultimo_envio.as_deref().unwrap_or("no send recorded yet");
+    fila_ready(
+        "owner-channel",
+        format!("owner alarm channel ({tipo}) is configured; last send: {envio}"),
+    )
 }
 
 /// The way out on a machine with no systemd user session: the motor
@@ -1468,6 +1570,7 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
         fila_motor(maquina, lectura.config.motor, &lectura.proyecto),
         vec![],
     );
+    empujar(fila_owner_channel(&maquina.canal), vec![]);
 
     // A row blocked by a pending dependency is pending itself, names
     // the blocker and inherits its fix and actor. Dependencies always
@@ -1691,6 +1794,7 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
             ultimo_paso_epoch,
             ahora_epoch: relay_core::entorno::epoch_now(),
         },
+        canal: lectura_canal(casa),
         arreglo_motor,
         sin_systemd_usuario: relay_engine_base::instalacion::sin_sesion_systemd_usuario(),
         arreglo_motor_sin_systemd: arreglo_motor_sin_sesion(casa, opciones),
@@ -3813,6 +3917,81 @@ fn ofrecer_subida(
     Some(resultado)
 }
 
+/// The closing offer of an interactive run, before the closing rows:
+/// ask whether to configure the owner alarm channel now — Telegram, a
+/// user command, or nothing (the default, on empty Enter too). It asks
+/// nothing and applies nothing without an interactive terminal (which
+/// is also what `--yes` guarantees) or when the machine already has a
+/// channel (`ya_tiene`). Choosing telegram or comando calls the
+/// `relay canal` functions through `aplicar` (which do their own
+/// hidden token read); a failure or a cancellation there is reported
+/// and swallowed — the caller discards this call, so the channel never
+/// changes the result of `setup`.
+fn ofrecer_canal(
+    interactivo: bool,
+    ya_tiene: bool,
+    pedir: &mut dyn FnMut(&str) -> String,
+    aplicar: &mut dyn FnMut(&[String]) -> i32,
+) {
+    if !interactivo || ya_tiene {
+        return;
+    }
+    println!(
+        "relay setup: owner alarm channel (optional): alarms reach you \
+         outside the agent session through Telegram or a command of your \
+         own; the alarm text leaves this machine through that channel."
+    );
+    println!("  1) telegram   2) comando <program> [args…]   nada (default)");
+    let respuesta = pedir(
+        "Configure the owner alarm channel? Type «telegram», «comando …» \
+         or nothing/«nada» for nothing: ",
+    );
+    let recortada = respuesta.trim();
+    let (primera, resto) = match recortada.split_once(char::is_whitespace) {
+        Some((p, r)) => (p, r.trim()),
+        None => (recortada, ""),
+    };
+    let codigo = match primera.to_ascii_lowercase().as_str() {
+        "telegram" | "1" | "t" => aplicar(&["telegram".to_string()]),
+        "comando" | "2" | "c" => {
+            let linea = if resto.is_empty() {
+                pedir("Command (program and args, without a shell): ")
+            } else {
+                resto.to_string()
+            };
+            let comando: Vec<String> = linea.split_whitespace().map(str::to_string).collect();
+            if comando.is_empty() {
+                println!(
+                    "relay setup: no owner alarm channel configured (optional; \
+                     configure it later with `relay canal telegram` or \
+                     `relay canal comando -- <program> [args…]`)."
+                );
+                return;
+            }
+            let mut args = vec!["comando".to_string(), "--".to_string()];
+            args.extend(comando);
+            aplicar(&args)
+        }
+        _ => {
+            println!(
+                "relay setup: no owner alarm channel configured (optional; \
+                 configure it later with `relay canal telegram` or \
+                 `relay canal comando -- <program> [args…]`)."
+            );
+            return;
+        }
+    };
+    if codigo != 0 {
+        eprintln!(
+            "relay setup: channel configuration did not finish (exit {codigo}); \
+             setup continues unchanged. Configure it later with \
+             `relay canal telegram` or `relay canal comando -- <program> [args…]`."
+        );
+    } else {
+        println!("relay setup: owner alarm channel configured");
+    }
+}
+
 /// Failure of one composed step, naming the first fix to try.
 fn paso_fallido(paso: &str, codigo: i32, primer_arreglo: &str) -> i32 {
     eprintln!("relay setup: step `{paso}` failed (exit {codigo}); first fix: {primer_arreglo}");
@@ -4176,6 +4355,16 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         identidad_git_ok(&proyecto),
         &mut pedir,
     );
+    // The owner-channel offer (SETUP-OFRECE-CANAL): before the closing
+    // rows, only interactive, only when the machine has no channel yet,
+    // and its result never changes this run's result. Telegram goes
+    // through `relay canal`, which reads the token hidden itself.
+    ofrecer_canal(
+        interactivo,
+        canal_ya_configurado(&casa),
+        &mut pedir,
+        &mut |args: &[String]| super::canal::run_en(args, Some(&casa)),
+    );
     if let Some(mensaje) = &rechazo_verificar {
         return paso_fallido("verificar", 1, &primer_arreglo_verificar(mensaje));
     }
@@ -4304,6 +4493,7 @@ mod pruebas {
                     ultimo_paso_epoch: Some(1_700_000_000.0 - 60.0),
                     ahora_epoch: 1_700_000_000.0,
                 },
+                canal: LecturaCanal::default(),
                 arreglo_motor: "run `relay motor instalar`".to_string(),
                 sin_systemd_usuario: false,
                 arreglo_motor_sin_systemd: "run the motor loop in the foreground: `relay motor`"
@@ -4355,14 +4545,20 @@ mod pruebas {
                 "temp-dir",
                 "quotas",
                 "motor",
+                "owner-channel",
             ]
         );
         assert!(
             filas
                 .iter()
-                .filter(|f| f.id != "temp-dir" && f.id != "quotas")
+                .filter(|f| f.id != "temp-dir" && f.id != "quotas" && f.id != "owner-channel")
                 .all(|f| f.estado == EstadoCheck::Pending),
             "{filas:?}"
+        );
+        assert_eq!(
+            por_id(&filas, "owner-channel").estado,
+            EstadoCheck::Ready,
+            "sin canal la fila es ready opcional, nunca pending: {filas:?}"
         );
         assert_eq!(por_id(&filas, "temp-dir").estado, EstadoCheck::Warning);
         assert_eq!(por_id(&filas, "quotas").estado, EstadoCheck::Warning);
@@ -4483,6 +4679,171 @@ mod pruebas {
                 && arreglo.contains("git config --global user.email"),
             "el arreglo nombrado es el de la fila: {arreglo}"
         );
+    }
+
+    /// SETUP-OFRECE-CANAL 3: sin canal la fila `owner-channel` es
+    /// `ready` y dice que es opcional con cómo activarlo; con canal
+    /// sano, `ready`; con el último envío fallido (o la configuración
+    /// ilegible), `warning` con su arreglo. Nunca `pending`: en los
+    /// tres casos el código de `--check` no cambia.
+    #[test]
+    fn check_owner_channel_sin_canal_sano_y_fallido_nunca_pending_ni_cambia_el_codigo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Sin canal (la lectura completa fabrica ninguno).
+        let filas = filas_check(&lectura_check_completa(dir.path()));
+        let fila = por_id(&filas, "owner-channel");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+        assert!(
+            fila.observado.contains("optional") && fila.observado.contains("relay canal telegram"),
+            "dice que es opcional y cómo activarlo: {fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains("relay canal comando"),
+            "el arreglo nombra también el comando propio: {fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0, "{filas:?}");
+        // Canal sano.
+        let mut sana = lectura_check_completa(dir.path());
+        sana.maquina.canal = LecturaCanal {
+            activa: true,
+            tipo: Some("telegram".to_string()),
+            ultimo_envio: Some("2026-12-25 10:00:00".to_string()),
+            ultimo_error: None,
+            error: None,
+        };
+        let filas = filas_check(&sana);
+        let fila = por_id(&filas, "owner-channel");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+        assert!(fila.observado.contains("telegram"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 0, "{filas:?}");
+        // Último envío fallido: warning con su arreglo, nunca pending.
+        sana.maquina.canal.ultimo_error =
+            Some("telegram: upstream unavailable (synthetic)".to_string());
+        let filas = filas_check(&sana);
+        let fila = por_id(&filas, "owner-channel");
+        assert_eq!(fila.estado, EstadoCheck::Warning, "{fila:?}");
+        assert!(
+            fila.observado.contains("last send failed")
+                && fila.observado.contains("upstream unavailable"),
+            "{fila:?}"
+        );
+        assert!(
+            fila.arreglo.contains("relay canal estado"),
+            "el arreglo mira el estado del canal: {fila:?}"
+        );
+        assert_eq!(codigo_check(&filas), 0, "{filas:?}");
+        assert!(primer_pendiente(&filas).is_none(), "{filas:?}");
+        // Recién configurado y todavía sin envíos: ready.
+        sana.maquina.canal.ultimo_error = None;
+        sana.maquina.canal.ultimo_envio = None;
+        let filas = filas_check(&sana);
+        let fila = por_id(&filas, "owner-channel");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+        assert!(fila.observado.contains("no send recorded yet"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 0, "{filas:?}");
+        // Configuración ilegible: warning, tampoco pending.
+        sana.maquina.canal.error = Some("could not read canal.toml (synthetic)".to_string());
+        let filas = filas_check(&sana);
+        let fila = por_id(&filas, "owner-channel");
+        assert_eq!(fila.estado, EstadoCheck::Warning, "{fila:?}");
+        assert_eq!(codigo_check(&filas), 0, "{filas:?}");
+    }
+
+    /// SETUP-OFRECE-CANAL 1: elegir «nada» — y el Enter vacío, el
+    /// defecto — no llama a `relay canal` ni crea `canal.toml`.
+    #[test]
+    fn ofrecer_canal_nada_por_defecto_no_aplica_ni_crea_canal_toml() {
+        for respuesta in ["", "nada"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let casa = dir.path().to_path_buf();
+            let respuesta = respuesta.to_string();
+            ofrecer_canal(
+                true,
+                false,
+                &mut |_: &str| respuesta.clone(),
+                &mut |_args: &[String]| panic!("«nada» o Enter no aplica el canal"),
+            );
+            assert!(
+                !casa.join("canal.toml").exists(),
+                "sin elección no hay canal.toml ({respuesta:?})"
+            );
+        }
+        // «comando» con la línea de comando vacía: tampoco aplica.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut respuestas = ["comando".to_string(), "  ".to_string()].into_iter();
+        ofrecer_canal(
+            true,
+            false,
+            &mut |_: &str| respuestas.next().unwrap_or_default(),
+            &mut |_args: &[String]| panic!("comando vacío no aplica el canal"),
+        );
+        assert!(
+            !dir.path().join("canal.toml").exists(),
+            "comando vacío no crea canal.toml"
+        );
+    }
+
+    /// SETUP-OFRECE-CANAL 1+2: sin terminal interactivo (`--yes`
+    /// incluido) no pregunta ni configura; y si la máquina ya tiene
+    /// canal, tampoco ofrece.
+    #[test]
+    fn ofrecer_canal_sin_terminal_o_con_canal_no_pregunta_ni_aplica() {
+        ofrecer_canal(
+            false,
+            false,
+            &mut |_: &str| panic!("sin terminal no se pregunta por el canal"),
+            &mut |_args: &[String]| panic!("sin terminal no se aplica el canal"),
+        );
+        ofrecer_canal(
+            true,
+            true,
+            &mut |_: &str| panic!("con canal ya configurado no se ofrece"),
+            &mut |_args: &[String]| panic!("con canal ya configurado no se aplica"),
+        );
+    }
+
+    /// SETUP-OFRECE-CANAL 1: elegir «comando» llama a la función de
+    /// `relay canal comando` sobre la casa dada y crea su `canal.toml`.
+    #[test]
+    fn ofrecer_canal_comando_crea_canal_toml_en_la_casa() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let casa = dir.path().to_path_buf();
+        let mut respuestas = [
+            "comando".to_string(),
+            "prog-sintetico arg-sintetico".to_string(),
+        ]
+        .into_iter();
+        ofrecer_canal(
+            true,
+            false,
+            &mut |_: &str| respuestas.next().unwrap_or_default(),
+            &mut |args: &[String]| super::super::canal::run_en(args, Some(&casa)),
+        );
+        let texto = std::fs::read_to_string(casa.join("canal.toml")).expect("canal.toml creado");
+        assert!(
+            texto.contains("prog-sintetico"),
+            "el comando elegido quedó configurado: {texto}"
+        );
+    }
+
+    /// SETUP-OFRECE-CANAL 1: elegir Telegram llama a la función de
+    /// `relay canal telegram` (su lectura oculta de la clave); un
+    /// fallo o una cancelación (código distinto de cero) no tumba la
+    /// llamada: `ofrecer_canal` vuelve con normalidad y el llamador
+    /// descarta el resultado, así que `setup` no cambia.
+    #[test]
+    fn ofrecer_canal_telegram_llama_a_canal_y_si_falla_setup_sigue() {
+        let mut vistos: Vec<Vec<String>> = Vec::new();
+        ofrecer_canal(
+            true,
+            false,
+            &mut |_: &str| "telegram".to_string(),
+            &mut |args: &[String]| {
+                vistos.push(args.to_vec());
+                1
+            },
+        );
+        assert_eq!(vistos, [vec!["telegram".to_string()]]);
     }
 
     /// SESION-PO-SE-DETECTA 3: verificar passes leniently on an empty

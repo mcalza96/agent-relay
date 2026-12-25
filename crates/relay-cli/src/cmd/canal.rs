@@ -26,7 +26,7 @@ pub fn run(args: &[String]) -> i32 {
     run_en(args, relay_core::entorno::agent_relay_dir().as_deref())
 }
 
-fn run_en(args: &[String], dir_maquina: Option<&Path>) -> i32 {
+pub(crate) fn run_en(args: &[String], dir_maquina: Option<&Path>) -> i32 {
     let Some(dir) = dir_maquina else {
         eprintln!("canal: error: could not locate the machine dir (~/.agent-relay)");
         return 1;
