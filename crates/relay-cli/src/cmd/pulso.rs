@@ -554,6 +554,8 @@ pub struct Muestra {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Maquina {
     pub muestras: Vec<Muestra>,
+    /// The line for a failed last alarm send (`relay canal`), if any.
+    pub canal_error: Option<String>,
 }
 
 /// Window the sparkline covers.
@@ -593,26 +595,35 @@ fn muestra_de_linea(linea: &str) -> Option<Muestra> {
 }
 
 impl Maquina {
+    /// The load samples of `gestion` and the machine's channel failure.
+    pub fn leer(gestion: &Path) -> Self {
+        Self {
+            muestras: Self::muestras_de(gestion),
+            canal_error: relay_core::entorno::agent_relay_dir()
+                .and_then(|casa| super::panel_live::linea_error_canal(&casa)),
+        }
+    }
+
     /// Reads `<gestion>/.sesiones/carga.jsonl`; a missing, empty or
     /// unreadable file gives no samples. Corrupt lines are skipped.
-    pub fn leer(gestion: &Path) -> Self {
+    fn muestras_de(gestion: &Path) -> Vec<Muestra> {
         if gestion.as_os_str().is_empty() {
-            return Self::default();
+            return Vec::new();
         }
         let Ok(dir) = relay_config::rutas::sesiones_de(gestion) else {
-            return Self::default();
+            return Vec::new();
         };
         let ruta = dir.join("carga.jsonl");
         let Ok(bytes) = std::fs::read(&ruta) else {
-            return Self::default();
+            return Vec::new();
         };
         let texto = String::from_utf8_lossy(&bytes);
         let mut muestras: Vec<Muestra> = texto.lines().filter_map(muestra_de_linea).collect();
         let Some(ultimo) = muestras.last().map(|m| m.ts) else {
-            return Self::default();
+            return Vec::new();
         };
         muestras.retain(|m| m.ts >= ultimo - VENTANA_MAQUINA_S);
-        Self { muestras }
+        muestras
     }
 }
 
@@ -941,9 +952,16 @@ pub fn dibujar(frame: &mut Frame, app: &App) {
 
     let zonas = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(8), Constraint::Length(5)])
+        .constraints([
+            Constraint::Min(8),
+            Constraint::Length(5 + u16::from(app.maquina.canal_error.is_some())),
+        ])
         .split(filas[1]);
-    let maquina = Paragraph::new(lineas_maquina(&app.maquina)).block(bloque("máquina", false));
+    let mut lineas = lineas_maquina(&app.maquina);
+    if let Some(error) = &app.maquina.canal_error {
+        lineas.insert(0, Line::from(Span::raw(error.clone())));
+    }
+    let maquina = Paragraph::new(lineas).block(bloque("máquina", false));
     frame.render_widget(maquina, zonas[1]);
 
     // Sin rechazados el cuerpo es el de siempre; con ellos aparece su
@@ -1047,6 +1065,9 @@ pub fn correr_foto() -> i32 {
     let idx = elegir(&lista, &actual);
     let f = foto(&lista[idx].ruta, &lista[idx].nombre.clone());
     print!("{}", foto_texto(&f));
+    if let Some(error) = Maquina::leer(&lista[idx].ruta).canal_error {
+        println!("{error}");
+    }
     let _ = std::io::stdout().flush();
     0
 }
@@ -1555,6 +1576,20 @@ mod tests {
         app.recargar_maquina();
         let texto = pantalla(&app, 100, 36);
         assert!(texto.contains("sin muestras"), "vacío:\n{texto}");
+    }
+
+    #[test]
+    fn a_failed_channel_send_shows_in_the_live_view() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        escribe_carga(dir.path(), &[fila_carga("2026-12-16T10:00:00Z", 2.5, 3)]);
+        let mut app = app_en(dir.path());
+        app.maquina.canal_error = None;
+        let without = pantalla(&app, 110, 36);
+        assert!(!without.contains("canal:"), "{without}");
+        app.maquina.canal_error = Some("canal: último envío falló: boom-9".to_string());
+        let with = pantalla(&app, 110, 36);
+        assert!(with.contains("canal: último envío falló: boom-9"), "{with}");
+        assert!(with.contains("cargo 46%"), "the rest still fits:\n{with}");
     }
 
     #[test]

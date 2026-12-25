@@ -183,6 +183,21 @@ pub trait Ejecutor {
     fn board_rows(&self) -> Vec<BoardRow> {
         Vec::new()
     }
+    /// Whether the user channel (`relay canal`) is configured for
+    /// `raiz` (ALARMA-SALE-POR-CANAL). Default: the machine channel
+    /// config, so the real executors need no wiring; without a channel
+    /// the pass stores and launches nothing.
+    fn canal_activa_para(&self, raiz: &Path) -> bool {
+        let _ = self;
+        crate::alarma::canal_activa_para(raiz)
+    }
+    /// Releases the detached drain of pending channel alarms for
+    /// `raiz` (ALARMA-SALE-POR-CANAL): the pass never waits for the
+    /// send. Default: the detached `relay canal enviar-pendientes`.
+    fn lanzar_canal(&self, raiz: &Path) {
+        let _ = self;
+        crate::alarma::lanzar_envio_canal(raiz);
+    }
 }
 
 /// Mailbox for a recipient role. A legacy outbox row addressed to `pm`
@@ -462,6 +477,44 @@ fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
 /// Sender of pass messages: a system sender never escalates and gets no reply.
 const REMITENTE: &str = "motor";
 
+/// Stores the supervisor alarm for an owner escalation before the
+/// mailbox notice is written (ALARMA-SALE-POR-CANAL point 6), when
+/// the channel is configured for this project. The send itself is
+/// released at the end of the pass, never awaited here.
+#[allow(clippy::too_many_arguments)]
+fn asegurar_alarma_supervisor(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    cuando: &str,
+    e: &relay_log::compromiso::Encargo,
+    plazo: i64,
+    sin_proceso: bool,
+    ejecutor: &dyn Ejecutor,
+) -> Result<(), Error> {
+    if ejecutor.canal_activa_para(raiz) {
+        crate::alarma::asegurar_supervisor(
+            base,
+            raiz,
+            ahora,
+            cuando,
+            &e.para,
+            e,
+            plazo,
+            sin_proceso,
+        )?;
+    }
+    Ok(())
+}
+
+/// Releases the detached channel drain when the channel is configured
+/// and alarms are pending (new or retried from an earlier pass).
+fn lanzar_envio_si_pendiente(raiz: &Path, ahora: i64, ejecutor: &dyn Ejecutor) {
+    if ejecutor.canal_activa_para(raiz) && crate::alarma::hay_pendientes_vigentes(raiz, ahora) {
+        ejecutor.lanzar_canal(raiz);
+    }
+}
+
 /// Destination of the owner rung for a holder that already is the top
 /// role (the technical role, or the PO itself): the owner's mailbox when
 /// the executor names one distinct from the holder, else the technical
@@ -606,6 +659,20 @@ pub fn pasar(
     )?;
     let dia = cuando.get(..10).unwrap_or(&cuando);
     let libre = ejecutor.libre_gb(raiz);
+    // ALARMA-SALE-POR-CANAL: stored before the mailbox notice below, and
+    // looked at on every pass: its term is 24 h per machine, not the
+    // notice's calendar day, which would skip every other day.
+    if libre < crate::disco::minimo() && ejecutor.canal_activa_para(raiz) {
+        crate::alarma::asegurar_disco(
+            base,
+            raiz,
+            ahora,
+            &cuando,
+            dia,
+            libre,
+            crate::disco::minimo(),
+        )?;
+    }
     // The measuring (`du` over the home, worktrees, caches and temp) runs
     // at most once per notice: a reserved `disco-bajo:<dia>` key means the
     // notice already went out today, so the pass skips straight to the
@@ -618,6 +685,7 @@ pub fn pasar(
             enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
         }
     }
+    lanzar_envio_si_pendiente(raiz, ahora, ejecutor);
     reporte.lineas.push(format!(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
@@ -653,6 +721,7 @@ pub fn pasar_acotado(
         Some(tickets),
         &mut reporte,
     )?;
+    lanzar_envio_si_pendiente(raiz, ahora, ejecutor);
     for buzon in &reporte.despertar {
         ejecutor.despertar(buzon);
     }
@@ -1252,6 +1321,7 @@ fn pasar_compromisos(
         if sube {
             let tecnica = buzon_de("tecnica", "", ejecutor);
             if e.para == tecnica || e.para == po {
+                asegurar_alarma_supervisor(base, raiz, ahora, cuando, &e, plazo, false, ejecutor)?;
                 let texto_dueno = escalamiento_al_dueno(&e);
                 let destino = destino_dueno(ejecutor, &e.para, &tecnica);
                 enviar(
@@ -1283,6 +1353,7 @@ fn pasar_compromisos(
                 // The technical role's (or the PO's) own obligation goes
                 // to the owner: no rung above them to escalate to, and
                 // never a PM in between.
+                asegurar_alarma_supervisor(base, raiz, ahora, cuando, &e, plazo, false, ejecutor)?;
                 let texto = escalamiento_al_dueno(&e);
                 let destino = destino_dueno(ejecutor, &e.para, &tecnica);
                 enviar(
@@ -1385,6 +1456,18 @@ fn pasar_escalamiento(
     } else {
         (escalamiento_al_dueno(e), clave(e, "dueno"))
     };
+    // ALARMA-SALE-POR-CANAL: an escalation held by the supervisor
+    // mailbox alarms too; «sin proceso» never waits for a signal.
+    asegurar_alarma_supervisor(
+        base,
+        raiz,
+        ahora,
+        cuando,
+        e,
+        plazo_efectivo(ejecutor),
+        terminada,
+        ejecutor,
+    )?;
     enviar(raiz, &destino, &texto, cuando, "", &clave_aviso, reporte)?;
     reporte.escalados += reporte.lineas.len() - antes;
     // The row stays open (the supervisor may still resolve); the loop's next

@@ -877,6 +877,16 @@ fn projects(casa: &Path) -> Vec<Pulse> {
         .collect()
 }
 
+/// The panel line for a failed last channel send
+/// (ALARMA-SALE-POR-CANAL point 8), or `None` when the last send did
+/// not fail: read from the channel state in the machine dir `casa`.
+pub(crate) fn linea_error_canal(casa: &Path) -> Option<String> {
+    relay_config::alarma::leer_estado_en(casa)
+        .ultimo_error
+        .filter(|e| !e.is_empty())
+        .map(|e| format!("canal: último envío falló: {e}"))
+}
+
 pub fn run(args: &[String]) -> i32 {
     let a = match parse(args) {
         Ok(a) => a,
@@ -975,11 +985,18 @@ pub fn run(args: &[String]) -> i32 {
         f["linea_24h"] = linea24
             .map(|(estacion, horas)| serde_json::json!({"estacion": estacion, "horas": horas}))
             .unwrap_or(serde_json::json!({"estacion": "sin dato", "horas": 0.0}));
+        // ALARMA-SALE-POR-CANAL point 8: one line when the last alarm
+        // send through the channel failed, none otherwise.
+        let linea_canal = linea_error_canal(&casa);
+        f["canal_error"] = linea_canal
+            .clone()
+            .map_or(serde_json::Value::Null, serde_json::Value::String);
+        let sufijo_canal = linea_canal.map_or_else(String::new, |l| format!("\n{l}"));
         let text = if a.json {
             f.to_string()
         } else {
             format!(
-                "{}\n{fila_linea}",
+                "{}\n{fila_linea}{sufijo_canal}",
                 render_global(&f, width(), Some(style), &f["gates"])
             )
         };
@@ -1024,6 +1041,26 @@ mod tests {
         assert!(!holds_slot(dir.path(), &corre, &|_| false));
         let entregado = json!({"id": "T--PM-x--3", "status": "entregado"});
         assert!(!holds_slot(dir.path(), &entregado, &|_| true));
+    }
+
+    #[test]
+    fn linea_error_canal_solo_si_el_ultimo_envio_fallo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            linea_error_canal(dir.path()),
+            None,
+            "no line without a failure"
+        );
+        relay_config::alarma::registrar_en(dir.path(), false, Some("boom-123"))
+            .expect("recorded failure");
+        let linea = linea_error_canal(dir.path()).expect("one line");
+        assert!(linea.contains("boom-123"), "{linea}");
+        relay_config::alarma::registrar_en(dir.path(), true, None).expect("recorded send");
+        assert_eq!(
+            linea_error_canal(dir.path()),
+            None,
+            "a good send clears the line"
+        );
     }
 
     #[test]
