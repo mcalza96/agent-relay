@@ -252,8 +252,51 @@ fn filas_de_foco(ruta: &Path, texto: &str, archivo: usize) -> Vec<FilaAncla> {
         .collect()
 }
 
-/// The whole anchor under [`TOPE_ANCLA_CHARS`]: non-format warnings
-/// first, the objectives, then the in-force directives by kind
+/// Fixed last-noted reminder ([`linea_anota_lo_dicho`]) for
+/// `PROJECT.md` at `ruta`: the newest in-force row (newest date, then
+/// the lowest one in the file), or that none is noted yet, plus the
+/// instruction to compare the summary's owner words against the focus
+/// before going on and to note the missing ones verbatim in that file
+/// or in their epic's `EPIC.md`. One line, never starting with `- D-`
+/// or `[pendientes]` (the wake reads those forms), and at most 300
+/// characters excluding the path.
+fn linea_anota_lo_dicho(ruta: &Path, filas: &[FilaAncla]) -> String {
+    let ruta_txt = ruta.display();
+    let ultima = match filas
+        .iter()
+        .max_by(|a, b| a.fecha.cmp(&b.fecha).then(a.linea.cmp(&b.linea)))
+    {
+        Some(f) if f.fecha.is_empty() => {
+            format!("Última instrucción anotada en {ruta_txt}: {}.", f.id)
+        }
+        Some(f) => format!(
+            "Última instrucción anotada en {ruta_txt}: {} ({}).",
+            f.id, f.fecha
+        ),
+        None => format!("Todavía no hay ninguna instrucción anotada en {ruta_txt}."),
+    };
+    let linea = format!(
+        "{ultima} Antes de seguir, se comparan con el foco las instrucciones \
+         del dueño que trae el resumen; las que falten se anotan con sus \
+         palabras textuales en esa ruta o en el EPIC.md de su épica."
+    );
+    // A very long id (or date) must not push the line over 300
+    // characters excluding the path: same three things, said shorter.
+    if caracteres(&linea).saturating_sub(caracteres(&ruta_txt.to_string())) <= 300 {
+        linea
+    } else {
+        format!(
+            "{ultima} Antes de seguir, compara con el foco lo que el dueño \
+             dijo en el resumen y anota lo que falte, con sus palabras \
+             textuales, en esa ruta o en el EPIC.md de su épica."
+        )
+    }
+}
+
+/// The whole anchor under [`TOPE_ANCLA_CHARS`]: the fixed
+/// noted-what-was-said line first when there is one (counted in the
+/// cap and never omitted for lack of space), then non-format
+/// warnings, the objectives, then the in-force directives by kind
 /// (objective, constraint, decision, nuance, other; newest first
 /// inside each kind, never cut in half; the rest are named in the
 /// footer), then commitments, the pending block, the footer, the
@@ -268,6 +311,7 @@ fn salida_ancla_acotada(
     compromisos: &[String],
     pendientes: Option<String>,
     linea_epicas: Option<String>,
+    linea_anota: Option<String>,
 ) -> String {
     let limite = TOPE_ANCLA_CHARS.saturating_sub(1);
     // An `objective` row whose text already appears in the objective
@@ -336,6 +380,16 @@ fn salida_ancla_acotada(
             + costo_epicas(base_pie + costo_pie(base_pie, pie))
     };
     let mut secciones: Vec<String> = Vec::new();
+    // The fixed line goes first and is part of every total computed
+    // below, so the directives, commitments and pending block yield
+    // space to it instead of crowding it out; the pathological-head
+    // trim at the end keeps whole head lines, so it stays even when
+    // an objective alone overflows the cap.
+    if let Some(linea) = &linea_anota {
+        if !linea.is_empty() {
+            secciones.push(linea.clone());
+        }
+    }
     if !lineas_aviso_top.is_empty() {
         secciones.push(lineas_aviso_top.join("\n"));
     }
@@ -644,10 +698,15 @@ pub(crate) fn ancla_completa(
     let mut objetivos: Vec<(PathBuf, String)> = Vec::new();
     let mut filas: Vec<FilaAncla> = Vec::new();
     let proyecto_ruta = foco.join("PROJECT.md");
+    let mut linea_anota: Option<String> = None;
     match std::fs::read_to_string(&proyecto_ruta) {
         Ok(texto) => {
             objetivos.push((proyecto_ruta.clone(), objetivo_de_foco(&texto)));
-            filas.extend(filas_de_foco(&proyecto_ruta, &texto, 0));
+            let filas_proyecto = filas_de_foco(&proyecto_ruta, &texto, 0);
+            // Without PROJECT.md there is no line: the missing-file
+            // warning below already covers that case.
+            linea_anota = Some(linea_anota_lo_dicho(&proyecto_ruta, &filas_proyecto));
+            filas.extend(filas_proyecto);
         }
         Err(_) => avisos.push(format!(
             "[focus] no {}: the project objective is not written down. Ask the PO for it.",
@@ -701,6 +760,7 @@ pub(crate) fn ancla_completa(
         &comprometidos,
         pendientes,
         linea_epicas,
+        linea_anota,
     ))
 }
 
@@ -771,6 +831,7 @@ mod pruebas {
             &[],
             Some("PO: nada".to_string()),
             None,
+            None,
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -813,6 +874,7 @@ mod pruebas {
             &[],
             &[],
             Some("PO: algo".to_string()),
+            None,
             None,
         );
         assert!(
@@ -905,7 +967,8 @@ mod pruebas {
         for (disponible, pendientes, cabe) in casos {
             let cuerpo = "x".repeat(limite - disponible - 2 - caracteres(&prefijo));
             let objetivos = vec![(ruta.clone(), cuerpo)];
-            let salida = salida_ancla_acotada(&[], &objetivos, vec![], &[], &[], pendientes, None);
+            let salida =
+                salida_ancla_acotada(&[], &objetivos, vec![], &[], &[], pendientes, None, None);
             assert_eq!(
                 salida.contains(ETIQUETA),
                 cabe,
@@ -921,7 +984,8 @@ mod pruebas {
         }
         // Con 25 justos, `no calculado` entra entero y el bloque sale.
         let cuerpo = "x".repeat(limite - 25 - 2 - caracteres(&prefijo));
-        let salida = salida_ancla_acotada(&[], &[(ruta, cuerpo)], vec![], &[], &[], None, None);
+        let salida =
+            salida_ancla_acotada(&[], &[(ruta, cuerpo)], vec![], &[], &[], None, None, None);
         assert!(
             salida.contains(NO_CALCULADO),
             "con el hueco justo el bloque sale entero"
@@ -951,6 +1015,7 @@ mod pruebas {
             &[],
             &[],
             Some("PO: algo".to_string()),
+            None,
             None,
         );
         assert!(
@@ -1002,6 +1067,7 @@ mod pruebas {
             &[],
             Some("PO: nada".to_string()),
             None,
+            None,
         );
         assert_eq!(
             salida.matches("probar el ancla del proyecto").count(),
@@ -1028,6 +1094,7 @@ mod pruebas {
             &[],
             &[],
             Some("PO: nada".to_string()),
+            None,
             None,
         );
         assert!(
@@ -1056,6 +1123,7 @@ mod pruebas {
             &[],
             Some("PO: nada".to_string()),
             None,
+            None,
         );
         assert!(
             salida.contains("- D-4 (project): probar el ancla del proyecto"),
@@ -1083,6 +1151,7 @@ mod pruebas {
             &[],
             &[],
             Some(cuerpo),
+            None,
             None,
         );
         assert!(
@@ -1121,6 +1190,7 @@ mod pruebas {
             &[],
             Some(pendientes),
             None,
+            None,
         );
         assert!(
             salida.contains(&format!("[pendientes]\n{primera}")),
@@ -1149,6 +1219,7 @@ mod pruebas {
             &[],
             Some("PO: nada".to_string()),
             Some("Otras épicas con instrucciones vigentes (relay ancla <proyecto> --epic <épica>): epic-a (2)".to_string()),
+            None,
         );
         let primero = salida.find("[focus] no /x").expect("aviso de falta arriba");
         let objetivo = salida.find("> el objetivo").expect("objetivo");
@@ -1182,6 +1253,7 @@ mod pruebas {
             &banderas,
             &[],
             Some("PO: algo".to_string()),
+            None,
             None,
         );
         assert!(
@@ -1267,5 +1339,150 @@ mod pruebas {
         );
         assert_eq!(linea.matches('\n').count(), 0, "una sola línea: {linea}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linea_anota_lo_dicho_nombra_la_in_force_mas_nueva_y_desempata_abajo() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let texto = "# Foco\n\n## Objective\n\n> objetivo\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | project | primera | 2026-01-01 | — | in force |\n| D-2 | constraint | project | segunda | 2026-01-03 | — | in force |\n| D-3 | constraint | project | tercera | 2026-01-02 | — | in force |\n| D-4 | constraint | project | cuarta | 2026-01-03 | — | in force |\n| D-9 | constraint | project | archivada más nueva | 2026-12-31 | — | superseded by D-4 |\n";
+        let filas = filas_de_foco(&ruta, texto, 0);
+        let linea = linea_anota_lo_dicho(&ruta, &filas);
+        assert!(
+            linea.contains(&format!(
+                "Última instrucción anotada en {}: D-4 (2026-01-03).",
+                ruta.display()
+            )),
+            "a igual fecha manda la de más abajo y la archivada no cuenta: {linea}"
+        );
+        assert!(!linea.contains("D-9"), "la archivada no se nombra: {linea}");
+        assert!(
+            linea.contains(
+                "se comparan con el foco las instrucciones del dueño que trae el resumen"
+            ),
+            "pide comparar el resumen con el foco: {linea}"
+        );
+        assert!(
+            linea.contains("palabras textuales") && linea.contains("EPIC.md de su épica"),
+            "las que falten se anotan textuales en la ruta o en su EPIC.md: {linea}"
+        );
+        assert!(
+            caracteres(&linea.replace(&ruta.display().to_string(), "")) <= 300,
+            "sin contar la ruta no pasa de 300: {}",
+            caracteres(&linea.replace(&ruta.display().to_string(), ""))
+        );
+        assert!(
+            !linea.starts_with("- D-") && !linea.starts_with("[pendientes]"),
+            "no abre con las formas que lee el despertar: {linea}"
+        );
+        assert_eq!(linea.matches('\n').count(), 0, "una sola línea: {linea}");
+    }
+
+    #[test]
+    fn linea_anota_lo_dicho_sin_filas_dice_que_todavia_no_hay_ninguna() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let linea = linea_anota_lo_dicho(&ruta, &[]);
+        assert!(
+            linea.contains(&format!(
+                "Todavía no hay ninguna instrucción anotada en {}.",
+                ruta.display()
+            )),
+            "sin filas vigentes lo dice: {linea}"
+        );
+        assert!(
+            linea.contains("resumen") && linea.contains("palabras textuales"),
+            "y aun así pide anotar las que falten: {linea}"
+        );
+        assert!(
+            caracteres(&linea.replace(&ruta.display().to_string(), "")) <= 300,
+            "sin contar la ruta no pasa de 300: {}",
+            caracteres(&linea.replace(&ruta.display().to_string(), ""))
+        );
+    }
+
+    #[test]
+    fn linea_anota_lo_dicho_con_un_id_largo_no_pasa_de_300_sin_la_ruta() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let id_largo = format!("D-{}", "x".repeat(80));
+        let filas = vec![fila(&id_largo, "texto", "2026-01-03", 1)];
+        let linea = linea_anota_lo_dicho(&ruta, &filas);
+        assert!(
+            linea.contains(&id_largo) && linea.contains("2026-01-03"),
+            "nombra el id entero y su fecha: {linea}"
+        );
+        assert!(
+            caracteres(&linea.replace(&ruta.display().to_string(), "")) <= 300,
+            "sin contar la ruta no pasa de 300 ni con un id largo: {}",
+            caracteres(&linea.replace(&ruta.display().to_string(), ""))
+        );
+        assert!(
+            linea.contains("resumen") && linea.contains("palabras textuales"),
+            "sigue pidiendo comparar y anotar textual: {linea}"
+        );
+    }
+
+    #[test]
+    fn linea_anota_sale_con_el_foco_lleno_antes_de_las_instrucciones() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let texto = "instrucción larga con tildes áéíóú ".repeat(12);
+        let filas: Vec<FilaAncla> = (1..=60)
+            .map(|n| fila(&format!("D-{n}"), &texto, "2026-01-01", n))
+            .collect();
+        let linea = linea_anota_lo_dicho(&ruta, &filas);
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(
+                ruta.clone(),
+                "> el objetivo entero del proyecto".to_string(),
+            )],
+            filas,
+            &[],
+            &[],
+            Some("PO: algo".to_string()),
+            None,
+            Some(linea.clone()),
+        );
+        assert!(
+            caracteres(&salida) <= TOPE_ANCLA_CHARS,
+            "cabe en el tope: {}",
+            caracteres(&salida)
+        );
+        assert!(
+            salida.contains(&linea),
+            "la línea fija sale con el foco lleno:\n{salida}"
+        );
+        assert!(
+            salida.find(&linea).expect("línea fija")
+                < salida.find("- D-60 ").expect("primera instrucción"),
+            "va antes de las instrucciones:\n{salida}"
+        );
+        assert!(
+            salida.contains("Sin caber"),
+            "el foco está lleno de verdad:\n{salida}"
+        );
+    }
+
+    #[test]
+    fn linea_anota_no_se_omite_con_un_objetivo_que_desborda() {
+        let ruta = PathBuf::from("foco").join("PROJECT.md");
+        let linea = linea_anota_lo_dicho(&ruta, &[]);
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(ruta, "x".repeat(12_000))],
+            vec![],
+            &[],
+            &[],
+            None,
+            None,
+            Some(linea.clone()),
+        );
+        assert!(
+            salida.contains(&linea),
+            "nunca se omite por falta de espacio:\n{salida}"
+        );
+        assert!(
+            caracteres(&salida) <= TOPE_ANCLA_CHARS,
+            "cabe en el tope: {}",
+            caracteres(&salida)
+        );
     }
 }

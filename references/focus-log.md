@@ -63,6 +63,7 @@ a directive (`D-<n>`) with the human's words quoted:
   - before writing or splitting a ticket, before a verdict, and before a closing plan.
 - **Write when the human steers**, in the same turn: the directive, in their words, with the date
   from `date`.
+- **Right after a compaction, before following the summary, note what the owner said and it is not yet written down:** compare the owner's instructions the summary carries against the focus, and write any that are missing there in the owner's verbatim words, as the anchor's fixed line that names the last one already recorded reminds you to do before anything else.
 - **Claim every id, never pick it.** A new `D-<n>`, ticket id or migration number comes from
   `relay focus claim D` (or `claim SIM`, or `claim migracion --files
   'db/migrations/*.sql'`), which hands out the next free number under a lock and records it in

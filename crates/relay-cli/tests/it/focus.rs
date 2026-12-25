@@ -717,6 +717,28 @@ fn la_referencia_dice_que_install_pone_el_hook_y_el_tope() {
     );
 }
 
+#[test]
+fn la_referencia_pide_anotar_tras_compactar_lo_que_el_dueno_dijo() {
+    let texto = leer_repo("references/focus-log.md");
+    let seccion = texto
+        .split("## When the supervisor writes and re-reads")
+        .nth(1)
+        .expect("la sección existe")
+        .split("## Keep the anchor small")
+        .next()
+        .expect("la sección cierra");
+    assert!(
+        seccion.contains("Right after a compaction, before following the summary")
+            && seccion.contains("note what the owner said and it is not yet written down"),
+        "en esa sección pide anotar tras compactar lo que el dueño dijo y aún no está guardado"
+    );
+    assert!(
+        seccion.contains("compare the owner's instructions the summary carries against the focus")
+            && seccion.contains("verbatim words"),
+        "y dice cómo: comparar el resumen con el foco y anotar textual lo que falte"
+    );
+}
+
 /// Repo file by path relative to the workspace root (guides and templates).
 fn leer_repo(rel: &str) -> String {
     let ruta = Path::new(env!("CARGO_MANIFEST_DIR"))
