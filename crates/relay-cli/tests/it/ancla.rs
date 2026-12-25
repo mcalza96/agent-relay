@@ -243,6 +243,62 @@ fn ancla_corta_trae_todas_las_instrucciones_sin_lista_final() {
 }
 
 #[test]
+fn diferencia_sobre_el_ancla_real_trae_solo_la_directiva_nueva_y_pendientes() {
+    use relay_engine_servicio::despertar_ancla::{diferencia, filas_ancla};
+
+    fn foco(filas: &str) -> String {
+        format!(
+            "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo real\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n{filas}"
+        )
+    }
+
+    let dir = proyecto();
+    std::fs::write(
+        dir.join("focus").join("PROJECT.md"),
+        foco(
+            "| D-1 | constraint | project | instrucción previa uno | 2026-12-01 | — | in force |\n| D-2 | constraint | project | instrucción previa dos | 2026-12-02 | — | in force |\n",
+        ),
+    )
+    .unwrap();
+    let (rc, texto1) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "{texto1}");
+    let previas = filas_ancla(texto1.trim_end());
+    assert!(
+        previas.contains_key("D-1") && previas.contains_key("D-2"),
+        "las previas son las del texto real: {previas:?}\n{texto1}"
+    );
+
+    std::fs::write(
+        dir.join("focus").join("PROJECT.md"),
+        foco(
+            "| D-1 | constraint | project | instrucción previa uno | 2026-12-01 | — | in force |\n| D-2 | constraint | project | instrucción previa dos | 2026-12-02 | — | in force |\n| D-3 | constraint | project | instrucción completamente nueva | 2026-12-03 | — | in force |\n",
+        ),
+    )
+    .unwrap();
+    let (rc, texto2) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "{texto2}");
+
+    let entrega = diferencia(texto2.trim_end(), Some(&previas));
+    assert!(
+        entrega.contains("- D-3 (project): instrucción completamente nueva"),
+        "solo la nueva:\n{entrega}"
+    );
+    assert!(
+        !entrega.contains("- D-1 ") && !entrega.contains("- D-2 "),
+        "las demás no vuelven a salir:\n{entrega}"
+    );
+    assert!(
+        entrega.contains("[pendientes]"),
+        "los pendientes acompañan a la diferencia:\n{entrega}"
+    );
+    assert!(
+        entrega.starts_with("Cambio de ancla"),
+        "es la diferencia, no el ancla entera:\n{entrega}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn el_buzon_del_turno_sigue_armando_el_bloque_de_pendientes() {
     let dir = proyecto();
     let (rc, texto) = corre(&dir, Some("PM-ui"), &[]);

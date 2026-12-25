@@ -100,7 +100,7 @@ fn un_aviso_a_buzon_dormido_produce_exactamente_un_despertar() {
 fn tras_compactar_se_trae_el_ancla_una_vez() {
     let casa = tempdir();
     let root = casa.path();
-    let texto = "| Id | Status |\n| D-1 | open |\n";
+    let texto = "- D-1 (project): primera instrucción\n";
     let h = huella(texto);
     // New session: the anchor goes out (condition a).
     let mut registro = anclas_entregadas(root);
@@ -132,15 +132,17 @@ fn tras_compactar_se_trae_el_ancla_una_vez() {
         Some(false)
     ));
     // Changed hash: the anchor goes out again (condition b), trimmed to new rows.
-    let texto2 = "| Id | Status |\n| D-1 | done |\n| D-2 | open |\n";
+    let texto2 =
+        "- D-1 (project): primera instrucción retocada\n- D-2 (project): segunda instrucción\n";
     let h2 = huella(texto2);
     assert_eq!(
         motivo_ancla(&registro, "PM-x", "ses-1", &h2, Some(false)),
         Some(MotivoAncla::Cambiada)
     );
     let entrega = diferencia(texto2, Some(&filas_ancla(texto)));
-    assert!(entrega.contains("D-2"));
-    assert!(entrega.contains("| D-1 | done |")); // changed rows come along too
+    assert!(entrega.contains("- D-2 (project): segunda instrucción"));
+    // Changed rows come along too: same id, new text.
+    assert!(entrega.contains("- D-1 (project): primera instrucción retocada"));
     assert!(entrega.starts_with("Cambio de ancla"));
 }
 
