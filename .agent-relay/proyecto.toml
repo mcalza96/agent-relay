@@ -299,6 +299,9 @@ server_stop = "sccache --stop-server"
 [firma]
 zonas = ["crates/relay-gate/**", "crates/relay-engine/**", "crates/relay-engine-*/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]
+# D-340: a PR that deletes functions needs the owner's OK (`aprobar
+# --borrado-ok`), or the technical role's while the away window is open.
+borrados_al_dueno = true
 
 # DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del
 # gate (regla 6). En sesión de dev el guard común (`adapters/lib`) rechaza
