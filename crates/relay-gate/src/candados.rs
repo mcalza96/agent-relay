@@ -245,23 +245,9 @@ pub fn funciones_borradas_en_diff(diff: &str, pruebas: &BTreeSet<String>) -> Vec
     }
     let nombres_quitados: BTreeSet<&str> = quitadas.iter().map(|d| d.nombre.as_str()).collect();
     let mut emparejada = vec![false; quitadas.len()];
-    let mut consumida = vec![false; agregadas.len()];
-    for (ai, agregada) in agregadas.iter().enumerate() {
-        if nombres_quitados.contains(agregada.nombre.as_str()) {
-            continue;
-        }
-        let compensada = quitadas.iter().enumerate().find(|(qi, q)| {
-            !emparejada[*qi] && q.bloque == agregada.bloque && q.nombre != agregada.nombre
-        });
-        if let Some((qi, _)) = compensada {
-            emparejada[qi] = true;
-            consumida[ai] = true;
-        }
-    }
-    for (ai, agregada) in agregadas.iter().enumerate() {
-        if consumida[ai] {
-            continue;
-        }
+    // Same names first: a definition put back anywhere is never the one a
+    // rename of its block accounts for.
+    for agregada in &agregadas {
         let misma_ruta = quitadas.iter().enumerate().find(|(qi, q)| {
             !emparejada[*qi] && q.nombre == agregada.nombre && q.ruta == agregada.ruta
         });
@@ -270,6 +256,18 @@ pub fn funciones_borradas_en_diff(diff: &str, pruebas: &BTreeSet<String>) -> Vec
             .enumerate()
             .find(|(qi, q)| !emparejada[*qi] && q.nombre == agregada.nombre);
         if let Some((qi, _)) = misma_ruta.or(cualquiera) {
+            emparejada[qi] = true;
+        }
+    }
+    for agregada in &agregadas {
+        if nombres_quitados.contains(agregada.nombre.as_str()) {
+            continue;
+        }
+        let compensada = quitadas
+            .iter()
+            .enumerate()
+            .find(|(qi, q)| !emparejada[*qi] && q.bloque == agregada.bloque);
+        if let Some((qi, _)) = compensada {
             emparejada[qi] = true;
         }
     }

@@ -345,6 +345,12 @@ fn funciones_borradas_casos_de_la_tabla() {
         "@@ -1,1 +1,1 @@\n-fn cambia(a: i32) {}\n+fn cambia(a: &str) {}\n",
     );
     assert!(nombres(&solo_firma).is_empty(), "{solo_firma}");
+    let firma_y_renombre = diff_de_un_archivo(
+        "src/a.rs",
+        "@@ -1,2 +1,2 @@\n-fn cambia(a: i32) {}\n-fn viejo() {}\n\
+         +fn cambia(a: &str) {}\n+fn nuevo() {}\n",
+    );
+    assert!(nombres(&firma_y_renombre).is_empty(), "{firma_y_renombre}");
 }
 
 #[test]
