@@ -1,21 +1,23 @@
-//! `relay canal`: el canal de alarma por comando del usuario
-//! (CANAL-COMANDO), sobre `relay_config::alarma`.
+//! `relay canal`: the user-command alarm channel (CANAL-COMANDO),
+//! over `relay_config::alarma`.
 //!
-//! `comando -- <programa> [args…]` configura la tabla `[alarma]` de
-//! `~/.agent-relay/config.toml`; `probar` envía un mensaje de prueba y
-//! sale con error si el comando falla, no existe o no termina; `estado`
-//! muestra canal, último envío y último error; `quitar` borra la tabla.
-//! La lógica (configuración de máquina, reescritura byte a byte, envío
-//! sin shell con plazo y estado atómico bajo candado) vive en
-//! `relay-config`: aquí solo se resuelve el dir de máquina y se traduce
-//! a códigos de salida.
+//! `comando -- <program> [args…]` writes the whole
+//! `~/.agent-relay/canal.toml` (its own file; `config.toml` is never
+//! touched); `probar` sends a test message and exits with an error if
+//! the command fails, does not exist or does not finish; `estado`
+//! shows channel, last send and last error; `quitar` deletes
+//! `canal.toml`. The logic (machine configuration serialized as a
+//! whole, shell-less sending with a deadline, atomic state under a
+//! lock, last-error cleanup on configure/remove) lives in
+//! `relay-config`: here we only resolve the machine dir and translate
+//! to exit codes.
 
 use std::path::Path;
 
 /// Texto exacto del envío de prueba: lo que `probar` manda por stdin.
-pub const TEXTO_PRUEBA: &str = "relay canal: mensaje de prueba\n";
+pub const TEXTO_PRUEBA: &str = "relay canal: test message\n";
 
-const USO: &str = "usage: relay canal comando -- <programa> [args…] | probar | estado | quitar";
+const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar";
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
@@ -24,7 +26,7 @@ pub fn run(args: &[String]) -> i32 {
 
 fn run_en(args: &[String], dir_maquina: Option<&Path>) -> i32 {
     let Some(dir) = dir_maquina else {
-        eprintln!("canal: error: no se pudo localizar el dir de máquina (~/.agent-relay)");
+        eprintln!("canal: error: could not locate the machine dir (~/.agent-relay)");
         return 1;
     };
     match args.first().map(String::as_str) {
@@ -52,7 +54,7 @@ fn comando(args: &[String], dir: &Path) -> i32 {
     }
     match relay_config::alarma::configurar_en(dir, resto) {
         Ok(()) => {
-            println!("canal: comando configurado: {}", resto.join(" "));
+            println!("canal: command configured: {}", resto.join(" "));
             0
         }
         Err(motivo) => {
@@ -66,7 +68,7 @@ fn probar(dir: &Path) -> i32 {
     match relay_config::alarma::enviar_en(dir, TEXTO_PRUEBA) {
         Ok(()) => {
             let cfg = relay_config::alarma::leer_en(dir);
-            println!("canal: prueba enviada a {}", cfg.comando.join(" "));
+            println!("canal: test sent to {}", cfg.comando.join(" "));
             0
         }
         Err(motivo) => {
@@ -79,20 +81,20 @@ fn probar(dir: &Path) -> i32 {
 fn estado(dir: &Path) -> i32 {
     let cfg = relay_config::alarma::leer_en(dir);
     let estado = relay_config::alarma::leer_estado_en(dir);
-    println!("canal: {}", cfg.canal.as_deref().unwrap_or("ninguno"));
+    println!("canal: {}", cfg.canal.as_deref().unwrap_or("none"));
     if !cfg.comando.is_empty() {
-        println!("comando: {}", cfg.comando.join(" "));
+        println!("command: {}", cfg.comando.join(" "));
     }
     if !cfg.excluir.is_empty() {
-        println!("excluir: {}", cfg.excluir.join(", "));
+        println!("exclude: {}", cfg.excluir.join(", "));
     }
     println!(
-        "último envío: {}",
-        estado.ultimo_envio.as_deref().unwrap_or("nunca")
+        "last send: {}",
+        estado.ultimo_envio.as_deref().unwrap_or("never")
     );
     println!(
-        "último error: {}",
-        estado.ultimo_error.as_deref().unwrap_or("ninguno")
+        "last error: {}",
+        estado.ultimo_error.as_deref().unwrap_or("none")
     );
     0
 }
@@ -100,7 +102,7 @@ fn estado(dir: &Path) -> i32 {
 fn quitar(dir: &Path) -> i32 {
     match relay_config::alarma::quitar_en(dir) {
         Ok(()) => {
-            println!("canal: configuración borrada");
+            println!("canal: configuration removed");
             0
         }
         Err(motivo) => {
@@ -197,7 +199,7 @@ mod pruebas {
         assert_eq!(run_en(&v(&["probar"]), Some(&dir)), 1);
         let estado = relay_config::alarma::leer_estado_en(&dir);
         assert!(
-            estado.ultimo_error.clone().unwrap().contains("código 3"),
+            estado.ultimo_error.clone().unwrap().contains("code 3"),
             "{estado:?}"
         );
         assert_eq!(run_en(&v(&["estado"]), Some(&dir)), 0);
@@ -212,16 +214,29 @@ mod pruebas {
     }
 
     #[test]
-    fn quitar_borra_la_tabla_y_conserva_el_resto() {
+    fn quitar_borra_canal_toml_y_no_toca_config() {
         let dir = dir_temporal("quitar");
-        std::fs::write(dir.join("config.toml"), "# mio\n[dist]\nclave = 1 # fin\n").unwrap();
+        let ajena = "# mio\n[dist]\nclave = 1 # fin\n";
+        std::fs::write(dir.join("config.toml"), ajena).unwrap();
         assert_eq!(run_en(&v(&["comando", "--", "prog"]), Some(&dir)), 0);
+        assert!(dir.join("canal.toml").exists());
+        relay_config::alarma::registrar_en(&dir, false, Some("stale error")).unwrap();
         assert_eq!(run_en(&v(&["quitar"]), Some(&dir)), 0);
+        assert!(
+            !dir.join("canal.toml").exists(),
+            "quitar deletes canal.toml"
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join("config.toml")).unwrap(),
-            "# mio\n[dist]\nclave = 1 # fin\n"
+            ajena,
+            "config.toml untouched"
         );
         assert!(!relay_config::alarma::leer_en(&dir).activa());
+        // quitar also clears the previous channel's last error.
+        assert_eq!(
+            relay_config::alarma::leer_estado_en(&dir).ultimo_error,
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
