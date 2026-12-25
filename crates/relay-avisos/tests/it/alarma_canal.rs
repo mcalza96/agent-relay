@@ -539,7 +539,6 @@ fn dos_drenajes_a_la_vez_envian_una_sola_vez() {
 #[test]
 fn disco_bajo_en_dos_proyectos_una_alarma_por_maquina_y_sin_rutas() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let home_vacia = tempfile::tempdir().expect("home");
     let tmp_vacia = tempfile::tempdir().expect("tmp");
     let maquina = tmp.path().join("maquina");
     let recibido = maquina_con_recorder(&maquina, "cat >> \"{}\"");
@@ -548,12 +547,13 @@ fn disco_bajo_en_dos_proyectos_una_alarma_por_maquina_y_sin_rutas() {
     std::fs::create_dir_all(&inbox_a).expect("mkdir a");
     std::fs::create_dir_all(&inbox_b).expect("mkdir b");
     let previo_dir = std::env::var_os("AGENT_RELAY_DIR");
-    let previo_home = std::env::var_os("HOME");
     let previo_tmp = std::env::var_os("TMPDIR");
     std::env::set_var("AGENT_RELAY_DIR", &maquina);
-    std::env::set_var("HOME", home_vacia.path());
     std::env::set_var("TMPDIR", tmp_vacia.path());
     let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Empty home through the shared primitive: the disk notice
+        // then measures almost nothing under it.
+        let _home = relay_core::testkit::IsolatedHome::new();
         let ejecutor = DobleCanal {
             libre: 1.0,
             ..DobleCanal::con_canal()
@@ -582,11 +582,7 @@ fn disco_bajo_en_dos_proyectos_una_alarma_por_maquina_y_sin_rutas() {
                 .expect("suprimida"),
         )
     }));
-    for (clave, valor) in [
-        ("AGENT_RELAY_DIR", previo_dir),
-        ("HOME", previo_home),
-        ("TMPDIR", previo_tmp),
-    ] {
+    for (clave, valor) in [("AGENT_RELAY_DIR", previo_dir), ("TMPDIR", previo_tmp)] {
         match valor {
             Some(v) => std::env::set_var(clave, v),
             None => std::env::remove_var(clave),
