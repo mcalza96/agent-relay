@@ -32,6 +32,9 @@ pub struct Lectura {
     /// `git diff` from the merge-base with main to the head.
     pub diff: String,
     pub hallados: Vec<candados::Hallazgo>,
+    /// Functions the same diff removes without putting back (counted by
+    /// [`candados::funciones_borradas_en_diff`] over `diff` above).
+    pub funciones: Vec<candados::FuncionBorrada>,
 }
 
 /// The one reader of deleted assertions: the net diff of `head` since its
@@ -60,7 +63,12 @@ pub fn leer(
     } else {
         candados::borrados_en_diff(&diff, sha, &pruebas)
     };
-    Ok(Lectura { diff, hallados })
+    let funciones = candados::funciones_borradas_en_diff(&diff, &pruebas);
+    Ok(Lectura {
+        diff,
+        hallados,
+        funciones,
+    })
 }
 
 /// Deleted assertions of `head` against its merge-base with `origin/main`.
@@ -74,10 +82,27 @@ pub fn revisar(
     candados_ok: Option<&str>,
     globs: &str,
 ) -> Result<Salida, String> {
+    revisar_con_lectura(git, project, head, candados_ok, globs).map(|(salida, _)| salida)
+}
+
+/// [`revisar`] with the [`Lectura`] it was judged over, so a caller that
+/// also needs the deleted functions reads the diff once, not twice.
+pub fn revisar_con_lectura(
+    git: &dyn Git,
+    project: &Path,
+    head: &str,
+    candados_ok: Option<&str>,
+    globs: &str,
+) -> Result<(Salida, Lectura), String> {
     let main = git
         .correr(project, &["rev-parse", MAIN])
         .map_err(|e| e.to_string())?;
-    let Lectura { diff, hallados } = leer(git, project, &main, head, globs)?;
+    let lectura = leer(git, project, &main, head, globs)?;
+    let Lectura {
+        diff,
+        hallados,
+        funciones: _,
+    } = lectura.clone();
     // D-334: test-type violations are judged first, on the same base...head
     // `diff` above (no new git plumbing). No seal covers them, so they take
     // precedence even when the lock rule also rejects: `Rechazo` would let a
@@ -90,7 +115,7 @@ pub fn revisar(
             .map(|r| r.message.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        return Ok(Salida::Tipos(texto));
+        return Ok((Salida::Tipos(texto), lectura));
     }
     let resumen = candados::resumen(&hallados, 3);
     let salida = match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
@@ -98,5 +123,5 @@ pub fn revisar(
         Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
         Veredicto::Rechazo(texto) => Salida::Rechazo(texto, hallados),
     };
-    Ok(salida)
+    Ok((salida, lectura))
 }

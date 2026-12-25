@@ -124,6 +124,8 @@ fn firmar_en(c: &Caso, sha: &str, candados_ok: Option<&str>) -> Result<Value, St
         sha,
         nota: None,
         candados_ok,
+        borrado_ok: None,
+        ventana_away: false,
         sin_preview: false,
         buzon: "claude",
         firmante: &f,

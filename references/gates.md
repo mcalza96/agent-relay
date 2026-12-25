@@ -66,7 +66,7 @@ lista cada assertion que los commits del ticket quitaron de un archivo de test (
 modificado cuenta, porque su línea vieja ya no está). La lente inverso clasifica cada uno:
 o queda justificado en el reporte (una reescritura que mantiene lo que el test bloquea) o va
 al humano por el OK de arriba. El supervisor lee esa clasificación y autoriza con
-`--candados-ok`; sin ese sello, `mergear` no pasa.
+`--candados-ok`; sin ese sello, `mergear` no pasa. El análogo para funciones borradas es `--borrado-ok "<palabras del dueño>"` en `aprobar`, solo con `[firma] borrados_al_dueno = true`: sin ese sello (ni ventana away abierta) no se firma, y el texto y la lista de funciones quedan en el registro de la firma.
 
 In opencode the launcher does it on its own: when a dev it started finishes, the motor
 runs the check over the dev's commits and hands the list to the inverse lens, even if the dev already

@@ -39,6 +39,14 @@ struct Caso {
 }
 
 fn caso() -> Caso {
+    caso_con(false)
+}
+
+fn caso_con_borrados() -> Caso {
+    caso_con(true)
+}
+
+fn caso_con(borrados_al_dueno: bool) -> Caso {
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
@@ -51,8 +59,13 @@ fn caso() -> Caso {
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!(
-            "gestion = '{}'\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
-            gestion.display()
+            "gestion = '{}'\nmerge_autoriza = [\"po\", \"tecnica\"]\n{}",
+            gestion.display(),
+            if borrados_al_dueno {
+                "[firma]\nzonas = [\"src/**\"]\nborrados_al_dueno = true\n"
+            } else {
+                ""
+            }
         ),
     )
     .unwrap();
@@ -112,6 +125,8 @@ fn firmar_como(
         sha: SHA,
         nota: Some("ok"),
         candados_ok: candados,
+        borrado_ok: None,
+        ventana_away: false,
         sin_preview,
         sin_revisores,
         buzon,
@@ -128,6 +143,146 @@ fn filas(c: &Caso) -> Vec<Value> {
     relay_log::connect_if_present(&relay_log::ruta_db(&c.root))
         .and_then(|base| relay_log::firmas(&base).ok())
         .unwrap_or_default()
+}
+
+const DIFF_FUNCION: &str = "diff --git a/src/a.rs b/src/a.rs\n\
+--- a/src/a.rs\n\
++++ b/src/a.rs\n\
+@@ -1,2 +1,1 @@\n\
+-fn viejo() {}\n\
+ fn queda() {}\n";
+
+const DIFF_ASSERT: &str = "diff --git a/tests/test_x.py b/tests/test_x.py\n\
+--- a/tests/test_x.py\n\
++++ b/tests/test_x.py\n\
+@@ -1,2 +1,1 @@\n\
+-    assert uno\n\
+     assert dos\n";
+
+fn firmar_con_diff(
+    c: &Caso,
+    diff: &str,
+    borrado_ok: Option<&str>,
+    ventana_away: bool,
+) -> Result<Value, String> {
+    let f = firmante(c);
+    let forja = FakeGitHub::default();
+    let base = "c".repeat(40);
+    let git = FalsoGit::default()
+        .con("rev-parse refs/remotes/origin/main", Ok(HEAD))
+        .con(&format!("rev-parse {SHA}^{{commit}}"), Ok(SHA))
+        .con(&format!("merge-base {HEAD} {SHA}"), Ok(base.as_str()))
+        .con(&format!("diff --unified=3 {base} {SHA} --"), Ok(diff));
+    aprobar(&Aprobacion {
+        root: &c.root,
+        pr: 7,
+        sha: SHA,
+        nota: Some("ok"),
+        candados_ok: None,
+        borrado_ok,
+        ventana_away,
+        sin_preview: false,
+        sin_revisores: None,
+        buzon: "claude",
+        firmante: &f,
+        git: &git,
+        forja: &forja,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+}
+
+fn sembrar_pedido(c: &Caso) {
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+}
+
+fn recibo_proyectado(c: &Caso) -> Value {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
+    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+    let docs = relay_log::mostrar_recibos(base.as_ref(), &c.root, &[pid]).unwrap();
+    docs.get("T-1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt")
+}
+
+// BORRAR-FUNCIONES-AL-DUENO (punto 5): con la clave, sin texto ni ventana
+// se rechaza antes de escribir nada, nombrando la función y su archivo.
+#[test]
+fn aprobar_rechaza_funciones_borradas_sin_borrado_ok_y_no_escribe_firma() {
+    let c = caso_con_borrados();
+    sembrar_pedido(&c);
+    let e = firmar_con_diff(&c, DIFF_FUNCION, None, false).unwrap_err();
+    assert!(e.contains("viejo"), "{e}");
+    assert!(e.contains("src/a.rs"), "{e}");
+    assert!(e.contains("--borrado-ok \"<palabras del dueño>\""), "{e}");
+    assert!(e.contains("relay dev_worktree aprobar"), "{e}");
+    assert!(filas(&c).is_empty(), "sin firma escrita");
+}
+
+#[test]
+fn aprobar_firma_con_borrado_ok_y_guarda_el_texto_y_la_lista() {
+    let c = caso_con_borrados();
+    sembrar_pedido(&c);
+    let fila = firmar_con_diff(&c, DIFF_FUNCION, Some("el dueño lo vio M-1"), false).unwrap();
+    assert_eq!(fila["borrado_ok"], json!("el dueño lo vio M-1"), "{fila}");
+    assert_eq!(
+        fila["funciones_borradas"],
+        json!([{"ruta": "src/a.rs", "nombre": "viejo"}]),
+        "{fila}"
+    );
+    let r = recibo_proyectado(&c);
+    assert_eq!(r["borrado_ok"], json!("el dueño lo vio M-1"), "{r}");
+    assert_eq!(r["borrado_ok_head"], json!(SHA), "{r}");
+    assert_eq!(
+        r["borrado_ok_funciones"],
+        json!([{"ruta": "src/a.rs", "nombre": "viejo"}]),
+        "{r}"
+    );
+}
+
+#[test]
+fn aprobar_con_ventana_away_firma_y_guarda_la_lista_con_ese_motivo() {
+    let c = caso_con_borrados();
+    sembrar_pedido(&c);
+    firmar_con_diff(&c, DIFF_FUNCION, None, true).unwrap();
+    let r = recibo_proyectado(&c);
+    assert_eq!(r["borrado_ok"], json!("ventana away"), "{r}");
+    assert_eq!(
+        r["borrado_ok_funciones"],
+        json!([{"ruta": "src/a.rs", "nombre": "viejo"}]),
+        "{r}"
+    );
+}
+
+#[test]
+fn aprobar_sin_los_dos_sellos_nombra_ambos() {
+    let c = caso_con_borrados();
+    sembrar_pedido(&c);
+    let diff = format!("{DIFF_FUNCION}{DIFF_ASSERT}");
+    let e = firmar_con_diff(&c, &diff, None, false).unwrap_err();
+    assert!(e.contains("--candados-ok"), "{e}");
+    assert!(e.contains("--borrado-ok"), "{e}");
+    assert!(e.contains("viejo"), "{e}");
+    assert!(filas(&c).is_empty(), "sin firma escrita");
+}
+
+#[test]
+fn aprobar_con_borrado_ok_vacio_es_error() {
+    let c = caso_con_borrados();
+    sembrar_pedido(&c);
+    let e = firmar_con_diff(&c, DIFF_FUNCION, Some("  "), false).unwrap_err();
+    assert!(e.contains("--borrado-ok"), "{e}");
+    assert!(filas(&c).is_empty(), "sin firma escrita");
+}
+
+// Punto 3: sin la clave, el mismo head firma como hoy.
+#[test]
+fn aprobar_sin_la_clave_ignora_las_funciones_borradas() {
+    let c = caso();
+    sembrar_pedido(&c);
+    firmar_con_diff(&c, DIFF_FUNCION, None, false).unwrap();
+    assert_eq!(filas(&c).len(), 1);
 }
 
 #[test]

@@ -301,6 +301,8 @@ fn signing_over_a_live_queue_row_does_not_write_it() {
         sha: SIGN_SHA,
         nota: Some("ok"),
         candados_ok: None,
+        borrado_ok: None,
+        ventana_away: false,
         sin_preview: false,
         buzon: "claude",
         firmante: &signer,

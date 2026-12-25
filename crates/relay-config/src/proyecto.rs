@@ -115,6 +115,11 @@ pub struct FirmaCfg {
     /// Glob patterns (same matching as `ui`), relative to the repo root.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zonas: Vec<String>,
+    /// When true, a PR that deletes functions needs the owner's OK:
+    /// reviewers never sign it alone and `aprobar` asks for
+    /// `--borrado-ok`. Absent (the default): nothing changes.
+    #[serde(default)]
+    pub borrados_al_dueno: bool,
 }
 
 /// `[revisores]`: reviewer sessions the motor launches when the PR head

@@ -390,6 +390,8 @@ fn firmar(c: &CasoFirma, sha: &str) -> Result<Value, String> {
         sha,
         nota: None,
         candados_ok: None,
+        borrado_ok: None,
+        ventana_away: false,
         sin_preview: false,
         buzon: "claude",
         firmante: &f,
