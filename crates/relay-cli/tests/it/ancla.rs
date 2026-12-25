@@ -371,3 +371,101 @@ fn ancla_nombra_epicas_con_instrucciones_y_no_repite_la_incluida() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ancla_real_nombra_la_ultima_anotada_y_no_la_lee_como_instruccion() {
+    use relay_engine_servicio::despertar_ancla::filas_ancla;
+
+    let dir = proyecto();
+    let ruta = dir.join("focus").join("PROJECT.md");
+    std::fs::write(
+        &ruta,
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo real\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | project | primera instrucción anotada | 2026-12-01 | — | in force |\n| D-7 | constraint | project | instrucción misma fecha arriba | 2026-12-05 | — | in force |\n| D-8 | constraint | project | instrucción misma fecha abajo | 2026-12-05 | — | in force |\n| D-9 | constraint | project | instrucción archivada más nueva | 2026-12-20 | — | superseded by D-8 |\n",
+    )
+    .unwrap();
+    let (rc, texto) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "la salida llega entera:\n{texto}");
+    let esperada = format!(
+        "Última instrucción anotada en {}: D-8 (2026-12-05).",
+        ruta.display()
+    );
+    assert!(
+        texto.contains(&esperada),
+        "nombra la in force más nueva y, a igual fecha, la de más abajo: {esperada}\n{texto}"
+    );
+    let linea = texto
+        .lines()
+        .find(|l| l.contains("Última instrucción anotada"))
+        .expect("la línea fija sale en la salida real");
+    assert!(
+        linea.contains("se comparan con el foco las instrucciones del dueño que trae el resumen"),
+        "pide comparar el resumen con el foco: {linea}"
+    );
+    assert!(
+        linea.contains("palabras textuales") && linea.contains("EPIC.md de su épica"),
+        "las que falten se anotan textuales en esa ruta o en su EPIC.md: {linea}"
+    );
+    assert!(
+        linea.chars().count() - ruta.display().to_string().chars().count() <= 300,
+        "sin contar la ruta no pasa de 300: {}",
+        linea.chars().count() - ruta.display().to_string().chars().count()
+    );
+    assert!(
+        texto
+            .find("Última instrucción anotada")
+            .expect("línea fija")
+            < texto.find("- D-8 ").expect("instrucción"),
+        "va antes de las instrucciones:\n{texto}"
+    );
+    assert!(
+        filas_ancla(linea).is_empty(),
+        "filas_ancla no lee la línea como instrucción: {:?}",
+        filas_ancla(linea)
+    );
+    let (rc2, texto2) = corre(&dir, None, &[]);
+    assert_eq!(rc2, 0, "{texto2}");
+    assert_eq!(
+        texto2, texto,
+        "dos ejecuciones sin cambios dan el mismo texto"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ancla_sin_filas_vigentes_dice_que_no_hay_ninguna_y_sin_project_no_hay_linea() {
+    let dir = proyecto();
+    let ruta = dir.join("focus").join("PROJECT.md");
+    std::fs::write(
+        &ruta,
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> objetivo real\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-9 | constraint | project | instrucción archivada | 2026-12-20 | — | superseded by D-8 |\n",
+    )
+    .unwrap();
+    let (rc, texto) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "{texto}");
+    assert!(
+        texto.contains(&format!(
+            "Todavía no hay ninguna instrucción anotada en {}.",
+            ruta.display()
+        )),
+        "sin filas vigentes la línea lo dice:\n{texto}"
+    );
+    assert!(
+        texto.contains("palabras textuales"),
+        "y aun así pide anotar las que falten:\n{texto}"
+    );
+
+    std::fs::remove_file(&ruta).unwrap();
+    let (rc, texto) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "{texto}");
+    assert!(
+        !texto.contains("Última instrucción anotada")
+            && !texto.contains("Todavía no hay ninguna instrucción anotada")
+            && !texto.contains("se comparan con el foco las instrucciones del dueño"),
+        "sin PROJECT.md la línea no sale:\n{texto}"
+    );
+    assert!(
+        texto.contains("the project objective is not written down"),
+        "ya hay un aviso para ese caso:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
