@@ -32,6 +32,7 @@ use relay_notify::format::Message;
 use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Map, Value};
 
+use crate::ancla::es_aviso_formato;
 use crate::despertar_tokens::{aviso, Confirmando};
 
 /// Default harness when the registry omits one (opencode PMs).
@@ -232,15 +233,27 @@ fn sin_sesion_msg(buzon: &str, harness: &str) -> String {
     format!("skipped: no hay sesion {harness} para {buzon} (hook+check)")
 }
 
-/// `texto` without its transient sections (`[compromiso]`, `[pendientes]`):
-/// the focus proper, trailing "Sin caber" footer included. The wake hashes
-/// and diffs this part, so churn in the pending block alone never
+/// `texto` without its transient sections (`[compromiso]`, `[pendientes]`)
+/// and without format-notice lines: the focus proper, trailing "Sin
+/// caber" footer included. The wake hashes and diffs this part, so
+/// churn in the pending block or in a format notice alone never
 /// re-delivers the anchor (`ANCLA-UNA-VEZ`).
 fn solo_foco(texto: &str) -> String {
     texto
         .split("\n\n")
-        .filter(|seccion| {
-            !seccion.starts_with("[compromiso]") && !seccion.starts_with("[pendientes]")
+        .filter_map(|seccion| {
+            if seccion.starts_with("[compromiso]") || seccion.starts_with("[pendientes]") {
+                return None;
+            }
+            let lineas: Vec<&str> = seccion
+                .lines()
+                .filter(|linea| !es_aviso_formato(linea))
+                .collect();
+            if lineas.iter().all(|linea| linea.trim().is_empty()) {
+                None
+            } else {
+                Some(lineas.join("\n"))
+            }
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -612,6 +625,72 @@ mod tests {
             solo_foco(&otro),
             foco,
             "un cambio solo en pendientes no mueve la huella del foco"
+        );
+        // Format notices are not focus either, wherever they sit.
+        let con_formato = format!(
+            "{texto}\n\n[focus] /x/lines is ignored: there is no line level.\n[ancla] PROJECT.md: anchor is 61 lines (max 60)"
+        );
+        assert_eq!(
+            solo_foco(&con_formato),
+            foco,
+            "un aviso de formato no mueve la huella del foco:\n{}",
+            solo_foco(&con_formato)
+        );
+        let otro_formato = con_formato.replace("61 lines", "62 lines");
+        assert_eq!(
+            solo_foco(&otro_formato),
+            foco,
+            "que cambie el aviso tampoco la mueve"
+        );
+    }
+
+    #[test]
+    fn un_aviso_de_formato_del_ancla_real_no_mueve_la_huella_del_foco() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let raiz = dir.path();
+        std::fs::create_dir_all(raiz.join(".agent-relay")).expect("config");
+        std::fs::create_dir_all(raiz.join("focus")).expect("foco");
+        std::fs::create_dir_all(raiz.join("inbox")).expect("inbox");
+        std::fs::write(
+            raiz.join(".agent-relay").join("local.toml"),
+            format!("gestion = '{}'\n", raiz.display()),
+        )
+        .expect("local");
+        std::fs::write(
+            raiz.join("focus").join("PROJECT.md"),
+            "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> probar el ancla\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | project | regla permanente de prueba | 2026-12-01 | — | in force |\n",
+        )
+        .expect("PROJECT.md");
+        // Buzón no vacío a propósito: dentro del binario de tests el
+        // hijo `pendientes` no existe como subcomando real y el bloque
+        // degrada de forma determinista a `[pendientes] no calculado`
+        // en vez de volcar la salida ajena del runner anidado.
+        let antes = crate::ancla::ancla_completa(&Sistema, raiz, "PM-prueba", None)
+            .expect("ancla real sin lines")
+            .trim_end()
+            .to_string();
+        std::fs::create_dir_all(raiz.join("focus").join("lines")).expect("lines");
+        let despues = crate::ancla::ancla_completa(&Sistema, raiz, "PM-prueba", None)
+            .expect("ancla real con lines")
+            .trim_end()
+            .to_string();
+        assert!(
+            !antes.contains("is ignored"),
+            "sin lines no hay aviso:\n{antes}"
+        );
+        assert!(
+            despues.contains("is ignored"),
+            "el aviso de formato sale en la salida real:\n{despues}"
+        );
+        assert_eq!(
+            solo_foco(&despues),
+            solo_foco(&antes),
+            "solo cambió el aviso de formato:\n{despues}\n---\n{antes}"
+        );
+        assert_eq!(
+            huella(&solo_foco(&despues)),
+            huella(&solo_foco(&antes)),
+            "la huella del foco no se mueve: el despertar no reenvía"
         );
     }
 

@@ -172,9 +172,11 @@ fn ancla_larga_cabe_en_9500_sin_cortar_ninguna_instruccion() {
         texto.chars().count()
     );
     assert!(texto.contains(objetivo), "el objetivo va entero");
-    let (_, pie) = texto
+    let (_, resto) = texto
         .split_once("Sin caber en la salida:")
         .expect("las que no caben se nombran al final");
+    // El pie es una sección: tras él vienen pendientes/épicas/formato.
+    let pie = resto.split("\n\n").next().expect("sección del pie");
     assert!(
         pie.contains(&dir.join("focus").join("PROJECT.md").display().to_string()),
         "el pie nombra la ruta: {pie}"
@@ -228,8 +230,8 @@ fn ancla_corta_trae_todas_las_instrucciones_sin_lista_final() {
     let p1 = texto.find("- D-1 ").unwrap();
     let p3b = texto.find("- D-3b ").unwrap();
     assert!(
-        p3b < p2 && p2 < p3 && p3 < p1,
-        "orden de la más nueva a la más antigua:\n{texto}"
+        p2 < p1 && p1 < p3 && p3 < p3b,
+        "por kind (constraint, decision, nuance) y dentro de cada kind la más nueva primero:\n{texto}"
     );
     assert!(
         !texto.contains("Sin caber"),
@@ -311,6 +313,61 @@ fn el_buzon_del_turno_sigue_armando_el_bloque_de_pendientes() {
     assert!(
         !texto.contains("lines/ui.md"),
         "el buzón ya no trae la línea"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ancla_nombra_epicas_con_instrucciones_y_no_repite_la_incluida() {
+    let dir = proyecto();
+    std::fs::create_dir_all(dir.join("epic-vacia")).unwrap();
+    std::fs::write(
+        dir.join("epic-vacia").join("EPIC.md"),
+        "# Focus of epic vacia\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> nada vigente aquí\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | project | texto superado | 2026-12-01 | — | superseded by D-9 |\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("epic-dos")).unwrap();
+    std::fs::write(
+        dir.join("epic-dos").join("EPIC.md"),
+        "# Focus of epic dos\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> mandar la epica dos\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | constraint | epic | regla de la epica dos | 2026-12-09 | — | in force |\n",
+    )
+    .unwrap();
+    let (rc, texto) = corre(&dir, None, &[]);
+    assert_eq!(rc, 0, "{texto}");
+    assert!(
+        texto.contains("epic-ui (1)"),
+        "nombra la épica con su cantidad:\n{texto}"
+    );
+    assert!(
+        texto.contains("epic-dos (1)"),
+        "y la segunda, solo con su cantidad:\n{texto}"
+    );
+    assert!(
+        texto.contains("(relay ancla <proyecto> --epic <épica>):"),
+        "y cómo leerlas:\n{texto}"
+    );
+    assert_eq!(
+        cuenta(&texto, "relay ancla <proyecto> --epic"),
+        1,
+        "el comando aparece una sola vez, no por épica:\n{texto}"
+    );
+    assert!(
+        !texto.contains("epic-vacia"),
+        "sin filas in force no se nombra:\n{texto}"
+    );
+    assert!(
+        !texto.contains("- D-1 (project): probar el ancla"),
+        "la fila objective igual al objetivo del proyecto no se repite:\n{texto}"
+    );
+    let (rc, texto) = corre(&dir, None, &["--epic", "epic-ui"]);
+    assert_eq!(rc, 0, "{texto}");
+    assert!(
+        !texto.contains("epic-ui (") && texto.contains("epic-dos (1)"),
+        "con --epic esa épica no se repite en la línea y la otra sigue:\n{texto}"
+    );
+    assert!(
+        !texto.contains("- D-10 (epic): mandar la epica ui"),
+        "la fila objective igual al objetivo de la épica no se repite:\n{texto}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
