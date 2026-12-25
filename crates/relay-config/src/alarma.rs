@@ -52,10 +52,13 @@ pub struct AlarmaConfig {
 }
 
 impl AlarmaConfig {
-    /// Active only with `canal = "comando"` and a non-empty command.
+    /// Active with `canal = "comando"` and a non-empty command, or
+    /// with `canal = "telegram"` (the token and chat live in their
+    /// own secret file, checked again at send time).
     #[must_use]
     pub fn activa(&self) -> bool {
-        self.canal.as_deref() == Some("comando") && !self.comando.is_empty()
+        (self.canal.as_deref() == Some("comando") && !self.comando.is_empty())
+            || self.canal.as_deref() == Some("telegram")
     }
 
     /// Whether `repo` is in `excluir` (same path, resolved or as written).
@@ -204,8 +207,27 @@ pub fn configurar_en(dir: &Path, comando: &[String]) -> Result<(), String> {
     limpiar_error_bajo_candado(dir)
 }
 
-/// Removes the channel: deletes `dir/canal.toml` (absent is fine) under
-/// the machine lock, and clears the last error.
+/// The full `canal.toml` text for `telegram`: only the channel name,
+/// never a token, a chat or a command.
+fn texto_telegram() -> String {
+    "canal = \"telegram\"\n".to_string()
+}
+
+/// Declares the `telegram` channel in `dir/canal.toml`, under the
+/// machine lock and with an atomic write. The caller writes the
+/// secret file first and only once the new connection was proven, so
+/// a failed pairing never reaches this point.
+pub fn configurar_telegram_en(dir: &Path) -> Result<(), String> {
+    let _candado = candado(dir)?;
+    let ruta = dir.join(CONFIG_NOMBRE);
+    relay_core::fs::write_atomic(&ruta, texto_telegram())
+        .map_err(|e| format!("could not write {}: {e}", ruta.display()))?;
+    limpiar_error_bajo_candado(dir)
+}
+
+/// Removes the channel: deletes `dir/canal.toml` (absent is fine) and
+/// the telegram secret file too, under the machine lock, and clears
+/// the last error.
 pub fn quitar_en(dir: &Path) -> Result<(), String> {
     let _candado = candado(dir)?;
     let ruta = dir.join(CONFIG_NOMBRE);
@@ -214,18 +236,20 @@ pub fn quitar_en(dir: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("could not remove {}: {e}", ruta.display())),
     }
+    crate::telegram::borrar_secreto_en(dir)?;
     limpiar_error_bajo_candado(dir)
 }
 
-/// Clears `ultimo_error` in the state file; the caller already holds
-/// the lock. No recorded error is a no-op (no empty state file is
-/// created just to say so).
+/// Clears `ultimo_error` (and any saved telegram retry time) in the
+/// state file; the caller already holds the lock. Nothing recorded
+/// is a no-op (no empty state file is created just to say so).
 fn limpiar_error_bajo_candado(dir: &Path) -> Result<(), String> {
     let mut estado = leer_estado_en(dir);
-    if estado.ultimo_error.is_none() {
+    if estado.ultimo_error.is_none() && estado.proximo_intento_telegram.is_none() {
         return Ok(());
     }
     estado.ultimo_error = None;
+    estado.proximo_intento_telegram = None;
     escribir_estado(dir, &estado)
 }
 
@@ -240,6 +264,10 @@ pub struct EstadoCanal {
     /// one-per-24h-per-machine dedup the pending-alarm drain reads
     /// across projects, whose own stores cannot see each other.
     pub ultima_alarma_disco: Option<String>,
+    /// Epoch (as text) of the next allowed telegram attempt, saved
+    /// when Telegram answers 429 with `retry_after`; the channel
+    /// waits for it without sleeping.
+    pub proximo_intento_telegram: Option<String>,
 }
 
 /// Reads the channel state in `dir`; missing or broken counts as empty.
@@ -264,6 +292,10 @@ pub fn leer_estado_en(dir: &Path) -> EstadoCanal {
             .get("ultima_alarma_disco")
             .and_then(toml::Value::as_str)
             .map(str::to_string),
+        proximo_intento_telegram: tabla
+            .get("proximo_intento_telegram")
+            .and_then(toml::Value::as_str)
+            .map(str::to_string),
     }
 }
 
@@ -286,14 +318,100 @@ pub fn registrar_en(dir: &Path, ok: bool, error: Option<&str>) -> Result<(), Str
 /// the machine lock (the pending-alarm drain sends a whole batch
 /// under it).
 pub fn registrar_bajo_candado(dir: &Path, ok: bool, error: Option<&str>) -> Result<(), String> {
+    registrar_con_reintento(dir, ok, error, None)
+}
+
+/// [`registrar_bajo_candado`] plus the next allowed attempt a channel
+/// saved (telegram `retry_after`): a success clears it.
+fn registrar_con_reintento(
+    dir: &Path,
+    ok: bool,
+    error: Option<&str>,
+    reintentar_en: Option<i64>,
+) -> Result<(), String> {
     let mut estado = leer_estado_en(dir);
     if ok {
         estado.ultimo_envio = Some(ahora_texto());
         estado.ultimo_error = None;
+        estado.proximo_intento_telegram = None;
     } else {
         estado.ultimo_error = error.map(str::to_string);
+        if let Some(epoch) = reintentar_en {
+            estado.proximo_intento_telegram = Some(epoch.to_string());
+        }
     }
     escribir_estado(dir, &estado)
+}
+
+/// A channel send failure, already translated to its remedy.
+/// `reintentar_en` (epoch seconds) is set when the channel saved a
+/// `retry_after` the next attempt must wait out (without sleeping).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FalloEnvio {
+    /// User-facing remedy; never carries a secret.
+    pub mensaje: String,
+    /// Epoch of the next allowed attempt, when the channel saved one.
+    pub reintentar_en: Option<i64>,
+}
+
+impl FalloEnvio {
+    /// A failure with no saved retry time.
+    #[must_use]
+    pub fn nuevo(mensaje: &str) -> Self {
+        Self {
+            mensaje: mensaje.to_string(),
+            reintentar_en: None,
+        }
+    }
+}
+
+/// The common channel interface (born with the second channel): the
+/// alarm core sends through this trait and names no concrete channel.
+pub trait Canal {
+    /// Channel name as declared in `canal.toml`.
+    fn nombre(&self) -> &'static str;
+    /// Sends `texto` (plain) through this channel.
+    fn enviar(&self, dir: &Path, texto: &str, plazo: Duration) -> Result<(), FalloEnvio>;
+}
+
+/// The `comando` channel: a user program, text on stdin.
+struct ComandoCanal {
+    comando: Vec<String>,
+}
+
+impl Canal for ComandoCanal {
+    fn nombre(&self) -> &'static str {
+        "comando"
+    }
+
+    fn enviar(&self, _dir: &Path, texto: &str, plazo: Duration) -> Result<(), FalloEnvio> {
+        ejecutar_con_plazo(&self.comando, texto, plazo).map_err(|m| FalloEnvio::nuevo(&m))
+    }
+}
+
+/// The channel `config` declares; the single dispatch point.
+/// `base` is a test-code-only injection (a local server); production
+/// passes `None` and the telegram channel uses the real Bot API.
+fn canal_para(config: &AlarmaConfig, base: Option<&str>) -> Result<Box<dyn Canal>, FalloEnvio> {
+    match config.canal.as_deref() {
+        Some("comando") if !config.comando.is_empty() => Ok(Box::new(ComandoCanal {
+            comando: config.comando.clone(),
+        })),
+        Some("telegram") => Ok(Box::new(match base {
+            Some(b) => crate::telegram::CanalTelegram::con_base(b),
+            None => crate::telegram::CanalTelegram::nuevo(),
+        })),
+        Some(otro) => Err(FalloEnvio::nuevo(&format!(
+            "canal not configured: unknown canal \"{otro}\" in \
+             ~/.agent-relay/canal.toml (use `relay canal comando -- <program> [args…]` \
+             or `relay canal telegram`)"
+        ))),
+        None => Err(FalloEnvio::nuevo(
+            "canal not configured: missing canal = \"comando\" and comando (or \
+             canal = \"telegram\") in ~/.agent-relay/canal.toml \
+             (relay canal comando -- <program> [args…] | relay canal telegram)",
+        )),
+    }
 }
 
 /// Stamps the last low-disk alarm send in the channel state, without
@@ -326,6 +444,12 @@ fn escribir_estado(dir: &Path, estado: &EstadoCanal) -> Result<(), String> {
         tabla.insert(
             "ultima_alarma_disco".to_string(),
             toml::Value::String(disco.clone()),
+        );
+    }
+    if let Some(proximo) = &estado.proximo_intento_telegram {
+        tabla.insert(
+            "proximo_intento_telegram".to_string(),
+            toml::Value::String(proximo.clone()),
         );
     }
     let texto =
@@ -413,14 +537,27 @@ pub fn enviar_en(dir: &Path, texto: &str) -> Result<(), String> {
 
 /// [`enviar_en`] with an injected deadline (tests).
 pub fn enviar_con_plazo_en(dir: &Path, texto: &str, plazo: Duration) -> Result<(), String> {
-    enviar_realizando_registro(dir, texto, plazo, false)
+    enviar_realizando_registro(dir, texto, plazo, false, None)
 }
 
 /// [`enviar_con_plazo_en`] for a caller that already holds the machine
 /// lock ([`tomar_candado`]): the send and its state record run under
 /// that lock, never re-taking it.
 pub fn enviar_bajo_candado_en(dir: &Path, texto: &str, plazo: Duration) -> Result<(), String> {
-    enviar_realizando_registro(dir, texto, plazo, true)
+    enviar_realizando_registro(dir, texto, plazo, true, None)
+}
+
+/// [`enviar_en`] against an injected Bot API base. Crate-private and
+/// only callable from code (never read from the environment or any
+/// configuration), so tests can point telegram at a local server.
+#[cfg(test)]
+pub(crate) fn enviar_con_base_en(
+    dir: &Path,
+    texto: &str,
+    plazo: Duration,
+    base: &str,
+) -> Result<(), String> {
+    enviar_realizando_registro(dir, texto, plazo, false, Some(base))
 }
 
 fn enviar_realizando_registro(
@@ -428,37 +565,47 @@ fn enviar_realizando_registro(
     texto: &str,
     plazo: Duration,
     bajo_candado: bool,
+    base: Option<&str>,
 ) -> Result<(), String> {
     // Recording the result takes the lock unless the caller holds it.
-    let registrar = |dir: &Path, ok: bool, error: Option<&str>| -> Result<(), String> {
+    let registrar = |dir: &Path,
+                     ok: bool,
+                     error: Option<&str>,
+                     reintentar_en: Option<i64>|
+     -> Result<(), String> {
         if bajo_candado {
-            registrar_bajo_candado(dir, ok, error)
+            registrar_con_reintento(dir, ok, error, reintentar_en)
         } else {
-            registrar_en(dir, ok, error)
+            let _candado = candado(dir)?;
+            registrar_con_reintento(dir, ok, error, reintentar_en)
         }
     };
-    let config = leer_en(dir).inspect_err(|motivo| {
-        let _ = registrar(dir, false, Some(motivo));
-    })?;
-    if !config.activa() {
-        let motivo = "canal not configured: missing canal = \"comando\" and comando in \
-                      ~/.agent-relay/canal.toml (relay canal comando -- <program> [args…])"
-            .to_string();
-        let _ = registrar(dir, false, Some(&motivo));
-        return Err(motivo);
-    }
-    match ejecutar_con_plazo(&config.comando, texto, plazo) {
+    let config = match leer_en(dir) {
+        Ok(c) => c,
+        Err(motivo) => {
+            let _ = registrar(dir, false, Some(&motivo), None);
+            return Err(motivo);
+        }
+    };
+    let canal = match canal_para(&config, base) {
+        Ok(c) => c,
+        Err(fallo) => {
+            let _ = registrar(dir, false, Some(&fallo.mensaje), fallo.reintentar_en);
+            return Err(fallo.mensaje);
+        }
+    };
+    match canal.enviar(dir, texto, plazo) {
         Ok(()) => {
-            // The command already received the text: a failure to save
+            // The channel already accepted the text: a failure to save
             // the state must not fail the send; warn on stderr instead.
-            if let Err(e) = registrar(dir, true, None) {
+            if let Err(e) = registrar(dir, true, None, None) {
                 eprintln!("canal: warning: could not save the send state: {e}");
             }
             Ok(())
         }
-        Err(motivo) => {
-            let _ = registrar(dir, false, Some(&motivo));
-            Err(motivo)
+        Err(fallo) => {
+            let _ = registrar(dir, false, Some(&fallo.mensaje), fallo.reintentar_en);
+            Err(fallo.mensaje)
         }
     }
 }

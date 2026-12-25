@@ -12,12 +12,14 @@
 //! `relay-config`: here we only resolve the machine dir and translate
 //! to exit codes.
 
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 
 /// Exact text of the test send: what `probar` writes to stdin.
 pub const TEXTO_PRUEBA: &str = "relay canal: test message\n";
 
-const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar";
+const USO: &str =
+    "usage: relay canal comando -- <program> [args…] | telegram | probar | estado | quitar";
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
@@ -31,6 +33,7 @@ fn run_en(args: &[String], dir_maquina: Option<&Path>) -> i32 {
     };
     match args.first().map(String::as_str) {
         Some("comando") => comando(&args[1..], dir),
+        Some("telegram") if args.len() == 1 => telegram(dir),
         Some("probar") if args.len() == 1 => probar(dir),
         Some("estado") if args.len() == 1 => estado(dir),
         Some("quitar") if args.len() == 1 => quitar(dir),
@@ -62,6 +65,138 @@ fn comando(args: &[String], dir: &Path) -> i32 {
             eprintln!("canal: error: {motivo}");
             1
         }
+    }
+}
+
+/// `relay canal telegram`: asks for a dedicated bot's token without
+/// showing it (hidden terminal read, or stdin when there is no
+/// terminal; never an argument) and pairs it. The token is only
+/// handed to the pairing in `relay-config`, whose errors never echo
+/// it, and this frame drops it right after.
+fn telegram(dir: &Path) -> i32 {
+    println!("canal telegram: use a bot dedicated to relay (create one with @BotFather).");
+    println!(
+        "canal telegram: the token is stored in ~/.agent-relay/canal-telegram.toml \
+         with mode 0600; 0600 does not protect it from another process of the \
+         same user, which is why the bot must be dedicated. Never pass the \
+         token as an argument or give it to a dev agent."
+    );
+    let clave = match leer_clave() {
+        Ok(c) => c,
+        Err(motivo) => {
+            eprintln!("canal: error: {motivo}");
+            return 1;
+        }
+    };
+    if clave.trim().is_empty() {
+        eprintln!("canal: error: telegram: empty bot token; paste the dedicated bot token from @BotFather (never as a command argument)");
+        return 1;
+    }
+    let mostrar = |enlace: &str| {
+        println!("canal telegram: open {enlace} and press Start (the code expires in 5 minutes)");
+        let _ = std::io::stdout().flush();
+    };
+    match relay_config::telegram::emparejar(dir, clave.trim(), &mostrar) {
+        Ok(bot) => {
+            println!("canal telegram: connected as @{bot}; test message sent");
+            0
+        }
+        Err(motivo) => {
+            eprintln!("canal: error: {motivo}");
+            1
+        }
+    }
+}
+
+/// What a key press does to the hidden token being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TeclaClave {
+    Sigue,
+    Terminar,
+    Cancelar,
+}
+
+fn aplicar_tecla(
+    clave: &mut String,
+    codigo: crossterm::event::KeyCode,
+    modificadores: crossterm::event::KeyModifiers,
+) -> TeclaClave {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    if modificadores.contains(KeyModifiers::CONTROL)
+        && matches!(codigo, KeyCode::Char('c') | KeyCode::Char('C'))
+    {
+        return TeclaClave::Cancelar;
+    }
+    match codigo {
+        KeyCode::Enter => TeclaClave::Terminar,
+        KeyCode::Esc => TeclaClave::Cancelar,
+        KeyCode::Backspace => {
+            clave.pop();
+            TeclaClave::Sigue
+        }
+        KeyCode::Char(c) if !c.is_control() => {
+            if clave.chars().count() < 512 {
+                clave.push(c);
+            }
+            TeclaClave::Sigue
+        }
+        _ => TeclaClave::Sigue,
+    }
+}
+
+/// Restores the terminal by dropping, on every path out of the
+/// hidden read — error and Ctrl-C included.
+struct ModoOculto;
+
+impl Drop for ModoOculto {
+    fn drop(&mut self) {
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+fn leer_clave_terminal() -> Result<String, String> {
+    eprint!("bot token (hidden; paste and press Enter): ");
+    let _ = std::io::stderr().flush();
+    crossterm::terminal::enable_raw_mode()
+        .map_err(|e| format!("telegram: could not hide the token input: {e}"))?;
+    let _oculto = ModoOculto;
+    let mut clave = String::new();
+    loop {
+        let evento = crossterm::event::read()
+            .map_err(|e| format!("telegram: could not read the token: {e}"))?;
+        if let crossterm::event::Event::Key(tecla) = evento {
+            match aplicar_tecla(&mut clave, tecla.code, tecla.modifiers) {
+                TeclaClave::Sigue => {}
+                TeclaClave::Terminar => break,
+                TeclaClave::Cancelar => {
+                    return Err("telegram: cancelled; the bot token was not read".to_string());
+                }
+            }
+        }
+    }
+    Ok(clave)
+}
+
+/// The token line read without a terminal: trimmed of its newline
+/// and surrounding blanks; the token itself is never echoed.
+fn clave_desde_linea(linea: &str) -> String {
+    linea.trim().to_string()
+}
+
+fn leer_clave() -> Result<String, String> {
+    if std::io::stdin().is_terminal() {
+        let clave = leer_clave_terminal()?;
+        eprintln!();
+        Ok(clave)
+    } else {
+        eprint!("bot token: ");
+        let _ = std::io::stderr().flush();
+        let mut linea = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut linea)
+            .map_err(|e| format!("telegram: could not read the token from stdin: {e}"))?;
+        Ok(clave_desde_linea(&linea))
     }
 }
 
@@ -349,6 +484,80 @@ mod pruebas {
         assert_eq!(
             relay_config::alarma::leer_estado_en(&dir).ultimo_error,
             None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_tecla_oculta_acumula_borra_termina_y_ctrl_c_cancela() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut clave = String::new();
+        for c in ['1', '2', 'x'] {
+            assert_eq!(
+                aplicar_tecla(&mut clave, KeyCode::Char(c), KeyModifiers::NONE),
+                TeclaClave::Sigue
+            );
+        }
+        assert_eq!(clave, "12x");
+        assert_eq!(
+            aplicar_tecla(&mut clave, KeyCode::Backspace, KeyModifiers::NONE),
+            TeclaClave::Sigue
+        );
+        assert_eq!(clave, "12");
+        assert_eq!(
+            aplicar_tecla(&mut clave, KeyCode::Enter, KeyModifiers::NONE),
+            TeclaClave::Terminar
+        );
+        assert_eq!(
+            aplicar_tecla(&mut clave, KeyCode::Char('c'), KeyModifiers::CONTROL),
+            TeclaClave::Cancelar,
+            "Ctrl-C cancels (the terminal guard restores the mode on drop)"
+        );
+    }
+
+    #[test]
+    fn sin_terminal_la_clave_se_lee_de_stdin_recortada() {
+        assert_eq!(clave_desde_linea(" 123:abc\r\n"), "123:abc");
+        assert_eq!(clave_desde_linea("\n"), "");
+    }
+
+    #[test]
+    fn telegram_con_argumento_es_uso_y_no_crea_archivos() {
+        let dir = dir_temporal("telegram-arg");
+        let salida = run_en(
+            &v(&["telegram", "999001:token-sintetico-de-prueba-0123456789"]),
+            Some(&dir),
+        );
+        assert_eq!(salida, 2, "the token is never accepted as an argument");
+        assert!(!dir.join("canal.toml").exists());
+        assert!(!dir.join(relay_config::telegram::SECRETO_NOMBRE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn estado_telegram_no_muestra_la_clave() {
+        let dir = dir_temporal("telegram-estado");
+        relay_config::alarma::configurar_telegram_en(&dir).unwrap();
+        relay_config::telegram::guardar_secreto_en(
+            &dir,
+            &relay_config::telegram::Secreto {
+                token: "999001:token-sintetico-de-prueba-0123456789".to_string(),
+                chat_id: "4242".to_string(),
+                bot: "bot_sintetico".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(run_en(&v(&["estado"]), Some(&dir)), 0);
+        let canal_toml = std::fs::read_to_string(dir.join("canal.toml")).unwrap();
+        assert_eq!(canal_toml, "canal = \"telegram\"\n");
+        assert!(
+            !canal_toml.contains("999001"),
+            "canal.toml never holds the token"
+        );
+        assert_eq!(run_en(&v(&["quitar"]), Some(&dir)), 0);
+        assert!(
+            !dir.join(relay_config::telegram::SECRETO_NOMBRE).exists(),
+            "quitar deletes the key file too"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

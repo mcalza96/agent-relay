@@ -437,19 +437,64 @@ fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
 /// fails. A reader sees the old file or the new one, never half of it; two
 /// writers (processes or threads) never share a temp file.
 pub fn write_atomic(ruta: &Path, contenido: impl AsRef<[u8]>) -> io::Result<()> {
+    write_atomic_con(ruta, contenido, false)
+}
+
+/// [`write_atomic`] for a secret file: on Unix the temporary file is
+/// created with mode `0600` from the first byte, so the renamed file is
+/// never briefly world-readable; on Windows it simply inherits the
+/// profile permissions, like [`write_atomic`].
+pub fn write_atomic_privado(ruta: &Path, contenido: impl AsRef<[u8]>) -> io::Result<()> {
+    write_atomic_con(ruta, contenido, true)
+}
+
+fn write_atomic_con(ruta: &Path, contenido: impl AsRef<[u8]>, privado: bool) -> io::Result<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(padre) = ruta.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(padre)?;
     }
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut nombre = ruta.file_name().unwrap_or_default().to_os_string();
-    nombre.push(format!(".{}.{seq}.tmp", std::process::id()));
-    let tmp = ruta.with_file_name(nombre);
-    let hecho = std::fs::write(&tmp, contenido).and_then(|()| std::fs::rename(&tmp, ruta));
-    if hecho.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let contenido = contenido.as_ref();
+    for _ in 0..100 {
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut nombre = ruta.file_name().unwrap_or_default().to_os_string();
+        nombre.push(format!(".{}.{seq}.tmp", std::process::id()));
+        let tmp = ruta.with_file_name(nombre);
+        let creado = crear_temporal(&tmp, privado);
+        let mut archivo = match creado {
+            Ok(a) => a,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let hecho = {
+            use std::io::Write;
+            archivo
+                .write_all(contenido)
+                .and_then(|()| archivo.flush())
+                .and_then(|()| std::fs::rename(&tmp, ruta))
+        };
+        if hecho.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return hecho;
+        }
+        return Ok(());
     }
-    hecho
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no unique temporary file name for atomic write",
+    ))
+}
+
+fn crear_temporal(ruta: &Path, privado: bool) -> io::Result<File> {
+    let mut opciones = std::fs::OpenOptions::new();
+    opciones.write(true).create_new(true);
+    #[cfg(unix)]
+    if privado {
+        use std::os::unix::fs::OpenOptionsExt;
+        opciones.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = privado;
+    opciones.open(ruta)
 }
 
 /// Cargo profile the installed skill builds with (`[profile.skill]`):
@@ -1163,6 +1208,26 @@ mod pruebas {
             "a directory is not replaced"
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn write_atomic_privado_nace_con_modo_0600_en_unix() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("secreto.toml");
+        write_atomic_privado(&ruta, "token-sintetico").unwrap();
+        assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "token-sintetico");
+        // A rewrite keeps the private mode: the temp file is born 0600
+        // and renamed over the previous one.
+        write_atomic_privado(&ruta, "otro").unwrap();
+        assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "otro");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let modo = std::fs::metadata(&ruta).unwrap().permissions().mode() & 0o777;
+            assert_eq!(modo, 0o600, "the secret file is born with mode 0600");
+        }
+        let hermanos: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(hermanos.len(), 1, "no temp file left behind");
     }
 
     #[test]
