@@ -65,6 +65,14 @@ pub fn recorta(texto: &str, tope: usize) -> String {
     }
 }
 
+/// Optional sections after the directives: the pending block, the
+/// other-epics line and the fixed noted-what-was-said line.
+struct SeccionesOpcionales {
+    pendientes: Option<String>,
+    linea_epicas: Option<String>,
+    linea_anota: Option<String>,
+}
+
 /// One directive in force, ready to print as a single compact line.
 struct FilaAncla {
     id: String,
@@ -309,10 +317,13 @@ fn salida_ancla_acotada(
     mut filas: Vec<FilaAncla>,
     banderas: &[String],
     compromisos: &[String],
-    pendientes: Option<String>,
-    linea_epicas: Option<String>,
-    linea_anota: Option<String>,
+    opcionales: SeccionesOpcionales,
 ) -> String {
+    let SeccionesOpcionales {
+        pendientes,
+        linea_epicas,
+        linea_anota,
+    } = opcionales;
     let limite = TOPE_ANCLA_CHARS.saturating_sub(1);
     // An `objective` row whose text already appears in the objective
     // shown for its own file is printed nowhere: not as a row and not
@@ -758,9 +769,11 @@ pub(crate) fn ancla_completa(
         filas,
         &banderas,
         &comprometidos,
-        pendientes,
-        linea_epicas,
-        linea_anota,
+        SeccionesOpcionales {
+            pendientes,
+            linea_epicas,
+            linea_anota,
+        },
     ))
 }
 
@@ -829,9 +842,11 @@ mod pruebas {
             filas,
             &[],
             &[],
-            Some("PO: nada".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: nada".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -873,9 +888,11 @@ mod pruebas {
             filas,
             &[],
             &[],
-            Some("PO: algo".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: algo".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -967,8 +984,18 @@ mod pruebas {
         for (disponible, pendientes, cabe) in casos {
             let cuerpo = "x".repeat(limite - disponible - 2 - caracteres(&prefijo));
             let objetivos = vec![(ruta.clone(), cuerpo)];
-            let salida =
-                salida_ancla_acotada(&[], &objetivos, vec![], &[], &[], pendientes, None, None);
+            let salida = salida_ancla_acotada(
+                &[],
+                &objetivos,
+                vec![],
+                &[],
+                &[],
+                SeccionesOpcionales {
+                    pendientes,
+                    linea_epicas: None,
+                    linea_anota: None,
+                },
+            );
             assert_eq!(
                 salida.contains(ETIQUETA),
                 cabe,
@@ -984,8 +1011,18 @@ mod pruebas {
         }
         // Con 25 justos, `no calculado` entra entero y el bloque sale.
         let cuerpo = "x".repeat(limite - 25 - 2 - caracteres(&prefijo));
-        let salida =
-            salida_ancla_acotada(&[], &[(ruta, cuerpo)], vec![], &[], &[], None, None, None);
+        let salida = salida_ancla_acotada(
+            &[],
+            &[(ruta, cuerpo)],
+            vec![],
+            &[],
+            &[],
+            SeccionesOpcionales {
+                pendientes: None,
+                linea_epicas: None,
+                linea_anota: None,
+            },
+        );
         assert!(
             salida.contains(NO_CALCULADO),
             "con el hueco justo el bloque sale entero"
@@ -1014,9 +1051,11 @@ mod pruebas {
             filas,
             &[],
             &[],
-            Some("PO: algo".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: algo".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -1065,9 +1104,11 @@ mod pruebas {
             ],
             &[],
             &[],
-            Some("PO: nada".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: nada".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert_eq!(
             salida.matches("probar el ancla del proyecto").count(),
@@ -1093,9 +1134,11 @@ mod pruebas {
             )],
             &[],
             &[],
-            Some("PO: nada".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: nada".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             salida.contains("- D-3 (project): un objetivo que no está arriba"),
@@ -1121,9 +1164,11 @@ mod pruebas {
             vec![fila_epica],
             &[],
             &[],
-            Some("PO: nada".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: nada".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             salida.contains("- D-4 (project): probar el ancla del proyecto"),
@@ -1150,9 +1195,11 @@ mod pruebas {
             filas,
             &[],
             &[],
-            Some(cuerpo),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some(cuerpo),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -1188,9 +1235,11 @@ mod pruebas {
             vec![],
             &[],
             &[],
-            Some(pendientes),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some(pendientes),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             salida.contains(&format!("[pendientes]\n{primera}")),
@@ -1217,9 +1266,11 @@ mod pruebas {
             vec![fila("D-1", "instrucción corta", "2026-01-01", 1)],
             &banderas,
             &[],
-            Some("PO: nada".to_string()),
-            Some("Otras épicas con instrucciones vigentes (relay ancla <proyecto> --epic <épica>): epic-a (2)".to_string()),
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: nada".to_string()),
+                linea_epicas: Some("Otras épicas con instrucciones vigentes (relay ancla <proyecto> --epic <épica>): epic-a (2)".to_string()),
+                linea_anota: None,
+            },
         );
         let primero = salida.find("[focus] no /x").expect("aviso de falta arriba");
         let objetivo = salida.find("> el objetivo").expect("objetivo");
@@ -1252,9 +1303,11 @@ mod pruebas {
             vec![],
             &banderas,
             &[],
-            Some("PO: algo".to_string()),
-            None,
-            None,
+            SeccionesOpcionales {
+                pendientes: Some("PO: algo".to_string()),
+                linea_epicas: None,
+                linea_anota: None,
+            },
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -1437,9 +1490,11 @@ mod pruebas {
             filas,
             &[],
             &[],
-            Some("PO: algo".to_string()),
-            None,
-            Some(linea.clone()),
+            SeccionesOpcionales {
+                pendientes: Some("PO: algo".to_string()),
+                linea_epicas: None,
+                linea_anota: Some(linea.clone()),
+            },
         );
         assert!(
             caracteres(&salida) <= TOPE_ANCLA_CHARS,
@@ -1471,9 +1526,11 @@ mod pruebas {
             vec![],
             &[],
             &[],
-            None,
-            None,
-            Some(linea.clone()),
+            SeccionesOpcionales {
+                pendientes: None,
+                linea_epicas: None,
+                linea_anota: Some(linea.clone()),
+            },
         );
         assert!(
             salida.contains(&linea),
