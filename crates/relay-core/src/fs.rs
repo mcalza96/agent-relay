@@ -467,11 +467,11 @@ fn write_atomic_con(ruta: &Path, contenido: impl AsRef<[u8]>, privado: bool) -> 
         };
         let hecho = {
             use std::io::Write;
-            archivo
-                .write_all(contenido)
-                .and_then(|()| archivo.flush())
-                .and_then(|()| std::fs::rename(&tmp, ruta))
+            archivo.write_all(contenido).and_then(|()| archivo.flush())
         };
+        // Closed before the rename: Windows may refuse to move an open file.
+        drop(archivo);
+        let hecho = hecho.and_then(|()| std::fs::rename(&tmp, ruta));
         if hecho.is_err() {
             let _ = std::fs::remove_file(&tmp);
             return hecho;

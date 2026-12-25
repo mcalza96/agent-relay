@@ -150,10 +150,10 @@ fn lista_de_texto(tabla: &toml::Table, clave: &str) -> Result<Vec<String>, Strin
         .ok_or_else(|| format!("`{clave}` must be a list of strings"))
 }
 
-/// The full `canal.toml` text for `comando`, serialized with `toml`:
-/// `canal = "comando"`, `comando = [...]` and, when non-empty,
-/// `excluir = [...]`, all of them root keys.
-fn texto_config(comando: &[String], excluir: &[String]) -> Result<String, String> {
+/// The full `canal.toml` text, serialized with `toml`: `canal` and, when
+/// non-empty, `comando = [...]` and `excluir = [...]`, all of them root
+/// keys. It never holds a token or a chat.
+fn texto_config(canal: &str, comando: &[String], excluir: &[String]) -> Result<String, String> {
     fn lista(valores: &[String]) -> toml::Value {
         toml::Value::Array(
             valores
@@ -163,11 +163,10 @@ fn texto_config(comando: &[String], excluir: &[String]) -> Result<String, String
         )
     }
     let mut tabla = toml::Table::new();
-    tabla.insert(
-        "canal".to_string(),
-        toml::Value::String("comando".to_string()),
-    );
-    tabla.insert("comando".to_string(), lista(comando));
+    tabla.insert("canal".to_string(), toml::Value::String(canal.to_string()));
+    if !comando.is_empty() {
+        tabla.insert("comando".to_string(), lista(comando));
+    }
     if !excluir.is_empty() {
         tabla.insert("excluir".to_string(), lista(excluir));
     }
@@ -201,28 +200,38 @@ pub fn configurar_en(dir: &Path, comando: &[String]) -> Result<(), String> {
     let _candado = candado(dir)?;
     let ruta = dir.join(CONFIG_NOMBRE);
     let excluir = leer_en(dir)?.excluir;
-    let nuevo = texto_config(comando, &excluir)?;
+    let nuevo = texto_config("comando", comando, &excluir)?;
     relay_core::fs::write_atomic(&ruta, nuevo)
         .map_err(|e| format!("could not write {}: {e}", ruta.display()))?;
+    // The replaced channel leaves no key behind.
+    crate::telegram::borrar_secreto_en(dir)?;
     limpiar_error_bajo_candado(dir)
 }
 
-/// The full `canal.toml` text for `telegram`: only the channel name,
-/// never a token, a chat or a command.
-fn texto_telegram() -> String {
-    "canal = \"telegram\"\n".to_string()
-}
-
-/// Declares the `telegram` channel in `dir/canal.toml`, under the
-/// machine lock and with an atomic write. The caller writes the
-/// secret file first and only once the new connection was proven, so
-/// a failed pairing never reaches this point.
-pub fn configurar_telegram_en(dir: &Path) -> Result<(), String> {
+/// Connects the `telegram` channel: the secret file and `canal.toml`
+/// under one machine lock, so no send ever sees half a connection. An
+/// existing `excluir` is preserved and a broken `canal.toml` is an
+/// error, never overwritten. A failure leaves the previous connection:
+/// with telegram already declared the secret is the only file written,
+/// and otherwise a secret whose channel was not declared is removed.
+/// Only called once the new connection was proven.
+pub fn conectar_telegram_en(dir: &Path, secreto: &crate::telegram::Secreto) -> Result<(), String> {
     let _candado = candado(dir)?;
+    let previa = leer_en(dir)?;
+    limpiar_error_bajo_candado(dir)?;
+    crate::telegram::guardar_secreto_en(dir, secreto)?;
+    if previa.canal.as_deref() == Some("telegram") {
+        return Ok(());
+    }
     let ruta = dir.join(CONFIG_NOMBRE);
-    relay_core::fs::write_atomic(&ruta, texto_telegram())
-        .map_err(|e| format!("could not write {}: {e}", ruta.display()))?;
-    limpiar_error_bajo_candado(dir)
+    let declarado = texto_config("telegram", &[], &previa.excluir).and_then(|nuevo| {
+        relay_core::fs::write_atomic(&ruta, nuevo)
+            .map_err(|e| format!("could not write {}: {e}", ruta.display()))
+    });
+    if declarado.is_err() {
+        crate::telegram::borrar_secreto_en(dir)?;
+    }
+    declarado
 }
 
 /// Removes the channel: deletes `dir/canal.toml` (absent is fine) and
@@ -401,12 +410,12 @@ fn canal_para(config: &AlarmaConfig, base: Option<&str>) -> Result<Box<dyn Canal
             Some(b) => crate::telegram::CanalTelegram::con_base(b),
             None => crate::telegram::CanalTelegram::nuevo(),
         })),
-        Some(otro) => Err(FalloEnvio::nuevo(&format!(
+        Some(otro) if otro != "comando" => Err(FalloEnvio::nuevo(&format!(
             "canal not configured: unknown canal \"{otro}\" in \
              ~/.agent-relay/canal.toml (use `relay canal comando -- <program> [args…]` \
              or `relay canal telegram`)"
         ))),
-        None => Err(FalloEnvio::nuevo(
+        _ => Err(FalloEnvio::nuevo(
             "canal not configured: missing canal = \"comando\" and comando (or \
              canal = \"telegram\") in ~/.agent-relay/canal.toml \
              (relay canal comando -- <program> [args…] | relay canal telegram)",

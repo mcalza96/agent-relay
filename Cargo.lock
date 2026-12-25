@@ -1845,6 +1845,7 @@ dependencies = [
 name = "relay-config"
 version = "0.4.1"
 dependencies = [
+ "getrandom 0.4.3",
  "relay-core",
  "schemars",
  "serde",

@@ -17,7 +17,7 @@
 //! interface ([`crate::alarma::Canal`]); the alarm core that drains
 //! pending alarms only sees that trait and never names Telegram.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -53,7 +53,7 @@ pub fn ruta_secreto(dir: &Path) -> PathBuf {
 
 /// What the secret file holds. The token never leaves this crate
 /// except inside the stdin config handed to `curl`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Secreto {
     /// Bot token from @BotFather.
     pub token: String,
@@ -61,6 +61,15 @@ pub struct Secreto {
     pub chat_id: String,
     /// Bot username without `@` (from `getMe`).
     pub bot: String,
+}
+
+/// Never prints the token: a `{:?}` in a log or a panic must not leak it.
+impl std::fmt::Debug for Secreto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secreto")
+            .field("bot", &self.bot)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Reads the secret file. Every failure is a generic reconnect recipe:
@@ -93,7 +102,7 @@ pub fn leer_secreto_en(dir: &Path) -> Result<Secreto, String> {
 /// Writes the secret file atomically and privately (mode `0600` from
 /// the first byte on Unix; it inherits the profile permissions on
 /// Windows). Only called once the new connection was proven.
-pub fn guardar_secreto_en(dir: &Path, secreto: &Secreto) -> Result<(), String> {
+pub(crate) fn guardar_secreto_en(dir: &Path, secreto: &Secreto) -> Result<(), String> {
     let mut tabla = toml::Table::new();
     tabla.insert(
         "token".to_string(),
@@ -161,45 +170,16 @@ pub fn codigo_desde(bytes: &[u8]) -> String {
     salida
 }
 
-fn bytes_aleatorios(n: usize) -> Result<Vec<u8>, String> {
-    #[cfg(not(unix))]
-    {
-        // No OS random source is wired on this platform: expand a
-        // seed of pid, clock and a process counter (splitmix64).
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        let mut estado = nanos
-            ^ (u64::from(std::process::id()) << 32)
-            ^ SEQ
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let mut bytes = Vec::with_capacity(n);
-        while bytes.len() < n {
-            estado = estado.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = estado;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            bytes.extend_from_slice(&(z ^ (z >> 31)).to_le_bytes());
-        }
-        bytes.truncate(n);
-        Ok(bytes)
-    }
-    #[cfg(unix)]
-    {
-        let mut bytes = vec![0u8; n];
-        let mut archivo = std::fs::File::open("/dev/urandom")
-            .map_err(|_| "telegram: could not draw randomness for the pairing code".to_string())?;
-        archivo
-            .read_exact(&mut bytes)
-            .map_err(|_| "telegram: could not draw randomness for the pairing code".to_string())?;
-        Ok(bytes)
-    }
+/// `N` bytes from the operating system's secure random source.
+fn bytes_aleatorios<const N: usize>() -> Result<[u8; N], String> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| "telegram: could not draw randomness for the pairing code".to_string())?;
+    Ok(bytes)
 }
 
 fn codigo_nuevo() -> Result<String, String> {
-    Ok(codigo_desde(&bytes_aleatorios(16)?))
+    Ok(codigo_desde(&bytes_aleatorios::<16>()?))
 }
 
 /// Percent-encodes everything outside `[A-Za-z0-9-._~]`.
@@ -215,19 +195,19 @@ fn porcentaje(valor: &str) -> String {
     salida
 }
 
-/// The Bot API URL of `metodo` with its query parameters. This string
-/// goes to `curl` on stdin only.
-fn url_metodo(base: &str, token: &str, metodo: &str, params: &[(&str, &str)]) -> String {
-    let mut url = format!("{}/bot{token}/{metodo}", base.trim_end_matches('/'));
-    if !params.is_empty() {
-        let consulta: Vec<String> = params
-            .iter()
-            .map(|(k, v)| format!("{}={}", porcentaje(k), porcentaje(v)))
-            .collect();
-        url.push('?');
-        url.push_str(&consulta.join("&"));
-    }
-    url
+/// The Bot API URL of `metodo`. It holds the token, so it goes to
+/// `curl` on stdin only.
+fn url_metodo(base: &str, token: &str, metodo: &str) -> String {
+    format!("{}/bot{token}/{metodo}", base.trim_end_matches('/'))
+}
+
+/// `params` as a percent-encoded form.
+fn formulario(params: &[(&str, &str)]) -> String {
+    let pares: Vec<String> = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", porcentaje(k), porcentaje(v)))
+        .collect();
+    pares.join("&")
 }
 
 /// Only https leaves this crate; plain http is refused except against
@@ -260,13 +240,14 @@ pub fn argumentos_curl() -> Vec<String> {
     ]
 }
 
-/// The stdin handed to `curl`: its config file. The URL (with the
-/// token, chat and text inside it, percent-encoded) travels here.
-fn config_curl(url: &str, con_datos: bool) -> String {
+/// The stdin handed to `curl`: its config file, with the URL (token
+/// inside) and the parameters. They go in the request body: a full
+/// 4096-character text does not fit in a URL.
+fn config_curl(url: &str, params: &[(&str, &str)]) -> String {
     let escapada = url.replace('\\', "\\\\").replace('"', "\\\"");
     let mut config = format!("url = \"{escapada}\"\n");
-    if con_datos {
-        config.push_str("data = \"\"\n");
+    if !params.is_empty() {
+        config.push_str(&format!("data = \"{}\"\n", formulario(params)));
     }
     config
 }
@@ -305,19 +286,25 @@ pub fn traducir_error(codigo_http: u32, cuerpo: &Value, ahora: i64) -> FalloEnvi
                 .and_then(Value::as_i64)
                 .unwrap_or(60)
                 .max(0);
-            let proximo = ahora.saturating_add(espera);
-            FalloEnvio {
-                mensaje: format!(
-                    "telegram: rate limited (429); next attempt saved for epoch \
-                     {proximo} — run the command again later (relay does not sleep)"
-                ),
-                reintentar_en: Some(proximo),
-            }
+            limitado(ahora, ahora.saturating_add(espera))
         }
         otro => FalloEnvio::nuevo(&format!(
             "telegram: Telegram error {otro}; check the bot with \
              `relay canal telegram` (generic error; the token is never shown)"
         )),
+    }
+}
+
+/// The rate-limit failure: how long is left and when to try again.
+fn limitado(ahora: i64, proximo: i64) -> FalloEnvio {
+    FalloEnvio {
+        mensaje: format!(
+            "telegram: rate limited (429) for {} s; next attempt saved for {} \
+             (relay does not sleep)",
+            proximo.saturating_sub(ahora),
+            relay_core::reloj::fmt_cuando(proximo)
+        ),
+        reintentar_en: Some(proximo),
     }
 }
 
@@ -346,7 +333,6 @@ impl Cliente<'_> {
         token: &str,
         metodo: &str,
         params: &[(&str, &str)],
-        con_datos: bool,
     ) -> Result<Value, FalloEnvio> {
         if !base_permitida(&self.base) {
             return Err(FalloEnvio::nuevo(
@@ -354,8 +340,7 @@ impl Cliente<'_> {
                  reconnect with `relay canal telegram`",
             ));
         }
-        let url = url_metodo(&self.base, token, metodo, params);
-        let config = config_curl(&url, con_datos);
+        let config = config_curl(&url_metodo(&self.base, token, metodo), params);
         let hijo = Command::new(&self.programa)
             .args(argumentos_curl())
             .stdin(Stdio::piped())
@@ -466,14 +451,14 @@ pub fn emparejar_con(
                 .to_string(),
         );
     }
+    // A broken `canal.toml` stops here, before touching the old secret.
+    crate::alarma::leer_en(dir)?;
     let cliente = Cliente {
         base: base.to_string(),
         programa: programa.to_string(),
         ahora,
     };
-    let me = cliente
-        .llamar(token, "getMe", &[], false)
-        .map_err(|f| f.mensaje)?;
+    let me = cliente.llamar(token, "getMe", &[]).map_err(|f| f.mensaje)?;
     let bot = me
         .get("username")
         .and_then(Value::as_str)
@@ -485,7 +470,7 @@ pub fn emparejar_con(
         })?
         .to_string();
     let webhook = cliente
-        .llamar(token, "getWebhookInfo", &[], false)
+        .llamar(token, "getWebhookInfo", &[])
         .map_err(|f| f.mensaje)?;
     let url_webhook = webhook
         .get("url")
@@ -517,7 +502,7 @@ pub fn emparejar_con(
             params.push(("offset", o));
         }
         let updates = cliente
-            .llamar(token, "getUpdates", &params, false)
+            .llamar(token, "getUpdates", &params)
             .map_err(|f| f.mensaje)?;
         let mut aceptado: Option<String> = None;
         if let Some(lista) = updates.as_array() {
@@ -553,18 +538,16 @@ pub fn emparejar_con(
             token,
             "sendMessage",
             &[("chat_id", &chat_id), ("text", TEXTO_PRUEBA)],
-            true,
         )
         .map_err(|f| f.mensaje)?;
-    guardar_secreto_en(
+    crate::alarma::conectar_telegram_en(
         dir,
         &Secreto {
             token: token.to_string(),
-            chat_id: chat_id.clone(),
+            chat_id,
             bot: bot.clone(),
         },
     )?;
-    crate::alarma::configurar_telegram_en(dir)?;
     Ok(bot)
 }
 
@@ -630,13 +613,7 @@ impl crate::alarma::Canal for CanalTelegram {
             .and_then(|s| s.parse::<i64>().ok())
             .filter(|cuando| *cuando > ahora);
         if let Some(cuando) = proximo_guardado {
-            return Err(FalloEnvio {
-                mensaje: format!(
-                    "telegram: rate limited (429); next attempt saved for epoch \
-                     {cuando} — run the command again later (relay does not sleep)"
-                ),
-                reintentar_en: Some(cuando),
-            });
+            return Err(limitado(ahora, cuando));
         }
         let reloj = self.ahora;
         let cliente = Cliente {
@@ -650,7 +627,6 @@ impl crate::alarma::Canal for CanalTelegram {
                 &secreto.token,
                 "sendMessage",
                 &[("chat_id", &secreto.chat_id), ("text", &texto)],
-                true,
             )
             .map(|_| ())
     }
@@ -661,7 +637,7 @@ impl crate::alarma::Canal for CanalTelegram {
 mod pruebas {
     use super::*;
     use crate::alarma::Canal as _;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Read as _};
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -734,11 +710,10 @@ mod pruebas {
                             largo = v.trim().parse().unwrap_or(0);
                         }
                     }
-                    if largo > 0 {
-                        let mut cuerpo = vec![0u8; largo];
-                        let _ = lector.read_exact(&mut cuerpo);
-                    }
-                    let linea = linea.trim_end().to_string();
+                    let mut cuerpo = vec![0u8; largo];
+                    let _ = lector.read_exact(&mut cuerpo);
+                    let linea =
+                        format!("{} {}", linea.trim_end(), String::from_utf8_lossy(&cuerpo));
                     vistos.lock().unwrap().push(linea.clone());
                     let (codigo, cuerpo) = responder(&linea);
                     let respuesta = format!(
@@ -816,13 +791,8 @@ mod pruebas {
 
     #[test]
     fn la_config_stdin_lleva_url_chat_y_texto() {
-        let url = url_metodo(
-            BASE_URL,
-            TOKEN,
-            "sendMessage",
-            &[("chat_id", "4242"), ("text", "hola mundo & <fin>")],
-        );
-        let config = config_curl(&url, true);
+        let url = url_metodo(BASE_URL, TOKEN, "sendMessage");
+        let config = config_curl(&url, &[("chat_id", "4242"), ("text", "hola mundo & <fin>")]);
         assert!(config.contains(&format!("url = \"{url}\"\n")), "{config}");
         assert!(config.contains("chat_id=4242"), "{config}");
         assert!(
@@ -886,7 +856,7 @@ mod pruebas {
             programa: "/ruta-que-no-existe/curl-sintetico".to_string(),
             ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
-        let fallo = cliente.llamar(TOKEN, "getMe", &[], false).unwrap_err();
+        let fallo = cliente.llamar(TOKEN, "getMe", &[]).unwrap_err();
         assert!(
             fallo.mensaje.contains("curl not found"),
             "{}",
@@ -921,7 +891,7 @@ mod pruebas {
             programa: falso.to_string_lossy().into_owned(),
             ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
-        let resultado = cliente.llamar(TOKEN, "getMe", &[], false).unwrap();
+        let resultado = cliente.llamar(TOKEN, "getMe", &[]).unwrap();
         assert_eq!(resultado["username"], "bot_falso");
         let argv = std::fs::read_to_string(&argv_txt).unwrap();
         let lineas: Vec<&str> = argv.lines().collect();
@@ -948,7 +918,7 @@ mod pruebas {
             programa: roto.to_string_lossy().into_owned(),
             ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
-        let fallo = cliente_roto.llamar(TOKEN, "getMe", &[], false).unwrap_err();
+        let fallo = cliente_roto.llamar(TOKEN, "getMe", &[]).unwrap_err();
         assert!(fallo.mensaje.contains("network"), "{}", fallo.mensaje);
         assert!(
             !fallo.mensaje.contains(TOKEN),
@@ -965,7 +935,7 @@ mod pruebas {
             programa: "curl".to_string(),
             ahora: &|| i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX),
         };
-        let fallo = cliente.llamar(TOKEN, "getMe", &[], false).unwrap_err();
+        let fallo = cliente.llamar(TOKEN, "getMe", &[]).unwrap_err();
         assert!(fallo.mensaje.contains("non-https"), "{}", fallo.mensaje);
         assert!(!fallo.mensaje.contains(TOKEN), "{}", fallo.mensaje);
     }
@@ -1022,6 +992,8 @@ mod pruebas {
         let vistas = servidor.vistas();
         assert_eq!(vistas.len(), 1, "{vistas:?}");
         let linea = &vistas[0];
+        let pedido = linea.split(" HTTP/").next().unwrap();
+        assert!(!pedido.contains("text="), "the text never goes in the URL");
         assert!(
             linea.contains("/bot"),
             "the token reached the server: {linea}"
@@ -1078,8 +1050,7 @@ mod pruebas {
             }
         });
         let dir = dir_temporal("enviar429");
-        crate::alarma::configurar_telegram_en(&dir).unwrap();
-        guardar_secreto_en(
+        crate::alarma::conectar_telegram_en(
             &dir,
             &Secreto {
                 token: TOKEN.to_string(),
@@ -1339,11 +1310,78 @@ mod pruebas {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn secreto_de_prueba() -> Secreto {
+        Secreto {
+            token: TOKEN.to_string(),
+            chat_id: "4242".to_string(),
+            bot: "bot_sintetico".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_connection_that_cannot_be_declared_leaves_no_token_behind() {
+        let dir = dir_temporal("sin-declarar");
+        // A directory in the place of `canal.toml` cannot be read: nothing
+        // is written, not even the secret.
+        std::fs::create_dir_all(dir.join(crate::alarma::CONFIG_NOMBRE)).unwrap();
+        assert!(crate::alarma::conectar_telegram_en(&dir, &secreto_de_prueba()).is_err());
+        assert!(!ruta_secreto(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_secret_debug_output_hides_the_token() {
+        let secreto = Secreto {
+            token: TOKEN.to_string(),
+            chat_id: "4242".to_string(),
+            bot: "bot_sintetico".to_string(),
+        };
+        let texto = format!("{secreto:?}");
+        assert!(texto.contains("bot_sintetico"), "{texto}");
+        assert!(!texto.contains(TOKEN), "{texto}");
+    }
+
+    #[test]
+    fn connecting_keeps_the_excluded_projects() {
+        let dir = dir_temporal("excluir");
+        let ruta = dir.join(crate::alarma::CONFIG_NOMBRE);
+        std::fs::write(
+            &ruta,
+            "canal = \"comando\"\ncomando = [\"prog\"]\nexcluir = [\"/x/demo\"]\n",
+        )
+        .unwrap();
+        crate::alarma::conectar_telegram_en(&dir, &secreto_de_prueba()).unwrap();
+        let config = crate::alarma::leer_en(&dir).unwrap();
+        assert_eq!(config.canal.as_deref(), Some("telegram"));
+        assert_eq!(config.excluir, ["/x/demo"]);
+        assert!(config.comando.is_empty());
+        // Going back to a command leaves no token on disk.
+        crate::alarma::configurar_en(&dir, &["prog".to_string()]).unwrap();
+        assert!(!ruta_secreto(&dir).exists());
+        assert_eq!(crate::alarma::leer_en(&dir).unwrap().excluir, ["/x/demo"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_canal_toml_stops_the_pairing_untouched() {
+        let servidor = Servidor::nuevo(|_| ok("true"));
+        let dir = dir_temporal("roto");
+        let ruta = dir.join(crate::alarma::CONFIG_NOMBRE);
+        std::fs::write(&ruta, "canal = [").unwrap();
+        let fallo =
+            emparejar_con(&dir, TOKEN, &servidor.base, "curl", &|| 1000, &|_| {}).unwrap_err();
+        assert!(fallo.contains("could not read"), "{fallo}");
+        assert!(crate::alarma::conectar_telegram_en(&dir, &secreto_de_prueba()).is_err());
+        assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "canal = [");
+        assert!(servidor.vistas().is_empty(), "the bot was never called");
+        assert!(!ruta_secreto(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn quitar_borra_tambien_el_archivo_de_la_clave() {
         let dir = dir_temporal("quitar");
-        crate::alarma::configurar_telegram_en(&dir).unwrap();
-        guardar_secreto_en(
+        crate::alarma::conectar_telegram_en(
             &dir,
             &Secreto {
                 token: TOKEN.to_string(),

@@ -144,6 +144,20 @@ fn aplicar_tecla(
     }
 }
 
+/// [`aplicar_tecla`] for a terminal event. Windows reports each key
+/// twice, on press and on release: only the press counts, or the token
+/// would double and the shell's own Enter would end it empty.
+fn aplicar_evento(clave: &mut String, evento: &crossterm::event::Event) -> TeclaClave {
+    match evento {
+        crossterm::event::Event::Key(tecla)
+            if tecla.kind != crossterm::event::KeyEventKind::Release =>
+        {
+            aplicar_tecla(clave, tecla.code, tecla.modifiers)
+        }
+        _ => TeclaClave::Sigue,
+    }
+}
+
 /// Restores the terminal by dropping, on every path out of the
 /// hidden read — error and Ctrl-C included.
 struct ModoOculto;
@@ -155,22 +169,21 @@ impl Drop for ModoOculto {
 }
 
 fn leer_clave_terminal() -> Result<String, String> {
-    eprint!("bot token (hidden; paste and press Enter): ");
-    let _ = std::io::stderr().flush();
+    // Hidden first, prompt after: nothing typed early is ever shown.
     crossterm::terminal::enable_raw_mode()
         .map_err(|e| format!("telegram: could not hide the token input: {e}"))?;
     let _oculto = ModoOculto;
+    eprint!("bot token (hidden; paste and press Enter): ");
+    let _ = std::io::stderr().flush();
     let mut clave = String::new();
     loop {
         let evento = crossterm::event::read()
             .map_err(|e| format!("telegram: could not read the token: {e}"))?;
-        if let crossterm::event::Event::Key(tecla) = evento {
-            match aplicar_tecla(&mut clave, tecla.code, tecla.modifiers) {
-                TeclaClave::Sigue => {}
-                TeclaClave::Terminar => break,
-                TeclaClave::Cancelar => {
-                    return Err("telegram: cancelled; the bot token was not read".to_string());
-                }
+        match aplicar_evento(&mut clave, &evento) {
+            TeclaClave::Sigue => {}
+            TeclaClave::Terminar => break,
+            TeclaClave::Cancelar => {
+                return Err("telegram: cancelled; the bot token was not read".to_string());
             }
         }
     }
@@ -185,9 +198,9 @@ fn clave_desde_linea(linea: &str) -> String {
 
 fn leer_clave() -> Result<String, String> {
     if std::io::stdin().is_terminal() {
-        let clave = leer_clave_terminal()?;
+        let clave = leer_clave_terminal();
         eprintln!();
-        Ok(clave)
+        clave
     } else {
         eprint!("bot token: ");
         let _ = std::io::stderr().flush();
@@ -516,6 +529,29 @@ mod pruebas {
     }
 
     #[test]
+    fn a_key_release_never_types_nor_ends_the_token() {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+        let evento =
+            |codigo, kind| Event::Key(KeyEvent::new_with_kind(codigo, KeyModifiers::NONE, kind));
+        let mut clave = String::new();
+        for (codigo, kind) in [
+            (KeyCode::Enter, KeyEventKind::Release),
+            (KeyCode::Char('7'), KeyEventKind::Press),
+            (KeyCode::Char('7'), KeyEventKind::Release),
+        ] {
+            assert_eq!(
+                aplicar_evento(&mut clave, &evento(codigo, kind)),
+                TeclaClave::Sigue
+            );
+        }
+        assert_eq!(clave, "7");
+        assert_eq!(
+            aplicar_evento(&mut clave, &evento(KeyCode::Enter, KeyEventKind::Press)),
+            TeclaClave::Terminar
+        );
+    }
+
+    #[test]
     fn sin_terminal_la_clave_se_lee_de_stdin_recortada() {
         assert_eq!(clave_desde_linea(" 123:abc\r\n"), "123:abc");
         assert_eq!(clave_desde_linea("\n"), "");
@@ -537,8 +573,7 @@ mod pruebas {
     #[test]
     fn estado_telegram_no_muestra_la_clave() {
         let dir = dir_temporal("telegram-estado");
-        relay_config::alarma::configurar_telegram_en(&dir).unwrap();
-        relay_config::telegram::guardar_secreto_en(
+        relay_config::alarma::conectar_telegram_en(
             &dir,
             &relay_config::telegram::Secreto {
                 token: "999001:token-sintetico-de-prueba-0123456789".to_string(),
