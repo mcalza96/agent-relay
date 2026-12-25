@@ -103,7 +103,7 @@ pub const COMANDOS: &[Comando] = &[
     Comando { nombre: "verificar", uso: "session gate (native): [proyecto]", grupo: Grupo::Interno },
     // CANAL-COMANDO: a person runs it to set up the alarm channel of
     // their machine.
-    Comando { nombre: "canal", uso: "user-command alarm channel (native): comando -- <program> [args…] | probar | estado | quitar", grupo: Grupo::Diario },
+    Comando { nombre: "canal", uso: "user-command alarm channel (native): comando -- <program> [args…] | probar | estado | quitar | enviar-pendientes <root>", grupo: Grupo::Diario },
 ];
 
 /// Start marker of the generated daily block in `SKILL.md`: everything

@@ -7,6 +7,7 @@
 //! ([`identidad::desde_sesion`]), never inherited from the environment.
 #![forbid(unsafe_code)]
 
+pub mod alarma;
 pub mod autorizacion;
 pub mod compromiso;
 pub mod disco;

@@ -4,6 +4,7 @@
 //! `sh scripts/consolidate-tests.sh relay-avisos`; re-run it after
 //! adding a file instead of hand-editing).
 
+mod alarma_canal;
 mod autorizacion;
 mod compromiso;
 mod compromiso_retenido;

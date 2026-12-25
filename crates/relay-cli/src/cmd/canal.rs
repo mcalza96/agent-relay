@@ -17,7 +17,7 @@ use std::path::Path;
 /// Exact text of the test send: what `probar` writes to stdin.
 pub const TEXTO_PRUEBA: &str = "relay canal: test message\n";
 
-const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar";
+const USO: &str = "usage: relay canal comando -- <program> [args…] | probar | estado | quitar | enviar-pendientes <root>";
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
@@ -34,6 +34,7 @@ fn run_en(args: &[String], dir_maquina: Option<&Path>) -> i32 {
         Some("probar") if args.len() == 1 => probar(dir),
         Some("estado") if args.len() == 1 => estado(dir),
         Some("quitar") if args.len() == 1 => quitar(dir),
+        Some("enviar-pendientes") if args.len() == 2 => enviar_pendientes(&args[1], dir),
         _ => {
             eprintln!("{USO}");
             2
@@ -102,6 +103,30 @@ fn estado(dir: &Path) -> i32 {
         estado.ultimo_error.as_deref().unwrap_or("none")
     );
     0
+}
+
+/// Internal drain (ALARMA-SALE-POR-CANAL): sends the pending alarms
+/// stored for `root` through the configured channel under the machine
+/// lock. The avisos pass releases this detached and never waits; the
+/// exit code reports whether any send failed (the row stays pending
+/// and a later pass retries it).
+fn enviar_pendientes(root: &str, dir: &Path) -> i32 {
+    let raiz = relay_core::inbox::resolve_inbox(Path::new(root));
+    let ahora = i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap_or(i64::MAX);
+    match relay_avisos::alarma::enviar_pendientes(&raiz, dir, ahora) {
+        Ok(resumen) => {
+            println!("canal: {} alarm(s) sent", resumen.enviadas.len());
+            if resumen.fallidas.is_empty() {
+                0
+            } else {
+                1
+            }
+        }
+        Err(motivo) => {
+            eprintln!("canal: error: {motivo}");
+            1
+        }
+    }
 }
 
 fn quitar(dir: &Path) -> i32 {
@@ -209,6 +234,89 @@ mod pruebas {
         );
         assert_eq!(run_en(&v(&["estado"]), Some(&dir)), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Stores one pending supervisor alarm exactly as the avisos
+    /// pass leaves it, and returns its estado_residual key.
+    fn sembrar_pendiente(inbox: &Path, texto: &str) -> String {
+        std::fs::create_dir_all(inbox).unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
+        let creada = i64::try_from(relay_core::entorno::epoch_now_secs()).unwrap();
+        let clave = format!("alarma:supervisor:buzon-x:{creada}");
+        let datos = serde_json::json!({
+            "texto": texto,
+            "estado": "pendiente",
+            "tipo": "supervisor",
+            "creada_epoch": creada,
+            "intentos": 0,
+        });
+        relay_log::estado::registrar(
+            &base,
+            &clave,
+            &datos.to_string(),
+            &relay_core::fmt_cuando(creada),
+        )
+        .unwrap();
+        clave
+    }
+
+    fn fila_pendiente(inbox: &Path, clave: &str) -> serde_json::Value {
+        serde_json::from_str(&relay_log::estado::leer(inbox, clave).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn enviar_pendientes_envia_lo_guardado_y_marca_la_fila() {
+        let dir = dir_temporal("enviar-pendientes-ok");
+        let inbox = dir_temporal("enviar-pendientes-inbox");
+        let salida = dir.join("recibido.txt");
+        let args = vec![
+            "comando".to_string(),
+            "--".to_string(),
+            sh(),
+            "-c".to_string(),
+            "cat > \"$1\"".to_string(),
+            "sh".to_string(),
+            salida.to_string_lossy().into_owned(),
+        ];
+        assert_eq!(run_en(&args, Some(&dir)), 0);
+        let clave = sembrar_pendiente(&inbox, "[alarma de prueba] texto exacto");
+        let drena = vec![
+            "enviar-pendientes".to_string(),
+            inbox.to_string_lossy().into_owned(),
+        ];
+        assert_eq!(run_en(&drena, Some(&dir)), 0);
+        assert_eq!(
+            std::fs::read_to_string(&salida).unwrap(),
+            "[alarma de prueba] texto exacto"
+        );
+        assert_eq!(fila_pendiente(&inbox, &clave)["estado"], "enviada");
+        // A second drain sends nothing again.
+        assert_eq!(run_en(&drena, Some(&dir)), 0);
+        assert_eq!(
+            std::fs::read_to_string(&salida).unwrap(),
+            "[alarma de prueba] texto exacto"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&inbox);
+    }
+
+    #[test]
+    fn enviar_pendientes_falla_y_la_fila_queda_pendiente() {
+        let dir = dir_temporal("enviar-pendientes-falla");
+        let inbox = dir_temporal("enviar-pendientes-falla-inbox");
+        let args = v(&["comando", "--", &sh(), "-c", "exit 3"]);
+        assert_eq!(run_en(&args, Some(&dir)), 0);
+        let clave = sembrar_pendiente(&inbox, "[alarma de prueba] pendiente");
+        let drena = vec![
+            "enviar-pendientes".to_string(),
+            inbox.to_string_lossy().into_owned(),
+        ];
+        assert_eq!(run_en(&drena, Some(&dir)), 1);
+        let fila = fila_pendiente(&inbox, &clave);
+        assert_eq!(fila["estado"], "pendiente");
+        assert_eq!(fila["intentos"], 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&inbox);
     }
 
     #[test]

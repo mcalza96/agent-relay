@@ -171,6 +171,13 @@ fn texto_config(comando: &[String], excluir: &[String]) -> Result<String, String
     toml::to_string(&tabla).map_err(|e| format!("could not serialize canal configuration: {e}"))
 }
 
+/// Takes the channel machine lock in `dir` (blocking). The holder
+/// serializes a whole batch of sends: whoever drains pending alarms
+/// holds it so two drainers cannot send the same row twice.
+pub fn tomar_candado(dir: &Path) -> Result<std::fs::File, String> {
+    candado(dir)
+}
+
 /// The channel machine lock in `dir`, already taken.
 fn candado(dir: &Path) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
@@ -229,6 +236,10 @@ pub struct EstadoCanal {
     pub ultimo_envio: Option<String>,
     /// Reason of the last failed send.
     pub ultimo_error: Option<String>,
+    /// When the last low-disk alarm was sent on this machine: the
+    /// one-per-24h-per-machine dedup the pending-alarm drain reads
+    /// across projects, whose own stores cannot see each other.
+    pub ultima_alarma_disco: Option<String>,
 }
 
 /// Reads the channel state in `dir`; missing or broken counts as empty.
@@ -249,6 +260,10 @@ pub fn leer_estado_en(dir: &Path) -> EstadoCanal {
             .get("ultimo_error")
             .and_then(toml::Value::as_str)
             .map(str::to_string),
+        ultima_alarma_disco: tabla
+            .get("ultima_alarma_disco")
+            .and_then(toml::Value::as_str)
+            .map(str::to_string),
     }
 }
 
@@ -264,6 +279,13 @@ fn ahora_texto() -> String {
 /// failure sets `ultimo_error` and keeps the last send.
 pub fn registrar_en(dir: &Path, ok: bool, error: Option<&str>) -> Result<(), String> {
     let _candado = candado(dir)?;
+    registrar_bajo_candado(dir, ok, error)
+}
+
+/// [`registrar_en`] without taking the lock: the caller already holds
+/// the machine lock (the pending-alarm drain sends a whole batch
+/// under it).
+pub fn registrar_bajo_candado(dir: &Path, ok: bool, error: Option<&str>) -> Result<(), String> {
     let mut estado = leer_estado_en(dir);
     if ok {
         estado.ultimo_envio = Some(ahora_texto());
@@ -271,6 +293,16 @@ pub fn registrar_en(dir: &Path, ok: bool, error: Option<&str>) -> Result<(), Str
     } else {
         estado.ultimo_error = error.map(str::to_string);
     }
+    escribir_estado(dir, &estado)
+}
+
+/// Stamps the last low-disk alarm send in the channel state, without
+/// taking the lock: the caller already holds it. `cuando` is the
+/// sender's stamp, kept verbatim so the drain can compare ages in
+/// its own clock.
+pub fn marcar_alarma_disco_bajo_candado(dir: &Path, cuando: &str) -> Result<(), String> {
+    let mut estado = leer_estado_en(dir);
+    estado.ultima_alarma_disco = Some(cuando.to_string());
     escribir_estado(dir, &estado)
 }
 
@@ -288,6 +320,12 @@ fn escribir_estado(dir: &Path, estado: &EstadoCanal) -> Result<(), String> {
         tabla.insert(
             "ultimo_error".to_string(),
             toml::Value::String(error.clone()),
+        );
+    }
+    if let Some(disco) = &estado.ultima_alarma_disco {
+        tabla.insert(
+            "ultima_alarma_disco".to_string(),
+            toml::Value::String(disco.clone()),
         );
     }
     let texto =
@@ -375,27 +413,51 @@ pub fn enviar_en(dir: &Path, texto: &str) -> Result<(), String> {
 
 /// [`enviar_en`] with an injected deadline (tests).
 pub fn enviar_con_plazo_en(dir: &Path, texto: &str, plazo: Duration) -> Result<(), String> {
+    enviar_realizando_registro(dir, texto, plazo, false)
+}
+
+/// [`enviar_con_plazo_en`] for a caller that already holds the machine
+/// lock ([`tomar_candado`]): the send and its state record run under
+/// that lock, never re-taking it.
+pub fn enviar_bajo_candado_en(dir: &Path, texto: &str, plazo: Duration) -> Result<(), String> {
+    enviar_realizando_registro(dir, texto, plazo, true)
+}
+
+fn enviar_realizando_registro(
+    dir: &Path,
+    texto: &str,
+    plazo: Duration,
+    bajo_candado: bool,
+) -> Result<(), String> {
+    // Recording the result takes the lock unless the caller holds it.
+    let registrar = |dir: &Path, ok: bool, error: Option<&str>| -> Result<(), String> {
+        if bajo_candado {
+            registrar_bajo_candado(dir, ok, error)
+        } else {
+            registrar_en(dir, ok, error)
+        }
+    };
     let config = leer_en(dir).inspect_err(|motivo| {
-        let _ = registrar_en(dir, false, Some(motivo));
+        let _ = registrar(dir, false, Some(motivo));
     })?;
     if !config.activa() {
         let motivo = "canal not configured: missing canal = \"comando\" and comando in \
                       ~/.agent-relay/canal.toml (relay canal comando -- <program> [args…])"
             .to_string();
-        let _ = registrar_en(dir, false, Some(&motivo));
+        let _ = registrar(dir, false, Some(&motivo));
         return Err(motivo);
     }
     match ejecutar_con_plazo(&config.comando, texto, plazo) {
         Ok(()) => {
             // The command already received the text: a failure to save
             // the state must not fail the send; warn on stderr instead.
-            if let Err(e) = registrar_en(dir, true, None) {
+            if let Err(e) = registrar(dir, true, None) {
                 eprintln!("canal: warning: could not save the send state: {e}");
             }
             Ok(())
         }
         Err(motivo) => {
-            let _ = registrar_en(dir, false, Some(&motivo));
+            let _ = registrar(dir, false, Some(&motivo));
             Err(motivo)
         }
     }

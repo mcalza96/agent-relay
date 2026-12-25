@@ -166,6 +166,37 @@ pub fn record_ack(
     )
 }
 
+/// Last signal epoch of `mailbox`: the newest read acknowledgement of
+/// that mailbox, or the newest message it sent (sender in `actor`, as
+/// [`record_sent`] writes it), whichever is later. Session activity
+/// reports are not a signal: a live session that never reads its mail
+/// has none. `None` when the mailbox never acked nor sent.
+pub fn ultima_senal(base: &Connection, mailbox: &str) -> Result<Option<i64>, Error> {
+    let mut mejor: Option<i64> = None;
+    let mut recoge = |ts: String| {
+        if let Some(epoca) = relay_core::epoch_of(&ts) {
+            mejor = Some(mejor.map_or(epoca, |m: i64| m.max(epoca)));
+        }
+    };
+    {
+        let mut consulta =
+            base.prepare("SELECT ts FROM eventos WHERE pedido = ?1 AND tipo = ?2")?;
+        let filas =
+            consulta.query_map(params![key(mailbox), ACK], |fila| fila.get::<_, String>(0))?;
+        for fila in filas {
+            recoge(fila?);
+        }
+    }
+    {
+        let mut consulta = base.prepare("SELECT ts FROM eventos WHERE tipo = ?1 AND actor = ?2")?;
+        let filas = consulta.query_map(params![SENT, mailbox], |fila| fila.get::<_, String>(0))?;
+        for fila in filas {
+            recoge(fila?);
+        }
+    }
+    Ok(mejor)
+}
+
 /// Records a replacement cell text; false when this exact text was recorded.
 /// Callers only annotate unread rows (like the old file rewrite); the fold
 /// applies every annotation in arrival order, so the last one wins.

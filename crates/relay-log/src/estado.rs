@@ -31,6 +31,39 @@ pub fn leer(root: &Path, clave: &str) -> Option<String> {
     .ok()
 }
 
+/// The state payload stored under `clave` on an open connection, or
+/// `None` when the row is absent.
+#[must_use]
+pub fn leer_base(base: &Connection, clave: &str) -> Option<String> {
+    base.query_row(
+        "SELECT datos FROM estado_residual WHERE clave = ?1",
+        [clave],
+        |fila| fila.get(0),
+    )
+    .ok()
+}
+
+/// Records `datos` under `clave` only when the key is still absent;
+/// true when this call inserted the row. Unlike [`guardar`] it never
+/// overwrites: two racing writers keep the first payload.
+pub fn registrar_si_ausente(
+    base: &Connection,
+    clave: &str,
+    datos: &str,
+    ts: &str,
+) -> Result<bool, Error> {
+    if clave.is_empty() {
+        return Err(Error::Json {
+            motivo: "residual state carries no key (clave)".to_string(),
+        });
+    }
+    let n = base.execute(
+        "INSERT OR IGNORE INTO estado_residual(clave, datos, ts) VALUES(?1, ?2, ?3)",
+        params![clave, datos, ts],
+    )?;
+    Ok(n > 0)
+}
+
 /// Records the state payload `datos` (JSON text) under `clave`, replacing
 /// any previous row for the same key.
 pub fn guardar(root: &Path, clave: &str, datos: &str) -> Result<(), Error> {
