@@ -208,33 +208,28 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
         } else if cs.first().is_some_and(|c| es_id(c)) {
             let n = i + 1;
             if let Some(ref columnas) = cols {
-                if es_tabla_reglas(columnas) {
-                    if cs.len() != columnas.len() {
-                        // Malformed row: delivered whole, unparsed, unless
-                        // already retired or under `## Archived`.
-                        if archivada || tiene_celda_retirada(&cs) {
-                            continue;
-                        }
-                        encontradas.push(Directiva {
-                            id: cs[0].clone(),
-                            clase: cs.get(1).cloned().unwrap_or_default(),
-                            fecha: String::new(),
-                            estado: "in force".to_string(),
-                            linea: n,
-                            sustituye: None,
-                            ambito: cs.get(2).cloned().unwrap_or_default(),
-                            texto: format!(
-                                "fila mal escrita ({} celdas de {}): {}",
-                                cs.len(),
-                                columnas.len(),
-                                linea.trim()
-                            ),
-                            cuando: String::new(),
-                        });
+                if es_tabla_reglas(columnas) && cs.len() != columnas.len() {
+                    // Malformed row: delivered whole, unparsed, unless
+                    // already retired or under `## Archived`.
+                    if archivada || tiene_celda_retirada(&cs) {
                         continue;
                     }
-                } else {
-                    // A table that is not a rules table never yields rows.
+                    encontradas.push(Directiva {
+                        id: cs[0].clone(),
+                        clase: cs.get(1).cloned().unwrap_or_default(),
+                        fecha: String::new(),
+                        estado: "in force".to_string(),
+                        linea: n,
+                        sustituye: None,
+                        ambito: cs.get(2).cloned().unwrap_or_default(),
+                        texto: format!(
+                            "fila mal escrita ({} celdas de {}): {}",
+                            cs.len(),
+                            columnas.len(),
+                            linea.trim()
+                        ),
+                        cuando: String::new(),
+                    });
                     continue;
                 }
             }
@@ -245,6 +240,7 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
                 Some(ref columnas) => {
                     cs.len() == columnas.len()
                         && columnas.contains(&"Date".to_string())
+                        && columnas.contains(&"Human's words".to_string())
                         && columnas.contains(&"Status".to_string())
                 }
                 None => false,
@@ -657,6 +653,20 @@ mod pruebas {
                 "{id} es resultado, no regla: {ds:?}"
             );
         }
+    }
+
+    /// Renaming a column must not silence the rules under it.
+    #[test]
+    fn directivas_lee_una_tabla_con_otro_nombre_de_columna() {
+        let texto = "# Foco sintetico\n\n\
+             | Id | Kind | Scope | Words | Date | Supersedes | Status |\n\
+             |---|---|---|---|---|---|---|\n\
+             | D-112 | decision | project | texto sintetico | 2026-01-02 | — | in force |\n";
+        let ds = directivas(&texto.lines().collect::<Vec<_>>());
+        let fila = buscar(&ds, "D-112");
+        assert!(fila.is_some(), "la regla no se pierde: {ds:?}");
+        assert_eq!(fila.unwrap().estado, "in force");
+        assert_eq!(fila.unwrap().texto, "texto sintetico");
     }
 
     #[test]

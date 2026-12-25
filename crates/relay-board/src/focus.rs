@@ -387,16 +387,12 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
         }
         let linea_n = i + 1;
         if let Some(esperadas) = encabezado {
-            if es_reglas {
-                if celdas.len() != esperadas && crate::ancla_check::es_id(&celdas[0]) {
-                    flags.push(format!(
-                        "line {linea_n}: {} has {} cells, the table has {esperadas}",
-                        celdas[0],
-                        celdas.len()
-                    ));
-                    continue;
-                }
-            } else {
+            if es_reglas && celdas.len() != esperadas && crate::ancla_check::es_id(&celdas[0]) {
+                flags.push(format!(
+                    "line {linea_n}: {} has {} cells, the table has {esperadas}",
+                    celdas[0],
+                    celdas.len()
+                ));
                 continue;
             }
         }
