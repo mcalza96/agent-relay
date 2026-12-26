@@ -651,6 +651,100 @@ fn diferir_a_la_cola(
     .map_err(|e| e.to_string())
 }
 
+/// The request a row carries: its own `request_id`, else the merge
+/// origin's, else its ticket, else the gate id.
+fn pedido_de(fila: &Entrada) -> String {
+    if let Some(id) = texto(fila, "request_id") {
+        return id;
+    }
+    if let Some(id) = fila
+        .resto
+        .get("origen")
+        .and_then(|o| o.get("request_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return id.to_string();
+    }
+    fila.ticket
+        .clone()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| fila.id.clone())
+}
+
+/// Free/floor GB of a low-disk wait, formatted like the door's detail
+/// (`5.0 GB libres < 20 GB`): the numbers the door stamped on the queued
+/// row win; the detail's own figures are the fallback; else `?`.
+fn cifras_disco(fila: &Entrada, detalle: &str) -> (String, String) {
+    let libre = fila.resto.get("disco_libre_gb").and_then(Value::as_f64);
+    let minimo = fila.resto.get("disco_min_gb").and_then(Value::as_f64);
+    if let (Some(libre), Some(minimo)) = (libre, minimo) {
+        return (format!("{libre:.1}"), format!("{minimo:.0}"));
+    }
+    let antes = detalle.split(" GB libres < ").next().unwrap_or_default();
+    let libre_txt = antes.split_whitespace().next_back().unwrap_or_default();
+    let minimo_txt = detalle
+        .split(" GB libres < ")
+        .nth(1)
+        .and_then(|r| r.split_whitespace().next())
+        .unwrap_or_default();
+    let libre = if libre_txt.parse::<f64>().is_ok() {
+        libre_txt.to_string()
+    } else {
+        "?".to_string()
+    };
+    let minimo = if minimo_txt.parse::<f64>().is_ok() {
+        minimo_txt.to_string()
+    } else {
+        "?".to_string()
+    };
+    (libre, minimo)
+}
+
+/// GATE-SIN-ESPACIO-AVISA: a row deferred for low disk says so to the
+/// supervisor once per gate row (`bloqueo`), naming the request, the gate
+/// id and the free/floor GB. The send dedups on `(gate id, disco)` in the
+/// mailbox key store ([`relay_avisos::envio::enviar`]), so retries of the
+/// same row send nothing more. Best-effort: the caller has already put
+/// the row back in the queue, and a failed send only logs.
+fn avisar_disco_bajo(gestion: &Path, fila: &Entrada, detalle: &str, relay: Option<&Path>) {
+    let Some(root) = root_of(fila) else {
+        eprintln!("aviso: disco bajo gate {}: la fila no trae root", fila.id);
+        return;
+    };
+    // The door stamped the numbers on the queued row (the claim spent the
+    // previous wait, so this run's snapshot lacks them): read them fresh.
+    let fresca = cola_io::leer(gestion)
+        .ok()
+        .and_then(|filas| filas.into_iter().find(|p| p.id == fila.id))
+        .unwrap_or_else(|| fila.clone());
+    let (libre, minimo) = cifras_disco(&fresca, detalle);
+    let pedido = pedido_de(&fresca);
+    let texto_aviso = format!(
+        "[bloqueo] gate {gate} frenado por disco bajo: pedido {pedido}, gate {gate}, \
+         {libre} GB libres < {minimo} GB de mínimo. {detalle}",
+        gate = fila.id,
+    );
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: root.clone(),
+        relay: relay.map(Path::to_path_buf),
+    };
+    let envio = relay_avisos::envio::Envio {
+        clase: "bloqueo",
+        remitente: "gate-cola",
+        texto: &texto_aviso,
+        ticket: Some(&pedido),
+        pr: fila.pr,
+        pm: None,
+        objeto: Some(&fila.id),
+        head: Some("disco"),
+        hecho: None,
+    };
+    if let Err(e) = relay_avisos::envio::enviar(&root, &envio, &entorno) {
+        eprintln!("aviso: disco bajo gate {}: {e}", fila.id);
+    }
+}
+
 /// Run one claimed row through the queue: claim, gate, verdict, close.
 pub(crate) fn ejecutar_una(
     gestion: &Path,
@@ -712,12 +806,19 @@ pub(crate) fn ejecutar_una(
     // MERGE-ESPERA-CI / GATE-DISCO-SE-REINTENTA: a check still running
     // (or the forge not answering), or low disk before the gate started,
     // is no verdict: the row goes back to `encolado` unclaimed, due again
-    // after the poll, and the next rows advance. No verdict is recorded,
-    // no round is spent and no notice fires.
+    // after the poll, and the next rows advance. No verdict is recorded
+    // and no round is spent. Low disk additionally raises its one
+    // `bloqueo` notice per row (GATE-SIN-ESPACIO-AVISA); the CI wait
+    // stays silent.
     let diferir = (fila.tipo == "merge" && estado == "esperando-ci") || estado == "esperando-disco";
     if diferir {
         if let Err(e) = diferir_a_la_cola(gestion, &fila, &detalle, ESPERA_POLL_S) {
             eprintln!("gate_cola ejecutar: diferir a la cola: {e}");
+        }
+        // Only after the row is back in the queue, and only for low disk:
+        // a failed notice never holds the row out of the queue.
+        if estado == "esperando-disco" {
+            avisar_disco_bajo(gestion, &fila, &detalle, relay);
         }
         if let Some(relay) = relay {
             relay_engine_entrega::merge_encolar::despertar_drenador(gestion, relay);
@@ -1252,6 +1353,17 @@ mod tests {
             .into_iter()
             .find(|p| p.id == id)
             .expect("row stays in the queue")
+    }
+
+    /// Declares the PO mailbox in `root` so a `bloqueo` notice resolves
+    /// its supervisor destination (GATE-SIN-ESPACIO-AVISA tests).
+    fn declarar_po(root: &Path) {
+        std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+        std::fs::write(
+            root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
     }
 
     fn buzon_con_aviso(root: &Path) -> bool {
@@ -2118,9 +2230,10 @@ mod tests {
         );
     }
 
-    // GATE-DISCO-SE-REINTENTA: a merge row stopped by low disk before its
-    // gate goes back to `encolado` unclaimed, keeping its turn, with no
-    // verdict and no notice; the next row is not held behind it.
+    // GATE-DISCO-SE-REINTENTA + GATE-SIN-ESPACIO-AVISA: a merge row
+    // stopped by low disk before its gate goes back to `encolado`
+    // unclaimed, keeping its turn, with no verdict and one `bloqueo`
+    // notice to the supervisor; the next row is not held behind it.
     #[test]
     fn una_fila_de_merge_frenada_por_disco_vuelve_sin_detener_a_la_siguiente() {
         sin_despertar();
@@ -2128,6 +2241,7 @@ mod tests {
         let gestion = dir.path().join("gestion");
         let root = dir.path().join("inbox");
         std::fs::create_dir_all(&root).unwrap();
+        declarar_po(&root);
         std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
             forja: FakeGitHub::default()
@@ -2199,9 +2313,14 @@ mod tests {
             .and_then(Value::as_f64)
             .expect("queda diferida hasta la próxima pasada");
         assert!(no_antes > relay_core::entorno::epoch_now());
+        let po = std::fs::read_to_string(root.join("PO.md")).unwrap_or_default();
         assert!(
-            !buzon_con_aviso(&root),
-            "esperar por disco no avisa a nadie"
+            po.contains("{clase:bloqueo}") && po.contains(&id_a),
+            "la fila frenada por disco avisa al supervisor una vez: {po}"
+        );
+        assert!(
+            po.contains("EJ-2--PM-x--1") && po.contains("5.0 GB libres"),
+            "el aviso nombra pedido y GB: {po}"
         );
         // The row behind it claims now: the deferred row keeps its turn
         // but does not hold its slot.
@@ -2211,6 +2330,115 @@ mod tests {
             relay_gate::cola::reclamar(&mut filas, &orden, 1, 0, relay_core::entorno::epoch_now())
                 .expect("la fila siguiente reclama ya");
         assert_eq!(filas[i].id, id_b, "la siguiente no queda detenida detrás");
+    }
+
+    // GATE-SIN-ESPACIO-AVISA (2): the same row deferred three times still
+    // leaves exactly one `bloqueo` notice in the supervisor mailbox.
+    #[test]
+    fn tres_diferidas_por_disco_dejan_un_solo_aviso() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        declarar_po(&root);
+        std::fs::create_dir_all(&gestion).unwrap();
+        let falsas = Falsas {
+            forja: FakeGitHub::default(),
+            git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
+            entrega: (
+                "esperando-disco".to_string(),
+                "disco bajo en /fake: 5.0 GB libres < 20 GB, el gate no compila sin espacio"
+                    .to_string(),
+            ),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        for intento in 1..=3 {
+            let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+                .expect("worker runs");
+            assert_eq!(estado, "encolado", "intento {intento} vuelve a la cola");
+            assert_eq!(fila(&gestion, &id).estado, "encolado");
+        }
+        let po = std::fs::read_to_string(root.join("PO.md")).unwrap_or_default();
+        assert_eq!(
+            po.matches("frenado por disco bajo").count(),
+            1,
+            "un solo aviso por fila de gate aunque se reintente: {po}"
+        );
+        assert!(po.contains(&id), "el aviso nombra el gate: {po}");
+    }
+
+    // GATE-SIN-ESPACIO-AVISA (4): when the notice cannot be sent (the
+    // mailbox root is a file), the row still goes back to the queue.
+    #[test]
+    fn si_el_aviso_de_disco_falla_la_fila_vuelve_a_la_cola() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        declarar_po(&root);
+        std::fs::create_dir_all(&gestion).unwrap();
+        let falsas = Falsas {
+            forja: FakeGitHub::default(),
+            git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
+            entrega: (
+                "esperando-disco".to_string(),
+                "disco bajo en /fake: 5.0 GB libres < 20 GB, el gate no compila sin espacio"
+                    .to_string(),
+            ),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        // First run: the notice lands (this is what main lacked).
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "encolado");
+        let po = std::fs::read_to_string(root.join("PO.md")).unwrap_or_default();
+        assert!(
+            po.contains("frenado por disco bajo"),
+            "el primer intento avisa: {po}"
+        );
+        // Break the mailbox root (a regular file where the inbox dir was)
+        // and point the row at it: the send must fail, the row must not care.
+        let no_es_dir = dir.path().join("no-es-dir");
+        std::fs::write(&no_es_dir, "roto").unwrap();
+        cola_io::con_bloqueo(&gestion, || {
+            let mut filas = cola_io::leer(&gestion)?;
+            let f = filas
+                .iter_mut()
+                .find(|p| p.id == id)
+                .expect("row stays in the queue");
+            f.resto
+                .insert("root".to_string(), json!(no_es_dir.display().to_string()));
+            cola_io::escribir(&gestion, &filas)
+        })
+        .expect("rewrite root");
+        let (estado, detalle) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(
+            estado, "encolado",
+            "con el aviso imposible, igual vuelve: {detalle}"
+        );
+        assert!(detalle.contains("disco bajo"), "{detalle}");
+        let frenada = fila(&gestion, &id);
+        assert_eq!(frenada.estado, "encolado", "la fila quedó encolada igual");
+        assert!(frenada.resto.get("dueno").is_none(), "sin ocupar el turno");
     }
 
     #[test]
@@ -2984,10 +3212,11 @@ mod tests {
         assert_eq!(libro.len(), 1);
     }
 
-    /// GATE-DISCO-SE-REINTENTA, end to end over the real delivery gate:
-    /// with the disk injected below the floor (`Disco::Fija`, never the
-    /// host) the claimed row returns to `encolado` with its turn, its
-    /// disk stamps and a due time, no verdict and no notice; with space
+    /// GATE-DISCO-SE-REINTENTA + GATE-SIN-ESPACIO-AVISA, end to end over
+    /// the real delivery gate: with the disk injected below the floor
+    /// (`Disco::Fija`, never the host) the claimed row returns to
+    /// `encolado` with its turn, its disk stamps and a due time, no
+    /// verdict and one `bloqueo` notice to the supervisor; with space
     /// again the same row runs and finishes.
     #[test]
     fn una_fila_frenada_por_disco_vuelve_a_la_cola_y_termina_con_espacio() {
@@ -3007,6 +3236,7 @@ mod tests {
             identidad.to_string(),
         )
         .unwrap();
+        declarar_po(&root);
         let sin_espacio = Produccion {
             tool: p.to_path_buf(),
             home: Some(home.path().to_path_buf()),
@@ -3049,9 +3279,16 @@ mod tests {
             .and_then(Value::as_f64)
             .expect("con hora mínima de reintento");
         assert!(no_antes > relay_core::entorno::epoch_now());
+        let po = std::fs::read_to_string(root.join("PO.md")).unwrap_or_default();
         assert!(
-            !buzon_con_aviso(&root),
-            "sin aviso nuevo: el del disco ya existe"
+            po.contains("{clase:bloqueo}") && po.contains(&id),
+            "la fila frenada por disco avisa al supervisor: {po}"
+        );
+        assert!(
+            po.contains("EJ-1--PM-x--1")
+                && po.contains("5.0 GB libres")
+                && po.contains("20 GB de mínimo"),
+            "el aviso nombra pedido, gate y GB libres/mínimo: {po}"
         );
         assert!(
             relay_log::gate::rows_for(gestion.path()).is_empty(),
