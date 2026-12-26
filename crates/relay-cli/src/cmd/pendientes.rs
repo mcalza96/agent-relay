@@ -429,26 +429,32 @@ fn lineas_espera_ci(filas: &[relay_gate::cola::Entrada]) -> Vec<String> {
         .collect()
 }
 
+/// The disk-wait motive of one queued row (`<libre> GB libres < <min> GB
+/// mínimos`), from its own `disco_libre_gb`/`disco_min_gb` stamps; `None`
+/// unless the row is `encolado` carrying both stamps.
+pub(crate) fn motivo_espera_disco(fila: &relay_gate::cola::Entrada) -> Option<String> {
+    if fila.estado != "encolado" {
+        return None;
+    }
+    let libre = fila
+        .resto
+        .get("disco_libre_gb")
+        .and_then(serde_json::Value::as_f64)?;
+    let min = fila
+        .resto
+        .get("disco_min_gb")
+        .and_then(serde_json::Value::as_f64)?;
+    Some(format!("{libre:.1} GB libres < {min:.0} GB mínimos"))
+}
+
 /// One line per queued gate row waiting for disk space
 /// (`gate <id> espera espacio: <libre> GB libres < <min> GB mínimos`),
 /// from the row's own `disco_libre_gb`/`disco_min_gb` stamps.
 fn lineas_espera_disco(filas: &[relay_gate::cola::Entrada]) -> Vec<String> {
     filas
         .iter()
-        .filter(|f| f.estado == "encolado")
         .filter_map(|f| {
-            let libre = f
-                .resto
-                .get("disco_libre_gb")
-                .and_then(serde_json::Value::as_f64)?;
-            let min = f
-                .resto
-                .get("disco_min_gb")
-                .and_then(serde_json::Value::as_f64)?;
-            Some(format!(
-                "gate {} espera espacio: {libre:.1} GB libres < {min:.0} GB mínimos",
-                f.id
-            ))
+            motivo_espera_disco(f).map(|motivo| format!("gate {} espera espacio: {motivo}", f.id))
         })
         .collect()
 }
