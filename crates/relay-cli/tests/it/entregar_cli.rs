@@ -300,22 +300,18 @@ fn native_entregar_enqueues_the_gate() -> Result<(), String> {
     assert_eq!(corto["estado"], json!("gate-encolado"), "{corto}");
     assert!(corto.get("gate_pedido").is_some(), "{corto}");
     assert!(
-        corto.get("recibo").is_some_and(|r| {
-            r.as_str()
-                .is_some_and(|s| s.ends_with(&format!("{ID}.delivery")))
-        }),
-        "{corto}"
+        corto.get("recibo").is_none(),
+        "encolado no nombra un recibo que aun no existe: {corto}"
     );
     assert!(out.trim().len() <= 2048, "{out}");
     let normalizado = m.normaliza(
         &serde_json::to_string(&json!({
             "status": corto["status"], "sha": "<sha>", "estado": corto["estado"],
             "gate_pedido": corto["gate_pedido"].is_string(),
-            "recibo": true,
         }))
         .map_err(|e| e.to_string())?,
     );
-    insta::assert_snapshot!(normalizado, @r#"{"estado":"gate-encolado","gate_pedido":true,"recibo":true,"sha":"<sha>","status":"gate-encolado"}"#);
+    insta::assert_snapshot!(normalizado, @r#"{"estado":"gate-encolado","gate_pedido":true,"sha":"<sha>","status":"gate-encolado"}"#);
     let recibo = m.recibo();
     assert!(
         recibo.is_null(),

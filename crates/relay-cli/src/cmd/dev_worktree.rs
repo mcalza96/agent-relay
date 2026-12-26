@@ -168,9 +168,13 @@ pub(crate) fn resumir(valor: Value, root: &Path) -> Value {
     {
         // The display path through the single receipt-path constructor: the
         // same live path as before, no `.lanzar` literal left in the reader.
+        // Named only when the receipt file exists: a gate that only queued
+        // (`gate-encolado`) has written none yet.
         if let Ok(pid) = PedidoId::nuevo(id) {
             let ruta = recibo_escritor::ruta_recibo(root, &pid);
-            corto.insert("recibo".into(), Value::String(ruta.display().to_string()));
+            if ruta.exists() {
+                corto.insert("recibo".into(), Value::String(ruta.display().to_string()));
+            }
         }
     }
     for (alias, de) in [("estado", "status"), ("head", "pr_head")] {
@@ -399,26 +403,40 @@ mod tests {
 
     #[test]
     fn the_summary_keeps_known_keys_and_adds_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("inbox");
+        let recibo = root.join(".lanzar").join("p1.delivery");
+        std::fs::create_dir_all(recibo.parent().unwrap()).unwrap();
+        std::fs::write(&recibo, "{}").unwrap();
         let largo = "x".repeat(500);
         let corto = resumir(
             json!({"id": "p1", "status": "ok", "pr_head": "abc", "ruido": 1, "nota": largo,
                    "pr": null, "preview": {"pid": 3, "otro": 1}, "despliegue": {"estado": "vivo"}}),
-            Path::new("/g/inbox"),
+            &root,
         );
         assert_eq!(corto["estado"], "ok");
         assert_eq!(corto["head"], "abc");
-        assert_eq!(
-            corto["recibo"],
-            Path::new("/g/inbox")
-                .join(".lanzar")
-                .join("p1.delivery")
-                .display()
-                .to_string()
-        );
+        assert_eq!(corto["recibo"], recibo.display().to_string());
         assert_eq!(corto["preview"], json!({"pid": 3}));
         assert_eq!(corto["despliegue"], "vivo");
         assert!(corto.get("ruido").is_none() && corto.get("pr").is_none());
         assert_eq!(corto["nota"].as_str().map(|s| s.chars().count()), Some(400));
+    }
+
+    /// A delivery that only queued the gate has no receipt file yet: the
+    /// short summary must not name one. Once the file exists it is named.
+    #[test]
+    fn resumir_omite_recibo_si_el_archivo_no_existe() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("inbox");
+        let valor = json!({"id": "p1", "status": "gate-encolado", "gate_pedido": "G-1"});
+        let corto = resumir(valor.clone(), &root);
+        assert!(corto.get("recibo").is_none(), "{corto}");
+        let recibo = root.join(".lanzar").join("p1.delivery");
+        std::fs::create_dir_all(recibo.parent().unwrap()).unwrap();
+        std::fs::write(&recibo, "{}").unwrap();
+        let corto = resumir(valor, &root);
+        assert_eq!(corto["recibo"], recibo.display().to_string());
     }
 
     #[test]
