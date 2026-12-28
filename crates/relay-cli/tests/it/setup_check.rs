@@ -1302,6 +1302,10 @@ fn probar_aviso_sin_entregar_solo_marca_su_fila() {
     let mundo = mundo(Some("WRITE"));
     completar(&mundo, true);
     fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
+    // DESPIERTA-SESION-REGISTRADA: `completar`'s setup now assigns the PO
+    // mailbox in `.pm-sessions.json`; this test is the nowhere-to-land
+    // branch, so the registry entry goes away first.
+    let _ = std::fs::remove_file(inbox_de(&mundo).join(".pm-sessions.json"));
     let tmp = env_tmp(&mundo);
 
     let o = relay(

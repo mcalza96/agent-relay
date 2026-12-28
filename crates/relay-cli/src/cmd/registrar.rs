@@ -12,7 +12,50 @@ use crate::args::tomar;
 use relay_core::entorno::{Entorno, Sistema};
 use std::path::Path;
 
-const USO: &str = "uso: relay registrar --rol <rol> [--harness H] [--sesion ID] [cwd]";
+const USO: &str =
+    "uso: relay registrar --rol <rol> [--harness H] [--sesion ID] [--reemplazar ID] [cwd]";
+
+/// DESPIERTA-SESION-REGISTRADA 4: why this session may not take a mailbox
+/// (checked before any write, so a dev/reviewer's own row survives): it is
+/// already registered as a dev or reviewer, or `tope` is a dev worktree.
+fn veto_toma_buzon(
+    gestion: &Path,
+    tope: &str,
+    buzon: &str,
+    sesion: &str,
+    token: Option<&str>,
+) -> Option<String> {
+    let es_dev_o_revisor = |rol: &str| {
+        let rol = rol.trim().to_lowercase();
+        rol == "dev" || rol == "revisor" || rol.starts_with("revisor-")
+    };
+    let fila = super::verificar::registrados(gestion)
+        .into_iter()
+        .find(|f| {
+            f.rol.as_deref().is_some_and(es_dev_o_revisor)
+                && (f.sesion.as_deref() == Some(sesion)
+                    || token.is_some_and(|t| f.token.as_deref() == Some(t)))
+        });
+    if let Some(f) = fila {
+        let rol = f.rol.as_deref().unwrap_or_default();
+        return Some(format!(
+            "session {sesion} is already registered as {rol}: a dev or reviewer \
+             session cannot take mailbox {buzon}"
+        ));
+    }
+    // The marker of `tope` itself (not an ancestor's): a plain checkout
+    // nested under some other tree is not a dev worktree.
+    match relay_engine::delivery::marker(Path::new(tope)) {
+        Ok(Some(_)) | Err(_) => {
+            return Some(format!(
+                "a dev worktree cannot take mailbox {buzon}: register it from the \
+                 main checkout"
+            ));
+        }
+        Ok(None) => {}
+    }
+    None
+}
 
 pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
@@ -26,7 +69,11 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         .enumerate()
         .find(|(i, a)| {
             !a.starts_with('-')
-                && (*i == 0 || !matches!(args[i - 1].as_str(), "--rol" | "--harness" | "--sesion"))
+                && (*i == 0
+                    || !matches!(
+                        args[i - 1].as_str(),
+                        "--rol" | "--harness" | "--sesion" | "--reemplazar"
+                    ))
         })
         .map(|(_, a)| a.clone())
         .or_else(|| {
@@ -91,11 +138,56 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             ),
         );
     };
+    // Recognized means a supported adapter, not any explicit string: a
+    // bogus `--harness` would leave a mailbox entry no signer or wake
+    // can ever match (the INSTALACION-LIMPIA simulated `h` registration).
+    let harness_reconocido = harness_encontrado
+        .as_ref()
+        .is_some_and(|h| soportados.iter().any(|a| a.nombre == *h));
     let harness = harness_encontrado.unwrap_or_else(|| "unknown".to_string());
     // PO-BUZON-UNICO: the management's declaration wins over the checkout's
     // silence; the checkout keeps its own roles (a PM line, say) for the ones
     // the management does not name.
     let buzon = relay_config::buzon_de_rol_en_gestion(&arbol, &gestion, &rol);
+    let token = relay_core::identidad::token_de(sistema);
+    // DESPIERTA-SESION-REGISTRADA 1, 3 y 4: taking the role's mailbox (only
+    // with a recognized harness) happens before the session row is written,
+    // so a refusal — a dev/reviewer session, a dev worktree, or a mailbox
+    // held by another session — writes nothing at all.
+    if let Some(nombre) = buzon.as_deref() {
+        if let Some(motivo) = veto_toma_buzon(&gestion, &tope, nombre, &sesion, token.as_deref()) {
+            return crate::salida::falla("relay registrar", &motivo);
+        }
+        if harness_reconocido {
+            let reemplazar = tomar(args, "--reemplazar");
+            match relay_avisos::identidad::asignar_buzon(
+                &inbox,
+                nombre,
+                &sesion,
+                token.as_deref(),
+                &harness,
+                reemplazar.as_deref(),
+            ) {
+                Ok(relay_avisos::identidad::Asignacion::Asignada { .. }) => {}
+                Ok(relay_avisos::identidad::Asignacion::Ocupada { buzon, vigente }) => {
+                    return crate::salida::falla(
+                        "relay registrar",
+                        &format!(
+                            "mailbox {buzon} is held by session {vigente}; nothing was \
+                             written. To replace it run: relay registrar --rol {rol} \
+                             --reemplazar {vigente}"
+                        ),
+                    );
+                }
+                Err(e) => {
+                    return crate::salida::falla(
+                        "relay registrar",
+                        &format!("cannot assign mailbox {nombre}: {e}"),
+                    );
+                }
+            }
+        }
+    }
     let base = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
         Ok(b) => b,
         Err(e) => return crate::salida::falla("relay registrar", &format!("event store: {e}")),
@@ -108,8 +200,8 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     }
     // IDENTIDAD-AGENTE: el token del proceso queda en la fila; el id del
     // proveedor es un atributo que `/clear` puede cambiar.
-    if let Some(token) = relay_core::identidad::token_de(sistema) {
-        if let Err(e) = relay_log::sesiones::vincular_token(&base, &sesion, &rol, &token) {
+    if let Some(token) = token.as_deref() {
+        if let Err(e) = relay_log::sesiones::vincular_token(&base, &sesion, &rol, token) {
             return crate::salida::falla("relay registrar", &format!("cannot bind token: {e}"));
         }
     }
@@ -146,10 +238,26 @@ mod pruebas {
         }
     }
 
-    /// A project whose dev marker names `gestion`, with the three
-    /// generated files (no `proyecto.toml`: the generated-tree hash is
-    /// empty) and an inbox in the gestion.
+    /// A main-checkout project declaring `gestion` in its `local.toml`
+    /// (no `proyecto.toml`: the generated-tree hash stays unmeasured),
+    /// with the three generated files and an inbox in the gestion. A dev
+    /// worktree cannot take a mailbox (DESPIERTA-SESION-REGISTRADA 4), so
+    /// the marker is opt-in ([`mundo_en_worktree_dev`]).
     fn mundo(vars: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, Falso) {
+        mundo_interno(vars, false)
+    }
+
+    /// El mismo mundo con la ficha de un worktree de dev en su gitdir.
+    fn mundo_en_worktree_dev(
+        vars: &[(&str, &str)],
+    ) -> (tempfile::TempDir, tempfile::TempDir, Falso) {
+        mundo_interno(vars, true)
+    }
+
+    fn mundo_interno(
+        vars: &[(&str, &str)],
+        marca_dev: bool,
+    ) -> (tempfile::TempDir, tempfile::TempDir, Falso) {
         let proyecto = tempfile::tempdir().expect("proyecto");
         let gestion = tempfile::tempdir().expect("gestion");
         let gitdir = proyecto.path().join(".gitdir");
@@ -159,20 +267,34 @@ mod pruebas {
             format!("gitdir: {}\n", gitdir.display()),
         )
         .expect("git");
-        std::fs::write(
-            gitdir.join("relay-dev.json"),
-            serde_json::json!({
-                "directory": proyecto.path().to_str().expect("utf8"),
-                "gestion": gestion.path().to_str().expect("utf8"),
-            })
-            .to_string(),
-        )
-        .expect("marca");
+        if marca_dev {
+            std::fs::write(
+                gitdir.join("relay-dev.json"),
+                serde_json::json!({
+                    "id": "T-prueba",
+                    "directory": proyecto.path().to_str().expect("utf8"),
+                    "gestion": gestion.path().to_str().expect("utf8"),
+                })
+                .to_string(),
+            )
+            .expect("marca");
+        }
         let arbol = proyecto.path().join(".agent-relay");
         std::fs::create_dir_all(&arbol).expect("arbol");
         for nombre in ["README.md", "ORG.md", "FLUJO.md"] {
             std::fs::write(arbol.join(nombre), "generado\n").expect("generado");
         }
+        let gestion_toml = gestion
+            .path()
+            .to_str()
+            .expect("utf8")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        std::fs::write(
+            arbol.join("local.toml"),
+            format!("gestion = \"{gestion_toml}\"\n"),
+        )
+        .expect("local.toml");
         std::fs::create_dir_all(gestion.path().join("inbox")).expect("inbox");
         (proyecto, gestion, falso(vars))
     }
@@ -224,5 +346,191 @@ mod pruebas {
                 .count(),
             0
         );
+    }
+
+    fn entrada_pm(gestion: &Path, buzon: &str) -> Option<relay_avisos::identidad::Entrada> {
+        relay_avisos::identidad::Registro::leer(&gestion.join("inbox"))
+            .expect("registro")
+            .entrada(buzon)
+            .cloned()
+    }
+
+    fn ruta_pm(gestion: &Path) -> std::path::PathBuf {
+        gestion.join("inbox").join(".pm-sessions.json")
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 1: `registrar --rol po` assigns the PO
+    /// mailbox to the calling session, with its token and harness, so the
+    /// registry readers (`despertar`, `borde`) find it.
+    #[test]
+    fn registrar_asigna_el_buzon_del_rol_con_token_y_harness() {
+        let (proyecto, gestion, env) = mundo(&[
+            ("OPENCODE_SESSION_ID", "ses_po"),
+            ("AGENT_RELAY_AGENTE", "tok-po"),
+        ]);
+        assert_eq!(ejecutar(&argumentos(proyecto.path()), &env), 0);
+        let entrada = entrada_pm(gestion.path(), "PO");
+        assert_eq!(entrada.as_ref().map(|e| e.id.as_str()), Some("ses_po"));
+        assert_eq!(
+            entrada.as_ref().and_then(|e| e.token.as_deref()),
+            Some("tok-po")
+        );
+        let valor: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(ruta_pm(gestion.path())).expect("read"))
+                .expect("json");
+        assert_eq!(valor["PO"]["harness"], "opencode");
+        let filas = crate::verificar::registrados(gestion.path());
+        assert_eq!(filas.len(), 1);
+        assert_eq!(filas[0].buzon.as_deref(), Some("PO"));
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 1: without a recognized harness the row
+    /// is written as before, but no mailbox is assigned.
+    #[test]
+    fn registrar_sin_harness_reconocido_no_asigna_el_buzon() {
+        let (proyecto, gestion, env) = mundo(&[("AGENT_RELAY_SESION", "ses_suelta")]);
+        assert_eq!(ejecutar(&argumentos(proyecto.path()), &env), 0);
+        assert_eq!(crate::verificar::registrados(gestion.path()).len(), 1);
+        assert!(entrada_pm(gestion.path(), "PO").is_none());
+    }
+
+    /// An explicit harness naming no supported adapter is not recognized:
+    /// the row is written as before, but no mailbox is assigned that no
+    /// signer could ever match.
+    #[test]
+    fn registrar_harness_explicito_sin_adapter_no_asigna_el_buzon() {
+        let (proyecto, gestion, env) = mundo(&[]);
+        let mut args = argumentos(proyecto.path());
+        args.insert(2, "--sesion".to_string());
+        args.insert(3, "s-falsa".to_string());
+        args.insert(4, "--harness".to_string());
+        args.insert(5, "h".to_string());
+        assert_eq!(ejecutar(&args, &env), 0);
+        assert_eq!(crate::verificar::registrados(gestion.path()).len(), 1);
+        assert!(entrada_pm(gestion.path(), "PO").is_none());
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 3: another session registering the same
+    /// role fails writing nothing (table and registry file unchanged);
+    /// `--reemplazar` only enters with the current id.
+    #[test]
+    fn registrar_buzon_ocupado_falla_sin_escribir_y_reemplazar_exige_el_id_actual() {
+        let (proyecto, gestion, env_a) = mundo(&[("OPENCODE_SESSION_ID", "ses_a")]);
+        let args_a = argumentos(proyecto.path());
+        assert_eq!(ejecutar(&args_a, &env_a), 0);
+        let texto = std::fs::read_to_string(ruta_pm(gestion.path())).expect("read");
+        let filas_antes = crate::verificar::registrados(gestion.path());
+        let env_b = falso(&[("OPENCODE_SESSION_ID", "ses_b")]);
+        assert_eq!(ejecutar(&args_a, &env_b), 1, "sin reemplazar no entra");
+        assert_eq!(
+            std::fs::read_to_string(ruta_pm(gestion.path())).expect("read"),
+            texto
+        );
+        assert_eq!(
+            crate::verificar::registrados(gestion.path()).len(),
+            filas_antes.len()
+        );
+        assert_eq!(
+            entrada_pm(gestion.path(), "PO").map(|e| e.id),
+            Some("ses_a".to_string())
+        );
+        // Con otro id de reemplazo, tampoco.
+        let mut args_mal = args_a.clone();
+        args_mal.insert(3, "--reemplazar".to_string());
+        args_mal.insert(4, "ses_otra".to_string());
+        assert_eq!(ejecutar(&args_mal, &env_b), 1);
+        assert_eq!(
+            std::fs::read_to_string(ruta_pm(gestion.path())).expect("read"),
+            texto
+        );
+        // Con el id actual, entra.
+        let mut args_bien = args_a.clone();
+        args_bien.insert(3, "--reemplazar".to_string());
+        args_bien.insert(4, "ses_a".to_string());
+        assert_eq!(ejecutar(&args_bien, &env_b), 0);
+        assert_eq!(
+            entrada_pm(gestion.path(), "PO").map(|e| e.id),
+            Some("ses_b".to_string())
+        );
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 2: the same token under a new provider id
+    /// keeps the mailbox entry, its lineage and `proceso`.
+    #[test]
+    fn registrar_mismo_token_con_id_nuevo_conserva_linaje_y_proceso() {
+        let (proyecto, gestion, env) = mundo(&[
+            ("OPENCODE_SESSION_ID", "ses_2"),
+            ("AGENT_RELAY_AGENTE", "tok-1"),
+        ]);
+        std::fs::write(
+            ruta_pm(gestion.path()),
+            r#"{"PO": {"id": "ses_1", "harness": "opencode", "token": "tok-1",
+                 "proceso": {"pid": 4242, "inicio": "x"}}}"#,
+        )
+        .expect("registro previo");
+        assert_eq!(ejecutar(&argumentos(proyecto.path()), &env), 0);
+        let entrada = entrada_pm(gestion.path(), "PO");
+        assert_eq!(entrada.as_ref().map(|e| e.id.as_str()), Some("ses_2"));
+        assert_eq!(
+            entrada.as_ref().map(|e| e.sesiones().to_vec()),
+            Some(vec!["ses_1".to_string(), "ses_2".to_string()])
+        );
+        let valor: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(ruta_pm(gestion.path())).expect("read"))
+                .expect("json");
+        assert_eq!(valor["PO"]["proceso"]["pid"], 4242);
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA (Cómo probar): repeating `registrar`
+    /// leaves the registry file unchanged.
+    #[test]
+    fn repetir_registrar_no_cambia_el_archivo() {
+        let (proyecto, gestion, env) = mundo(&[("OPENCODE_SESSION_ID", "ses_po")]);
+        let args = argumentos(proyecto.path());
+        assert_eq!(ejecutar(&args, &env), 0);
+        let texto = std::fs::read_to_string(ruta_pm(gestion.path())).expect("read");
+        assert_eq!(ejecutar(&args, &env), 0);
+        assert_eq!(
+            std::fs::read_to_string(ruta_pm(gestion.path())).expect("read"),
+            texto
+        );
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 4: a dev (or reviewer) session cannot
+    /// take a mailbox; rejected, and its dev row remains.
+    #[test]
+    fn una_sesion_de_dev_o_revisor_no_puede_tomar_un_buzon() {
+        for (sesion, rol_previo) in [("ses_dev", "dev"), ("ses_rev", "revisor-T-1")] {
+            let (proyecto, gestion, env) = mundo(&[("OPENCODE_SESSION_ID", sesion)]);
+            let args_dev = vec![
+                "--rol".to_string(),
+                rol_previo.to_string(),
+                proyecto.path().to_string_lossy().into_owned(),
+            ];
+            assert_eq!(ejecutar(&args_dev, &env), 0, "{rol_previo} se registra");
+            assert_eq!(
+                ejecutar(&argumentos(proyecto.path()), &env),
+                1,
+                "{rol_previo} no toma PO"
+            );
+            let filas = crate::verificar::registrados(gestion.path());
+            assert_eq!(filas.len(), 1, "{rol_previo}: {filas:?}");
+            assert_eq!(filas[0].sesion.as_deref(), Some(sesion));
+            assert_eq!(
+                filas[0].rol.as_deref(),
+                Some(rol_previo.to_lowercase().as_str())
+            );
+            assert!(entrada_pm(gestion.path(), "PO").is_none(), "{rol_previo}");
+        }
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 4: a dev worktree cannot take a mailbox.
+    #[test]
+    fn un_worktree_de_dev_no_puede_tomar_un_buzon() {
+        let (proyecto, gestion, env) =
+            mundo_en_worktree_dev(&[("OPENCODE_SESSION_ID", "ses_intrusa")]);
+        assert_eq!(ejecutar(&argumentos(proyecto.path()), &env), 1);
+        assert!(crate::verificar::registrados(gestion.path()).is_empty());
+        assert!(entrada_pm(gestion.path(), "PO").is_none());
     }
 }
