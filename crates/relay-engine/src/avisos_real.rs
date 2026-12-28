@@ -182,29 +182,33 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
 }
 
 /// Life of the supervisor session, as ESTADO-POR-HOOKS reports it: the
-/// latest session registered for the `po` role (or holding the `po`
-/// mailbox) is decoded by [`crate::reacciones::reportada`]. A terminal
-/// `ended` report is `Terminada`; a report whose process still runs is
-/// `Viva`; anything else proves nothing and reads `NoVerificable`.
+/// session the `po` mailbox is assigned to in the identidad registry
+/// ([`relay_avisos::identidad::Registro`]) is decoded by
+/// [`crate::reacciones::reportada`]. With no assignment (no entry, an
+/// empty or still-being-created one, or an unreadable registry) nothing
+/// proves the supervisor's life and the answer is `NoVerificable`: the
+/// `sesiones` table rows are not ordered by `ts`, so picking the latest
+/// registered `po` row could answer for a session that no longer holds
+/// the mailbox. A terminal `ended` report is `Terminada`; a report whose
+/// process still runs is `Viva`; anything else proves nothing and reads
+/// `NoVerificable`.
 #[must_use]
 pub fn vida_supervisor(raiz: &Path) -> relay_avisos::compromiso::VidaSupervisor {
     use crate::reacciones::Reporte;
     use relay_avisos::compromiso::VidaSupervisor;
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(raiz)) else {
+    if relay_log::connect_if_present(&relay_log::ruta_db(raiz)).is_none() {
         return VidaSupervisor::NoVerificable;
-    };
+    }
     let po = buzon_de_rol_en(raiz, "po");
-    let sesiones = relay_log::consultas::sesiones(&base).unwrap_or_default();
-    let sesion = sesiones
-        .iter()
-        .filter(|fila| {
-            let rol = fila.get("rol").and_then(Value::as_str);
-            let buzon = fila.get("buzon").and_then(Value::as_str);
-            rol == Some("po") || (po.is_some() && buzon == po.as_deref())
+    let sesion = po
+        .as_deref()
+        .and_then(|po| {
+            relay_avisos::identidad::Registro::leer(raiz)
+                .ok()
+                .and_then(|registro| registro.entrada(po).cloned())
         })
-        .max_by_key(|fila| fila.get("ts").and_then(Value::as_str).unwrap_or(""))
-        .and_then(|fila| fila.get("sesion").and_then(Value::as_str))
-        .map(|s| Value::String(s.to_string()));
+        .filter(|entrada| !entrada.id.is_empty() && !entrada.creando)
+        .map(|entrada| Value::String(entrada.id));
     let puerto = crate::lanzador::encolar::PuertoHarness::new(raiz, None);
     let puerto: &dyn crate::lanzador::encolar::Puerto = &puerto;
     match crate::reacciones::reportada(sesion.as_ref(), Some(puerto), &relay_core::proceso::sigue) {
@@ -242,6 +246,8 @@ mod tests {
             "no session, no life"
         );
         relay_log::sesiones::registrar(&base, "po", "h", Some("PO"), "claude", "ses-po", ts)
+            .unwrap();
+        relay_avisos::identidad::asignar_buzon(&inbox, "PO", "ses-po", None, "claude", None)
             .unwrap();
         assert_eq!(
             vida_supervisor(&inbox),
@@ -293,6 +299,8 @@ mod tests {
         let ts = "2026-12-20 00:00 +0000";
         relay_log::sesiones::registrar(&base, "po", "h", Some("PO"), "claude", "ses-po", ts)
             .unwrap();
+        relay_avisos::identidad::asignar_buzon(&inbox, "PO", "ses-po", None, "claude", None)
+            .unwrap();
         relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
         relay_log::sesiones::registrar(&base, "tecnica", "h", Some("TEC"), "claude", "ses-tec", ts)
             .unwrap();
@@ -307,9 +315,10 @@ mod tests {
         );
     }
 
-    /// A `po` session registered under a mailbox other than the configured
-    /// one still counts as the supervisor's: filtering by mailbox alone
-    /// would read `NoVerificable` here instead of following its reports.
+    /// A `po` session whose `sesiones` row names a mailbox other than the
+    /// configured one still counts as the supervisor's when identidad
+    /// assigns it the `po` mailbox: the registry assignment, not the
+    /// row's `buzon`, decides whose reports to follow.
     #[test]
     fn la_vida_del_supervisor_se_lee_del_rol_po_aunque_el_buzon_registrado_difiera() {
         let dir = tempfile::tempdir().unwrap();
@@ -323,6 +332,8 @@ mod tests {
         let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
         let ts = "2026-12-20 00:00 +0000";
         relay_log::sesiones::registrar(&base, "po", "h", Some("OTRO"), "claude", "ses-po-otro", ts)
+            .unwrap();
+        relay_avisos::identidad::asignar_buzon(&inbox, "PO", "ses-po-otro", None, "claude", None)
             .unwrap();
         let pid = std::process::id();
         let inicio = relay_core::proceso::inicio(pid).unwrap();
@@ -344,6 +355,86 @@ mod tests {
             vida_supervisor(&inbox),
             VidaSupervisor::Terminada,
             "its ended report is the supervisor's, whatever mailbox it registered"
+        );
+    }
+
+    /// SUPERVISOR-VIGENTE-UNICO 1: two sessions registered for `po`, the
+    /// later one alive. Without an identidad assignment the answer is
+    /// `NoVerificable` (not the latest row's life); assigning the mailbox
+    /// to the first session makes the answer follow the first, even
+    /// though the second registered after it. A still-being-created
+    /// entry is not an assignment either.
+    #[test]
+    fn dos_sesiones_registradas_la_vida_sigue_al_buzon_asignado() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".agent-relay")).unwrap();
+        std::fs::write(
+            inbox.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let ts_antes = "2026-12-20 00:00 +0000";
+        let ts_despues = "2026-12-20 01:00 +0000";
+        relay_log::sesiones::registrar(
+            &base,
+            "po",
+            "h",
+            Some("PO"),
+            "claude",
+            "ses-primera",
+            ts_antes,
+        )
+        .unwrap();
+        relay_log::estado_agente::reportar(&base, "ses-primera", "ended", None, ts_antes).unwrap();
+        relay_log::sesiones::registrar(
+            &base,
+            "po",
+            "h",
+            Some("PO"),
+            "claude",
+            "ses-segunda",
+            ts_despues,
+        )
+        .unwrap();
+        let pid = std::process::id();
+        let inicio = relay_core::proceso::inicio(pid).unwrap();
+        relay_log::estado_agente::reportar(
+            &base,
+            "ses-segunda",
+            "working",
+            Some((pid, inicio)),
+            ts_despues,
+        )
+        .unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::NoVerificable,
+            "registered but with no assigned mailbox: no life is verifiable"
+        );
+        std::fs::write(inbox.join(".pm-sessions.json"), "{no json").unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::NoVerificable,
+            "an unreadable registry assigns nothing"
+        );
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            r#"{"PO": {"id": "ses-primera", "creating": true, "harness": "claude"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::NoVerificable,
+            "a still-being-created entry is not an assignment"
+        );
+        relay_avisos::identidad::asignar_buzon(&inbox, "PO", "ses-primera", None, "claude", None)
+            .unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Terminada,
+            "the life follows the session attending the mailbox, not the later registration"
         );
     }
 }

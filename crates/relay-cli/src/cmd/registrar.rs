@@ -175,7 +175,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
                         &format!(
                             "mailbox {buzon} is held by session {vigente}; nothing was \
                              written. To replace it run: relay registrar --rol {rol} \
-                             --reemplazar {vigente}"
+                             --reemplazar {vigente} {tope}"
                         ),
                     );
                 }
