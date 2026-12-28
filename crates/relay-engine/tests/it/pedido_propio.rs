@@ -411,6 +411,7 @@ fn un_head_nuevo_mueve_el_worktree_propio_y_la_ronda_lee_ese_head() {
     // Whatever a reviewer left behind must not leak into the next round.
     if dir.is_dir() {
         std::fs::write(dir.join("a.txt"), "basura\n").unwrap();
+        std::fs::write(dir.join("basura-suelta.txt"), "basura\n").unwrap();
     }
     let head2 = nuevo_head(&mut c);
     // The branch hop rebuilt the project's proyecto.toml from main, so
@@ -424,6 +425,10 @@ fn un_head_nuevo_mueve_el_worktree_propio_y_la_ronda_lee_ese_head() {
         std::fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
         "tres\n",
         "los revisores leen el árbol del head nuevo, no el anterior"
+    );
+    assert!(
+        !dir.join("basura-suelta.txt").exists(),
+        "un archivo sin seguimiento de la ronda anterior no llega a la siguiente"
     );
     assert_eq!(
         revisiones_en(&c, &head2).len(),
@@ -453,12 +458,19 @@ fn tras_retirar_el_pedido_propio_la_rama_del_supervisor_sigue() {
     c._repo
         .git(&["worktree", "add", "-q", &otro_s, "po/algo"])
         .unwrap();
+    // A reviewer's loose file in the disposable worktree: it neither
+    // keeps the worktree nor raises a notice.
+    std::fs::write(dir.join("basura-suelta.txt"), "basura\n").unwrap();
     let puerto = relay_engine::recursos::puerto_real(&c.root);
     let retiro =
         relay_engine::recursos::retirar_de_transicion(&c.root, &id, &GitCli, Some(&puerto));
     assert!(
         retiro.linea.contains("worktree"),
         "el retiro nombró el worktree: {retiro:?}"
+    );
+    assert!(
+        retiro.aviso.is_none(),
+        "el archivo suelto del revisor no genera aviso: {retiro:?}"
     );
     assert!(!dir.exists(), "tras el retiro el worktree no existe");
     assert!(otro.is_dir(), "el checkout del supervisor sigue en pie");

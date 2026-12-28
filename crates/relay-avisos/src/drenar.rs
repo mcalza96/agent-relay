@@ -314,7 +314,9 @@ fn retirar_worktree(
 /// Enqueue one reviewer round. The row lands delivered either way: a round
 /// that cannot be enqueued never blocks the order and is said in the pass
 /// lines, not retried every pass (a round is never a delivery). It is not a
-/// notice, so it does not count as one delivered.
+/// notice, so it does not count as one delivered. When the round cannot be
+/// enqueued and the supervisor notice cannot be sent either, the row stays
+/// pending for the next pass, as in `escalar`.
 fn lanzar_revisores(
     raiz: &Path,
     base: &Connection,
@@ -340,21 +342,35 @@ fn lanzar_revisores(
     // The mailbox event key carries the head, so a repeated pass — or a
     // requeued row for the same head — resends nothing.
     if let Err(e) = &resultado {
-        if let Some(po) = ejecutor.buzon_de_rol("po").filter(|b| !b.is_empty()) {
-            let texto = format!(
-                "[aviso] revisores: no se encoló la ronda de {} en el head {head}: {e}",
+        let Some(po) = ejecutor.buzon_de_rol("po").filter(|b| !b.is_empty()) else {
+            reporte.omitidas += 1;
+            reporte.lineas.push(format!(
+                "revisores: {} sin avisar (sin buzón para el rol po (configura [roles] po))",
                 aviso.pedido
-            );
-            let clave_mensaje = format!("{}:revisores-sin-encolar:{head}", aviso.pedido);
-            let _ = enviar(
-                raiz,
-                &po,
-                &texto,
-                cuando,
-                &aviso.pedido,
-                &clave_mensaje,
-                reporte,
-            );
+            ));
+            return;
+        };
+        let texto = format!(
+            "[aviso] revisores: no se encoló la ronda de {} en el head {head}: {e}",
+            aviso.pedido
+        );
+        let clave_mensaje = format!("{}:revisores-sin-encolar:{head}", aviso.pedido);
+        // As in `escalar`: a failed send is not ignored and the row is not
+        // marked delivered; it stays pending for the next pass.
+        if let Err(e) = enviar(
+            raiz,
+            &po,
+            &texto,
+            cuando,
+            &aviso.pedido,
+            &clave_mensaje,
+            reporte,
+        ) {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("revisores: {} sin avisar ({e})", aviso.pedido));
+            return;
         }
     }
     if let Err(e) = marcar_entregado(base, cuando, aviso) {

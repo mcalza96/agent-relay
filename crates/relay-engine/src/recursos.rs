@@ -1001,8 +1001,10 @@ pub fn on_terminal(
         freed.push("build_dirs");
     }
     // `cerrar` guard: uncommitted changes keep the worktree (and nobody is
-    // terminated under it). A git failure reads as dirty: fail closed.
-    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+    // terminated under it). A git failure reads as dirty: fail closed. An
+    // own request's reviewer worktree is disposable: whatever a reviewer
+    // left there never keeps it.
+    if !propio && dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
         freed.retain(|f| *f != "processes");
         return json!({"freed": freed, "kept": "uncommitted changes in the worktree"});
     }
@@ -1167,11 +1169,13 @@ pub fn retirar_de_transicion(
     };
     let fuera = commits_fuera_de_remoto(git, &project, &tip);
     // Uncommitted changes keep the worktree: a git failure reads as dirty.
-    // Any commit outside the remotes rides along in the notice.
-    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+    // Any commit outside the remotes rides along in the notice. An own
+    // request's reviewer worktree is disposable: a reviewer's changes or
+    // loose files neither keep it nor raise a notice.
+    if !propio && dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
         return conserva("uncommitted changes in the worktree", &fuera);
     }
-    if !fuera.is_empty() {
+    if !propio && !fuera.is_empty() {
         return conserva("commits fuera de algún remoto", &fuera);
     }
     let mut hecho: Vec<&str> = Vec::new();

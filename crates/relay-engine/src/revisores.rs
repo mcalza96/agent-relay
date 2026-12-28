@@ -654,15 +654,25 @@ fn asegurar_worktree_propio(
             if actual == head {
                 return Ok(());
             }
-            return git
-                .correr(workdir, &["checkout", "-q", "--detach", "-f", head])
-                .map(|_| ())
+            git.correr(workdir, &["checkout", "-q", "--detach", "-f", head])
                 .map_err(|e| {
                     format!(
                         "no se pudo mover el worktree {} al head {head}: {e}",
                         workdir.display()
                     )
-                });
+                })?;
+            // `checkout -f` discards tracked changes but never untracked
+            // files a reviewer left behind; without `-x` the clean keeps
+            // ignored build output, so the next round starts on this
+            // head's tree alone.
+            return git.correr(workdir, &["clean", "-fdq"])
+                .map(|_| ())
+                .map_err(|e| {
+                    format!(
+                        "no se pudo limpiar el worktree {} tras moverlo al head {head}: {e}",
+                        workdir.display()
+                    )
+                })
         }
         // An empty leftover directory is no worktree yet; a non-empty path
         // that is not one is never emptied blind.
