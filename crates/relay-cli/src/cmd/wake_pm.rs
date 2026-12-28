@@ -134,36 +134,24 @@ impl Puerto {
         )) else {
             return Vec::new();
         };
-        let marcas = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "select m.session_id, s.directory, m.data from session_message m \
-             join session_v2 s on s.id = m.session_id \
-             where m.type = 'assistant' and s.parent_id is null and s.time_archived is null \
-             and m.session_id in ({marcas}) \
-             and m.data like ? \
-             order by m.time_created desc limit 500"
-        );
-        let likes = [format!("%relay inbox read %{pm}%")];
-        let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
-        for id in &ids {
-            params.push(id);
+        if solo.is_some_and(|s| !self.existe(s)) {
+            return Vec::new();
         }
-        for l in &likes {
-            params.push(l);
-        }
-        let filas: Vec<(String, Option<String>, String)> = self
-            .db
-            .prepare(&sql)
-            .and_then(|mut st| {
-                st.query_map(params.as_slice(), |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))
-                    .map(|it| it.filter_map(Result::ok).collect())
-            })
-            .unwrap_or_default();
+        let like = format!("%relay inbox read %{pm}%");
+        let mut filas =
+            relay_harness::reclamo::filas_normalizadas(&self.db, &ids, &like, Some(500));
+        filas.sort_by(|a, b| {
+            b.creado
+                .cmp(&a.creado)
+                .then_with(|| b.ordinal.cmp(&a.ordinal))
+        });
+        filas.truncate(500);
         let real = canon(root);
         let propio = plain(pm);
         let mut identidades: BTreeMap<String, bool> = BTreeMap::new();
         let mut out: Vec<String> = Vec::new();
-        for (sid, cwd, data) in filas {
+        for fila in filas {
+            let (sid, cwd, data) = (fila.sesion, fila.directorio, fila.data);
             if out.contains(&sid) {
                 continue;
             }
@@ -813,6 +801,143 @@ mod tests {
             ejecutar(&args).unwrap_err(),
             "--adoptar y --repo se excluyen"
         );
+    }
+
+    fn puerto_sintetico(path: &Path) -> Puerto {
+        Puerto {
+            db: Connection::open(path).expect("db"),
+            tienda: Opencode::en(path.to_path_buf()),
+            api: CliApi::nuevo(PathBuf::from("opencode")),
+        }
+    }
+
+    fn tienda_candidatas(con_partes: bool) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).expect("root");
+        let path = dir.path().join("opencode.db");
+        let db = Connection::open(&path).expect("db");
+        db.execute_batch(
+            "create table session_v2 (id text primary key, parent_id text, title text, \
+             directory text, time_archived integer, time_created integer); \
+             create table session_message (id text, session_id text, type text, \
+             time_created integer, data text);",
+        )
+        .expect("tablas");
+        if con_partes {
+            db.execute_batch(
+                "create table session_part (message_id text, session_id text, ordinal integer, \
+                 type text, data text, time_created integer, time_updated integer);",
+            )
+            .expect("partes");
+        }
+        let cwd = dir.path().to_string_lossy().into_owned();
+        let sesion = |id: &str, creado: i64| {
+            db.execute(
+                "insert into session_v2 values (?1, null, '', ?2, null, ?3)",
+                rusqlite::params![id, cwd, creado],
+            )
+            .expect("sesion");
+        };
+        let mensaje = |sid: &str, creado: i64, command: String| {
+            let data = format!(
+                r#"{{"content":[{{"type":"tool","state":{{"input":{{"command":{command:?}}}}}}}]}}"#
+            );
+            db.execute(
+                "insert into session_message values ('m', ?1, 'assistant', ?2, ?3)",
+                rusqlite::params![sid, creado, data],
+            )
+            .expect("mensaje");
+        };
+        let parte = |sid: &str, creado: i64, command: String| {
+            if !con_partes {
+                return;
+            }
+            let data =
+                format!(r#"{{"type":"tool","state":{{"input":{{"command":{command:?}}}}}}}"#);
+            db.execute(
+                "insert into session_part values ('m', ?1, ?2, 'tool', ?3, ?4, ?4)",
+                rusqlite::params![sid, creado, data, creado],
+            )
+            .expect("parte");
+        };
+        let lee = |buzon: &str| format!("relay inbox read '{}' {buzon}", root.display());
+        for (id, creado) in [
+            ("ses-vieja", 100),
+            ("ses-part", 200),
+            ("ses-firmapropia", 300),
+            ("ses-firmaotra", 400),
+            ("ses-otraruta", 500),
+            ("ses-otrobuzon", 600),
+        ] {
+            sesion(id, creado);
+        }
+        db.execute(
+            "insert into session_v2 values ('ses-archivada', null, '', ?1, 9, 700)",
+            [&cwd],
+        )
+        .expect("archivada");
+        parte("ses-archivada", 700, lee("PM-sintetica"));
+        mensaje("ses-vieja", 100, lee("PM-sintetica"));
+        parte("ses-part", 200, lee("PM-sintetica"));
+        parte("ses-firmapropia", 300, lee("PM-sintetica"));
+        parte(
+            "ses-firmapropia",
+            301,
+            "relay inbox send /g/inbox --from PM-sintetica".to_string(),
+        );
+        parte("ses-firmaotra", 400, lee("PM-sintetica"));
+        parte(
+            "ses-firmaotra",
+            401,
+            "relay inbox send /g/inbox --from PM-otra".to_string(),
+        );
+        parte(
+            "ses-otraruta",
+            500,
+            "relay inbox read '/otra/gestion/inbox' PM-sintetica".to_string(),
+        );
+        parte("ses-otrobuzon", 600, lee("PM-otra"));
+        (dir, root, path)
+    }
+
+    #[test]
+    fn candidatas_lee_las_dos_formas_con_el_mismo_criterio() {
+        let (_dir, root, path) = tienda_candidatas(true);
+        let puerto = puerto_sintetico(&path);
+        assert_eq!(
+            puerto.candidatas(&root, "PM-sintetica", None),
+            vec![
+                "ses-firmapropia".to_string(),
+                "ses-part".to_string(),
+                "ses-vieja".to_string(),
+            ]
+        );
+        assert_eq!(
+            puerto.candidatas(&root, "PM-sintetica", Some("ses-part")),
+            vec!["ses-part".to_string()]
+        );
+        assert!(puerto
+            .candidatas(&root, "PM-sintetica", Some("ses-archivada"))
+            .is_empty());
+    }
+
+    #[test]
+    fn candidatas_sin_session_part_usa_la_forma_antigua() {
+        let (_dir, root, path) = tienda_candidatas(false);
+        let puerto = puerto_sintetico(&path);
+        assert_eq!(
+            puerto.candidatas(&root, "PM-sintetica", None),
+            vec!["ses-vieja".to_string()]
+        );
+    }
+
+    #[test]
+    fn firma_en_session_part_como_otro_buzon_no_es_de_este_buzon() {
+        let (_dir, _root, path) = tienda_candidatas(true);
+        let puerto = puerto_sintetico(&path);
+        assert!(!puerto.de_este_buzon("ses-firmaotra", "PM-sintetica"));
+        assert!(puerto.de_este_buzon("ses-firmapropia", "PM-sintetica"));
     }
 
     #[test]
