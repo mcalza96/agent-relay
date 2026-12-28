@@ -197,14 +197,23 @@ pub fn preparar(
     if let Some(archivos) = choque {
         data.insert(CHOQUE_MAIN.into(), json!(archivos));
     }
-    let gitdir = git
-        .correr(&dir, &["rev-parse", "--path-format=absolute", "--git-dir"])
-        .map_err(|e| e.to_string())?;
-    let texto =
-        serde_json::to_string_pretty(&Value::Object(data.clone())).map_err(|e| e.to_string())?;
-    std::fs::write(Path::new(&gitdir).join(MARKER), texto + "\n").map_err(|e| e.to_string())?;
+    escribir_marca(git, &dir, &data)?;
     c.sembrar(project, &dir);
     Ok(Value::Object(data))
+}
+
+/// Writes the marker of the worktree `dir`: the one writer behind every
+/// worktree a request owns. Without it the close cannot tell whose worktree
+/// it is and refuses to retire it.
+///
+/// # Errors
+/// The git dir that cannot be resolved, or the write that failed.
+pub fn escribir_marca(git: &dyn Git, dir: &Path, data: &Map<String, Value>) -> Result<(), String> {
+    let gitdir = git
+        .correr(dir, &["rev-parse", "--path-format=absolute", "--git-dir"])
+        .map_err(|e| e.to_string())?;
+    let texto = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
+    std::fs::write(Path::new(gitdir.trim()).join(MARKER), texto + "\n").map_err(|e| e.to_string())
 }
 
 /// Marker key: files that conflicted when merging main into a resumed tree.

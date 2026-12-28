@@ -372,8 +372,12 @@ pub fn cerrar(
             if let Some(c) = cabeza.as_deref().filter(|_| !huerfano) {
                 if validos.contains(c) {
                     // HEAD still at the delivered tip: dirt is the dev's own,
-                    // not the merge step's. Merged still refuses it.
-                    dirty(&git, &directory)?;
+                    // not the merge step's. Merged still refuses it. An own
+                    // request's worktree is the reviewers' disposable copy:
+                    // the supervisor works elsewhere, so nothing is lost.
+                    if !relay_engine::pedido_propio::es_id_propio(id) {
+                        dirty(&git, &directory)?;
+                    }
                 } else if !ya_en_main(&git, &project, c, &tip, tip_en_main) {
                     return Err("el worktree avanzó después de entregar".into());
                 }
