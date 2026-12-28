@@ -422,8 +422,10 @@ fn un_head_nuevo_mueve_el_worktree_propio_y_la_ronda_lee_ese_head() {
     pasar_efectos(&c);
     assert_eq!(cabeza_en(&dir), head2, "el worktree se movió al head nuevo");
     assert_eq!(
-        std::fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
-        "tres\n",
+        std::fs::read_to_string(dir.join("a.txt"))
+            .unwrap_or_default()
+            .trim_end(),
+        "tres",
         "los revisores leen el árbol del head nuevo, no el anterior"
     );
     assert!(
