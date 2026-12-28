@@ -93,6 +93,25 @@ fn un_encabezado_renombrado_falla_nombrando_la_fuente() {
     );
 }
 
+/// EXISTS-SIRVE-EN-RUST: la regla de `--exists` ya no excluye Rust; pide
+/// mcview 0.7.7+ y distingue la pista de forma (`⚠`) de la de nombre (`·`).
+#[test]
+fn el_extracto_no_excluye_rust_en_exists() {
+    let texto = extracto::dev(&skill()).expect("extracto desde la skill");
+    assert!(
+        texto.contains("In Rust it requires mcview 0.7.7"),
+        "falta la versión mínima para Rust:\n{texto}"
+    );
+    assert!(
+        texto.contains("same shape") && texto.contains("⚠"),
+        "falta la pista de misma forma:\n{texto}"
+    );
+    assert!(
+        texto.contains("only share the name") && texto.contains("·"),
+        "falta la pista de solo nombre:\n{texto}"
+    );
+}
+
 /// El archivo versionado en `.agent-relay/` es exactamente lo que genera
 /// `relay generar`: nadie lo edita a mano.
 #[test]
