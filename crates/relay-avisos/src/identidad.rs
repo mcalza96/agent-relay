@@ -523,16 +523,21 @@ pub fn asignar_buzon(
         }
         Some((id_actual, token_actual)) => {
             let mismo_token = token.is_some() && token_actual.as_deref() == token;
-            let misma_sesion =
-                id_actual == sesion && (token_actual.is_none() || token.is_none() || mismo_token);
+            let misma_sesion = id_actual == sesion;
             if mismo_token || misma_sesion {
                 let entrada = registro.entradas.entry(buzon.clone()).or_default();
                 let mut cambio = entrada.sucesora(sesion);
-                if entrada.token.is_none() {
-                    if let Some(t) = token {
-                        if entrada.vincular(t) {
-                            cambio = true;
-                        }
+                if entrada.creando {
+                    entrada.creando = false;
+                    cambio = true;
+                }
+                if entrada.resto.remove("creating").is_some() {
+                    cambio = true;
+                }
+                if let Some(t) = token {
+                    if entrada.token.as_deref() != Some(t) {
+                        entrada.token = Some(t.to_string());
+                        cambio = true;
                     }
                 }
                 if !entrada.resto.contains_key("harness") {
@@ -1017,6 +1022,76 @@ mod pruebas {
         assert!(matches!(asignada, Asignacion::Asignada { .. }));
         let reg = Registro::leer(dir.path()).expect("relee");
         assert!(!reg.entrada("TEC").expect("entrada TEC").creando);
+    }
+
+    /// Ronda 2: una entrada `creating` de la propia sesión queda utilizable
+    /// al asignarla en la misma rama: `creando=false` y sin la clave
+    /// `creating` en el archivo.
+    #[test]
+    fn asignar_buzon_creando_de_la_propia_sesion_queda_utilizable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"PO": {"id": "ses_1", "harness": "opencode", "token": "tok-1", "creating": true}}"#,
+        )
+        .expect("write");
+        let asignada = asignar_buzon(dir.path(), "PO", "ses_1", Some("tok-1"), "opencode", None)
+            .expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let reg = Registro::leer(dir.path()).expect("relee");
+        let entrada = reg.entrada("PO").expect("entrada PO");
+        assert!(!entrada.creando);
+        let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let valor: Value = serde_json::from_str(&texto).expect("json");
+        assert!(valor["PO"].get("creating").is_none(), "{texto}");
+        // La misma rama por mismo token con id nuevo también la limpia.
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"TEC": {"id": "ses_x", "harness": "opencode", "token": "tok-9", "creating": true}}"#,
+        )
+        .expect("write");
+        let asignada = asignar_buzon(dir.path(), "TEC", "ses_2", Some("tok-9"), "opencode", None)
+            .expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let valor: Value = serde_json::from_str(&texto).expect("json");
+        assert_eq!(valor["TEC"]["id"], "ses_2");
+        assert!(valor["TEC"].get("creating").is_none(), "{texto}");
+    }
+
+    /// Ronda 2: el mismo id de sesión es siempre la misma sesión, aunque
+    /// traiga otro token: conserva entrada, linaje y `proceso`, guarda el
+    /// token nuevo y no pide `--reemplazar` con su propio id.
+    #[test]
+    fn asignar_buzon_mismo_id_con_otro_token_conserva_linaje_y_proceso() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"PO": {"id": "ses_1", "harness": "opencode", "token": "tok-1",
+                 "sesiones": ["ses_0", "ses_1"], "proceso": {"pid": 4242, "inicio": "x"}}}"#,
+        )
+        .expect("write");
+        let asignada = asignar_buzon(dir.path(), "PO", "ses_1", Some("tok-2"), "opencode", None)
+            .expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let reg = Registro::leer(dir.path()).expect("relee");
+        let entrada = reg.entrada("PO").expect("entrada PO");
+        assert_eq!(entrada.id, "ses_1");
+        assert_eq!(entrada.token.as_deref(), Some("tok-2"));
+        assert_eq!(entrada.sesiones(), ["ses_0".to_string(), "ses_1".to_string()]);
+        let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let valor: Value = serde_json::from_str(&texto).expect("json");
+        assert_eq!(valor["PO"]["token"], "tok-2");
+        assert_eq!(valor["PO"]["proceso"]["pid"], 4242);
+        assert_eq!(
+            valor["PO"]["sesiones"],
+            serde_json::json!(["ses_0", "ses_1"])
+        );
+        // Sin token entrante, el token vigente se conserva.
+        let asignada = asignar_buzon(dir.path(), "PO", "ses_1", None, "opencode", None).expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let reg = Registro::leer(dir.path()).expect("relee");
+        assert_eq!(reg.entrada("PO").expect("entrada PO").token.as_deref(), Some("tok-2"));
     }
 
     #[test]
