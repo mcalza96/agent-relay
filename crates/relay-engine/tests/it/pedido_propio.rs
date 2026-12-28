@@ -396,6 +396,39 @@ fn una_pr_propia_con_revisores_encola_sobre_un_worktree_detached_al_head() {
     );
 }
 
+/// REVISORES-PR-PROPIA: the launch check accepts the reviews of an own PR,
+/// which has no board row, while a dev launch without a row stays refused.
+/// Queued is not launched: both reviews of PR 2547 were refused here.
+#[test]
+fn the_launcher_accepts_the_reviews_of_an_own_pr_without_a_board_row() {
+    use relay_engine::launch_check::check_launch;
+    let c = caso("po/algo");
+    con_revisores(&c);
+    let gestion = tablero_con_ticket(&c);
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    pasar_efectos(&c);
+    let reviews = revisiones_en(&c, &c.head);
+    assert_eq!(reviews.len(), 2);
+    for r in &reviews {
+        assert_eq!(
+            check_launch(
+                &gestion,
+                r["id"].as_str().unwrap(),
+                r["ticket"].as_str(),
+                false
+            ),
+            None,
+            "{r}"
+        );
+    }
+    assert!(
+        check_launch(&gestion, &id, Some(&id), false).is_some(),
+        "a dev launch without a row stays refused"
+    );
+}
+
 /// REVISORES-PR-PROPIA (3): with a new head, the own worktree moves to
 /// that head (discarding whatever a reviewer left in it) and the new
 /// round reads the new head.
