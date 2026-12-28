@@ -310,6 +310,196 @@ fn nuevo_head(c: &mut Caso) -> String {
     head
 }
 
+/// Declares `[revisores]` with the two deciding lenses on the project.
+fn con_revisores(c: &Caso) {
+    let gestion = c.root.parent().unwrap();
+    c._repo
+        .write(
+            ".agent-relay/proyecto.toml",
+            &format!(
+                "gestion = '{}'\nui = false\n[revisores]\nn = 2\n\
+                 lentes = [\"inverso\", \"comportamiento\"]\n",
+                gestion.display()
+            ),
+        )
+        .unwrap();
+}
+
+/// Runs one outbox pass (the motor's event-scoped effects) over `c`.
+fn pasar_efectos(c: &Caso) -> relay_avisos::drenar::Reporte {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_avisos::drenar::entregar_avisos(
+        &base,
+        &c.root,
+        1_800_000_000,
+        &relay_engine::efectos_motor::EfectosMotor::new(&c.root),
+    )
+    .unwrap()
+}
+
+fn dir_de(c: &Caso, id: &str) -> PathBuf {
+    PathBuf::from(
+        entrada(&c.root, id, &GitCli).unwrap()["directory"]
+            .as_str()
+            .unwrap(),
+    )
+}
+
+fn cabeza_en(dir: &Path) -> String {
+    use relay_git::arbol::Git;
+    GitCli
+        .correr(dir, &["rev-parse", "HEAD"])
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+/// Pending reviewer queue entries of `c` at `head`.
+fn revisiones_en(c: &Caso, head: &str) -> Vec<Value> {
+    relay_engine::revisores::entradas(&c.root)
+        .iter()
+        .filter(|e| e.data["head"] == json!(head) && e.suffix == ".json")
+        .map(|e| e.data.clone())
+        .collect()
+}
+
+/// REVISORES-PR-PROPIA (1): an own PR with `[revisores]` gets its two
+/// reviews enqueued over a detached worktree created at the PR head, in
+/// the directory the request already names.
+#[test]
+fn una_pr_propia_con_revisores_encola_sobre_un_worktree_detached_al_head() {
+    use relay_git::arbol::Git;
+    let c = caso("po/algo");
+    con_revisores(&c);
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    let dir = dir_de(&c, &id);
+    pasar_efectos(&c);
+    assert!(dir.is_dir(), "la ronda crea el worktree en {dir:?}");
+    assert_eq!(
+        cabeza_en(&dir),
+        c.head,
+        "el worktree está en el head de la PR"
+    );
+    assert!(dir.join(".git").is_file(), "es un worktree vinculado");
+    assert!(
+        GitCli
+            .correr(&dir, &["symbolic-ref", "-q", "HEAD"])
+            .is_err(),
+        "sin rama: detached"
+    );
+    assert_eq!(
+        revisiones_en(&c, &c.head).len(),
+        2,
+        "quedan encoladas las dos revisiones sobre el head"
+    );
+}
+
+/// REVISORES-PR-PROPIA (3): with a new head, the own worktree moves to
+/// that head (discarding whatever a reviewer left in it) and the new
+/// round reads the new head.
+#[test]
+fn un_head_nuevo_mueve_el_worktree_propio_y_la_ronda_lee_ese_head() {
+    let mut c = caso("po/algo");
+    con_revisores(&c);
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    let dir = dir_de(&c, &id);
+    pasar_efectos(&c);
+    // Whatever a reviewer left behind must not leak into the next round.
+    if dir.is_dir() {
+        std::fs::write(dir.join("a.txt"), "basura\n").unwrap();
+    }
+    let head2 = nuevo_head(&mut c);
+    // The branch hop rebuilt the project's proyecto.toml from main, so
+    // the uncommitted [revisores] declaration goes back on.
+    con_revisores(&c);
+    let mut gh2 = forja_con_lista(&head2);
+    registrar_pr(&c, &id, &head2, &mut gh2).unwrap();
+    pasar_efectos(&c);
+    assert_eq!(cabeza_en(&dir), head2, "el worktree se movió al head nuevo");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap_or_default(),
+        "tres\n",
+        "los revisores leen el árbol del head nuevo, no el anterior"
+    );
+    assert_eq!(
+        revisiones_en(&c, &head2).len(),
+        2,
+        "la ronda nueva encola sobre el segundo head"
+    );
+}
+
+/// REVISORES-PR-PROPIA (2): retiring the own request at a terminal
+/// transition removes its detached worktree and leaves the supervisor's
+/// local branch untouched.
+#[test]
+fn tras_retirar_el_pedido_propio_la_rama_del_supervisor_sigue() {
+    let c = caso("po/algo");
+    con_revisores(&c);
+    c._repo.git(&["push", "-q", "origin", "po/algo"]).unwrap();
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    let dir = dir_de(&c, &id);
+    pasar_efectos(&c);
+    assert!(dir.is_dir(), "la ronda creó el worktree: {dir:?}");
+    // The supervisor's own checkout holds the branch elsewhere: it is no
+    // hold on this retire, and it survives it.
+    let otro = dir.parent().unwrap().join("checkout-del-supervisor");
+    let otro_s = otro.to_string_lossy().into_owned();
+    c._repo
+        .git(&["worktree", "add", "-q", &otro_s, "po/algo"])
+        .unwrap();
+    let puerto = relay_engine::recursos::puerto_real(&c.root);
+    let retiro =
+        relay_engine::recursos::retirar_de_transicion(&c.root, &id, &GitCli, Some(&puerto));
+    assert!(
+        retiro.linea.contains("worktree"),
+        "el retiro nombró el worktree: {retiro:?}"
+    );
+    assert!(!dir.exists(), "tras el retiro el worktree no existe");
+    assert!(otro.is_dir(), "el checkout del supervisor sigue en pie");
+    c._repo
+        .git(&["rev-parse", "--verify", "refs/heads/po/algo"])
+        .expect("la rama local del supervisor sigue");
+}
+
+/// REVISORES-PR-PROPIA (4): when the detached worktree cannot be created,
+/// the supervisor gets one notice with the motive, per head, even when
+/// the pass repeats.
+#[test]
+fn si_no_se_puede_crear_el_worktree_el_supervisor_recibe_un_aviso_por_head() {
+    let c = caso("po/algo");
+    con_revisores(&c);
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    let dir = dir_de(&c, &id);
+    // A regular file where the worktree must go: `git worktree add` fails.
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    std::fs::write(&dir, "bloqueo").unwrap();
+    pasar_efectos(&c);
+    pasar_efectos(&c);
+    let texto = std::fs::read_to_string(c.root.join("PO.md")).unwrap_or_default();
+    assert_eq!(
+        texto.matches("no se encoló la ronda").count(),
+        1,
+        "un solo aviso aunque la pasada se repita: {texto}"
+    );
+    assert!(texto.contains(&c.head), "el aviso nombra el head: {texto}");
+    assert!(
+        texto.contains("worktree"),
+        "el aviso trae el motivo: {texto}"
+    );
+    assert!(
+        revisiones_en(&c, &c.head).is_empty(),
+        "sin worktree no se encola ninguna revisión"
+    );
+}
+
 /// A PM returns the PO's own PR (its receipt goes `superseded`); after the
 /// fix, `--pedido-propio` mints the next attempt of the same line, which
 /// `registrar-pr` takes and `aprobar`/`mergear` find. The returned one is

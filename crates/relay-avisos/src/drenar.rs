@@ -316,6 +316,7 @@ fn retirar_worktree(
 /// lines, not retried every pass (a round is never a delivery). It is not a
 /// notice, so it does not count as one delivered.
 fn lanzar_revisores(
+    raiz: &Path,
     base: &Connection,
     cuando: &str,
     aviso: &Aviso,
@@ -327,11 +328,35 @@ fn lanzar_revisores(
         .get("head")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let linea = match ejecutor.lanzar_revisores(&aviso.pedido, head) {
+    let resultado = ejecutor.lanzar_revisores(&aviso.pedido, head);
+    let linea = match &resultado {
         Ok(()) => format!("revisores: {} {head}", aviso.pedido),
         Err(e) => format!("revisores: {} sin encolar ({e})", aviso.pedido),
     };
     reporte.lineas.push(linea);
+    // A round that could not be enqueued (its worktree could not be
+    // created, in an own request) is not left alone in the pass lines:
+    // the supervisor (`po`) gets one notice with the motive per head.
+    // The mailbox event key carries the head, so a repeated pass — or a
+    // requeued row for the same head — resends nothing.
+    if let Err(e) = &resultado {
+        if let Some(po) = ejecutor.buzon_de_rol("po").filter(|b| !b.is_empty()) {
+            let texto = format!(
+                "[aviso] revisores: no se encoló la ronda de {} en el head {head}: {e}",
+                aviso.pedido
+            );
+            let clave_mensaje = format!("{}:revisores-sin-encolar:{head}", aviso.pedido);
+            let _ = enviar(
+                raiz,
+                &po,
+                &texto,
+                cuando,
+                &aviso.pedido,
+                &clave_mensaje,
+                reporte,
+            );
+        }
+    }
     if let Err(e) = marcar_entregado(base, cuando, aviso) {
         reporte.omitidas += 1;
         reporte
@@ -767,7 +792,7 @@ pub fn entregar_avisos(
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_REVISORES {
-            lanzar_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
+            lanzar_revisores(raiz, base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_DETENER_REVISORES {
