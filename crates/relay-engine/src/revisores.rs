@@ -665,14 +665,15 @@ fn asegurar_worktree_propio(
             // files a reviewer left behind; without `-x` the clean keeps
             // ignored build output, so the next round starts on this
             // head's tree alone.
-            return git.correr(workdir, &["clean", "-fdq"])
+            return git
+                .correr(workdir, &["clean", "-fdq"])
                 .map(|_| ())
                 .map_err(|e| {
                     format!(
                         "no se pudo limpiar el worktree {} tras moverlo al head {head}: {e}",
                         workdir.display()
                     )
-                })
+                });
         }
         // An empty leftover directory is no worktree yet; a non-empty path
         // that is not one is never emptied blind.
