@@ -1536,11 +1536,11 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
                 .filter_map(|f| f.sesion.clone())
                 .collect();
             let buzon = relay_config::buzon_de_rol_en_gestion(&lectura.proyecto, gestion, "po")
-                .unwrap_or_else(|| "PO".to_string());
+                .unwrap_or_else(|| relay_config::po_de_en(&lectura.proyecto));
             let asignada = sesion_que_atiende(gestion, &buzon);
             (ids, buzon, asignada)
         }
-        Err(_) => (Vec::new(), "PO".to_string(), None),
+        Err(_) => (Vec::new(), relay_config::po_de_en(&lectura.proyecto), None),
     };
     let supervisor_registrado = !supervisores_registrados.is_empty();
     let actor_po = if lectura.sesion_en_curso {
