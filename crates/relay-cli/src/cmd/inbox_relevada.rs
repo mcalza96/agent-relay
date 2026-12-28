@@ -328,4 +328,16 @@ mod tests {
         assert!(comandos("not json").is_empty());
         assert!(comandos(r#"{"content":{}}"#).is_empty());
     }
+
+    /// A tool part delivered as a one-part message (the shape
+    /// `filas_normalizadas` produces) reads through the same `comandos`.
+    #[test]
+    fn normalized_part_commands_are_read_by_comandos() {
+        assert_eq!(
+            comandos(
+                r#"{"content":[{"type":"tool","state":{"input":{"command":"relay inbox read '/g/inbox' PM-sintetica"}}}]}"#
+            ),
+            vec!["relay inbox read '/g/inbox' PM-sintetica".to_string()]
+        );
+    }
 }
