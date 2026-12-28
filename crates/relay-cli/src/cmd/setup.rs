@@ -1517,22 +1517,69 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     empujar(fila_registro, vec!["config"]);
 
     // po-session (the `relay verificar` evaluation, silently): ready only
-    // when verificar accepts and a supervisor (rol `po`) is actually
+    // when verificar accepts, a supervisor (rol `po`) is actually
     // registered in the gestion — an empty registry passes verificar
-    // leniently, but it is not a registered PO.
-    let supervisor_registrado = match &lectura.gestion {
-        Ok(gestion) => super::verificar::registrados(gestion).iter().any(|f| {
-            f.rol
-                .as_deref()
-                .is_some_and(|r| r.eq_ignore_ascii_case("po"))
-        }),
-        Err(_) => false,
+    // leniently, but it is not a registered PO — and that registered
+    // supervisor is the session identidad assigns the supervisor
+    // mailbox to. Registered with no assignment (installs from before
+    // the mailbox assignment existed) or with another session attending
+    // the mailbox, the row stays pending naming the one fix command.
+    let (supervisores_registrados, buzon_po, asignada) = match &lectura.gestion {
+        Ok(gestion) => {
+            let ids: Vec<String> = super::verificar::registrados(gestion)
+                .iter()
+                .filter(|f| {
+                    f.rol
+                        .as_deref()
+                        .is_some_and(|r| r.eq_ignore_ascii_case("po"))
+                })
+                .filter_map(|f| f.sesion.clone())
+                .collect();
+            let buzon = relay_config::buzon_de_rol_en_gestion(&lectura.proyecto, gestion, "po")
+                .unwrap_or_else(|| relay_config::po_de_en(&lectura.proyecto));
+            let asignada = sesion_que_atiende(gestion, &buzon);
+            (ids, buzon, asignada)
+        }
+        Err(_) => (Vec::new(), relay_config::po_de_en(&lectura.proyecto), None),
+    };
+    let supervisor_registrado = !supervisores_registrados.is_empty();
+    let actor_po = if lectura.sesion_en_curso {
+        "agent"
+    } else {
+        "human"
     };
     let fila_po = match &lectura.po {
-        Ok(()) if supervisor_registrado => fila_ready(
-            "po-session",
-            "`relay verificar` accepts the current session".to_string(),
-        ),
+        Ok(()) if supervisor_registrado => match &asignada {
+            Some(asignada) if supervisores_registrados.contains(asignada) => fila_ready(
+                "po-session",
+                "`relay verificar` accepts the current session".to_string(),
+            ),
+            Some(otra) => fila(
+                "po-session",
+                EstadoCheck::Pending,
+                format!(
+                    "mailbox {buzon_po} is attended by session {otra}, not by the \
+                     registered supervisor (po)"
+                ),
+                format!(
+                    "run `{}` from the PO session, then re-run `relay setup --check`",
+                    comando_reemplazo_po(otra, &lectura.proyecto)
+                ),
+                actor_po,
+            ),
+            None => fila(
+                "po-session",
+                EstadoCheck::Pending,
+                format!(
+                    "supervisor (po) is registered but mailbox {buzon_po} has no \
+                     assigned session"
+                ),
+                "open the PO session in the project and register it (`relay registrar --rol po`), \
+                 then re-run `relay setup --check`"
+                    .to_string(),
+                actor_po,
+            ),
+        },
         Ok(()) => fila(
             "po-session",
             EstadoCheck::Pending,
@@ -1540,23 +1587,35 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
             "open the PO session in the project and register it (`relay registrar --rol po`), \
              then re-run `relay setup --check`"
                 .to_string(),
-            if lectura.sesion_en_curso {
-                "agent"
-            } else {
-                "human"
-            },
+            actor_po,
         ),
-        Err(mensaje) => fila(
-            "po-session",
-            EstadoCheck::Pending,
-            format!("`relay verificar` rejected: {mensaje}"),
-            primer_arreglo_verificar(mensaje),
-            if lectura.sesion_en_curso {
-                "agent"
+        Err(mensaje) => {
+            // A session-cause rejection is fixed by registering, but
+            // plain `relay registrar --rol po` was just refused when
+            // another session attends the mailbox: name the single
+            // replacement command (with the project path, so it works
+            // copied from any folder) instead.
+            let arreglo = if super::verificar::es_causa_de_sesion(mensaje) {
+                asignada.as_deref().map_or_else(
+                    || primer_arreglo_verificar(mensaje),
+                    |otra| {
+                        format!(
+                            "run `{}` from the PO session, then re-run `relay setup --check`",
+                            comando_reemplazo_po(otra, &lectura.proyecto)
+                        )
+                    },
+                )
             } else {
-                "human"
-            },
-        ),
+                primer_arreglo_verificar(mensaje)
+            };
+            fila(
+                "po-session",
+                EstadoCheck::Pending,
+                format!("`relay verificar` rejected: {mensaje}"),
+                arreglo,
+                actor_po,
+            )
+        }
     };
     empujar(fila_po, vec!["generated-files"]);
 
@@ -4009,6 +4068,42 @@ fn paso_fallido(paso: &str, codigo: i32, primer_arreglo: &str) -> i32 {
     1
 }
 
+/// The session identidad currently assigns `buzon` to in `gestion`'s
+/// inbox registry: `None` when the mailbox has no usable assignment
+/// (no entry, an empty or still-being-created one, or an unreadable
+/// registry).
+fn sesion_que_atiende(gestion: &Path, buzon: &str) -> Option<String> {
+    relay_avisos::identidad::Registro::leer(&gestion.join("inbox"))
+        .ok()
+        .and_then(|registro| registro.entrada(buzon).cloned())
+        .filter(|entrada| !entrada.id.is_empty() && !entrada.creando)
+        .map(|entrada| entrada.id)
+}
+
+/// The one fix command that hands the supervisor mailbox from
+/// `asignada` to whoever runs it: `--reemplazar` with the current
+/// holder and the project path, so the command copied from any folder
+/// completes the replacement there.
+fn comando_reemplazo_po(asignada: &str, proyecto: &Path) -> String {
+    format!(
+        "relay registrar --rol po --reemplazar {asignada} {}",
+        proyecto.display()
+    )
+}
+
+/// The replacement fix for a PO registration rejected because another
+/// session attends the supervisor mailbox: `None` when nobody (or
+/// `excluir` itself) attends it, so the caller keeps its generic fix.
+fn arreglo_reemplazo_po(gestion: &Path, proyecto: &Path, excluir: Option<&str>) -> Option<String> {
+    let buzon_po = relay_config::buzon_de_rol_en_gestion(proyecto, gestion, "po")?;
+    let asignada =
+        sesion_que_atiende(gestion, &buzon_po).filter(|id| Some(id.as_str()) != excluir)?;
+    Some(format!(
+        "run `{}` from your agent session",
+        comando_reemplazo_po(&asignada, proyecto)
+    ))
+}
+
 /// First fix when `verificar` rejects with `mensaje` (the exact text it
 /// already printed): registration causes go back to `registrar`; any
 /// other cause remits to the fix verificar itself named.
@@ -4027,6 +4122,7 @@ fn primer_arreglo_verificar(mensaje: &str) -> String {
 /// of claiming a registration that never happened.
 fn alta_po(
     proyecto: &Path,
+    gestion: &Path,
     sistema: &impl Entorno,
     soportados: &[relay_engine_base::firmante::Adapter],
 ) -> Result<(), i32> {
@@ -4056,11 +4152,18 @@ fn alta_po(
             println!("relay setup: PO session {sesion} registered");
             Ok(())
         }
-        codigo => Err(paso_fallido(
-            "registrar (PO)",
-            codigo,
-            "run `relay registrar --rol po` from the project inside your agent session",
-        )),
+        codigo => {
+            // When the mailbox is attended by another session, plain
+            // `relay registrar --rol po` is the command just refused:
+            // the one fix shown is its replacement (current holder +
+            // project path), never the refused command again.
+            let arreglo =
+                arreglo_reemplazo_po(gestion, proyecto, Some(&sesion)).unwrap_or_else(|| {
+                    "run `relay registrar --rol po` from the project inside your agent session"
+                        .to_string()
+                });
+            Err(paso_fallido("registrar (PO)", codigo, &arreglo))
+        }
     }
 }
 
@@ -4319,7 +4422,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             );
         }
     }
-    if let Err(codigo) = alta_po(&proyecto, sistema, &soportados) {
+    if let Err(codigo) = alta_po(&proyecto, &gestion, sistema, &soportados) {
         return codigo;
     }
 
@@ -4445,6 +4548,15 @@ mod pruebas {
                 + "\n",
         )
         .expect("registro");
+        // The same supervisor, attending the PO mailbox in identidad:
+        // registered-but-unassigned is a pending po-session row.
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox dir");
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            r#"{"PO": {"id": "ses-po-check", "harness": "claude"}}"#,
+        )
+        .expect("pm-sessions");
         LecturaCheck {
             proyecto: proyecto.to_path_buf(),
             requisitos: LecturaRequisitos {
@@ -4905,6 +5017,98 @@ mod pruebas {
             "{fila:?}"
         );
         assert_eq!(codigo_check(&filas), 1);
+    }
+
+    /// SUPERVISOR-VIGENTE-UNICO 2: a `po` row registered in the gestion
+    /// whose mailbox identidad has no session assigned to leaves
+    /// po-session pending (with `relay registrar --rol po` as the fix);
+    /// once the mailbox is assigned to that supervisor, the row lists
+    /// ready.
+    #[test]
+    fn check_supervisor_registrado_sin_buzon_asignado_deja_po_session_pendiente() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        let gestion = tempfile::tempdir().expect("gestion con po sin asignar");
+        std::fs::create_dir_all(gestion.path().join(".sesiones")).expect("sesiones");
+        std::fs::write(
+            gestion.path().join(".sesiones/registro.jsonl"),
+            serde_json::json!({"sesion": "ses-po-check", "rol": "po", "hash": "", "harness": "claude"})
+                .to_string()
+                + "\n",
+        )
+        .expect("registro");
+        lectura.gestion = Ok(gestion.path().to_path_buf());
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "po-session");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("no assigned session"), "{fila:?}");
+        assert!(fila.observado.contains("PO"), "{fila:?}");
+        assert!(
+            fila.arreglo.contains("relay registrar --rol po"),
+            "{fila:?}"
+        );
+        assert!(!fila.arreglo.contains("--reemplazar"), "{fila:?}");
+        assert_eq!(codigo_check(&filas), 1);
+        // After registering (the assignment `registrar` writes), ready.
+        std::fs::create_dir_all(gestion.path().join("inbox")).expect("inbox");
+        relay_avisos::identidad::asignar_buzon(
+            &gestion.path().join("inbox"),
+            "PO",
+            "ses-po-check",
+            None,
+            "claude",
+            None,
+        )
+        .expect("asigna el buzón");
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "po-session");
+        assert_eq!(fila.estado, EstadoCheck::Ready, "{fila:?}");
+    }
+
+    /// SUPERVISOR-VIGENTE-UNICO 3: when another session attends the
+    /// supervisor mailbox, the po-session fix is the single replacement
+    /// command — `--reemplazar` with that session and the project path —
+    /// both when verificar accepts a different registered supervisor
+    /// and when it rejects this session for not being registered.
+    #[test]
+    fn check_buzon_con_otra_sesion_muestra_solo_el_reemplazo_con_la_ruta() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut lectura = lectura_check_completa(dir.path());
+        let gestion = tempfile::tempdir().expect("gestion con otra sesión");
+        std::fs::create_dir_all(gestion.path().join(".sesiones")).expect("sesiones");
+        std::fs::write(
+            gestion.path().join(".sesiones/registro.jsonl"),
+            serde_json::json!({"sesion": "ses-po-check", "rol": "po", "hash": "", "harness": "claude"})
+                .to_string()
+                + "\n",
+        )
+        .expect("registro");
+        std::fs::create_dir_all(gestion.path().join("inbox")).expect("inbox");
+        relay_avisos::identidad::asignar_buzon(
+            &gestion.path().join("inbox"),
+            "PO",
+            "ses-otra",
+            None,
+            "claude",
+            None,
+        )
+        .expect("asigna el buzón a otra");
+        lectura.gestion = Ok(gestion.path().to_path_buf());
+        let esperado = format!(
+            "run `relay registrar --rol po --reemplazar ses-otra {}` from the PO session, \
+             then re-run `relay setup --check`",
+            dir.path().display()
+        );
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "po-session");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert!(fila.observado.contains("ses-otra"), "{fila:?}");
+        assert_eq!(fila.arreglo, esperado, "{fila:?}");
+        lectura.po = Err("sesión no registrada con esta versión de `.agent-relay/`".to_string());
+        let filas = filas_check(&lectura);
+        let fila = por_id(&filas, "po-session");
+        assert_eq!(fila.estado, EstadoCheck::Pending, "{fila:?}");
+        assert_eq!(fila.arreglo, esperado, "{fila:?}");
     }
 
     #[test]

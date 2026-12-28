@@ -991,6 +991,27 @@ fn fijar_gate(mundo: &Mundo, cuerpo: &str) {
     subir(mundo);
 }
 
+/// Registers `sesion` as a `po` row in the gestion registry, the row
+/// `relay registrar --rol po` writes beside the mailbox assignment:
+/// the po-session check row only reads ready when the session
+/// identidad assigns the PO mailbox is that registered supervisor.
+fn registrar_po_en_registro(mundo: &Mundo, sesion: &str, harness: &str) {
+    let gestion = mundo.base.join("app-gestion");
+    let dir = gestion.join(".sesiones");
+    std::fs::create_dir_all(&dir).expect(".sesiones");
+    use std::io::Write as _;
+    let mut registro = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("registro.jsonl"))
+        .expect("registro.jsonl");
+    writeln!(
+        registro,
+        r#"{{"sesion":"{sesion}","rol":"po","hash":"","harness":"{harness}"}}"#
+    )
+    .expect("registro row");
+}
+
 /// A PO session the wake can deliver to: a grok registry row and a fake
 /// `grok` binary that stays alive briefly (its pid is the busy proof).
 fn registrar_po_grok(mundo: &Mundo) {
@@ -1001,6 +1022,7 @@ fn registrar_po_grok(mundo: &Mundo) {
         r#"{"PO":{"harness":"grok","id":"0191aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee"}}"#,
     )
     .expect("pm-sessions");
+    registrar_po_en_registro(mundo, "0191aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee", "grok");
     let log = mundo.base.join("grok-llamadas.log");
     let log_txt = log.to_string_lossy().into_owned();
     relay_core::testkit::bin::write_double(
@@ -1023,6 +1045,7 @@ fn registrar_po_claude(mundo: &Mundo) {
         r#"{"PO":{"harness":"claude","id":"ses-claude-po"}}"#,
     )
     .expect("pm-sessions");
+    registrar_po_en_registro(mundo, "ses-claude-po", "claude");
     relay_core::testkit::bin::write_double(
         &mundo.bin,
         "claude",
@@ -1294,18 +1317,36 @@ fn probar_gate_rojo_muestra_log_y_no_deja_temporal() {
     temporal_vacio(&mundo);
 }
 
-/// Notice with nowhere to land (no PO session registered): only the
-/// notice row falls; model and gate stay ready. The test message did
-/// reach the mailbox — what is missing is the recorded delivery.
+/// Notice with nowhere to land: the PO mailbox is assigned to the
+/// registered supervisor, but that session is busy (its grok wake pid
+/// is alive), so the wake records no delivery. Only the notice row
+/// falls; model and gate stay ready. The test message did reach the
+/// mailbox — what is missing is the recorded delivery. (Deleting the
+/// assignment instead would now leave po-session itself pending —
+/// registered supervisor, no assigned session — and `--probar` would
+/// stop at the check list before any probe ran.)
 #[test]
 fn probar_aviso_sin_entregar_solo_marca_su_fila() {
     let mundo = mundo(Some("WRITE"));
     completar(&mundo, true);
     fijar_gate(&mundo, "#!/bin/sh\nexit 0\n");
-    // DESPIERTA-SESION-REGISTRADA: `completar`'s setup now assigns the PO
-    // mailbox in `.pm-sessions.json`; this test is the nowhere-to-land
-    // branch, so the registry entry goes away first.
-    let _ = std::fs::remove_file(inbox_de(&mundo).join(".pm-sessions.json"));
+    // `completar`'s setup registered `ses-po-check` as the supervisor
+    // and assigned it the PO mailbox; repoint that same registered
+    // session at a grok harness whose wake pid stays alive, so the
+    // session reads busy while po-session still reads ready.
+    std::fs::write(
+        inbox_de(&mundo).join(".pm-sessions.json"),
+        r#"{"PO":{"harness":"grok","id":"ses-po-check"}}"#,
+    )
+    .expect("pm-sessions");
+    let mut dormido = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("sleep");
+    let pid = dormido.id();
+    let dir_pid = inbox_de(&mundo).join(".despertar");
+    std::fs::create_dir_all(&dir_pid).expect(".despertar");
+    std::fs::write(dir_pid.join("ses-po-check.pid"), format!("{pid}\n")).expect("pid file");
     let tmp = env_tmp(&mundo);
 
     let o = relay(
@@ -1325,6 +1366,8 @@ fn probar_aviso_sin_entregar_solo_marca_su_fila() {
         std::fs::read_to_string(inbox_de(&mundo).join("PO.md")).expect("mensaje en el buzón PO");
     assert!(buzon.contains("Setup probe"), "{buzon}");
     assert!(!buzon.contains("[encargo]"), "sin encargo abierto: {buzon}");
+    let _ = dormido.kill();
+    let _ = dormido.wait();
 }
 
 /// Background-style model double: exits 0 at once without answering

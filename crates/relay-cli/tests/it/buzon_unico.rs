@@ -296,3 +296,97 @@ fn every_consumer_follows_the_declared_po_mailbox() {
         malos.join("\n")
     );
 }
+
+/// Runs `relay registrar` from `desde` with the explicit session/harness,
+/// so no ambient session variable decides who is calling.
+fn relay_registrar(t: &Arbol, desde: &Path, args: &[&str]) -> (i32, String, String) {
+    let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
+        .args(args)
+        .current_dir(desde)
+        .env("AGENT_RELAY_TEST_REPO", &t.app)
+        .env("AGENT_RELAY_TEST_GESTION_DIR", &t.gestion)
+        .env_remove("AGENT_RELAY_GESTION")
+        .env_remove("GESTION")
+        .env_remove("AGENT_RELAY_BUZON")
+        .env_remove("AGENT_RELAY_SESION")
+        .env_remove("AGENT_RELAY_AGENTE")
+        .output()
+        .expect("relay runs");
+    (
+        salida.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&salida.stdout).into_owned(),
+        String::from_utf8_lossy(&salida.stderr).into_owned(),
+    )
+}
+
+/// SUPERVISOR-VIGENTE-UNICO 3 (registrar): with the mailbox attended by
+/// another session, the refusal names the single replacement command —
+/// `--reemplazar` with the current holder and the project path — and
+/// that command, run from another folder, completes the replacement.
+#[test]
+fn registrar_ocupado_muestra_el_reemplazo_con_la_ruta_y_desde_otra_carpeta_completa() {
+    let t = arbol();
+    let app = t.app.to_string_lossy().into_owned();
+    let (code, _out, err) = relay_registrar(
+        &t,
+        &t.app,
+        &[
+            "registrar",
+            "--rol",
+            "po",
+            "--harness",
+            "opencode",
+            "--sesion",
+            "ses_a",
+            &app,
+        ],
+    );
+    assert_eq!(code, 0, "primera sesión: {err}");
+    let (code, _out, err) = relay_registrar(
+        &t,
+        &t.app,
+        &[
+            "registrar",
+            "--rol",
+            "po",
+            "--harness",
+            "opencode",
+            "--sesion",
+            "ses_b",
+            &app,
+        ],
+    );
+    assert_eq!(code, 1, "ocupado: {err}");
+    assert!(
+        // On Windows git prints forward slashes; the temp path has backslashes.
+        err.replace('\\', "/").contains(&format!(
+            "relay registrar --rol po --reemplazar ses_a {}",
+            app.replace('\\', "/")
+        )),
+        "{err}"
+    );
+    // El comando copiado, desde otra carpeta (la gestión, fuera del repo).
+    let (code, _out, err) = relay_registrar(
+        &t,
+        &t.gestion,
+        &[
+            "registrar",
+            "--rol",
+            "po",
+            "--harness",
+            "opencode",
+            "--sesion",
+            "ses_b",
+            "--reemplazar",
+            "ses_a",
+            &app,
+        ],
+    );
+    assert_eq!(code, 0, "reemplazo desde otra carpeta: {err}");
+    let entrada = relay_avisos::identidad::Registro::leer(&t.inbox)
+        .expect("registro")
+        .entrada(PO)
+        .cloned()
+        .expect("entrada del buzón");
+    assert_eq!(entrada.id, "ses_b");
+}
