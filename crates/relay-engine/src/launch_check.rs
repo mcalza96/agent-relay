@@ -316,9 +316,9 @@ impl Rechazo {
 
 /// The launch check of request `id` for `ticket`: the one verdict the tick
 /// reads for its wait and its launch. A review request (`REV-…`) skips the
-/// ordering rules of its ticket (seed, sibling order, predecessors): Depende
-/// orders the dev launch, and the delivery under review already exists
-/// (REVISOR-SIN-DEPENDENCIA).
+/// ordering rules of its ticket (seed, sibling order, predecessors) and needs
+/// no board row: Depende orders the dev launch, and the delivery under review
+/// already exists (REVISOR-SIN-DEPENDENCIA).
 #[must_use]
 pub fn rechazo_de_pedido(
     gestion: &Path,
@@ -354,6 +354,9 @@ fn rechazo_de_con(gestion: &Path, ticket: &str, ordena: bool, retry: bool) -> Op
         return None;
     }
     match own.len() {
+        // The supervisor's own PR (`PO-<n>`) has no board row by design: its
+        // reviews launch without one.
+        0 if !ordena => return None,
         0 => return Some(Rechazo::SinFila),
         1 => {}
         n => return Some(Rechazo::VariasFilas(n)),
