@@ -138,7 +138,12 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             ),
         );
     };
-    let harness_reconocido = harness_encontrado.is_some();
+    // Recognized means a supported adapter, not any explicit string: a
+    // bogus `--harness` would leave a mailbox entry no signer or wake
+    // can ever match (the INSTALACION-LIMPIA simulated `h` registration).
+    let harness_reconocido = harness_encontrado
+        .as_ref()
+        .is_some_and(|h| soportados.iter().any(|a| a.nombre == *h));
     let harness = harness_encontrado.unwrap_or_else(|| "unknown".to_string());
     // PO-BUZON-UNICO: the management's declaration wins over the checkout's
     // silence; the checkout keeps its own roles (a PM line, say) for the ones
@@ -385,6 +390,22 @@ mod pruebas {
     fn registrar_sin_harness_reconocido_no_asigna_el_buzon() {
         let (proyecto, gestion, env) = mundo(&[("AGENT_RELAY_SESION", "ses_suelta")]);
         assert_eq!(ejecutar(&argumentos(proyecto.path()), &env), 0);
+        assert_eq!(crate::verificar::registrados(gestion.path()).len(), 1);
+        assert!(entrada_pm(gestion.path(), "PO").is_none());
+    }
+
+    /// An explicit harness naming no supported adapter is not recognized:
+    /// the row is written as before, but no mailbox is assigned that no
+    /// signer could ever match.
+    #[test]
+    fn registrar_harness_explicito_sin_adapter_no_asigna_el_buzon() {
+        let (proyecto, gestion, env) = mundo(&[]);
+        let mut args = argumentos(proyecto.path());
+        args.insert(2, "--sesion".to_string());
+        args.insert(3, "s-falsa".to_string());
+        args.insert(4, "--harness".to_string());
+        args.insert(5, "h".to_string());
+        assert_eq!(ejecutar(&args, &env), 0);
         assert_eq!(crate::verificar::registrados(gestion.path()).len(), 1);
         assert!(entrada_pm(gestion.path(), "PO").is_none());
     }
