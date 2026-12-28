@@ -1078,7 +1078,10 @@ mod pruebas {
         let entrada = reg.entrada("PO").expect("entrada PO");
         assert_eq!(entrada.id, "ses_1");
         assert_eq!(entrada.token.as_deref(), Some("tok-2"));
-        assert_eq!(entrada.sesiones(), ["ses_0".to_string(), "ses_1".to_string()]);
+        assert_eq!(
+            entrada.sesiones(),
+            ["ses_0".to_string(), "ses_1".to_string()]
+        );
         let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
         let valor: Value = serde_json::from_str(&texto).expect("json");
         assert_eq!(valor["PO"]["token"], "tok-2");
@@ -1088,10 +1091,14 @@ mod pruebas {
             serde_json::json!(["ses_0", "ses_1"])
         );
         // Sin token entrante, el token vigente se conserva.
-        let asignada = asignar_buzon(dir.path(), "PO", "ses_1", None, "opencode", None).expect("asigna");
+        let asignada =
+            asignar_buzon(dir.path(), "PO", "ses_1", None, "opencode", None).expect("asigna");
         assert!(matches!(asignada, Asignacion::Asignada { .. }));
         let reg = Registro::leer(dir.path()).expect("relee");
-        assert_eq!(reg.entrada("PO").expect("entrada PO").token.as_deref(), Some("tok-2"));
+        assert_eq!(
+            reg.entrada("PO").expect("entrada PO").token.as_deref(),
+            Some("tok-2")
+        );
     }
 
     #[test]
