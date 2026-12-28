@@ -74,8 +74,9 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
       it lists with firm evidence.
     - `mcview --sequence <entry> --all` before extending an entry point. The branches a
       step-by-step reading skips are where a second copy of existing logic starts.
-    - `mcview --exists <draft>` before writing a new function. Not for Rust until mcview fixes
-      its false «does not exist» there.
+    - `mcview --exists <draft>` before writing a new function. In Rust it requires mcview 0.7.7
+      or later; it is a hint: look at the ones with the same shape (`⚠`), not the ones
+      that only share the name (`·`).
     - `mcview --diff` against main before delivering. Nobody asks the dev to paste these
       outputs: the delivery reads the session's own calls and warns, and the lenses judge the diff.
     - Before reading an external source (store, GitHub, git, receipts, STATUS,

@@ -97,6 +97,10 @@ raw = ["pulls"]
 canonical = "relay_avisos::identidad"
 raw = ["\".pm-sessions.json\""]
 
+[primitives.reanudados]
+canonical = "relay_engine_base::lanzador::tick"
+raw = ["\".reanudados\""]
+
 [primitives.session_v2]
 canonical = "relay_harness::tienda"
 raw = ["\"session_v2\""]
