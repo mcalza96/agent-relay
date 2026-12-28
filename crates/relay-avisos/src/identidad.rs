@@ -455,6 +455,119 @@ pub fn resolver_y_anotar(
     Ok(resolucion)
 }
 
+/// Outcome of [`asignar_buzon`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asignacion {
+    /// The mailbox belongs to the requesting session now.
+    Asignada { buzon: String },
+    /// Another session holds the mailbox; nothing was written.
+    Ocupada { buzon: String, vigente: String },
+}
+
+/// Assigns `buzon` to `sesion` in the registry, under its lock, with the
+/// caller's agent `token` and recognized `harness` (DESPIERTA-SESION-REGISTRADA):
+/// the explicit `relay registrar --rol <rol>` path, so a newly registered
+/// supervisor session is the one `despertar`/`borde` wake and sign for.
+///
+/// A free mailbox is taken. The same session, or the same token under a new
+/// provider id, keeps the entry: its lineage, `proceso` and unknown fields
+/// survive, and the new id joins the lineage. A mailbox held by another
+/// session is never taken silently: [`Asignacion::Ocupada`] names the current
+/// id and nothing is written, unless `reemplazar` is exactly that id, which
+/// hands the mailbox over as a fresh entry under the new session.
+pub fn asignar_buzon(
+    raiz_inbox: &Path,
+    buzon: &str,
+    sesion: &str,
+    token: Option<&str>,
+    harness: &str,
+    reemplazar: Option<&str>,
+) -> Result<Asignacion, Error> {
+    let buzon = plain(buzon.trim());
+    let sesion = sesion.trim();
+    let harness = harness.trim();
+    if buzon.is_empty() || !id_util(sesion) || harness.is_empty() || harness == "unknown" {
+        return Err(Error::Desconocido(format!(
+            "asignar el buzón {buzon:?}: sesión o harness no reconocibles"
+        )));
+    }
+    let token = token
+        .map(str::trim)
+        .filter(|t| relay_core::identidad::token_valido(t));
+    let _candado =
+        relay_core::fs::lock_path(&raiz_inbox.join(".pm-sessions.lock")).map_err(|e| {
+            Error::Io {
+                path: raiz_inbox.join(".pm-sessions.lock").display().to_string(),
+                reason: e.to_string(),
+            }
+        })?;
+    let mut registro = Registro::leer(raiz_inbox)?;
+    let vigente = registro
+        .entrada(&buzon)
+        .filter(|e| !e.id.is_empty())
+        .map(|e| (e.id.clone(), e.token.clone()));
+    match vigente {
+        None => {
+            let mut nueva = Entrada {
+                id: sesion.to_string(),
+                token: token.map(str::to_string),
+                ..Entrada::default()
+            };
+            nueva.linaje.anotar(sesion);
+            nueva
+                .resto
+                .insert("harness".to_string(), Value::String(harness.to_string()));
+            registro.entradas.insert(buzon.clone(), nueva);
+            registro.guardar(raiz_inbox)?;
+            Ok(Asignacion::Asignada { buzon })
+        }
+        Some((id_actual, token_actual)) => {
+            let mismo_token = token.is_some() && token_actual.as_deref() == token;
+            let misma_sesion =
+                id_actual == sesion && (token_actual.is_none() || token.is_none() || mismo_token);
+            if mismo_token || misma_sesion {
+                let entrada = registro.entradas.entry(buzon.clone()).or_default();
+                let mut cambio = entrada.sucesora(sesion);
+                if entrada.token.is_none() {
+                    if let Some(t) = token {
+                        if entrada.vincular(t) {
+                            cambio = true;
+                        }
+                    }
+                }
+                if !entrada.resto.contains_key("harness") {
+                    entrada
+                        .resto
+                        .insert("harness".to_string(), Value::String(harness.to_string()));
+                    cambio = true;
+                }
+                if cambio {
+                    registro.guardar(raiz_inbox)?;
+                }
+                Ok(Asignacion::Asignada { buzon })
+            } else if reemplazar.is_some_and(|r| r.trim() == id_actual) {
+                let mut nueva = Entrada {
+                    id: sesion.to_string(),
+                    token: token.map(str::to_string),
+                    ..Entrada::default()
+                };
+                nueva.linaje.anotar(sesion);
+                nueva
+                    .resto
+                    .insert("harness".to_string(), Value::String(harness.to_string()));
+                registro.entradas.insert(buzon.clone(), nueva);
+                registro.guardar(raiz_inbox)?;
+                Ok(Asignacion::Asignada { buzon })
+            } else {
+                Ok(Asignacion::Ocupada {
+                    buzon,
+                    vigente: id_actual,
+                })
+            }
+        }
+    }
+}
+
 /// `PM-auditoría` and `PM-auditoria` are the same mailbox: prompts bring
 /// accents, files do not.
 #[must_use]
@@ -754,6 +867,156 @@ mod pruebas {
         assert_eq!(v["id"], "ses_2");
         assert_eq!(v["sesiones"], serde_json::json!(["ses_1", "ses_2"]));
         assert_eq!(v["harness"], "claude");
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 1-2: a free mailbox is taken with token
+    /// and harness; repeating the same session writes nothing.
+    #[test]
+    fn asignar_buzon_libre_toma_el_buzon_y_repetir_no_cambia_el_archivo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let asignacion = asignar_buzon(dir.path(), "PO", "ses_1", Some("tok-1"), "opencode", None)
+            .expect("asigna");
+        assert_eq!(
+            asignacion,
+            Asignacion::Asignada {
+                buzon: "PO".to_string()
+            }
+        );
+        let reg = Registro::leer(dir.path()).expect("relee");
+        let entrada = reg.entrada("PO").expect("entrada PO");
+        assert_eq!(entrada.id, "ses_1");
+        assert_eq!(entrada.token.as_deref(), Some("tok-1"));
+        let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let valor: Value = serde_json::from_str(&texto).expect("json");
+        assert_eq!(valor["PO"]["harness"], "opencode");
+        // Repetir: el archivo queda byte a byte igual.
+        let otra = asignar_buzon(dir.path(), "PO", "ses_1", Some("tok-1"), "opencode", None)
+            .expect("reasigna");
+        assert!(matches!(otra, Asignacion::Asignada { .. }));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read"),
+            texto
+        );
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 2: the same token under a new provider id
+    /// keeps the entry, its lineage and `proceso`.
+    #[test]
+    fn asignar_buzon_con_el_mismo_token_conserva_la_entrada() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"PO": {"id": "ses_1", "harness": "opencode", "token": "tok-1",
+                 "proceso": {"pid": 4242, "inicio": "x"}}}"#,
+        )
+        .expect("write");
+        let asignacion = asignar_buzon(dir.path(), "PO", "ses_2", Some("tok-1"), "opencode", None)
+            .expect("asigna");
+        assert!(matches!(asignacion, Asignacion::Asignada { .. }));
+        let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let valor: Value = serde_json::from_str(&texto).expect("json");
+        assert_eq!(valor["PO"]["id"], "ses_2");
+        assert_eq!(valor["PO"]["token"], "tok-1");
+        assert_eq!(
+            valor["PO"]["sesiones"],
+            serde_json::json!(["ses_1", "ses_2"])
+        );
+        assert_eq!(valor["PO"]["proceso"]["pid"], 4242);
+    }
+
+    /// DESPIERTA-SESION-REGISTRADA 3: another session holding the mailbox
+    /// blocks the assignment without writing; only `--reemplazar <id actual>`
+    /// hands it over, and a wrong id does not.
+    #[test]
+    fn asignar_buzon_ocupado_no_escribe_y_solo_reemplaza_con_el_id_actual() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"PO": {"id": "ses_1", "harness": "opencode", "token": "tok-1"}}"#,
+        )
+        .expect("write");
+        let antes = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let ocupada = asignar_buzon(dir.path(), "PO", "ses_2", Some("tok-2"), "opencode", None)
+            .expect("resuelve");
+        assert_eq!(
+            ocupada,
+            Asignacion::Ocupada {
+                buzon: "PO".to_string(),
+                vigente: "ses_1".to_string()
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read"),
+            antes
+        );
+        // Un id de reemplazo que no es el actual tampoco entra.
+        let ocupada = asignar_buzon(
+            dir.path(),
+            "PO",
+            "ses_2",
+            Some("tok-2"),
+            "opencode",
+            Some("ses_otra"),
+        )
+        .expect("resuelve");
+        assert!(matches!(ocupada, Asignacion::Ocupada { .. }));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read"),
+            antes
+        );
+        // El id actual sí: la entrada pasa a la sesión nueva con su token.
+        let asignada = asignar_buzon(
+            dir.path(),
+            "PO",
+            "ses_2",
+            Some("tok-2"),
+            "opencode",
+            Some("ses_1"),
+        )
+        .expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let reg = Registro::leer(dir.path()).expect("relee");
+        let entrada = reg.entrada("PO").expect("entrada PO");
+        assert_eq!(entrada.id, "ses_2");
+        assert_eq!(entrada.token.as_deref(), Some("tok-2"));
+    }
+
+    /// Una entrada legada en texto plano (`"PO": "ses_1"`): la misma sesión
+    /// la conserva y le vincula token y harness; otra sesión no la toma sin
+    /// el id actual. Una entrada `creating` de otra sesión tampoco se toma,
+    /// pero `--reemplazar <su id>` la entrega como entrada usable.
+    #[test]
+    fn asignar_buzon_entrada_legada_y_creando() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"PO": "ses_1", "TEC": {"id": "ses_x", "harness": "claude", "creating": true}}"#,
+        )
+        .expect("write");
+        let ocupada = asignar_buzon(dir.path(), "PO", "ses_2", Some("tok-2"), "opencode", None)
+            .expect("resuelve");
+        assert!(matches!(ocupada, Asignacion::Ocupada { .. }));
+        let asignada = asignar_buzon(dir.path(), "PO", "ses_1", Some("tok-1"), "opencode", None)
+            .expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let reg = Registro::leer(dir.path()).expect("relee");
+        let entrada = reg.entrada("PO").expect("entrada PO");
+        assert_eq!(entrada.id, "ses_1");
+        assert_eq!(entrada.token.as_deref(), Some("tok-1"));
+        let ocupada =
+            asignar_buzon(dir.path(), "TEC", "ses_2", None, "opencode", None).expect("resuelve");
+        assert_eq!(
+            ocupada,
+            Asignacion::Ocupada {
+                buzon: "TEC".to_string(),
+                vigente: "ses_x".to_string()
+            }
+        );
+        let asignada = asignar_buzon(dir.path(), "TEC", "ses_2", None, "opencode", Some("ses_x"))
+            .expect("asigna");
+        assert!(matches!(asignada, Asignacion::Asignada { .. }));
+        let reg = Registro::leer(dir.path()).expect("relee");
+        assert!(!reg.entrada("TEC").expect("entrada TEC").creando);
     }
 
     #[test]
