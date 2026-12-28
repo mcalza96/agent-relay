@@ -625,6 +625,84 @@ fn harness_modelo_revisor(conf: &proyecto::ProyectoConfig, project: &Path) -> (S
     (harness, modelo)
 }
 
+/// Ensures the detached worktree of an own request (`--pedido-propio`)
+/// stands at `head`, in the directory its launch record already names:
+/// nothing creates it at registration, so the round creates it here, and
+/// a new head moves it instead of leaving the reviewers on the old tree.
+/// The tree is this round's alone: a checkout there discards whatever a
+/// reviewer left behind, never the supervisor's own checkout, whose
+/// branch this request merely names. A path that exists and is no linked
+/// worktree fails closed instead of being checked out blind.
+fn asegurar_worktree_propio(
+    git: &dyn Git,
+    project: &Path,
+    workdir: &Path,
+    head: &str,
+) -> Result<(), String> {
+    if workdir.is_dir() {
+        if workdir.join(".git").is_file() {
+            let actual = git
+                .correr(workdir, &["rev-parse", "HEAD"])
+                .map_err(|e| {
+                    format!(
+                        "no se pudo leer el HEAD del worktree {}: {e}",
+                        workdir.display()
+                    )
+                })?
+                .trim()
+                .to_string();
+            if actual == head {
+                return Ok(());
+            }
+            git.correr(workdir, &["checkout", "-q", "--detach", "-f", head])
+                .map_err(|e| {
+                    format!(
+                        "no se pudo mover el worktree {} al head {head}: {e}",
+                        workdir.display()
+                    )
+                })?;
+            // `checkout -f` discards tracked changes but never untracked
+            // files a reviewer left behind; without `-x` the clean keeps
+            // ignored build output, so the next round starts on this
+            // head's tree alone.
+            return git
+                .correr(workdir, &["clean", "-fdq"])
+                .map(|_| ())
+                .map_err(|e| {
+                    format!(
+                        "no se pudo limpiar el worktree {} tras moverlo al head {head}: {e}",
+                        workdir.display()
+                    )
+                });
+        }
+        // An empty leftover directory is no worktree yet; a non-empty path
+        // that is not one is never emptied blind.
+        let vacio = std::fs::read_dir(workdir)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        if !vacio {
+            return Err(format!(
+                "la ruta {} existe y no es un worktree vinculado: no se puede revisar el head {head}",
+                workdir.display()
+            ));
+        }
+        let _ = std::fs::remove_dir(workdir);
+    }
+    if let Some(parent) = workdir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("no se pudo crear {}: {e}", parent.display()))?;
+    }
+    let ruta = workdir.to_string_lossy().into_owned();
+    git.correr(project, &["worktree", "add", "--detach", &ruta, head])
+        .map(|_| ())
+        .map_err(|e| {
+            format!(
+                "no se pudo crear el worktree {} en el head {head}: {e}",
+                workdir.display()
+            )
+        })
+}
+
 /// Runs the engine's `LaunchReviewers` effect (RONDA-POR-HEAD): with
 /// `[revisores]` declared, enqueues the round for `head` of `pedido`. A head
 /// that is no longer the current one, or an order that left the PR stages
@@ -675,6 +753,13 @@ pub fn lanzar_ronda(
         .as_ref()
         .map(|f| f.zonas.as_slice())
         .unwrap_or(&[]);
+    // An own request's directory is only annotated at registration: the
+    // round creates its detached worktree at `head` (or moves it there)
+    // before anything reads from it. Failure goes back as the error; the
+    // drain pass turns it into the supervisor's notice.
+    if crate::pedido_propio::es_id_propio(pedido) {
+        asegurar_worktree_propio(git, project, Path::new(texto(&entry, "directory")), head)?;
+    }
     let e = Encargo {
         root,
         pedido,

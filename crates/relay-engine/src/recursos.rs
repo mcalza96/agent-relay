@@ -957,7 +957,18 @@ pub fn on_terminal(
     };
     let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
-    match crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue) {
+    // An own request's `branch` is the supervisor's PR branch, checked
+    // out in the supervisor's own checkout: only its detached reviewer
+    // worktree retires here, never that branch (nor its keep rules). Its
+    // session is synthetic (no dev ever ran), so there is no liveness to
+    // consult: the retire never waits on a harness that cannot answer.
+    let propio = crate::pedido_propio::es_id_propio(id);
+    let viveza = if propio {
+        crate::reacciones::Viveza::Muerta
+    } else {
+        crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue)
+    };
+    match viveza {
         crate::reacciones::Viveza::Viva => {
             // A live session keeps the worktree, but build output is regenerable:
             // it goes first, best-effort, and never fails the transition.
@@ -983,15 +994,17 @@ pub fn on_terminal(
         }
         return json!({"freed": freed, "kept": "receipt without branch or base"});
     }
-    let keep_branch = unpushed_unintegrated(git, &project, &branch, &base);
+    let keep_branch = !propio && unpushed_unintegrated(git, &project, &branch, &base);
     let mut freed = vec!["processes"];
     let build = on_pr_registered(&project, &dir);
     if !build.is_empty() {
         freed.push("build_dirs");
     }
     // `cerrar` guard: uncommitted changes keep the worktree (and nobody is
-    // terminated under it). A git failure reads as dirty: fail closed.
-    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+    // terminated under it). A git failure reads as dirty: fail closed. An
+    // own request's reviewer worktree is disposable: whatever a reviewer
+    // left there never keeps it.
+    if !propio && dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
         freed.retain(|f| *f != "processes");
         return json!({"freed": freed, "kept": "uncommitted changes in the worktree"});
     }
@@ -1009,11 +1022,17 @@ pub fn on_terminal(
         let porcelain = git
             .correr(&project, &["worktree", "list", "--porcelain"])
             .unwrap_or_default();
-        let held = relay_request::retiro::guardia_porcelana(
-            &porcelain,
-            &reference,
-            Some(&dir.to_string_lossy()),
-        );
+        // The own request's branch stands checked out at the supervisor:
+        // that is no hold on the detached worktree being retired.
+        let held = if propio {
+            None
+        } else {
+            relay_request::retiro::guardia_porcelana(
+                &porcelain,
+                &reference,
+                Some(&dir.to_string_lossy()),
+            )
+        };
         if let Some(other) = held {
             return json!({"freed": freed, "kept": format!("branch still checked out at {other}")});
         }
@@ -1030,7 +1049,7 @@ pub fn on_terminal(
     if keep_branch {
         return json!({"freed": freed, "kept": BRANCH_KEPT});
     }
-    if delete_branch_ref(git, &project, &branch, &tip) {
+    if !propio && delete_branch_ref(git, &project, &branch, &tip) {
         freed.push("branch");
     }
     json!({"freed": freed, "kept": Value::Null})
@@ -1089,7 +1108,12 @@ pub fn retirar_de_transicion(
     let dir = PathBuf::from(text(&entry, "directory"));
     let branch = text(&entry, "branch").to_string();
     let referencia = format!("refs/heads/{branch}");
-    let rama_existe = !branch.is_empty()
+    // An own request's `branch` is the supervisor's PR branch: the retire
+    // only removes the detached reviewer worktree, so the branch neither
+    // keeps the retire open nor is deleted with it.
+    let propio = crate::pedido_propio::es_id_propio(id);
+    let rama_existe = !propio
+        && !branch.is_empty()
         && git
             .correr(&project, &["rev-parse", "--verify", &referencia])
             .is_ok();
@@ -1120,7 +1144,14 @@ pub fn retirar_de_transicion(
             }
         )),
     };
-    match crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue) {
+    // The own request's synthetic session has no harness to consult: its
+    // retire never waits on a liveness nobody can prove (see on_terminal).
+    let viveza = if propio {
+        crate::reacciones::Viveza::Muerta
+    } else {
+        crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue)
+    };
+    match viveza {
         crate::reacciones::Viveza::Viva => return conserva(SESION_EN_CURSO, &[]),
         crate::reacciones::Viveza::NoConsultable(_) => {
             return conserva(HARNESS_NO_CONSULTABLE, &[])
@@ -1138,11 +1169,13 @@ pub fn retirar_de_transicion(
     };
     let fuera = commits_fuera_de_remoto(git, &project, &tip);
     // Uncommitted changes keep the worktree: a git failure reads as dirty.
-    // Any commit outside the remotes rides along in the notice.
-    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+    // Any commit outside the remotes rides along in the notice. An own
+    // request's reviewer worktree is disposable: a reviewer's changes or
+    // loose files neither keep it nor raise a notice.
+    if !propio && dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
         return conserva("uncommitted changes in the worktree", &fuera);
     }
-    if !fuera.is_empty() {
+    if !propio && !fuera.is_empty() {
         return conserva("commits fuera de algún remoto", &fuera);
     }
     let mut hecho: Vec<&str> = Vec::new();
