@@ -313,6 +313,46 @@ fn macos_package_is_added_by_a_separate_tag_only_job() {
     }
 }
 
+/// `latest` is what `relay update` and the installers read: a version gets
+/// there only after its macOS package is uploaded.
+#[test]
+fn release_becomes_latest_only_after_the_macos_package() {
+    let texto = release();
+    let publish = job(&texto, "release");
+    let add_macos = job(&texto, "release-macos");
+    for (name, block) in [("release", &publish), ("release-macos", &add_macos)] {
+        let uploads = block
+            .iter()
+            .filter(|l| l.contains("softprops/action-gh-release"))
+            .count();
+        let hidden = block
+            .iter()
+            .filter(|l| l.trim() == "prerelease: true")
+            .count();
+        assert!(uploads > 0, "{name} uploads files: {block:?}");
+        assert_eq!(
+            uploads, hidden,
+            "every upload in {name} keeps the version a prerelease: {block:?}"
+        );
+    }
+    let promotions = texto
+        .lines()
+        .filter(|l| l.contains("--prerelease=false --latest"))
+        .count();
+    assert_eq!(promotions, 1, "the version is promoted in one place");
+    let position = |needle: &str| add_macos.iter().position(|l| l.contains(needle));
+    let upload = position("dist/relay-macos-universal.tar.gz.sha256");
+    let promote = position("--prerelease=false --latest");
+    assert!(
+        upload.is_some() && upload < promote,
+        "promoted after the macOS files are uploaded: {add_macos:?}"
+    );
+    assert!(
+        position("fail_on_unmatched_files: true").is_some(),
+        "a missing macOS file stops the promotion: {add_macos:?}"
+    );
+}
+
 #[test]
 fn version_check_passes_a_manual_rehearsal_without_a_tag() {
     let texto = release();
