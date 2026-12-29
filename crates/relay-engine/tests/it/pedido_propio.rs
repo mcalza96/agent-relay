@@ -579,6 +579,36 @@ fn an_own_pr_in_main_wakes_the_supervisor_once() {
     }
 }
 
+/// Through the merge queue with the shared checkout left behind main, the
+/// supervisor still gets one message, and it names the lagging checkout.
+#[test]
+fn an_own_pr_merged_with_a_lagging_checkout_sends_one_message() {
+    let c = caso("po/algo");
+    c._repo.git(&["push", "-q", "origin", "po/algo"]).unwrap();
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    c._repo
+        .git(&["push", "-q", "origin", "po/algo:main"])
+        .unwrap();
+    // An uncommitted change on the file the merge brings: git refuses the
+    // fast-forward and the checkout stays behind.
+    std::fs::write(c.project.join("a.txt"), "sin commitear\n").unwrap();
+    let mensajes = || {
+        relay_notify::mailbox::Mailbox::new(&c.root, "PO")
+            .unwrap()
+            .messages()
+            .unwrap()
+    };
+    let antes = mensajes().len();
+    let merge = relay_engine_motor::tras_merge::Merge::nuevo(&id, 7, &c.head, None);
+    relay_engine_motor::tras_merge::cerrar_tras_merge(&c.root, &merge).unwrap();
+    let nuevos = mensajes().split_off(antes);
+    assert_eq!(nuevos.len(), 1, "{nuevos:?}");
+    assert!(nuevos[0].text.contains("entró a main"), "{nuevos:?}");
+    assert!(nuevos[0].text.contains("sin sincronizar"), "{nuevos:?}");
+}
+
 /// REVISORES-PR-PROPIA (4): when the detached worktree cannot be created,
 /// the supervisor gets one notice with the motive, per head, even when
 /// the pass repeats.
