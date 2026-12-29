@@ -3,8 +3,9 @@
 //! The live pulse samples the registry (`inbox/.pm-sessions.json`), the
 //! harness ports and the already read mailboxes once per refresh, and the
 //! photo carries it in `muestra`; `relay-observe::pulso::roles` only
-//! normalizes it. Fail-closed: a missing, corrupt or blind registry/port
-//! means a blind sample, never invented states; `lanzables: false`
+//! normalizes it. Fail-closed: a corrupt or blind registry/port means a
+//! blind sample, never invented states; an inbox with no registry yet is a
+//! known fact (nobody attends a mailbox); `lanzables: false`
 //! (availability stays out of this sample).
 #![forbid(unsafe_code)]
 
