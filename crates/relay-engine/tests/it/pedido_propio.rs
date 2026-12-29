@@ -540,6 +540,45 @@ fn an_own_request_with_a_reviewers_worktree_closes_after_the_merge() {
     assert!(!dir.exists(), "the close retired the reviewers' worktree");
 }
 
+/// The supervisor hears once that its own PR is in main, in a message that
+/// wakes it; closing again says nothing new.
+#[test]
+fn an_own_pr_in_main_wakes_the_supervisor_once() {
+    let c = caso("po/algo");
+    c._repo.git(&["push", "-q", "origin", "po/algo"]).unwrap();
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    let integradas = || {
+        relay_notify::mailbox::Mailbox::new(&c.root, "PO")
+            .unwrap()
+            .messages()
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.text.contains("entró a main"))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        integradas().is_empty(),
+        "nothing is announced before the merge"
+    );
+    c._repo
+        .git(&["push", "-q", "origin", "po/algo:main"])
+        .unwrap();
+    c._repo.git(&["fetch", "-q", "origin"]).unwrap();
+    for _ in 0..2 {
+        relay_engine_motor::cierre::cerrar(&c.root, &id, &c.head, false).unwrap();
+        let avisos = integradas();
+        assert_eq!(avisos.len(), 1, "{avisos:?}");
+        assert!(avisos[0].text.starts_with("[aviso] PR #"), "{avisos:?}");
+        assert!(avisos[0].text.contains(&id), "{avisos:?}");
+        assert!(
+            relay_avisos::ruteo::despierta(&avisos[0].text, &avisos[0].sender),
+            "{avisos:?}"
+        );
+    }
+}
+
 /// REVISORES-PR-PROPIA (4): when the detached worktree cannot be created,
 /// the supervisor gets one notice with the motive, per head, even when
 /// the pass repeats.

@@ -512,7 +512,41 @@ pub fn cerrar(
     if let Some(texto) = deploy::aviso(cerrado.get("despliegue").unwrap_or(&Value::Null)) {
         eprintln!("{texto}");
     }
+    if relay_engine::pedido_propio::es_id_propio(id) {
+        avisar_propia_integrada(root, id, pr_para_cierre, &sha);
+    }
     Ok(cerrado)
+}
+
+/// Tells the supervisor that its own PR is in main. A dev's merge needs no
+/// message (the board says it), but the supervisor that opened the PR has
+/// nobody else to wake it, and waited on a polling command instead (#2540).
+/// `[aviso]` opens no commitment, and `decision` is the class the mailbox
+/// takes and wakes for: what comes next is the supervisor's call. Best
+/// effort: the close already happened.
+fn avisar_propia_integrada(root: &Path, id: &str, pr: Option<u64>, sha: &str) {
+    let pr = pr.map_or_else(String::new, |n| format!("PR #{n} "));
+    let texto = format!(
+        "[aviso] {pr}entró a main en {} y su pedido {id} quedó cerrado: sigue con lo que \
+         dependía de ella.",
+        &sha[..sha.len().min(12)]
+    );
+    let objeto = format!("integrada:{id}");
+    let envio = relay_avisos::envio::Envio {
+        clase: "decision",
+        remitente: "motor",
+        texto: &texto,
+        objeto: Some(&objeto),
+        head: Some(sha),
+        ..relay_avisos::envio::Envio::default()
+    };
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: root.to_path_buf(),
+        relay: relay_core::entorno::exe_actual(),
+    };
+    if let Err(e) = relay_avisos::envio::enviar(root, &envio, &entorno) {
+        eprintln!("[aviso] {id}: aviso de merge no enviado ({e})");
+    }
 }
 
 /// Post-merge retire with no receipt: same checks and final state as

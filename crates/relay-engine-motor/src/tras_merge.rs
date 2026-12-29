@@ -2,7 +2,9 @@
 //!
 //! The merge is a result, not a message (AVISOS-RESULTADO-A-EVENTO): the
 //! `Mergeada`/`Cerrado` events say it and `relay estado` reads them. Only
-//! a close that left something to do (the checkout lagged) notifies.
+//! a close that left something to do (the checkout lagged) notifies here;
+//! the supervisor's own PR is announced by `cierre::cerrar`, which every
+//! merge path reaches.
 
 use crate::cierre::cerrar;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
