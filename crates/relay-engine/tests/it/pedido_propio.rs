@@ -514,6 +514,32 @@ fn tras_retirar_el_pedido_propio_la_rama_del_supervisor_sigue() {
         .expect("la rama local del supervisor sigue");
 }
 
+/// Once its PR is in main, an own request whose reviewers got a worktree
+/// closes through the one close and leaves no worktree behind. The round
+/// used to leave the worktree unmarked and the close of PR 2548 answered
+/// «metadata no coincide» forever.
+#[test]
+fn an_own_request_with_a_reviewers_worktree_closes_after_the_merge() {
+    let c = caso("po/algo");
+    con_revisores(&c);
+    c._repo.git(&["push", "-q", "origin", "po/algo"]).unwrap();
+    let mut gh = forja_con_lista(&c.head);
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &id, &c.head.clone(), &mut gh).unwrap();
+    let dir = dir_de(&c, &id);
+    pasar_efectos(&c);
+    assert!(dir.is_dir(), "the round created the worktree: {dir:?}");
+    // What a reviewer leaves behind never holds the close.
+    std::fs::write(dir.join("basura-suelta.txt"), "basura\n").unwrap();
+    c._repo
+        .git(&["push", "-q", "origin", "po/algo:main"])
+        .unwrap();
+    c._repo.git(&["fetch", "-q", "origin"]).unwrap();
+    let hecho = relay_engine_motor::cierre::cerrar(&c.root, &id, &c.head, false).unwrap();
+    assert_eq!(hecho["status"], json!("closed"), "{hecho}");
+    assert!(!dir.exists(), "the close retired the reviewers' worktree");
+}
+
 /// REVISORES-PR-PROPIA (4): when the detached worktree cannot be created,
 /// the supervisor gets one notice with the motive, per head, even when
 /// the pass repeats.

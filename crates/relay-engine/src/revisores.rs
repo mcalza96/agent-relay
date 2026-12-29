@@ -703,6 +703,18 @@ fn asegurar_worktree_propio(
         })
 }
 
+/// Leaves in the own worktree the marker the launcher leaves in a dev's one,
+/// with the launch record's own values: the close compares the two and
+/// refuses a worktree that names nobody.
+fn marcar_worktree_propio(git: &dyn Git, dir: &Path, entry: &Value) -> Result<(), String> {
+    let marca = ["id", "project", "branch", "base", "gestion", "directory"]
+        .iter()
+        .filter_map(|k| entry.get(*k).map(|v| ((*k).to_string(), v.clone())))
+        .collect();
+    crate::lanzador::preparar::escribir_marca(git, dir, &marca)
+        .map_err(|e| format!("no se pudo marcar el worktree {}: {e}", dir.display()))
+}
+
 /// Runs the engine's `LaunchReviewers` effect (RONDA-POR-HEAD): with
 /// `[revisores]` declared, enqueues the round for `head` of `pedido`. A head
 /// that is no longer the current one, or an order that left the PR stages
@@ -758,7 +770,9 @@ pub fn lanzar_ronda(
     // before anything reads from it. Failure goes back as the error; the
     // drain pass turns it into the supervisor's notice.
     if crate::pedido_propio::es_id_propio(pedido) {
-        asegurar_worktree_propio(git, project, Path::new(texto(&entry, "directory")), head)?;
+        let dir = Path::new(texto(&entry, "directory"));
+        asegurar_worktree_propio(git, project, dir, head)?;
+        marcar_worktree_propio(git, dir, &entry)?;
     }
     let e = Encargo {
         root,
