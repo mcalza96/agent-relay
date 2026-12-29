@@ -707,6 +707,14 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
             .and_then(Value::as_str)
             .unwrap_or("opencode");
         let id = sesiones::entry_id(&entrada).unwrap_or("sin registro");
+        if sesiones::entry_id(&entrada).is_none() {
+            // A session registered before mailboxes were assigned keeps its
+            // role row but is attended by nobody here.
+            eprintln!(
+                "{pm} has no assigned session: from the session that attends it run \
+                 `relay registrar --rol <rol>`"
+            );
+        }
         if harness == "grok" {
             let estado = if grok_registro_vigente(&entrada) {
                 "vigente"
@@ -723,14 +731,6 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
             "bloqueado"
         };
         println!("{pm} {id} {estado}");
-        if sesiones::entry_id(&entrada).is_none() {
-            // A session registered before mailboxes were assigned keeps its
-            // role row but is attended by nobody here.
-            eprintln!(
-                "{pm} has no assigned session: from the session that attends it run \
-                 `relay registrar --rol <rol>`"
-            );
-        }
         for sid in puerto.candidatas(&root, &pm, None) {
             println!("candidata {sid}");
         }
