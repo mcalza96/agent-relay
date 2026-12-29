@@ -34,6 +34,27 @@ fn without_config_or_declared_action_nothing_is_required() {
     assert!(exigir(d.path(), "PM-x", "", None).is_ok());
 }
 
+/// The usual layout: a gestion that is no git repo, under a home whose
+/// `.agent-relay` holds the machine's files, not a project's.
+#[test]
+fn the_machine_folder_above_the_gestion_is_not_its_project() {
+    let casa = tempfile::tempdir().unwrap();
+    std::fs::create_dir(casa.path().join(".git")).unwrap();
+    let maquina = casa.path().join(".agent-relay");
+    std::fs::create_dir(&maquina).unwrap();
+    std::fs::write(maquina.join("config.toml"), "").unwrap();
+    std::fs::write(maquina.join("proyectos.toml"), "").unwrap();
+    let inbox = casa.path().join("app-gestion/inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    assert_eq!(exigir(&inbox, "PO", "M-1", None), Ok(()));
+    // The gestion's own declaration still rules.
+    config(
+        &casa.path().join("app-gestion"),
+        "[roles.dueno]\nbuzon = \"dueno\"\nacciones = [\"sin-rojo\"]\n",
+    );
+    assert!(exigir(&inbox, "PO", "M-1", None).is_err());
+}
+
 #[test]
 fn the_motive_must_cite_a_decision_that_names_the_action() {
     let d = tempfile::tempdir().unwrap();

@@ -72,6 +72,7 @@ mod recordatorio_po;
 mod recursos_barrer;
 mod recursos_ranuras;
 mod registrar_preview_cli;
+mod relevo_harness;
 mod rendimiento_cli;
 mod request_transition_cli;
 mod resolve_cli;

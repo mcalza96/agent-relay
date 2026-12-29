@@ -88,6 +88,9 @@ pub fn muestra(
     let inbox = gestion.join("inbox");
     let texto = match std::fs::read_to_string(inbox.join(".pm-sessions.json")) {
         Ok(t) => t,
+        // No registry yet is a known fact (nobody attends a mailbox), not a
+        // failed read: the PO shows as `sin sesión`.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && inbox.is_dir() => "{}".to_string(),
         Err(_) => return ciega(),
     };
     let registro: Value = match serde_json::from_str(&texto) {
@@ -185,6 +188,21 @@ mod pruebas {
             &observar_fijo(HashMap::new()),
         );
         assert_eq!(v, json!({"ciego": true}));
+    }
+
+    /// An inbox where nobody was assigned yet is not a failed read.
+    #[test]
+    fn inbox_sin_registro_muestra_al_po_sin_sesion() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("inbox")).expect("mkdir");
+        let v = muestra(
+            dir.path(),
+            100.0,
+            &HashMap::new(),
+            &observar_fijo(HashMap::new()),
+        );
+        assert_eq!(v["ciego"], json!(false));
+        assert_eq!(v["po"]["estado"], json!("sin sesión"));
     }
 
     #[test]

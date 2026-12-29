@@ -410,7 +410,7 @@ fn verdict_line(verdict: Verdict) -> String {
 
 /// `skill_al_dia` outcome for the command: fetch plus gate, one line out.
 pub fn run(args: &[String]) -> i32 {
-    const USO: &str = "usage: relay skill_al_dia [buzon] [--forzar] [--fondo]";
+    const USO: &str = "usage: relay skill_al_dia [<inbox>] [--forzar] [--fondo]";
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "Bring the installed skill to origin/main, then print one line.\n\
