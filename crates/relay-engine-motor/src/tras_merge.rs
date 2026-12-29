@@ -2,7 +2,9 @@
 //!
 //! The merge is a result, not a message (AVISOS-RESULTADO-A-EVENTO): the
 //! `Mergeada`/`Cerrado` events say it and `relay estado` reads them. Only
-//! a close that left something to do (the checkout lagged) notifies.
+//! a close that left something to do (the checkout lagged) notifies here;
+//! the supervisor's own PR is announced by `cierre::cerrar`, which every
+//! merge path reaches.
 
 use crate::cierre::cerrar;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
@@ -112,7 +114,13 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
     }
     .cuando();
     let corto = &m.sha[..m.sha.len().min(12)];
-    let Some(aviso) = result.get("sin-sincronizar").and_then(Value::as_str) else {
+    // An own PR's close already told the supervisor, lagging checkout
+    // included: one message per merge.
+    let Some(aviso) = result
+        .get("sin-sincronizar")
+        .and_then(Value::as_str)
+        .filter(|_| !relay_engine::pedido_propio::es_id_propio(m.id))
+    else {
         retirar_rojos_mergeados(root, m.pr, &format!("merge {corto}"), &cuando);
         return;
     };
