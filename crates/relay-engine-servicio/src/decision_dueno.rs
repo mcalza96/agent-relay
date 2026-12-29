@@ -10,17 +10,13 @@ use relay_config::roles::{self, RolEntrada};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The config that governs `desde` and whether a file declares it.
+/// The config that governs `desde`, or `None` when no file declares one. A
+/// folder without a project file does not count: a gestion outside any repo
+/// would otherwise take the machine's `~/.agent-relay` for its project.
 fn config_con_ruta(desde: &Path) -> Result<Option<ProyectoConfig>, String> {
-    let mut d = desde.to_path_buf();
-    loop {
-        if d.join(".agent-relay").is_dir() {
-            return proyecto::leer(&d).map(Some).map_err(|e| e.to_string());
-        }
-        if d.join(".git").exists() || !d.pop() {
-            return Ok(None);
-        }
-    }
+    crate::wakeup_config::nivel_config(desde)
+        .map(|nivel| proyecto::leer(&nivel).map_err(|e| e.to_string()))
+        .transpose()
 }
 
 fn roles_de(cfg: Option<&ProyectoConfig>) -> HashMap<String, RolEntrada> {

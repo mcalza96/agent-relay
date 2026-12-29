@@ -14,7 +14,7 @@ const MARCADORES: [&str; 2] = [".agent-relay/proyecto.toml", ".agent-relay/local
 ///
 /// Si `desde` es archivo se parte de su padre. Se revisa cada nivel antes de
 /// parar en la raíz git (o en la raíz del sistema).
-fn nivel_config(desde: &Path) -> Option<PathBuf> {
+pub(crate) fn nivel_config(desde: &Path) -> Option<PathBuf> {
     let mut nivel = if desde.is_file() {
         desde.parent()?.to_path_buf()
     } else {

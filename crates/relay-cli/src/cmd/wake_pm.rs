@@ -30,6 +30,9 @@ use serde_json::{json, Value};
 use crate::inbox_relevada::{comandos, firmas};
 use crate::texto_usuario::texto_usuario;
 
+/// Harness whose store proves a session for `--adoptar`.
+const ADOPTABLE: &str = "opencode";
+
 const USO: &str =
     "uso: relay wake --pm <inbox> [<buzon> [--adoptar ID | --repo R] [--reemplazar ID]]";
 
@@ -325,13 +328,9 @@ fn ocupada_grok(inbox: &Path, sid: &str) -> bool {
 fn configurar_grok(
     root: &Path,
     pm: &str,
-    adopt: Option<&str>,
     replace: Option<&str>,
     repo: Option<&Path>,
 ) -> Result<String, String> {
-    if adopt.is_some() {
-        return Err("grok no adopta sesiones de opencode; usa --repo para crear".to_string());
-    }
     let candado = File::options()
         .create(true)
         .append(true)
@@ -493,9 +492,15 @@ fn configurar(
         sesiones::save(root, &vinculado).map_err(error)?;
         registros = vinculado;
     }
-    let propio = propio(root, repo, pm, entrada.as_ref())?;
+    // An adopted session is proven against this store, so its harness is the
+    // store's own: never the one of the card it takes over (a card from
+    // another harness would refuse every later signature).
+    let propio = match adopt {
+        Some(_) => ADOPTABLE.to_string(),
+        None => propio(root, repo, pm, entrada.as_ref())?,
+    };
     if propio == "grok" {
-        return configurar_grok(root, pm, adopt, replace, repo);
+        return configurar_grok(root, pm, replace, repo);
     }
     let mut puerto = Puerto::abrir()?;
     let previous = entrada
@@ -567,7 +572,17 @@ fn configurar(
         Ok(())
     };
     let titulo = relay_core::identidad::titulo_con_token(pm, &token);
+    let misma_ficha = entrada
+        .as_ref()
+        .and_then(|e| e.get("harness"))
+        .and_then(Value::as_str)
+        .is_none_or(|h| h == propio);
     match decision::plan(pm, &ev, &fresco()) {
+        // Adopting the bound session again repairs a card left with the
+        // harness of the session it replaced.
+        decision::Plan::Keep { sid } if adopt.is_some() && !misma_ficha => {
+            enlazar(&sid, true).map(|()| sid)
+        }
         decision::Plan::Keep { sid } => Ok(sid),
         decision::Plan::Refuse(motivo) => Err(motivo),
         decision::Plan::Adopt { sid } => enlazar(&sid, true).map(|()| sid),
@@ -708,6 +723,14 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
             "bloqueado"
         };
         println!("{pm} {id} {estado}");
+        if sesiones::entry_id(&entrada).is_none() {
+            // A session registered before mailboxes were assigned keeps its
+            // role row but is attended by nobody here.
+            eprintln!(
+                "{pm} has no assigned session: from the session that attends it run \
+                 `relay registrar --rol <rol>`"
+            );
+        }
         for sid in puerto.candidatas(&root, &pm, None) {
             println!("candidata {sid}");
         }

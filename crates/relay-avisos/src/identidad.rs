@@ -540,7 +540,9 @@ pub fn asignar_buzon(
                         cambio = true;
                     }
                 }
-                if !entrada.resto.contains_key("harness") {
+                // The caller's harness wins: the same agent may come back
+                // under another one, and a stale value refuses its signature.
+                if entrada.resto.get("harness").and_then(Value::as_str) != Some(harness) {
                     entrada
                         .resto
                         .insert("harness".to_string(), Value::String(harness.to_string()));
@@ -927,6 +929,26 @@ mod pruebas {
             serde_json::json!(["ses_1", "ses_2"])
         );
         assert_eq!(valor["PO"]["proceso"]["pid"], 4242);
+    }
+
+    /// A session that took over a card from another harness repairs it by
+    /// registering again: the signer matches harness and id together.
+    #[test]
+    fn asignar_buzon_actualiza_el_harness_de_la_ficha() {
+        for (sesion, token) in [("ses_1", None), ("ses_2", Some("tok-1"))] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(
+                dir.path().join(REGISTRO_SESIONES),
+                r#"{"PO": {"id": "ses_1", "harness": "claude", "token": "tok-1"}}"#,
+            )
+            .expect("write");
+            asignar_buzon(dir.path(), "PO", sesion, token, "opencode", None).expect("asigna");
+            let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+            let valor: Value = serde_json::from_str(&texto).expect("json");
+            assert_eq!(valor["PO"]["id"], sesion);
+            assert_eq!(valor["PO"]["harness"], "opencode");
+            assert_eq!(valor["PO"]["token"], "tok-1");
+        }
     }
 
     /// DESPIERTA-SESION-REGISTRADA 3: another session holding the mailbox
