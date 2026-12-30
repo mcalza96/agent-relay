@@ -29,7 +29,15 @@ The supervisor sent the request back once more, for the agent block not standing
 
 A package install (the skill folder with `SKILL.md` + `bin/relay`) updates whole — program, skill and plugins together — with one command, no `gh` and no token:
 
-After the swap, every registered project's entries are refreshed and the motor service is reloaded. If a merge is in course, the update stops before changing anything, and rollback refuses when a newer `eventos.db` schema is present. A development clone is never updated this way — keep a clone current with `git pull` instead. Coming from a lone `relay` binary with no package folder to swap, run the one-line installer from step 2 once to land the package install, and use `relay update` from then on.
+After the swap, every registered project's entries are refreshed and the motor service is reloaded. If a merge is in course, the update stops before changing anything, and rollback refuses when a newer `eventos.db` schema is present. Coming from a lone `relay` binary with no package folder to swap, run the one-line installer from step 2 once to land the package install, and use `relay update` from then on.
+
+A git clone of agent-relay used as the installed skill updates with the same command, run through its own `bin/relay`. It takes the latest `main`, not the latest release:
+
+1. It fetches and fast-forwards the clone, compiles, signs on macOS and swaps `bin/relay`. `git pull` alone moves the sources and leaves the old program running; run `relay update` after it and only the build is redone.
+2. It updates the installed copies of the Claude plugin, refreshes every registered project and restarts the motor. If a merge started during the build, the motor is left alone and the summary says so.
+3. It prints a summary: version and commit, projects, plugin, motor, and what is left by hand. A step that failed appears as `PENDING` with its command, and the exit code is 1.
+
+It stops before changing anything when the clone has uncommitted changes, commits of its own or another branch, and prints the commands that keep that work. If the build fails, the clone goes back and the previous program stays. `relay update --check` compares the commit of the program with `main` and changes nothing; `--rollback` is only for package installs. A clone at 0.5.3 or older does not know this yet: run `relay skill_al_dia <inbox> --forzar` once and use `relay update` from then on. On Windows a clone is not updated in place: use the package install.
 
 ## If something fails
 

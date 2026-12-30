@@ -36,7 +36,7 @@ pub(crate) fn try_lock(skill: &str) -> Option<std::fs::File> {
 }
 
 /// Blocking clone lock, bounded.
-fn take_lock(skill: &str) -> Option<std::fs::File> {
+pub(crate) fn take_lock(skill: &str) -> Option<std::fs::File> {
     take_lock_in(skill, std::time::Duration::from_secs(LOCK_WAIT_SECS))
 }
 

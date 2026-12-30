@@ -15,18 +15,23 @@ use crate::args::tomar as valor;
 use crate::dist::{falla, releases_de};
 
 /// Implicit update target: the installed skill holding the running
-/// binary. A binary built inside a dev checkout is never a target
-/// (UPDATE-COMPLETO point 5: `skill_al_dia` keeps clones current).
+/// binary, a package folder or a git clone run through its `bin/relay`.
+/// A loose build inside a checkout (`target/…`) names no target.
 fn skill_implicita() -> Result<PathBuf, String> {
     let exe = exe_real().ok_or_else(|| {
         "cannot locate the running binary; pass --destino DIR with the installed skill".to_string()
     })?;
     for anc in exe.ancestors() {
         if crate::raiz::es_checkout_dev(anc) {
+            let instalado = relay_core::fs::ruta_programa_instalado(anc);
+            if relay_core::fs::canonical(&instalado).is_ok_and(|real| real == exe) {
+                return Ok(anc.to_path_buf());
+            }
             return Err(format!(
-                "running from a development clone ({}); `relay update` does not \
-                 touch it: skill_al_dia / git pull keeps it current",
-                anc.display()
+                "running a loose build inside the clone {}, not its bin/relay; nothing \
+                 changed. To update that clone, build included: relay update --destino {}",
+                anc.display(),
+                relay_core::citar(&anc.to_string_lossy())
             ));
         }
         if anc.join("SKILL.md").is_file() && relay_core::fs::ruta_programa_instalado(anc).is_file()
@@ -117,7 +122,7 @@ fn corre_instalado(skill: &Path, args: &[&str]) -> i32 {
 /// Refreshes every registered project's entries through the installed
 /// binary's one `relay install` path; a failing project is named and
 /// skipped, the rest still run (UPDATE-COMPLETO point 2).
-fn refresca_entradas(skill: &Path, reg: &relay_config::Registro) -> Vec<String> {
+pub(crate) fn refresca_entradas(skill: &Path, reg: &relay_config::Registro) -> Vec<String> {
     let mut fallos: Vec<String> = Vec::new();
     let mut vistos: Vec<String> = Vec::new();
     for entrada in reg.lista() {
@@ -134,8 +139,8 @@ fn refresca_entradas(skill: &Path, reg: &relay_config::Registro) -> Vec<String> 
 
 /// Reloads the motor service through the one install function
 /// (MOTOR-INSTALAR-RECARGA) when this machine has it installed; a
-/// machine without the service has nothing to restart.
-fn reinicia_motor(skill: &Path) -> Result<(), String> {
+/// machine without the service has nothing to restart (`Ok(false)`).
+pub(crate) fn reinicia_motor(skill: &Path) -> Result<bool, String> {
     use relay_engine_base::instalacion;
     let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
     let binario = relay_core::fs::ruta_programa_instalado(skill);
@@ -167,14 +172,14 @@ fn reinicia_motor(skill: &Path) -> Result<(), String> {
     };
     if !instalado {
         println!("motor: service not installed on this machine; skipping restart");
-        return Ok(());
+        return Ok(false);
     }
     // The installed binary reloads its own service as a child; this
     // process is the old program after the swap (see corre_instalado).
     if corre_instalado(skill, &["motor", "instalar"]) != 0 {
         return Err("motor service reload failed".to_string());
     }
-    Ok(())
+    Ok(true)
 }
 
 /// `relay dist update [--destino RUTA] [--releases R] [--rollback] [--check]`.
@@ -185,7 +190,8 @@ fn reinicia_motor(skill: &Path) -> Result<(), String> {
 /// motor reloaded through the install function. A merge in course
 /// (the merge queue lock, owner `skill_al_dia::origen::merge_locked`)
 /// stops everything before any change. `--check` only compares
-/// versions. The API root pin (`AGENT_RELAY_RELEASES_API`) exists so
+/// versions. A git clone of the skill is updated from its sources instead
+/// ([`crate::clone_update`]). The API root pin (`AGENT_RELAY_RELEASES_API`) exists so
 /// tests can serve a fake release locally, like `RELAY_REPO`.
 pub(crate) fn update_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist update";
@@ -205,6 +211,9 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
         Ok(reg) => reg,
         Err(detalle) => return falla(PROG, &detalle),
     };
+    if crate::clone_update::is_clone(&skill) {
+        return crate::clone_update::run(args, &skill, &reg);
+    }
     if tiene(args, "--rollback") {
         if crate::skill_al_dia::origen::merge_locked() {
             return falla(
@@ -227,7 +236,7 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
                     eprintln!("update: entry refresh failed for: {}", fallos.join(", "));
                 }
                 let motor_ok = match reinicia_motor(&skill) {
-                    Ok(()) => true,
+                    Ok(_) => true,
                     Err(detalle) => {
                         eprintln!("update: {detalle}");
                         false
@@ -318,7 +327,7 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
                 eprintln!("update: entry refresh failed for: {}", fallos.join(", "));
             }
             let motor_ok = match reinicia_motor(&skill) {
-                Ok(()) => true,
+                Ok(_) => true,
                 Err(detalle) => {
                     eprintln!("update: {detalle}");
                     false

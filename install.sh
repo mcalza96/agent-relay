@@ -129,7 +129,7 @@ main() {
     # --- refuse to touch an existing installation ---------------------
     skill_dir="$HOME/.agents/skills/agent-relay"
     if [ -e "$skill_dir/.git" ]; then
-        die "$skill_dir is a git checkout; leaving it untouched (update it with git pull)"
+        die "$skill_dir is a git checkout; leaving it untouched (update it with: $skill_dir/bin/relay update)"
     fi
     if [ -e "$skill_dir/bin/relay" ]; then
         # A first run can stop between moving the skill in and linking
