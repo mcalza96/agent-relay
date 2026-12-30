@@ -307,7 +307,8 @@ fn each_shared_definition_lives_only_in_its_owner() {
         }
         let text = std::fs::read_to_string(file).expect("read rs file");
         for (i, line) in text.lines().enumerate() {
-            if line.trim_start().starts_with("//") {
+            // Every name is looked up as `fn <name>`: without `fn ` none hits.
+            if !line.contains("fn ") || line.trim_start().starts_with("//") {
                 continue;
             }
             for (name, owners) in TABLE {

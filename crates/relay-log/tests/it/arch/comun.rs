@@ -128,9 +128,10 @@ pub fn production_lines(text: &str) -> Vec<String> {
     out
 }
 
-/// Files under `src` whose production code names `pattern`.
-pub fn hits(root: &Path, pattern: &str) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
+/// For each of `patterns`, the files under `src` whose production code names
+/// it. One walk serves them all: every file is read and stripped once.
+pub fn hits(root: &Path, patterns: &[&str]) -> Vec<BTreeSet<String>> {
+    let mut found = vec![BTreeSet::new(); patterns.len()];
     let mut stack = vec![root.join("crates")];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -142,16 +143,19 @@ pub fn hits(root: &Path, pattern: &str) -> BTreeSet<String> {
                 stack.push(path);
             } else if path.extension().is_some_and(|x| x == "rs")
                 && path.components().any(|c| c.as_os_str() == "src")
-                && production_lines(&std::fs::read_to_string(&path).unwrap_or_default())
-                    .iter()
-                    .any(|l| l.contains(pattern))
             {
-                found.insert(
-                    path.strip_prefix(root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                );
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let lines = production_lines(&text);
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                for (files, pattern) in found.iter_mut().zip(patterns) {
+                    if lines.iter().any(|l| l.contains(pattern)) {
+                        files.insert(name.clone());
+                    }
+                }
             }
         }
     }
@@ -225,8 +229,8 @@ pub fn ratchet(
 /// Each retired literal may be named in production code only by its listed files.
 pub fn literals(patterns: &[(&str, &[&str])]) {
     let root = workspace_root();
-    for (pattern, allowed) in patterns {
-        let found = hits(&root, pattern);
+    let names: Vec<&str> = patterns.iter().map(|(pattern, _)| *pattern).collect();
+    for ((pattern, allowed), found) in patterns.iter().zip(hits(&root, &names)) {
         let want: BTreeSet<String> = allowed.iter().map(|s| (*s).to_string()).collect();
         if found == want {
             continue;
