@@ -861,12 +861,7 @@ fn prioridad(tipo: &str) -> (u8, String) {
 }
 
 fn procesos(adapters: &[firmante::Adapter]) -> Option<Vec<FilaProceso>> {
-    // Dos fotos separadas: el %CPU de sysinfo es el delta entre refrescos; la
-    // primera llamada de `listar` ya trae una lectura real y la segunda, 300 ms
-    // después, da la ventana más estable que resume el informe.
-    let _primera = relay_core::proceso::listar()?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let lista = relay_core::proceso::listar()?;
+    let lista = relay_core::proceso::listar_con_cpu()?;
     let mut por_tipo: BTreeMap<String, (usize, u64, f64)> = BTreeMap::new();
     for p in &lista {
         let Some(tipo) = clasificar(&p.cmdline, &p.exe, adapters) else {
@@ -875,7 +870,7 @@ fn procesos(adapters: &[firmante::Adapter]) -> Option<Vec<FilaProceso>> {
         let e = por_tipo.entry(tipo).or_default();
         e.0 += 1;
         e.1 += p.rss_bytes;
-        e.2 += f64::from(p.cpu_percent);
+        e.2 += f64::from(p.cpu_percent.unwrap_or(0.0));
     }
     let mut filas: Vec<FilaProceso> = por_tipo
         .into_iter()

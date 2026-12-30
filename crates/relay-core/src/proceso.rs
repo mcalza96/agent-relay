@@ -1130,11 +1130,10 @@ pub struct ProcesoInfo {
     /// Environment entries (`KEY=value`); empty when the platform or the
     /// owning user does not expose them.
     pub environ: Vec<String>,
-    /// CPU usage percent since the previous snapshot of this process.
-    /// The first [`listar`] in a process refreshes twice around
-    /// `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`, so the first row already
-    /// carries a real number; 0 when the platform cannot tell.
-    pub cpu_percent: f32,
+    /// CPU usage percent since the previous [`listar_con_cpu`] of this
+    /// process; 0 when the platform cannot tell. `None` in a [`listar`]
+    /// row, which does not measure it.
+    pub cpu_percent: Option<f32>,
     /// Resident memory, in bytes.
     pub rss_bytes: u64,
     /// Start time, epoch seconds; 0 when unreadable.
@@ -1157,13 +1156,17 @@ impl ProcesoInfo {
     }
 }
 
-/// Process-wide `sysinfo` handle behind [`listar`]: kept between calls so
-/// CPU percentages are computed against the previous snapshot (the panel
-/// reads it on a slow cadence and gets real numbers).
+/// Process-wide `sysinfo` handle behind [`listar_con_cpu`]: kept between
+/// calls so CPU percentages are computed against the previous snapshot (the
+/// panel reads it on a slow cadence and gets real numbers). [`listar`] never
+/// touches it: on Linux a refresh without CPU still moves the times of each
+/// process, and the next percentage would come out too low.
 static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
 
 /// Every process on the machine, one `sysinfo` snapshot (`listar`): pid,
-/// ppid, name, exe, argv, cwd, environ, CPU, RSS and start time per row.
+/// ppid, name, exe, argv, cwd, environ, RSS and start time per row.
+/// CPU is not measured: it needs a wait that most callers have no use for
+/// ([`listar_con_cpu`]).
 /// `None` when the table itself cannot be read (empty snapshot or this
 /// process missing from it): callers map that to their own fail-closed or
 /// proceed-without behaviour, the primitive only says whether the data
@@ -1171,13 +1174,25 @@ static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::ne
 /// cwd/environ on macOS) read empty on their row, never as missing rows.
 #[must_use]
 pub fn listar() -> Option<Vec<ProcesoInfo>> {
+    fotografiar(&mut None, false)
+}
+
+/// [`listar`] with the CPU percent of every row. The first call in a process
+/// waits `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL` to have something to compare
+/// against; later calls measure since the previous one.
+#[must_use]
+pub fn listar_con_cpu() -> Option<Vec<ProcesoInfo>> {
+    fotografiar(&mut *SISTEMA.lock().ok()?, true)
+}
+
+/// One snapshot through `manejador`, created when empty. A new handle has no
+/// CPU baseline: with `con_cpu` it takes one first, which waits.
+fn fotografiar(manejador: &mut Option<sysinfo::System>, con_cpu: bool) -> Option<Vec<ProcesoInfo>> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     // Without tasks: on Linux the default also opens every thread of every
     // process, thousands of files per snapshot whose rows nobody reads.
-    let numeros = ProcessRefreshKind::nothing()
-        .without_tasks()
-        .with_cpu()
-        .with_memory();
+    let numeros = ProcessRefreshKind::nothing().without_tasks().with_memory();
+    let numeros = if con_cpu { numeros.with_cpu() } else { numeros };
     let todo = numeros
         .with_cwd(UpdateKind::Always)
         .with_environ(UpdateKind::Always)
@@ -1187,13 +1202,12 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
         sistema.refresh_processes_specifics(ProcessesToUpdate::All, true, clase);
     };
     let texto = |t: &std::ffi::OsStr| t.to_string_lossy().into_owned();
-    let mut guardia = SISTEMA.lock().ok()?;
-    let recien_creado = guardia.is_none();
+    let recien_creado = manejador.is_none();
     if recien_creado {
-        *guardia = Some(System::new().ok()?);
+        *manejador = Some(System::new().ok()?);
     }
-    let sistema = guardia.as_mut()?;
-    if recien_creado {
+    let sistema = manejador.as_mut()?;
+    if recien_creado && con_cpu {
         // cpu_usage is the delta between two snapshots, and the first one
         // only seeds each process baseline: the next refresh still reads 0.
         // Refresh twice, wait the minimum interval and refresh again, so the
@@ -1223,7 +1237,7 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
                 cmdline: p.cmd().iter().map(|a| texto(a)).collect(),
                 cwd: p.cwd().map_or_else(std::path::PathBuf::new, cwd_resuelto),
                 environ: p.environ().iter().map(|a| texto(a)).collect(),
-                cpu_percent: p.cpu_usage(),
+                cpu_percent: con_cpu.then(|| p.cpu_usage()),
                 rss_bytes: p.memory(),
                 start_time: p.start_time(),
                 zombie: p.status() == sysinfo::ProcessStatus::Zombie,
@@ -1837,18 +1851,17 @@ mod tests {
     fn listar_reads_the_texts_of_processes_but_not_of_their_threads() {
         let (soltar, espera) = std::sync::mpsc::channel::<()>();
         let hilo = std::thread::spawn(move || espera.recv().is_ok());
-        let tabla = super::listar().expect("snapshot readable");
+        let mut sistema = None;
+        let tabla = super::fotografiar(&mut sistema, false).expect("snapshot readable");
         let propio = std::process::id();
         let fila = tabla.iter().find(|p| p.pid == propio).expect("own row");
         assert!(!fila.environ.is_empty(), "own environment is read");
         assert!(!fila.cmdline.is_empty(), "own argv is read");
-        let guardia = super::SISTEMA.lock().expect("snapshot");
-        let con_hilos = guardia
+        let con_hilos = sistema
             .iter()
             .flat_map(|s| s.processes().values())
             .filter(|p| p.tasks().is_some_and(|t| !t.is_empty()))
             .count();
-        drop(guardia);
         soltar.send(()).expect("thread waits");
         assert!(hilo.join().expect("thread ends"));
         assert_eq!(con_hilos, 0, "the snapshot walked the threads");
@@ -1877,7 +1890,7 @@ mod tests {
             cmdline: Vec::new(),
             cwd: std::path::PathBuf::new(),
             environ: Vec::new(),
-            cpu_percent: 0.0,
+            cpu_percent: None,
             rss_bytes: 0,
             start_time: 0,
             zombie: false,
