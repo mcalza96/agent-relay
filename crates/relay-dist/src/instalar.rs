@@ -255,6 +255,7 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
             v.contains("Generado por relay install")
                 || v.contains(MARCA_VIEJA)
                 || v.contains("Generado por relay init")
+                || super::entradas::is_old_pointer_plugin(&relative, v)
         });
         if p.check || (viejo.is_some() && !vigente && !p.replace) {
             hecho.errores.push(relative);
