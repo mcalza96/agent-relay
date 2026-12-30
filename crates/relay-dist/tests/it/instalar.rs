@@ -42,7 +42,11 @@ fn plugins_son_solo_lo_de_opencode() {
     assert!(plugins.contains_key(".opencode/plugin/guard.js"));
     assert!(plugins.contains_key(".opencode/plugin/inbox.js"));
     assert_eq!(plugins["AGENTS.md"], entradas::PUNTERO);
-    assert!(plugins[".opencode/plugin/agent-relay.js"].contains("export default"));
+    assert_eq!(
+        plugins[".opencode/plugin/agent-relay.js"],
+        "export default {\n  id: \"agent-relay\",\n  setup: async () => {},\n}; \
+         // Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n"
+    );
 }
 
 #[test]
@@ -324,5 +328,43 @@ fn replicas_en_la_gestion_son_error() {
         hecho.errores.iter().any(|e| e.ends_with("f.js")),
         "{:?}",
         hecho.errores
+    );
+}
+
+/// What installs up to 0.5.2 wrote in `.opencode/plugin/agent-relay.js`.
+const OLD_POINTER_PLUGIN: &str =
+    "export default {}; // Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n";
+
+/// #2556: OpenCode rejects the old pointer plugin, so a plain reinstall
+/// replaces it, and `check` names it until then.
+#[test]
+fn install_replaces_the_old_pointer_plugin() {
+    let tmp = proyecto();
+    let adapters = adapters_vacios();
+    let mut p = parametros(tmp.path(), tmp.path(), adapters.path());
+    instalar::instalar(&p).expect("first install");
+    let plugin = tmp.path().join(entradas::POINTER_PLUGIN);
+    std::fs::write(&plugin, OLD_POINTER_PLUGIN).expect("fixture");
+
+    p.check = true;
+    let checked = instalar::instalar(&p).expect("check");
+    assert_eq!(checked.errores, [entradas::POINTER_PLUGIN]);
+
+    p.check = false;
+    let done = instalar::instalar(&p).expect("reinstall");
+    assert!(done.errores.is_empty(), "{:?}", done.errores);
+    assert_eq!(done.escritos, [entradas::POINTER_PLUGIN]);
+    assert_eq!(
+        std::fs::read_to_string(&plugin).expect("read"),
+        entradas::pointer_plugin()
+    );
+
+    // A file somebody edited is still theirs.
+    std::fs::write(&plugin, "export default mine;\n").expect("fixture");
+    let kept = instalar::instalar(&p).expect("reinstall over an edit");
+    assert_eq!(kept.errores, [entradas::POINTER_PLUGIN]);
+    assert_eq!(
+        std::fs::read_to_string(&plugin).expect("read"),
+        "export default mine;\n"
     );
 }

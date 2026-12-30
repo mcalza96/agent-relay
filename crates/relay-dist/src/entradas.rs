@@ -35,16 +35,34 @@ const skill = process.env.AGENT_RELAY_SKILL || join(homedir(), ".agents/skills/a
 export const load = (file) => import(pathToFileURL(join(skill, file)).href);
 "#;
 
-/// Single-line entries: the pointer plus the OpenCode plugin (parity with
-/// `core.installation._ENTRADAS_UNA_LINEA`).
+/// Project path of the OpenCode plugin that only carries the pointer.
+pub const POINTER_PLUGIN: &str = ".opencode/plugin/agent-relay.js";
+
+/// The pointer plugin: a definition that does nothing. OpenCode rejects a
+/// default export without an `id` and a `setup` or `effect` function (#2556).
+#[must_use]
+pub fn pointer_plugin() -> String {
+    format!(
+        "export default {{\n  id: \"agent-relay\",\n  setup: async () => {{}},\n}}; // {PUNTERO}"
+    )
+}
+
+/// Whether `text` is the pointer plugin as installs up to 0.5.2 wrote it.
+/// OpenCode rejects it, but nothing else depends on it: the launcher keeps
+/// accepting it, so updating relay never stops a project's launches, and the
+/// next `relay install` replaces it.
+#[must_use]
+pub fn is_old_pointer_plugin(rel: &str, text: &str) -> bool {
+    rel == POINTER_PLUGIN && text.trim() == format!("export default {{}}; // {PUNTERO}").trim()
+}
+
+/// Entries that only carry the pointer: the project files plus the OpenCode
+/// plugin.
 pub fn una_linea() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("AGENTS.md".to_string(), PUNTERO.to_string()),
         ("CLAUDE.md".to_string(), PUNTERO.to_string()),
-        (
-            ".opencode/plugin/agent-relay.js".to_string(),
-            format!("export default {{}}; // {PUNTERO}"),
-        ),
+        (POINTER_PLUGIN.to_string(), pointer_plugin()),
     ])
 }
 

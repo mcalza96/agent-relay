@@ -4,7 +4,8 @@
 //! stale. The gestion folder comes from the caller.
 
 use crate::entradas::{
-    entrada_vigente, entrada_vigente_loader_viejo, ruta_loader_vieja, LOADER_VIEJO,
+    entrada_vigente, entrada_vigente_loader_viejo, is_old_pointer_plugin, ruta_loader_vieja,
+    LOADER_VIEJO,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -58,6 +59,9 @@ where
     let Some(texto) = leer(&ruta) else {
         return false;
     };
+    if is_old_pointer_plugin(rel, &texto) {
+        return true;
+    }
     let es_proyecto = DEL_PROYECTO.contains(&rel);
     if !viejo {
         return entrada_vigente(Some(&texto), contenido, es_proyecto, PUNTERO);

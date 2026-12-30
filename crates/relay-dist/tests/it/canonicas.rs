@@ -209,3 +209,47 @@ fn a_loader_written_before_the_rename_still_lets_the_project_launch() {
     assert_eq!(faltan(repo.app()), [loader]);
     rechaza(&repo);
 }
+
+/// #2556: a new pointer plugin template must not stop the launches of the
+/// projects that still have the old one committed.
+#[test]
+fn a_project_with_the_old_pointer_plugin_still_launches() {
+    let d = adapters();
+    let gestion = tempfile::tempdir().expect("tempdir");
+    let skill = tempfile::tempdir().expect("tempdir");
+    std::fs::write(skill.path().join("SKILL.md"), "skill\n").expect("skill");
+    let plugin = relay_dist::entradas::POINTER_PLUGIN;
+    let mut builder = relay_core::testkit::repo::Builder::new().file("SKILL.md", "skill\n");
+    for (rel, content) in canonicas::entradas(d.path()) {
+        let text = if rel == plugin {
+            format!("export default {{}}; // {}", canonicas::PUNTERO)
+        } else {
+            content
+        };
+        builder = builder.file(rel, text);
+    }
+    let mut repo = builder.build().expect("repo");
+    let stale = |root: &std::path::Path| {
+        canonicas::errores(
+            root,
+            &canonicas::Instalacion {
+                adapters: d.path(),
+                gestion: gestion.path(),
+            },
+        )
+    };
+    assert!(stale(repo.app()).is_empty(), "{:?}", stale(repo.app()));
+    assert_eq!(
+        canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+        Ok(())
+    );
+    assert_eq!(
+        canonicas::validar_auto_hospedada(repo.app(), "HEAD", "HEAD", d.path(), skill.path()),
+        Ok(())
+    );
+
+    repo.write(plugin, "export default {};\n").expect("write");
+    repo.commit("edit").expect("commit");
+    assert_eq!(stale(repo.app()), [plugin]);
+    assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
+}
