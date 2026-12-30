@@ -394,7 +394,7 @@ fn fila(
         cmdline: cmdline.iter().map(|s| s.to_string()).collect(),
         cwd: std::path::PathBuf::from(cwd),
         environ: Vec::new(),
-        cpu_percent: 0.0,
+        cpu_percent: None,
         rss_bytes: 0,
         start_time: 0,
         zombie,

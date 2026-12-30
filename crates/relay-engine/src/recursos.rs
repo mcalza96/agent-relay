@@ -2153,7 +2153,7 @@ mod signal_probes {
             cmdline: argv.iter().map(|a| (*a).to_string()).collect(),
             cwd: std::path::PathBuf::new(),
             environ: Vec::new(),
-            cpu_percent: 0.0,
+            cpu_percent: None,
             rss_bytes: 0,
             start_time: 0,
             zombie: false,

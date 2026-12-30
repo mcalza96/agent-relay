@@ -106,13 +106,13 @@ pub fn memory() -> Map<String, Value> {
 /// The `rows` processes using the most CPU (`pid`, `cpu`, `rss_mb`,
 /// `nombre`); `Null` when the process table is unavailable.
 pub fn top(rows: usize) -> Value {
-    let Some(tabla) = crate::proceso::listar() else {
+    let Some(tabla) = crate::proceso::listar_con_cpu() else {
         return Value::Null;
     };
     let mut all: Vec<(f64, Value)> = tabla
         .iter()
         .map(|p| {
-            let cpu = f64::from(p.cpu_percent);
+            let cpu = f64::from(p.cpu_percent.unwrap_or(0.0));
             let name = if p.name.is_empty() {
                 p.exe
                     .file_name()
