@@ -84,6 +84,11 @@ debug = false
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
+# Tests hash whole binaries (packages, installs); unoptimized, SHA-256 is
+# most of their time.
+[profile.dev.package.sha2]
+opt-level = 3
+
 # SKILL-AL-DIA-LIVIANO: the installed skill's own build (`skill_al_dia`).
 # Incremental, lightly optimized: a CLI that waits on git/gh does not need
 # opt-level 3, and the per-merge rebuild drops from ~15 s to a few.
