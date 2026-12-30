@@ -66,7 +66,7 @@ function Install-AgentRelay {
 
     # --- refuse to touch a git checkout --------------------------------
     if (Test-Path -LiteralPath (Join-Path $skillDir '.git')) {
-        Write-Host "install.ps1: $skillDir is a git checkout; leaving it untouched (update it with git pull)"
+        Write-Host "install.ps1: $skillDir is a git checkout; leaving it untouched (move it aside to use the package install)"
         return
     }
     $hasPrevious = Test-Path -LiteralPath (Join-Path $skillDir 'bin\relay.exe')

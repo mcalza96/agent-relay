@@ -15,6 +15,7 @@ mod cerrar_cli;
 mod cerrar_mergeada_rebasada;
 mod cerrar_sin_merge_cli;
 mod cerrar_tras_merge_cli;
+mod clone_update;
 mod compromiso_cli;
 mod descartar_arbol_cli;
 mod descartar_cli;

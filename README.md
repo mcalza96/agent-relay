@@ -127,7 +127,11 @@ relay update --check     # only compare the installed version with the latest re
 relay update --rollback  # restore the previous package (kept beside the install), offline
 ```
 
-After the swap, the project entries are refreshed and the motor is reloaded. You can find the full detail in [`references/readme-detail.md`](references/readme-detail.md#updating).
+After the swap, the project entries are refreshed and the motor is reloaded.
+
+If you installed agent-relay as a git clone, the same `relay update` brings the clone to the latest `main`, builds the program, refreshes the projects and the motor, and ends with a summary of what is left to do by hand. If the clone has uncommitted changes, commits of its own or another branch, it stops before changing anything and shows you the commands that keep your work.
+
+You can find the full detail in [`references/readme-detail.md`](references/readme-detail.md#updating).
 
 ## If something fails
 

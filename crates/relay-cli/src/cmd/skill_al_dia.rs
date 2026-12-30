@@ -5,6 +5,8 @@
 
 #[path = "skill_al_dia/avisos.rs"]
 pub mod avisos;
+#[path = "skill_al_dia/clone.rs"]
+pub mod clone;
 #[path = "skill_al_dia/origen.rs"]
 pub mod origen;
 #[path = "skill_al_dia/plugin_claude.rs"]

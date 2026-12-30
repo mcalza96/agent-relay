@@ -19,6 +19,8 @@ mod borde;
 mod canal;
 #[path = "cmd/check_report.rs"]
 mod check_report;
+#[path = "cmd/clone_update.rs"]
+mod clone_update;
 #[path = "cmd/compromiso.rs"]
 mod compromiso;
 #[path = "cmd/config.rs"]
@@ -371,7 +373,11 @@ fn main() {
         // it would advance silently here and leave the fondo run with
         // nothing to note.
         let fondo = canonical == "skill_al_dia" && resto.iter().any(|a| a == "--fondo");
-        if !cola && !fondo {
+        // `relay update` brings the skill to main itself and explains on
+        // the terminal why a clone cannot move: the gate would stop it
+        // first, with a shorter reason mailed to the supervisor.
+        let update = canonical == "update" || (canonical == "dist" && primero == "update");
+        if !cola && !fondo && !update {
             let veredicto = skill_al_dia::verify(None, None, false);
             if let Some(rechazo) = veredicto.rejection {
                 eprintln!("relay: {rechazo}");

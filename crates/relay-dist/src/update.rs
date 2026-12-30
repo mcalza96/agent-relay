@@ -315,8 +315,9 @@ pub fn actualiza_con_puerta_en(
     }
     if es_clon_desarrollo(skill) {
         return Err(format!(
-            "{} is a development clone; `relay update` does not touch it: \
-             skill_al_dia / git pull keeps it current; nothing changed",
+            "{} holds sources or a git checkout, not a package install; a clone \
+             of agent-relay is updated by its own `relay update` (or `relay \
+             skill_al_dia`); nothing changed",
             skill.display()
         ));
     }
@@ -417,8 +418,9 @@ pub fn actualiza_con_puerta_en(
 pub fn restaura(skill: &Path, version_db: Option<i64>) -> Result<(), Error> {
     if es_clon_desarrollo(skill) {
         return Err(error(format!(
-            "{} is a development clone; `relay update` does not touch it: \
-             skill_al_dia / git pull keeps it current; nothing changed",
+            "{} holds sources or a git checkout, not a package install; a clone \
+             of agent-relay is updated by its own `relay update` (or `relay \
+             skill_al_dia`); nothing changed",
             skill.display()
         )));
     }

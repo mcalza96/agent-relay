@@ -642,20 +642,50 @@ fn version_key(version: &str) -> Vec<u64> {
         .collect()
 }
 
+/// The installed rows behind `available` that a session can still load. A
+/// row whose project folder is gone is left out: nobody opens it, and the
+/// CLI cannot update it from a folder that does not exist.
+fn stale_rows(file: &Path, available: &str) -> Vec<Installed> {
+    installed_rows(file)
+        .into_iter()
+        .filter(|row| row.version != available)
+        .filter(|row| row.project.as_deref().is_none_or(Path::is_dir))
+        .collect()
+}
+
+/// `claude plugin update` arguments for one installed row.
+fn update_args(installed: &Installed) -> Vec<&str> {
+    let mut args = vec!["plugin", "update", PLUGIN_KEY];
+    if !installed.scope.is_empty() {
+        args.extend(["--scope", installed.scope.as_str()]);
+    }
+    args
+}
+
 /// Version half of `relay install --check`: every installed row must match
 /// the skill's version. `None` when they agree or the skill declares none;
-/// else one line naming both.
+/// else one line with each stale copy, where it is and the command that
+/// updates it.
 pub fn estado_plugin(skill: &Path, file: Option<&Path>) -> Option<String> {
     let available = offered_version(skill)?;
-    installed_rows(file?)
-        .into_iter()
-        .find(|row| row.version != available)
+    let stale: Vec<String> = stale_rows(file?, &available)
+        .iter()
         .map(|row| {
-            format!(
-                "instalado {} y disponible {available} (corre `relay skill_al_dia <buzon>`)",
-                row.version
-            )
+            let command = format!("claude {}", update_args(row).join(" "));
+            match &row.project {
+                Some(project) => format!(
+                    "instalado {} y disponible {available} en {} (corre en esa carpeta `{command}`)",
+                    row.version,
+                    project.display()
+                ),
+                None => format!(
+                    "instalado {} y disponible {available} (corre `{command}`)",
+                    row.version
+                ),
+            }
         })
+        .collect();
+    (!stale.is_empty()).then(|| stale.join("; "))
 }
 
 /// The harness CLI operation the plugin adapter needs: bring one installed
@@ -672,10 +702,7 @@ pub struct ClaudeCli;
 impl PluginCli for ClaudeCli {
     fn update(&self, installed: &Installed) -> Result<(), String> {
         let mut cmd = std::process::Command::new(relay_harness::fabrica::binario_claude());
-        cmd.args(["plugin", "update", PLUGIN_KEY, "-y", "--json"]);
-        if !installed.scope.is_empty() {
-            cmd.args(["--scope", &installed.scope]);
-        }
+        cmd.args(update_args(installed)).args(["-y", "--json"]);
         if let Some(project) = &installed.project {
             cmd.current_dir(project);
         }
@@ -695,10 +722,7 @@ impl PluginCli for ClaudeCli {
 /// through `cli`; returns the notice when at least one moved.
 pub fn sync_installed(skill: &Path, file: &Path, cli: &dyn PluginCli) -> Option<String> {
     let available = offered_version(skill)?;
-    let stale: Vec<Installed> = installed_rows(file)
-        .into_iter()
-        .filter(|row| row.version != available)
-        .collect();
+    let stale = stale_rows(file, &available);
     let mut moved: Vec<&Installed> = Vec::new();
     for row in &stale {
         if cli.update(row).is_ok() {
@@ -839,9 +863,12 @@ pub(crate) fn install_for_mailbox(mailbox: &str) {
 /// Installer path: bring every installed copy of the plugin to the skill's
 /// version. Returns the notice when one moved.
 pub(crate) fn update_installed() -> Option<String> {
-    let skill = skill_dir().ok()?;
-    let file = installed_file()?;
-    sync_installed(Path::new(&skill), &file, &ClaudeCli)
+    update_installed_in(Path::new(&skill_dir().ok()?))
+}
+
+/// [`update_installed`] for the skill at `skill`.
+pub(crate) fn update_installed_in(skill: &Path) -> Option<String> {
+    sync_installed(skill, &installed_file()?, &ClaudeCli)
 }
 
 #[cfg(test)]
@@ -1306,8 +1333,9 @@ mod pruebas {
     #[test]
     fn an_installed_copy_behind_the_skill_is_updated_and_announced() {
         let base = tempfile::tempdir().unwrap();
+        let project = base.path().to_string_lossy().into_owned();
         let skill = skill_with_plugin(base.path(), "0.3.2");
-        let file = write_installed(base.path(), &[("project", Some("/p"), "0.3.0")]);
+        let file = write_installed(base.path(), &[("project", Some(&project), "0.3.0")]);
         let cli = DobleCli::default();
         assert_eq!(
             sync_installed(&skill, &file, &cli).as_deref(),
@@ -1320,8 +1348,9 @@ mod pruebas {
     #[test]
     fn a_matching_copy_invokes_nothing() {
         let base = tempfile::tempdir().unwrap();
+        let project = base.path().to_string_lossy().into_owned();
         let skill = skill_with_plugin(base.path(), "0.3.2");
-        let file = write_installed(base.path(), &[("local", Some("/p"), "0.3.2")]);
+        let file = write_installed(base.path(), &[("local", Some(&project), "0.3.2")]);
         let cli = DobleCli::default();
         assert_eq!(sync_installed(&skill, &file, &cli), None);
         assert!(cli.0.borrow().is_empty(), "no update for a matching row");
@@ -1330,12 +1359,13 @@ mod pruebas {
     #[test]
     fn every_installed_row_is_updated_and_the_oldest_is_named() {
         let base = tempfile::tempdir().unwrap();
+        let project = base.path().to_string_lossy().into_owned();
         let skill = skill_with_plugin(base.path(), "0.3.2");
         let file = write_installed(
             base.path(),
             &[
-                ("project", Some("/p"), "0.3.0"),
-                ("local", Some("/p"), "0.2.0"),
+                ("project", Some(&project), "0.3.0"),
+                ("local", Some(&project), "0.2.0"),
                 ("user", None, "0.3.2"),
             ],
         );
@@ -1354,14 +1384,44 @@ mod pruebas {
     #[test]
     fn check_names_the_installed_and_the_available_version() {
         let base = tempfile::tempdir().unwrap();
+        let project = base.path().to_string_lossy().into_owned();
         let skill = skill_with_plugin(base.path(), "0.3.2");
-        let file = write_installed(base.path(), &[("project", Some("/p"), "0.3.0")]);
+        let file = write_installed(base.path(), &[("project", Some(&project), "0.3.0")]);
         let problema = estado_plugin(&skill, Some(&file)).expect("a stale copy is a problem");
         assert!(
             problema.contains("0.3.0") && problema.contains("0.3.2"),
             "{problema}"
         );
-        let file = write_installed(base.path(), &[("project", Some("/p"), "0.3.2")]);
+        assert!(
+            problema.contains(&project)
+                && problema
+                    .contains("claude plugin update buzon-relay@agent-relay --scope project"),
+            "it names the folder and the command that finishes it: {problema}"
+        );
+        let file = write_installed(base.path(), &[("project", Some(&project), "0.3.2")]);
         assert_eq!(estado_plugin(&skill, Some(&file)), None);
+    }
+
+    /// A project folder that was moved or deleted leaves its row behind: no
+    /// session loads it and the CLI cannot update it, so it must not keep
+    /// every other project's check red forever.
+    #[test]
+    fn a_row_of_a_deleted_project_is_neither_updated_nor_reported() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_plugin(base.path(), "0.3.2");
+        let gone = base.path().join("gone").to_string_lossy().into_owned();
+        let file = write_installed(
+            base.path(),
+            &[("local", Some(&gone), "0.3.0"), ("user", None, "0.3.2")],
+        );
+        let cli = DobleCli::default();
+        assert_eq!(sync_installed(&skill, &file, &cli), None);
+        assert!(cli.0.borrow().is_empty());
+        assert_eq!(estado_plugin(&skill, Some(&file)), None);
+        let file = write_installed(base.path(), &[("user", None, "0.3.0")]);
+        assert!(
+            estado_plugin(&skill, Some(&file)).is_some(),
+            "user scope has no folder"
+        );
     }
 }
