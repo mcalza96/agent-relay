@@ -277,11 +277,24 @@ fn medir() {
 
 /// Runs `nombre` of this test binary in a child process with `modo` in the
 /// child env var and `tmpdir` as its `TMPDIR`; returns the child's output.
+/// The child gets its own home and machine config with a tiny free-disk
+/// floor: on a nearly full machine the low-disk notice would size the real
+/// home and `/tmp`, and the budget would measure that work too.
 fn correr_hijo(nombre: &str, modo: &str, tmpdir: &Path) -> String {
+    let casa = tempfile::tempdir().unwrap();
+    let maquina = casa.path().join(".agent-relay");
+    std::fs::create_dir_all(&maquina).unwrap();
+    std::fs::write(
+        maquina.join("config.toml"),
+        "[topes]\ngate_disco_min_gb = 0.001\n",
+    )
+    .unwrap();
     let salida = Command::new(std::env::current_exe().unwrap())
         .args([nombre, "--exact", "--test-threads=1", "--nocapture"])
         .env(HIJO, modo)
         .env("TMPDIR", tmpdir)
+        .env("HOME", casa.path())
+        .env("AGENT_RELAY_DIR", &maquina)
         .output()
         .expect("child");
     let texto = String::from_utf8_lossy(&salida.stderr).to_string()

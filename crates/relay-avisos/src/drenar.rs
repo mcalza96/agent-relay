@@ -141,6 +141,12 @@ pub trait Ejecutor {
     fn top_extras(&self) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+    /// Dirs the low-disk notice sizes. Behind the trait for the same reason
+    /// as [`Ejecutor::libre_gb`]: a test pass sizes its own dirs, not the
+    /// machine's temp root.
+    fn candidatos_disco(&self) -> Vec<std::path::PathBuf> {
+        crate::disco::top_candidates(&self.top_extras())
+    }
     /// Where `ticket` stands (board, receipts, main), for the commitments
     /// owed on it. Without a reader nothing is done or in flight: the
     /// holder's quiet clock runs.
@@ -719,9 +725,12 @@ pub fn pasar(
     // notice already went out today, so the pass skips straight to the
     // summary instead of re-sizing the disk every tick while it stays low.
     if libre < crate::disco::minimo() && !crate::disco::ya_avisado(raiz, dia) {
-        if let Some((texto, clave)) =
-            crate::disco::aviso(libre, crate::disco::minimo(), dia, &ejecutor.top_extras())
-        {
+        if let Some((texto, clave)) = crate::disco::aviso(
+            libre,
+            crate::disco::minimo(),
+            dia,
+            &ejecutor.candidatos_disco(),
+        ) {
             let buzon = buzon_de("tecnica", "", ejecutor);
             enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
         }

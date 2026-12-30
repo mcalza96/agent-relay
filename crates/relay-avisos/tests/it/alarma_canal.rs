@@ -55,6 +55,13 @@ impl Ejecutor for DobleCanal {
             self.libre
         }
     }
+    fn candidatos_disco(&self) -> Vec<PathBuf> {
+        relay_avisos::disco::top_candidates_en(
+            relay_core::entorno::casa().as_deref(),
+            &[std::env::temp_dir()],
+            &self.top_extras(),
+        )
+    }
     fn despertar(&self, _: &str) {}
     fn supervisor(&self) -> Supervisor {
         Supervisor {

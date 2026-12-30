@@ -289,15 +289,20 @@ pub fn ya_avisado(raiz: &Path, dia: &str) -> bool {
 }
 
 /// `(texto, clave)` of the daily notice when `libre` is under `minimo`,
-/// naming the biggest dirs among the home, the worktree roots, the
-/// engine's `extras` build caches and the temp roots; `dia` (YYYY-MM-DD)
+/// naming the biggest dirs among `candidatos` ([`top_candidates`] outside
+/// tests); `dia` (YYYY-MM-DD)
 /// keys it so the pass sends it once per day. Measures only when the
 /// notice fires, with a capped `du` per entry.
 #[must_use]
-pub fn aviso(libre: f64, minimo: f64, dia: &str, extras: &[PathBuf]) -> Option<(String, String)> {
+pub fn aviso(
+    libre: f64,
+    minimo: f64,
+    dia: &str,
+    candidatos: &[PathBuf],
+) -> Option<(String, String)> {
     if libre >= minimo {
         return None;
     }
-    let medidas = measure_top(&top_candidates(extras));
+    let medidas = measure_top(candidatos);
     aviso_con(libre, minimo, dia, &medidas)
 }
