@@ -13,8 +13,10 @@
 //! the same tree, on a commit at or after the test's last touch. A failure on
 //! an older commit still counts as a run, never as a failure. Notices (`plan`)
 //! fire only on fresh evidence: a new flaky test, or the same test on new
-//! runs, or a slow test at or above its share threshold, and never twice
-//! while its `[encargo]` stays open on the same object, test and run set.
+//! runs, and never twice while its `[encargo]` stays open on the same object,
+//! test and run set. A slow test ([`plan_slow`]) is an improvement, not a
+//! debt: it is told once, only while its latest runs are slow too, and the
+//! pass memory ([`MemoriaToques::slow_told`]) keeps it from repeating.
 
 use super::fuentes::Gate;
 use super::{Medida, Ventana, SIN};
@@ -32,6 +34,10 @@ type CaseHistory = (TreeOutcomes, bool, f64, BTreeSet<String>);
 
 /// Slow tests shown per project.
 pub const SLOW_SHOWN: usize = 10;
+
+/// Latest runs with per-test data a slow test must still be slow in to earn
+/// a notice: the window alone keeps blaming a test already made faster.
+pub const RECENT_RUNS: usize = 10;
 
 /// Object prefix of the `[encargo]` one slow/flaky test opens. The engine
 /// closes it when the test stops showing up.
@@ -51,6 +57,8 @@ pub struct SlowTest {
     pub name: String,
     pub seconds: f64,
     pub share_percent: f64,
+    /// The same share over the project's last [`RECENT_RUNS`] runs.
+    pub recent_percent: f64,
 }
 
 /// One flaky test: failed runs in the window and the trees it failed on.
@@ -147,7 +155,9 @@ fn fix_for(kind: NoticeKind) -> &'static str {
         NoticeKind::Flaky => {
             "make it deterministic (seed, clock, isolation); if it stays timing-dependent, split it or move it out of the gate"
         }
-        NoticeKind::Slow => "split it, or move it out of the gate",
+        NoticeKind::Slow => {
+            "make it faster, split it, or move it out of the gate; no deadline, and not repeated while it stays slow"
+        }
     }
 }
 
@@ -496,6 +506,9 @@ pub struct MemoriaToques {
     toques: BTreeMap<String, ToqueResuelto>,
     #[serde(default)]
     pares: BTreeMap<String, bool>,
+    /// Objects of the slow tests already told and still slow in the window.
+    #[serde(default)]
+    slow_told: BTreeSet<String>,
     /// Repo tip of the pass in flight: not stored, set by [`Self::ubicar`].
     #[serde(skip)]
     punta: String,
@@ -537,6 +550,25 @@ impl MemoriaToques {
     #[must_use]
     pub fn sucia(&self) -> bool {
         self.sucia
+    }
+
+    /// Objects of the slow tests already told.
+    #[must_use]
+    pub fn slow_told(&self) -> &BTreeSet<String> {
+        &self.slow_told
+    }
+
+    /// Records that the slow test behind `object` was told.
+    pub fn tell_slow(&mut self, object: String) {
+        self.sucia |= self.slow_told.insert(object);
+    }
+
+    /// Forgets the told tests that are no longer slow in the window, so a
+    /// later regression is told again.
+    pub fn keep_slow(&mut self, slow: &BTreeSet<String>) {
+        let before = self.slow_told.len();
+        self.slow_told.retain(|object| slow.contains(object));
+        self.sucia |= self.slow_told.len() != before;
     }
 
     /// Folds the gate rows after the last processed id (oldest first) into
@@ -732,6 +764,30 @@ pub fn analyze_con(
     )
 }
 
+/// Share of the suite each test took over the last [`RECENT_RUNS`] rows that
+/// carry per-test data. A test absent from them has no share.
+fn recent_shares(rows: &[&Value]) -> BTreeMap<String, f64> {
+    let mut latest: Vec<(&Value, Vec<Case>)> = rows
+        .iter()
+        .map(|row| (*row, cases_of(row)))
+        .filter(|(_, cases)| !cases.is_empty())
+        .collect();
+    latest.sort_by(|(a, _), (b, _)| as_str(a.get("inicio")).cmp(as_str(b.get("inicio"))));
+    let mut suite_s = 0.0;
+    let mut seconds: BTreeMap<String, f64> = BTreeMap::new();
+    for (row, cases) in latest.into_iter().rev().take(RECENT_RUNS) {
+        suite_s += split_of(row).map_or(0.0, |(suite, _)| suite);
+        for case in cases {
+            *seconds.entry(case.id).or_default() += case.seconds;
+        }
+    }
+    if suite_s <= 0.0 {
+        return BTreeMap::new();
+    }
+    seconds.values_mut().for_each(|s| *s = *s / suite_s * 100.0);
+    seconds
+}
+
 fn report_of(
     project: &str,
     rows: &[&Value],
@@ -804,6 +860,7 @@ fn report_of(
         }
     }
     let round2 = |v: f64| (v * 100.0).round() / 100.0;
+    let recent = recent_shares(rows);
     // Tests with per-test times only: named-only failures carry no seconds
     // and must not pollute the slow ranking.
     let mut detailed: BTreeSet<String> = BTreeSet::new();
@@ -823,6 +880,7 @@ fn report_of(
             } else {
                 0.0
             },
+            recent_percent: round2(recent.get(name).copied().unwrap_or(0.0)),
         })
         .collect();
     slow.sort_by(|a, b| {
@@ -954,9 +1012,8 @@ impl AvisoAbierto {
     }
 }
 
-/// Notices the analysis earns under `thresholds`: a new flaky test (or the
-/// same test on new runs), or a slow test at or above its share of the
-/// suite. A flaky test with an `[encargo]` that already announced every run
+/// Flaky notices the analysis earns under `thresholds`: a new flaky test (or
+/// the same test on new runs). A flaky test with an `[encargo]` that already announced every run
 /// it shows never repeats: only a run nobody was told about is fresh
 /// evidence (a run that left the window is not new). Nothing without data.
 pub fn plan(
@@ -993,30 +1050,60 @@ pub fn plan(
             }
         }
     }
-    for slow in &report.slow {
-        if slow.share_percent < thresholds.slow_share_percent {
-            continue;
-        }
-        let notice = Notice {
-            project: report.project.clone(),
-            test: slow.name.clone(),
-            kind: NoticeKind::Slow,
-            measurement: format!(
-                "{:.2} s total, {:.1} % of the suite",
-                slow.seconds, slow.share_percent
-            ),
-            fix: fix_for(NoticeKind::Slow).to_string(),
-        };
-        if !abiertos.contains_key(&notice.object()) {
-            notices.push(notice);
-        }
-    }
     notices.sort_by_key(|a| a.object());
     notices
 }
 
-/// Open `gate-test:` objects whose test earns no notice any more: the
-/// engine closes them when the test stops showing up.
+/// Tests at or above their share of the suite over the whole window: each one
+/// with whether its latest runs still are.
+fn slow_in_window<'a>(
+    report: &'a ProjectReport,
+    thresholds: &'a Thresholds,
+) -> impl Iterator<Item = (Notice, bool)> + 'a {
+    report
+        .slow
+        .iter()
+        .filter(|slow| slow.share_percent >= thresholds.slow_share_percent)
+        .map(|slow| {
+            let notice = Notice {
+                project: report.project.clone(),
+                test: slow.name.clone(),
+                kind: NoticeKind::Slow,
+                measurement: format!(
+                    "{:.2} s total, {:.1} % of the suite, {:.1} % in the last {RECENT_RUNS} runs",
+                    slow.seconds, slow.share_percent, slow.recent_percent
+                ),
+                fix: fix_for(NoticeKind::Slow).to_string(),
+            };
+            (notice, slow.recent_percent >= thresholds.slow_share_percent)
+        })
+}
+
+/// Objects of the tests that are slow over the window: what
+/// [`MemoriaToques::keep_slow`] keeps as told.
+#[must_use]
+pub fn slow_objects(report: &ProjectReport, thresholds: &Thresholds) -> BTreeSet<String> {
+    slow_in_window(report, thresholds)
+        .map(|(notice, _)| notice.object())
+        .collect()
+}
+
+/// Slow notices the analysis earns: tests at or above their share both over
+/// the window and in the latest runs, not in `told` yet.
+#[must_use]
+pub fn plan_slow(
+    report: &ProjectReport,
+    thresholds: &Thresholds,
+    told: &BTreeSet<String>,
+) -> Vec<Notice> {
+    slow_in_window(report, thresholds)
+        .filter(|(notice, recent)| *recent && !told.contains(&notice.object()))
+        .map(|(notice, _)| notice)
+        .collect()
+}
+
+/// Open `gate-test:` objects whose test is not flaky any more: the engine
+/// closes them. A slow notice opens none.
 pub fn stale_objects(
     reports: &[ProjectReport],
     thresholds_for: &dyn Fn(&str) -> Thresholds,
@@ -1345,12 +1432,12 @@ mod tests {
         let report = &reports[0];
         assert_eq!(report.slow[0].name, "m::hog");
         assert_eq!(report.slow[0].share_percent, 90.0);
-        let open = BTreeMap::new();
+        let told = BTreeSet::new();
         let thresholds = Thresholds {
             slow_share_percent: 5.0,
             notify_flaky: true,
         };
-        let notices = plan(report, &thresholds, &open);
+        let notices = plan_slow(report, &thresholds, &told);
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].kind, NoticeKind::Slow);
         assert_eq!(notices[0].object(), "gate-test:demo:m::hog");
@@ -1360,32 +1447,81 @@ mod tests {
             slow_share_percent: 95.0,
             notify_flaky: false,
         };
-        assert!(plan(report, &strict, &open).is_empty());
+        assert!(plan_slow(report, &strict, &told).is_empty());
+    }
+
+    /// Runs of `m::hog`, one per hour, each taking `seconds` of a 100 s suite.
+    fn hog_runs(seconds: &[f64]) -> Vec<Gate> {
+        seconds
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let inicio = format!("2026-12-14T{i:02}:00:00Z");
+                let mut dato = row(
+                    &format!("tree-{i}"),
+                    1.0,
+                    &[("suite", 100.0)],
+                    json!([case("m::hog", *s, "passed", false)]),
+                );
+                dato["inicio"] = json!(inicio);
+                gate(&inicio, dato)
+            })
+            .collect()
     }
 
     #[test]
-    fn open_encargo_never_repeats_and_stale_ones_close() {
-        let gates = vec![gate(
-            "2026-12-14T10:00:00Z",
-            row(
-                "tree-a",
-                1.0,
-                &[("suite", 100.0)],
-                json!([case("m::hog", 90.0, "passed", false)]),
-            ),
-        )];
-        let reports = analyze(&gates, &window(), &|_, _| true);
+    fn a_test_already_made_faster_earns_no_slow_notice() {
         let thresholds = Thresholds::default();
-        let objeto = "gate-test:demo:m::hog".to_string();
-        let open: BTreeMap<String, AvisoAbierto> =
-            BTreeMap::from([(objeto.clone(), AvisoAbierto::solo_objeto(&objeto))]);
-        assert!(plan(&reports[0], &thresholds, &open).is_empty());
-        // The test stops showing up: its object goes stale.
-        let empty: Vec<Gate> = Vec::new();
-        let gone = analyze(&empty, &window(), &|_, _| true);
-        let open_set: BTreeSet<String> = BTreeSet::from([objeto]);
+        let told = BTreeSet::new();
+        // Ten slow runs, then ten fast ones: the window still averages 11 %.
+        let mut seconds = vec![20.0; RECENT_RUNS];
+        seconds.extend(vec![2.0; RECENT_RUNS]);
+        let fixed = analyze(&hog_runs(&seconds), &window(), &|_, _| true);
+        assert_eq!(fixed[0].slow[0].share_percent, 11.0);
+        assert_eq!(fixed[0].slow[0].recent_percent, 2.0);
+        assert!(plan_slow(&fixed[0], &thresholds, &told).is_empty());
+        // The same runs in reverse are a regression: it is told.
+        seconds.reverse();
+        let slower = analyze(&hog_runs(&seconds), &window(), &|_, _| true);
+        assert_eq!(slower[0].slow[0].recent_percent, 20.0);
+        assert_eq!(plan_slow(&slower[0], &thresholds, &told).len(), 1);
+    }
+
+    #[test]
+    fn a_slow_test_is_told_once_until_it_leaves_the_window_share() {
+        let thresholds = Thresholds::default();
+        let slow = analyze(&hog_runs(&[90.0]), &window(), &|_, _| true);
+        let mut memoria = MemoriaToques::default();
+        for notice in plan_slow(&slow[0], &thresholds, memoria.slow_told()) {
+            memoria.tell_slow(notice.object());
+        }
+        assert!(memoria.sucia());
+        // It survives the store, and a slow window keeps it told.
+        let mut memoria = MemoriaToques::de_texto(&memoria.a_texto());
+        memoria.keep_slow(&slow_objects(&slow[0], &thresholds));
+        assert!(!memoria.sucia());
+        assert!(plan_slow(&slow[0], &thresholds, memoria.slow_told()).is_empty());
+        // Fast again: forgotten, so a later regression is told.
+        let fast = analyze(&hog_runs(&[1.0]), &window(), &|_, _| true);
+        memoria.keep_slow(&slow_objects(&fast[0], &thresholds));
+        assert!(memoria.slow_told().is_empty());
         assert_eq!(
-            stale_objects(&gone, &|_| Thresholds::default(), &open_set),
+            plan_slow(&slow[0], &thresholds, memoria.slow_told()).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_slow_only_object_goes_stale() {
+        let slow = analyze(&hog_runs(&[90.0]), &window(), &|_, _| true);
+        let open: BTreeSet<String> = BTreeSet::from(["gate-test:demo:m::hog".to_string()]);
+        assert_eq!(
+            stale_objects(&slow, &|_| Thresholds::default(), &open),
+            vec!["gate-test:demo:m::hog".to_string()]
+        );
+        let gone = analyze(&[], &window(), &|_, _| true);
+        assert_eq!(
+            stale_objects(&gone, &|_| Thresholds::default(), &open),
             vec!["gate-test:demo:m::hog".to_string()]
         );
     }

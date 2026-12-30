@@ -298,7 +298,7 @@
         },
         "slow_share_percent": {
           "default": 5.0,
-          "description": "Slow tests at or above this share of the suite time (%) earn an\n`[encargo]` (5.0 when absent).",
+          "description": "Slow tests at or above this share of the suite time (%), over the\nwindow and in the latest runs, earn one notice (5.0 when absent).",
           "format": "double",
           "type": "number"
         }

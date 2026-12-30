@@ -324,7 +324,8 @@ fn tests_avisar_sends_once_per_test_and_closes_stale() {
         relay_log::compromiso::PLAZO_SECS,
     )
     .unwrap();
-    // m::hog already owed: its notice must not repeat.
+    // m::hog already told by an earlier version, which opened a commitment:
+    // its notice must not repeat.
     relay_log::compromiso::abrir(
         &base,
         "PO-merge",
@@ -347,7 +348,7 @@ fn tests_avisar_sends_once_per_test_and_closes_stale() {
     );
     assert!(
         !out.contains("sent M- gate-test:demo:m::hog"),
-        "open encargo never repeats: {out}"
+        "a slow test already told never repeats: {out}"
     );
     let rows = mailbox_rows(&gestion, "PO-merge");
     assert_eq!(rows.len(), 1, "only the flaky test goes out");
@@ -357,16 +358,16 @@ fn tests_avisar_sends_once_per_test_and_closes_stale() {
         "the mailbox is the one that merges, from the project config"
     );
 
-    // The open slow object stays open; the gone one closed.
+    // A slow test is told, never owed: its old row closes, like the gone one.
     let open = open_objects(&gestion);
-    assert!(open.contains(&"gate-test:demo:m::hog".to_string()));
+    assert!(!open.contains(&"gate-test:demo:m::hog".to_string()));
     assert!(open.contains(&"gate-test:demo:m::wobbly".to_string()));
     assert!(
         !open.contains(&"gate-test:demo:m::gone".to_string()),
         "stale objects close"
     );
 
-    // A second run sends nothing new: both objects stay open.
+    // A second run sends nothing new: the flaky one stays open.
     let (code2, out2, err2) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
     assert_eq!(code2, 0, "rerun must succeed: {err2}");
     assert!(out2.contains("0 sent"), "no repeat while open: {out2}");
