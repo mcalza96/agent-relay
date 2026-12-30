@@ -1,9 +1,10 @@
 //! `relay gate tests-avisar <gestion> [--dias N]`.
 //!
 //! Tells each project's PO which of its tests earn attention, with data:
-//! one `[encargo]` with `--objeto` per flaky or slow test. Thresholds come
-//! from the registered checkout's `[gate_tests]` (`proyecto.toml`), defaults
-//! rule otherwise. The mailbox is the one that merges
+//! one `[encargo]` with `--objeto` per flaky test, and one plain notice per
+//! slow test, which opens no commitment (nothing is due, nothing escalates).
+//! Thresholds come from the registered checkout's `[gate_tests]`
+//! (`proyecto.toml`), defaults rule otherwise. The mailbox is the one that merges
 //! (`relay_config::rutas::po_que_mergea`), never a flag. A test with an open
 //! `[encargo]` never repeats; objects whose test stops showing up close in
 //! the same pass.
@@ -313,11 +314,24 @@ pub(crate) fn pasar(
         root: inbox.clone(),
         relay: crate::inbox::relay_para_despertar(),
     };
+    let enviar = |notice: &gate_tests::Notice| {
+        let envio = Envio {
+            // An `[encargo]` to the PO asking for the fix: the decision
+            // class is the one the PO mailbox admits.
+            clase: "decision",
+            remitente: "gate-cola",
+            texto: &notice.message(),
+            ticket: None,
+            pr: None,
+            pm: Some(&po),
+            objeto: Some(&notice.object()),
+            head: None,
+            hecho: None,
+        };
+        relay_avisos::envio::enviar(&inbox, &envio, &entorno)
+    };
     let mut sent = 0;
     let mut enviados: BTreeSet<String> = BTreeSet::new();
-    // Last message this pass opened per object: a second notice on the same
-    // object (flaky and slow) replaces the first instead of adding a row.
-    let mut nuevos: BTreeMap<String, String> = BTreeMap::new();
     for report in &reports {
         let thresholds = thresholds_map
             .get(&report.project)
@@ -325,21 +339,7 @@ pub(crate) fn pasar(
             .unwrap_or_default();
         for notice in gate_tests::plan(report, &thresholds, &abiertos) {
             let objeto = notice.object();
-            let texto = notice.message();
-            let envio = Envio {
-                // An `[encargo]` to the PO asking for the fix: the
-                // decision class is the one the PO mailbox admits.
-                clase: "decision",
-                remitente: "gate-cola",
-                texto: &texto,
-                ticket: None,
-                pr: None,
-                pm: Some(&po),
-                objeto: Some(&objeto),
-                head: None,
-                hecho: None,
-            };
-            match relay_avisos::envio::enviar(&inbox, &envio, &entorno) {
+            match enviar(&notice) {
                 Ok(Some(mid)) => {
                     let _ = relay_log::compromiso::abrir(
                         &base,
@@ -352,29 +352,25 @@ pub(crate) fn pasar(
                     );
                     // The evidence this notice went out for: the next pass
                     // re-sends only on new runs, never on the same set.
-                    if notice.kind == gate_tests::NoticeKind::Flaky {
-                        if let Some(encargo) =
-                            relay_log::compromiso::obtener(&base, &po, &mid).unwrap_or(None)
-                        {
-                            if let Some(flaky) = report.flaky.iter().find(|f| f.name == notice.test)
-                            {
-                                let abierto = gate_tests::AvisoAbierto {
-                                    objeto: notice.object(),
-                                    prueba: Some(notice.test.clone()),
-                                    corridas: flaky.trees.iter().cloned().collect(),
-                                };
-                                let _ = relay_log::compromiso::fijar_hechos(
-                                    &base,
-                                    &encargo,
-                                    &abierto.hechos(),
-                                );
-                            }
+                    if let Some(encargo) =
+                        relay_log::compromiso::obtener(&base, &po, &mid).unwrap_or(None)
+                    {
+                        if let Some(flaky) = report.flaky.iter().find(|f| f.name == notice.test) {
+                            let abierto = gate_tests::AvisoAbierto {
+                                objeto: notice.object(),
+                                prueba: Some(notice.test.clone()),
+                                corridas: flaky.trees.iter().cloned().collect(),
+                            };
+                            let _ = relay_log::compromiso::fijar_hechos(
+                                &base,
+                                &encargo,
+                                &abierto.hechos(),
+                            );
                         }
                     }
                     // One open per object: the new aviso replaces whatever
-                    // was open on it (older re-sends, or the first notice of
-                    // this same pass).
-                    let mut viejas: Vec<(String, String)> = abiertas
+                    // was open on it (older re-sends).
+                    let viejas: Vec<(String, String)> = abiertas
                         .get(&objeto)
                         .map(|filas| {
                             filas
@@ -383,9 +379,6 @@ pub(crate) fn pasar(
                                 .collect()
                         })
                         .unwrap_or_default();
-                    if let Some(anterior) = nuevos.insert(objeto.clone(), mid.clone()) {
-                        viejas.push((po.clone(), anterior));
-                    }
                     for (para, id) in viejas {
                         if para == po && id == mid {
                             continue;
@@ -415,6 +408,47 @@ pub(crate) fn pasar(
                 }
             }
         }
+    }
+    // Slow tests: told once, remembered in the pass memory and forgotten when
+    // the window no longer shows them slow. No commitment is opened.
+    let mut lentas: BTreeSet<String> = BTreeSet::new();
+    for report in &reports {
+        let thresholds = thresholds_map
+            .get(&report.project)
+            .copied()
+            .unwrap_or_default();
+        for objeto in gate_tests::slow_objects(report, &thresholds) {
+            // A row an earlier version opened (no evidence on it) already
+            // told this test; the stale sweep below closes it.
+            let dicha = abiertas
+                .get(&objeto)
+                .is_some_and(|filas| filas.iter().any(|e| e.hechos.is_none()));
+            if dicha {
+                memoria_toques.tell_slow(objeto.clone());
+            }
+            lentas.insert(objeto);
+        }
+        for notice in gate_tests::plan_slow(report, &thresholds, memoria_toques.slow_told()) {
+            match enviar(&notice) {
+                Ok(Some(mid)) => {
+                    memoria_toques.tell_slow(notice.object());
+                    if !callado {
+                        println!("sent {mid} {}", notice.object());
+                    }
+                    sent += 1;
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("tests-avisar: could not notify {}: {e}", notice.object()),
+            }
+        }
+    }
+    memoria_toques.keep_slow(&lentas);
+    if memoria_toques.sucia() {
+        let _ = relay_log::estado::guardar(
+            gestion,
+            gate_tests::CLAVE_MEMORIA,
+            &memoria_toques.a_texto(),
+        );
     }
     // Objects left with several open rows and no new notice: keep the newest
     // row (with the merged evidence) and close the rest, so the state always
@@ -465,7 +499,7 @@ pub(crate) fn pasar(
                 &base,
                 &e.para,
                 &e.id,
-                "the gate test no longer shows up in the window",
+                "the gate test is not flaky in the window any more",
                 &ts,
             )
             .unwrap_or(false)
@@ -632,7 +666,45 @@ mod tests {
         );
         let open = open_objects(&gestion);
         assert!(open.contains(&"gate-test:demo:m::wobbly".to_string()));
-        assert!(open.contains(&"gate-test:demo:m::hog".to_string()));
+        assert!(
+            !open.contains(&"gate-test:demo:m::hog".to_string()),
+            "a slow test is told, never owed"
+        );
+        // The next run closes with the test still slow: nothing repeats.
+        seed_flaky_and_slow(&gestion);
+        let code = pasar(
+            &gestion,
+            3650,
+            Some(&casa),
+            false,
+            &relay_git::arbol::GitCli,
+        );
+        assert_eq!(code, 0);
+        let hog = |r: &&String| r.contains("m::hog");
+        assert_eq!(
+            mailbox_rows(&gestion, "PO-merge")
+                .iter()
+                .filter(hog)
+                .count(),
+            1
+        );
+    }
+
+    /// Rows of slow tests opened before they stopped being commitments.
+    #[test]
+    fn a_legacy_slow_commitment_closes_on_the_next_pass() {
+        let (_dir, gestion, casa) =
+            registered("[roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"mergear\"]\n");
+        seed_flaky_and_slow(&gestion);
+        abrir_sin_evidencia(&gestion, "M-900", "gate-test:demo:m::hog");
+        let git = relay_git::arbol::GitCli;
+        assert_eq!(pasar(&gestion, 3650, Some(&casa), true, &git), 0);
+        assert_eq!(open_objects(&gestion), ["gate-test:demo:m::wobbly"]);
+        let rows = mailbox_rows(&gestion, "PO-merge");
+        assert!(
+            rows.iter().all(|r| !r.contains("m::hog")),
+            "the old row already told it: {rows:?}"
+        );
     }
 
     #[test]
