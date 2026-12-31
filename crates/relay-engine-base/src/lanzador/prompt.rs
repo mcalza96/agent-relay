@@ -2,6 +2,13 @@
 //! rewrites, and read-only instructions. Pure: every path
 //! and command comes from the caller.
 
+/// The canonical bounded-read one-liner (LECTURA-ACOTADA, CON-2): the
+/// single code-side source `armar` renders. `references/prompts.md`
+/// documents the same line in a fence; the equality test
+/// `the_bounded_read_line_equals_the_canonical_line_in_prompts_md`
+/// fails if the two copies drift.
+pub const LECTURA_ACOTADA: &str = "Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).";
+
 /// What the prompt needs from the request and its worktree.
 pub struct Contexto<'a> {
     pub id: &'a str,
@@ -321,10 +328,11 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              No subas el timeout: lo que pase de ~2 min (`entregar`, tests, clippy) va solo al segundo plano; \
              sigue con lo que no dependa del resultado (reporte, siguiente edición) y, si no queda nada, \
              termina el turno: la sesión se reanuda con el resultado. La ranura pesada ya serializa. \
-             Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n\
+             {lectura}\n\
              {mapas}{dudas}",
             rama = c.rama,
             accion = accion_reporte,
+            lectura = LECTURA_ACOTADA,
         )),
     }
     texto
@@ -484,13 +492,28 @@ mod pruebas {
             devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
-        assert!(
-            texto.contains(
-                "Busca primero con `grep -n`, mcview o codegraph, \
-                 y lee solo el rango que necesites (`offset`/`limit`)."
-            ),
-            "{texto}"
-        );
+        assert!(texto.contains(LECTURA_ACOTADA), "{texto}");
+    }
+
+    /// CON-2: the code-side bounded-read line and the canonical fenced
+    /// line in `references/prompts.md` are the same text; editing either
+    /// without the other fails here instead of drifting silently.
+    #[test]
+    fn the_bounded_read_line_equals_the_canonical_line_in_prompts_md() {
+        let ruta =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/prompts.md");
+        let md = std::fs::read_to_string(&ruta).expect("prompts.md");
+        let seccion = md
+            .split("## Canonical one-liners (LECTURA-ACOTADA)")
+            .nth(1)
+            .expect("seccion LECTURA-ACOTADA");
+        let mut lineas = seccion.lines();
+        lineas
+            .by_ref()
+            .find(|l| l.trim() == "```")
+            .expect("apertura de la cerca canonica");
+        let canonica = lineas.next().expect("linea canonica");
+        assert_eq!(canonica, LECTURA_ACOTADA);
     }
 
     /// The ticket's point list reaches the dev with the table it must fill.
