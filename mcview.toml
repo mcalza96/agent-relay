@@ -16,7 +16,7 @@ language = "rust"
 [roots]
 # Processes that actually start. These are files, not directories — which is
 # what keeps reachability able to discriminate.
-dirs = ["crates/relay-cli/src/main.rs", "crates/relay-rules/tests/", "crates/relay-log/tests/", "crates/relay-gate/tests/", "crates/relay-git/tests/", "crates/relay-engine/tests/", "crates/relay-board/tests/", "crates/relay-core/tests/", "crates/relay-notify/tests/", "crates/relay-dist/tests/", "crates/relay-avisos/tests/", "crates/relay-config/tests/", "crates/relay-harness/tests/", "crates/relay-observe/tests/", "crates/relay-cli/tests/", "crates/relay-request/tests/", "adapters/claude/buzon-relay/tests/", "adapters/opencode/tests/"]
+dirs = ["crates/relay-cli/src/main.rs", "crates/relay-core/src/bin/relay-test-setup.rs", "crates/relay-core/examples/", "crates/relay-rules/tests/", "crates/relay-log/tests/", "crates/relay-gate/tests/", "crates/relay-git/tests/", "crates/relay-engine/tests/", "crates/relay-board/tests/", "crates/relay-core/tests/", "crates/relay-notify/tests/", "crates/relay-dist/tests/", "crates/relay-avisos/tests/", "crates/relay-config/tests/", "crates/relay-harness/tests/", "crates/relay-observe/tests/", "crates/relay-cli/tests/", "crates/relay-request/tests/", "adapters/claude/buzon-relay/tests/", "adapters/opencode/tests/"]
 # …of those, the ones that are NOT tests. Without this second list the heat map
 # and the paths fill up with tests and bury the real system.
 product_dirs = ["crates/relay-cli/src/main.rs"]
@@ -64,6 +64,7 @@ paso_revisar = ["crates/relay-cli/src/cmd/dev_worktree_revisar.rs:run"]
 paso_aprobar = ["crates/relay-cli/src/cmd/dev_worktree_aprobar.rs:run"]
 paso_mergear = ["crates/relay-cli/src/cmd/dev_worktree_mergear.rs:run"]
 paso_gate_cola = ["crates/relay-cli/src/cmd/gate_ejecutar.rs:run"]
+adapters_claude_registro = ["adapters/claude/buzon-relay/hooks/register.ts:register"]
 
 # One owner per concept (epic-consolidacion): a function that uses a raw
 # marker outside its canonical owner is a reimplementation to fold back.
@@ -134,7 +135,7 @@ cannot_reach = true
 [[locks]]
 name = "approving records the signature, it does not requeue"
 src = "paso_aprobar"
-dst = "crates/relay-gate/src/cola_reintento.rs:reencolar_por_firma"
+dst = "crates/relay-gate/src/cola_estado.rs:terminar_con_firma"
 cannot_reach = true
 
 [[locks]]
