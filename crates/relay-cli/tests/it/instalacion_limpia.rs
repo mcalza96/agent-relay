@@ -233,6 +233,134 @@ fn init_avisa_gate_sin_gate_entrega_y_el_codigo_no_cambia() {
 }
 
 #[test]
+fn init_con_repo_registra_el_par_en_casa_temporal_y_nombra_el_paso_siguiente() {
+    let (_t, base) = mundo();
+    let repo = base.join("aplicacion");
+    std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+    let gestion = base.join("aplicacion-gestion");
+    let args = [
+        "init",
+        gestion.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+    ];
+    let o = relay(&args, &base, &[]);
+    assert!(o.status.success(), "{}", texto(&o));
+    let t = texto(&o);
+    let registro_ruta = base.join(".agent-relay").join("proyectos.toml");
+    assert!(
+        t.contains(&registro_ruta.display().to_string()),
+        "nombra la ruta del registro tocada: {t}"
+    );
+    assert!(
+        t.contains("el motor lo toma en el próximo tick (~10 min), sin reinicio"),
+        "nombra el tick sin reinicio: {t}"
+    );
+    assert!(
+        t.contains(&format!(
+            "cd {} && AGENT_RELAY_GESTION={} relay registrar --rol po",
+            repo.display(),
+            gestion.display()
+        )),
+        "nombra el comando exacto de registro del PO: {t}"
+    );
+    let reg = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    assert_eq!(reg.proyecto.len(), 1, "{reg:?}");
+    assert_eq!(reg.proyecto[0].repo, repo.to_string_lossy());
+    assert_eq!(reg.proyecto[0].gestion, gestion.to_string_lossy());
+    // El filtro `is_dir` del motor ve el par sin reinicio del bucle.
+    assert!(repo.is_dir() && gestion.is_dir(), "el par existe en disco");
+    // Repetir `init` no duplica la entrada.
+    let o2 = relay(&args, &base, &[]);
+    assert!(o2.status.success(), "{}", texto(&o2));
+    let reg2 = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    assert_eq!(reg2.proyecto.len(), 1, "repetir init no duplica: {reg2:?}");
+}
+
+#[test]
+fn init_sin_repo_infiere_el_checkout_hermano_con_agent_relay() {
+    let (_t, base) = mundo();
+    let repo = base.join("inferida");
+    std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+    let gestion = base.join("inferida-gestion");
+    let o = relay(&["init", gestion.to_str().unwrap()], &base, &[]);
+    assert!(o.status.success(), "{}", texto(&o));
+    let registro_ruta = base.join(".agent-relay").join("proyectos.toml");
+    let reg = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    assert_eq!(reg.proyecto.len(), 1, "{reg:?}");
+    assert_eq!(reg.proyecto[0].repo, repo.to_string_lossy());
+    assert_eq!(reg.proyecto[0].gestion, gestion.to_string_lossy());
+}
+
+#[test]
+fn init_avisa_basename_duplicado_con_otro_path_y_registra_ademas_el_par_local() {
+    let (_t, base) = mundo();
+    let repo = base.join("aplicacion");
+    std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+    let gestion = base.join("aplicacion-gestion");
+    let registro_ruta = base.join(".agent-relay").join("proyectos.toml");
+    std::fs::create_dir_all(registro_ruta.parent().unwrap()).unwrap();
+    let viejo_repo = Path::new("/ruta-que-no-es/aplicacion");
+    let viejo_gestion = Path::new("/ruta-que-no-es/aplicacion-gestion");
+    std::fs::write(
+        &registro_ruta,
+        format!(
+            "[[proyecto]]\nrepo = {}\ngestion = {}\n",
+            relay_core::testkit::repo::quoted_path(viejo_repo),
+            relay_core::testkit::repo::quoted_path(viejo_gestion)
+        ),
+    )
+    .unwrap();
+    let o = relay(
+        &[
+            "init",
+            gestion.to_str().unwrap(),
+            "--repo",
+            repo.to_str().unwrap(),
+        ],
+        &base,
+        &[],
+    );
+    assert!(o.status.success(), "{}", texto(&o));
+    let t = texto(&o);
+    assert!(
+        t.contains("/ruta-que-no-es/aplicacion"),
+        "el aviso nombra la entrada ajena: {t}"
+    );
+    assert!(
+        t.contains("/ruta-que-no-es/aplicacion-gestion"),
+        "el aviso nombra la entrada ajena: {t}"
+    );
+    let reg = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    // Append-only: la entrada ajena queda intacta y el par local se
+    // registra además, con aviso (nunca una segunda entrada muda).
+    assert_eq!(reg.proyecto.len(), 2, "{reg:?}");
+    assert_eq!(reg.proyecto[0].repo, viejo_repo.to_string_lossy());
+    assert_eq!(reg.proyecto[0].gestion, viejo_gestion.to_string_lossy());
+    assert_eq!(reg.proyecto[1].repo, repo.to_string_lossy());
+    assert_eq!(reg.proyecto[1].gestion, gestion.to_string_lossy());
+}
+
+#[test]
+fn init_sin_repo_resoluble_avisa_no_registra_ni_inventa_rutas() {
+    let (_t, base) = mundo();
+    let gestion = base.join("suelta");
+    let o = relay(&["init", gestion.to_str().unwrap()], &base, &[]);
+    // Decisión: exit 0, la gestión quedó creada; lo que falta es el
+    // registro, y el aviso nombra el arreglo (`--repo`).
+    assert!(o.status.success(), "{}", texto(&o));
+    let t = texto(&o);
+    assert!(t.contains("sin repo resoluble"), "{t}");
+    assert!(t.contains("--repo <repo>"), "{t}");
+    assert!(gestion.join("inbox/.relay/eventos.db").is_file());
+    let registro_ruta = base.join(".agent-relay").join("proyectos.toml");
+    assert!(
+        !registro_ruta.is_file(),
+        "sin repo no se crea registro ni ruta inventada"
+    );
+}
+
+#[test]
 fn registrar_enrolls_the_calling_session_with_its_harness() {
     let (_t, base) = mundo();
     let gestion = base.join("gestion");

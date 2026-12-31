@@ -1,13 +1,19 @@
-//! `relay init <gestion>`: create a management directory from nothing.
+//! `relay init <gestion> [--repo DIR]`: create a management directory from
+//! nothing and register the pair in the machine registry.
 //!
 //! Native and idempotent. It makes `inbox/`, the event store
 //! (`inbox/.relay/eventos.db`, schema included) and the mailbox of every role
 //! declared in `proyecto.toml` (plus the PO and technical ones). When the
-//! management already exists it touches nothing and says so.
+//! management already exists it touches nothing in it and says so. It then
+//! registers `(repo, gestion)` in `<casa>/proyectos.toml` through
+//! [`relay_config::registrar_proyecto`] (append-only, never duplicated):
+//! the repo comes from `--repo` or, failing that, from the inferred sibling
+//! checkout (`<nombre>-gestion` -> `../<nombre>` when it carries
+//! `.agent-relay/`). With no resolvable repo it warns and registers nothing.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const USO: &str = "uso: relay init <gestion>";
+const USO: &str = "uso: relay init <gestion> [--repo DIR]";
 
 /// Mailbox names to create: every declared role mailbox, PO and technical included.
 fn buzones(config: &relay_config::ProyectoConfig) -> Vec<String> {
@@ -22,14 +28,136 @@ fn buzones(config: &relay_config::ProyectoConfig) -> Vec<String> {
     nombres
 }
 
+/// Sibling checkout inferred for `<nombre>-gestion`: `../<nombre>` when it
+/// exists as a repo (it carries `.agent-relay/`).
+fn repo_hermano(gestion: &Path) -> Option<PathBuf> {
+    let nombre = gestion.file_name()?.to_str()?;
+    let stem = nombre.strip_suffix("-gestion")?;
+    if stem.is_empty() {
+        return None;
+    }
+    let hermano = gestion
+        .parent()
+        .map(|padre| padre.join(stem))
+        .unwrap_or_else(|| PathBuf::from(stem));
+    hermano.join(".agent-relay").is_dir().then_some(hermano)
+}
+
+/// `ruta` spelled as it will be registered/shown: canonical when it exists.
+fn ruta_para_mostrar(ruta: &Path) -> PathBuf {
+    relay_core::fs::canonical(ruta).unwrap_or_else(|_| ruta.to_path_buf())
+}
+
+/// Registers `(repo, gestion)` in `<casa>/proyectos.toml` and prints the
+/// three first-run facts: the registry path touched, that the motor takes
+/// it on the next tick without a restart, and the exact PO registration
+/// command. An existing entry with the same basename at a different path
+/// is named (never deleted or replaced) and the local pair is still
+/// appended: registration stays append-only. With no resolvable repo it
+/// warns, invents no path and registers nothing (exit 0: the management
+/// itself was created). A registry error is reported and exits 1.
+fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
+    let Some(casa) = relay_core::entorno::agent_relay_dir() else {
+        eprintln!(
+            "relay init: aviso: sin casa de máquina (AGENT_RELAY_DIR ni ~/.agent-relay); \
+             no se registró en proyectos.toml; el motor no vigilará esta gestión \
+             hasta registrar el par (repo, gestion)"
+        );
+        return 0;
+    };
+    let registro = casa.join("proyectos.toml");
+    let Some(repo) = repo.or_else(|| repo_hermano(gestion)) else {
+        eprintln!(
+            "relay init: aviso: sin repo resoluble para {}; no se inventó ninguna ruta \
+             y nada se registró en {}; el motor no vigilará esta gestión: \
+             re-run `relay init {} --repo <repo>`",
+            gestion.display(),
+            registro.display(),
+            gestion.display()
+        );
+        return 0;
+    };
+    if let Ok(leido) = relay_config::leer_registro(&registro) {
+        for entrada in &leido.proyecto {
+            let mismo_basename = |otra: &Path, propia: &Path| {
+                otra.file_name().is_some()
+                    && otra.file_name() == propia.file_name()
+                    && !relay_core::fs::misma_ruta(otra, propia)
+            };
+            if mismo_basename(Path::new(&entrada.repo), &repo)
+                || mismo_basename(Path::new(&entrada.gestion), gestion)
+            {
+                eprintln!(
+                    "relay init: aviso: ya hay una entrada con el mismo basename y otro \
+                     path en {}: repo={} gestion={}; se registra además el par local \
+                     (append-only: nada se borra ni se reemplaza)",
+                    registro.display(),
+                    entrada.repo,
+                    entrada.gestion
+                );
+            }
+        }
+    }
+    let repo_abs = ruta_para_mostrar(&repo);
+    let gestion_abs = ruta_para_mostrar(gestion);
+    match relay_config::registrar_proyecto(&registro, &repo, gestion) {
+        Ok(true) => println!(
+            "relay init: registrado en {} (repo {} gestion {})",
+            registro.display(),
+            repo_abs.display(),
+            gestion_abs.display()
+        ),
+        Ok(false) => println!(
+            "relay init: ya registrado en {} (repo {} gestion {})",
+            registro.display(),
+            repo_abs.display(),
+            gestion_abs.display()
+        ),
+        Err(e) => {
+            eprintln!(
+                "relay init: aviso: no se pudo registrar el par en {}: {e}; \
+                 corrige esa entrada o el registro y re-run `relay init {} --repo {}`",
+                registro.display(),
+                gestion.display(),
+                repo.display()
+            );
+            return 1;
+        }
+    }
+    println!("relay init: el motor lo toma en el próximo tick (~10 min), sin reinicio");
+    println!(
+        "relay init: registro del PO: cd {} && AGENT_RELAY_GESTION={} relay registrar --rol po",
+        repo_abs.display(),
+        gestion_abs.display()
+    );
+    0
+}
+
 pub fn ejecutar(args: &[String]) -> i32 {
+    ejecutar_interno(args, true)
+}
+
+/// `init` as called by `relay setup`: setup registers the pair itself,
+/// against the casa its own `--casa` resolves to, so the inner `init`
+/// must not register against `AGENT_RELAY_DIR` on its own.
+pub fn ejecutar_desde_setup(args: &[String]) -> i32 {
+    ejecutar_interno(args, false)
+}
+
+fn ejecutar_interno(args: &[String], registrar: bool) -> i32 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         return crate::salida::uso(USO);
     }
-    let Some(destino) = args.iter().find(|a| !a.starts_with('-')) else {
+    let repo = match crate::args::tomar_o_igual(args, "--repo") {
+        Some(valor) if !valor.trim().is_empty() => Some(PathBuf::from(valor)),
+        Some(_) => return crate::salida::uso(USO),
+        None if args.iter().any(|a| a == "--repo") => return crate::salida::uso(USO),
+        None => None,
+    };
+    let Some(destino) = crate::args::posicional(args, &["--repo"]) else {
         return crate::salida::uso(USO);
     };
-    let gestion = Path::new(destino);
+    let gestion = Path::new(&destino);
     let inbox = gestion.join("inbox");
     let db = relay_log::ruta_db(&inbox);
     // Una sola lectura de la config: los buzones y el aviso de
@@ -47,7 +175,13 @@ pub fn ejecutar(args: &[String]) -> i32 {
             "relay init: {} already initialised; nothing touched",
             gestion.display()
         );
-        return 0;
+        // Re-running init with a repo registers the pair then (idempotent:
+        // registrar_proyecto never duplicates an existing entry).
+        return if registrar {
+            registrar_par(gestion, repo)
+        } else {
+            0
+        };
     }
     if let Err(e) = std::fs::create_dir_all(inbox.join(".relay")) {
         return crate::salida::falla(
@@ -78,6 +212,9 @@ pub fn ejecutar(args: &[String]) -> i32 {
         gestion.display(),
         nombres.join(", ")
     );
+    if registrar {
+        return registrar_par(gestion, repo);
+    }
     0
 }
 
