@@ -209,7 +209,8 @@ fn merged(entrega: &Entrega) -> bool {
 /// receipt or live launch; else `pending`. Returns `(derivado, motivo)`.
 ///
 /// A fallen attempt does not decide when the other deciding attempts
-/// include an integrated one and cover the declared parts.
+/// include an integrated one and cover the declared parts, and it never
+/// counts as one of those parts.
 ///
 /// FUENTE-UNICA-S6: no `Cierra:`-trailer input (the mechanism is dead).
 #[must_use]
@@ -248,7 +249,8 @@ pub fn derivar(
         .copied()
         .filter(|e| !relay_log::consultas::is_fallen_attempt(&e.datos))
         .collect();
-    if standing.len() >= partes_len.max(1) && standing.iter().any(|e| integrated(e)) {
+    let covered = standing.len() >= partes_len.max(1);
+    if covered && standing.iter().any(|e| integrated(e)) {
         decidibles = standing;
     }
     if let Some(vigente) = decidibles.last() {
@@ -269,7 +271,7 @@ pub fn derivar(
             let motivo = motivo_para("reported").to_string();
             return ("reported".to_string(), motivo);
         }
-        if decidibles.len() >= partes_len.max(1) {
+        if covered {
             let motivo = motivo_para("closed").to_string();
             return ("closed".to_string(), motivo);
         }

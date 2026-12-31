@@ -172,3 +172,17 @@ fn a_fallen_attempt_with_a_commit_still_decides() {
     let with_commit = json!({"status": "sin_entrega", "commit": "039049d2b02d"});
     assert_eq!(state_of(&[closed, with_commit], 1), "in progress");
 }
+
+/// The order of the attempts does not matter: one that fell before the
+/// integrated one is not a delivered part either.
+#[test]
+fn a_fallen_attempt_is_never_a_delivered_part() {
+    let fallen = json!({"status": "sin_entrega"});
+    let closed = json!({"status": "closed", "commit": "4adf6f2ba630"});
+    assert_eq!(state_of(&[fallen.clone(), closed.clone()], 1), "closed");
+    assert_eq!(
+        state_of(&[fallen, closed.clone()], 2),
+        state_of(std::slice::from_ref(&closed), 2)
+    );
+    assert_ne!(state_of(&[closed], 2), "closed");
+}
