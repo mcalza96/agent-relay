@@ -804,6 +804,45 @@ mod tests {
         );
     }
 
+    /// A fallen attempt delivers no part: it neither completes the declared
+    /// `## Partes` nor reopens a ticket whose parts are all in main. Alone it
+    /// still keeps the ticket out of the candidates.
+    #[test]
+    fn a_fallen_attempt_does_not_count_as_a_delivered_part() {
+        let g = tempfile::tempdir().unwrap();
+        let d = g.path().join("epic-x/tickets");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("T-1.md"), "# T-1\n").unwrap();
+        std::fs::write(d.join("T-2.md"), "# T-2\n\n## Partes\n\n- p1\n- p2\n").unwrap();
+        let verdict = |ticket: &str, receipts: &[&Value]| {
+            let ids: Vec<String> = (0..receipts.len()).map(|n| format!("r{n}")).collect();
+            let own: Vec<(&String, &Value)> = ids.iter().zip(receipts.iter().copied()).collect();
+            derivacion_de(ticket, &own, &S, g.path(), &BTreeSet::new())
+        };
+        let closed = serde_json::json!({"status": "closed"});
+        let superseded = serde_json::json!({"status": "superseded"});
+        let fallen = serde_json::json!({"status": "sin_entrega"});
+        let with_commit = serde_json::json!({"status": "sin_entrega", "commit": "039049d2b02d"});
+        let returned = serde_json::json!({"status": "delivered", "commit": "039049d2b02d",
+            "revision": {"veredicto": "devuelve", "commit": "039049d2b02d"}});
+
+        assert_eq!(verdict("T-1", &[&fallen]), Derivacion::Excluida);
+        assert_eq!(verdict("T-1", &[&returned, &fallen]), Derivacion::Excluida);
+        assert_eq!(
+            verdict("T-1", &[&superseded, &closed, &fallen]),
+            Derivacion::Cerrada
+        );
+        assert_eq!(
+            verdict("T-2", &[&closed, &closed, &fallen]),
+            Derivacion::Cerrada
+        );
+        assert_eq!(
+            verdict("T-2", &[&closed, &with_commit]),
+            Derivacion::Cerrada
+        );
+        assert_eq!(verdict("T-2", &[&closed, &fallen]), Derivacion::Abierta);
+    }
+
     /// A discarded review round is not the ticket's latest attempt: it
     /// carries the reviewed ticket, and the delivered dev receipt stands.
     #[test]

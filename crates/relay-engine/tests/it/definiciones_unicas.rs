@@ -21,6 +21,7 @@ const TABLE: &[(&str, &[&str])] = &[
         &["relay-engine/src/proyeccion/tickets.rs"],
     ),
     ("es_sin_entrega", &["relay-log/src/consultas.rs"]),
+    ("is_fallen_attempt", &["relay-log/src/consultas.rs"]),
     // NR-ENGINE-MOTOR: receipt readers live in `receipt_base`; a wrapper
     // with one of these names may only remain where named here (excluded
     // files migrating later and same-named helpers of another kind).
