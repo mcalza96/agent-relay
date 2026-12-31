@@ -40,7 +40,7 @@ fn escenario(mapa: &str, en_proyecto: &[&str]) -> (tempfile::TempDir, PathBuf, P
     )
     .expect("STATUS.md");
     let config = format!(
-        "gestion = '{}'\n{mapa}",
+        "gestion = '{}'\n{mapa}[roles.pm-calidad]\nbuzon = \"PM-calidad\"\n",
         gestion
             .to_string_lossy()
             .replace('\\', "\\\\")

@@ -16,6 +16,12 @@ fn gestion() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(epica.join("tickets")).expect("tickets");
     std::fs::create_dir_all(g.join("inbox")).expect("inbox");
     std::fs::write(g.join("inbox").join("PM-calidad.md"), "").expect("buzon");
+    std::fs::create_dir_all(g.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        g.join(".agent-relay").join("proyecto.toml"),
+        "[roles.pm-calidad]\nbuzon = \"PM-calidad\"\n",
+    )
+    .expect("proyecto.toml");
     std::fs::write(
         epica.join("EPIC.md"),
         "# Épica sintética\n\n## Resultados\n\n\
@@ -127,6 +133,12 @@ fn gestion_solo_retirados() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(epica.join("tickets")).expect("tickets");
     std::fs::create_dir_all(g.join("inbox")).expect("inbox");
     std::fs::write(g.join("inbox").join("PM-calidad.md"), "").expect("buzon");
+    std::fs::create_dir_all(g.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        g.join(".agent-relay").join("proyecto.toml"),
+        "[roles.pm-calidad]\nbuzon = \"PM-calidad\"\n",
+    )
+    .expect("proyecto.toml");
     std::fs::write(
         epica.join("EPIC.md"),
         "# Épica sintética\n\n## Resultados\n\n\

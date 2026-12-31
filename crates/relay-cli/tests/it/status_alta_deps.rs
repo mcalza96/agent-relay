@@ -13,6 +13,12 @@ fn gestion() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(epica.join("tickets")).expect("tickets");
     std::fs::create_dir_all(g.join("inbox")).expect("inbox");
     std::fs::write(g.join("inbox").join("PM-calidad.md"), "").expect("buzon");
+    std::fs::create_dir_all(g.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        g.join(".agent-relay").join("proyecto.toml"),
+        "[roles.pm-calidad]\nbuzon = \"PM-calidad\"\n",
+    )
+    .expect("proyecto.toml");
     let cuerpos: &[(&str, &str)] = &[
         ("EXISTE-1", "# EXISTE-1\n"),
         ("EXISTE-2", "# EXISTE-2\n"),
@@ -318,7 +324,7 @@ fn ancla_desde_la_app_sin_buzon_rearma_el_alta_de_la_gestion() {
     std::fs::create_dir_all(g.join(".agent-relay")).expect(".agent-relay de la gestión");
     std::fs::write(
         g.join(".agent-relay").join("proyecto.toml"),
-        "[roles.po]\nbuzon = \"claude\"\n",
+        "[roles.po]\nbuzon = \"claude\"\n[roles.pm-calidad]\nbuzon = \"PM-calidad\"\n",
     )
     .expect("proyecto.toml de la gestión");
     std::fs::create_dir_all(g.join("focus")).expect("focus");
