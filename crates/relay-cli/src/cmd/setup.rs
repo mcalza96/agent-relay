@@ -236,18 +236,16 @@ fn es_repositorio(proyecto: &Path) -> bool {
 }
 
 /// The machine dir the motor will use, resolved exactly as `motor`
-/// resolves it: `--casa` when given, else `AGENT_RELAY_DIR`, else
-/// `~/.agent-relay`. Setup registers the project in that same dir, so the
-/// motor installed right after already sees it.
+/// resolves it: `--casa` when given, else `AGENT_RELAY_CASA` (else the
+/// legacy alias `AGENT_RELAY_DIR`), else `~/.agent-relay`. Setup registers
+/// the project in that same dir, so the motor installed right after
+/// already sees it.
 fn casa_maquina(opciones: &Opciones, sistema: &impl Entorno) -> PathBuf {
     if let Some(casa) = &opciones.casa {
         return casa.clone();
     }
-    if let Some(dir) = sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|d| !d.trim().is_empty())
-    {
-        return PathBuf::from(dir);
+    if let Some(dir) = relay_core::entorno::casa_de_entorno(sistema) {
+        return dir;
     }
     PathBuf::from(sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
 }
@@ -2064,11 +2062,14 @@ fn probar_modelo(
         }
     }
     let permitir: Vec<String> = entorno.keys().cloned().collect();
-    if let Some(dir) = sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|v| !v.trim().is_empty())
-    {
-        extra.insert("AGENT_RELAY_DIR".to_string(), dir);
+    // Forward the house under its canonical name: the child resolves
+    // `AGENT_RELAY_CASA` first and the legacy alias after it, so a house
+    // inherited only as `AGENT_RELAY_DIR` still reaches the child.
+    if let Some(dir) = relay_core::entorno::casa_de_entorno(sistema) {
+        extra.insert(
+            relay_core::entorno::CASA_ENV.to_string(),
+            dir.to_string_lossy().into_owned(),
+        );
     }
     let sufijo_modelo = modelo
         .filter(|m| !m.trim().is_empty())
@@ -6191,7 +6192,20 @@ mod pruebas {
         let sin_flag = parsear(&[]).expect("sin flag");
         assert_eq!(
             casa_maquina(&sin_flag, &vars),
-            PathBuf::from("/tmp/env-casa")
+            PathBuf::from("/tmp/env-casa"),
+            "con solo el alias legacy, la casa es la de siempre"
+        );
+        let mut ambas = std::collections::HashMap::new();
+        ambas.insert(
+            "AGENT_RELAY_CASA".to_string(),
+            "/tmp/casa-canonica".to_string(),
+        );
+        ambas.insert("AGENT_RELAY_DIR".to_string(), "/tmp/env-casa".to_string());
+        ambas.insert("HOME".to_string(), "/tmp/home".to_string());
+        assert_eq!(
+            casa_maquina(&sin_flag, &Vars(ambas)),
+            PathBuf::from("/tmp/casa-canonica"),
+            "con ambas variables manda AGENT_RELAY_CASA"
         );
         let mut solo_home = std::collections::HashMap::new();
         solo_home.insert("HOME".to_string(), "/tmp/home".to_string());

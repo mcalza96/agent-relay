@@ -147,9 +147,8 @@ pub(crate) fn arbol_vigente(partida: &Path) -> Option<PathBuf> {
 /// belongs to someone else, so there is nothing to demand here.
 fn es_gestion_ajena(sistema: &impl Entorno, proyecto: &Path) -> bool {
     let real = relay_core::fs::canonical(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
-    let casa = sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|c| !c.trim().is_empty())
+    let casa = relay_core::entorno::casa_de_entorno(sistema)
+        .map(|c| c.to_string_lossy().into_owned())
         .or_else(|| sistema.var("HOME"));
     let Some(casa) = casa else { return false };
     let filas = relay_engine_base::contexto::proyectos_registrados(Some(Path::new(&casa)));

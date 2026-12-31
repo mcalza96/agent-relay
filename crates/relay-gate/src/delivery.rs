@@ -562,23 +562,30 @@ fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String,
 /// [`relay_core::entorno::agent_relay_dir`] resolves it but over the
 /// environment the phases inherit, so the held slot and the shims under
 /// the phases name the same slot dir: per map (`extra` first, then `env`),
-/// `AGENT_RELAY_DIR` when non-blank, else `HOME/.agent-relay`; else the
-/// process registry dir. Reading only `HOME` ignored `AGENT_RELAY_DIR`, so
-/// a test suite on a scratch registry took the real machine slot
-/// (TESTS-SIN-CASA-REAL).
+/// `AGENT_RELAY_CASA` when non-blank, else the legacy alias
+/// `AGENT_RELAY_DIR`, else `HOME/.agent-relay`; else the process registry
+/// dir. Reading only `HOME` ignored the house variables, so a test suite
+/// on a scratch registry took the real machine slot (TESTS-SIN-CASA-REAL).
 fn slot_machine_dir(
     env: &BTreeMap<String, String>,
     extra: &BTreeMap<String, String>,
 ) -> Option<PathBuf> {
     let de = |mapa: &BTreeMap<String, String>| {
-        mapa.get("AGENT_RELAY_DIR")
-            .filter(|d| !d.trim().is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                mapa.get("HOME")
-                    .filter(|h| !h.is_empty())
-                    .map(|h| PathBuf::from(h).join(".agent-relay"))
-            })
+        [
+            relay_core::entorno::CASA_ENV,
+            relay_core::entorno::DIR_LEGACY_ENV,
+        ]
+        .iter()
+        .find_map(|nombre| {
+            mapa.get(*nombre)
+                .filter(|d| !d.trim().is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            mapa.get("HOME")
+                .filter(|h| !h.is_empty())
+                .map(|h| PathBuf::from(h).join(".agent-relay"))
+        })
     };
     de(extra)
         .or_else(|| de(env))
@@ -2733,6 +2740,41 @@ pub fn full_con_retiro(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// PUE-5: over the inherited maps the canonical house variable wins
+    /// over the legacy alias, and with only the alias the slot dir is the
+    /// one it has always named.
+    #[test]
+    fn slot_machine_dir_da_precedencia_a_la_casa_canonica() {
+        let mapa = |pares: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pares
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        let vacio = BTreeMap::new();
+        let ambas = mapa(&[
+            ("AGENT_RELAY_CASA", "/tmp/casa-canonica"),
+            ("AGENT_RELAY_DIR", "/tmp/casa-vieja"),
+        ]);
+        assert_eq!(
+            slot_machine_dir(&vacio, &ambas),
+            Some(PathBuf::from("/tmp/casa-canonica"))
+        );
+        let solo_legacy = mapa(&[("AGENT_RELAY_DIR", "/tmp/casa-vieja")]);
+        assert_eq!(
+            slot_machine_dir(&vacio, &solo_legacy),
+            Some(PathBuf::from("/tmp/casa-vieja"))
+        );
+        let canonica_en_blanco = mapa(&[
+            ("AGENT_RELAY_CASA", " "),
+            ("AGENT_RELAY_DIR", "/tmp/casa-vieja"),
+        ]);
+        assert_eq!(
+            slot_machine_dir(&vacio, &canonica_en_blanco),
+            Some(PathBuf::from("/tmp/casa-vieja"))
+        );
+    }
 
     #[test]
     fn los_tests_de_arbol_van_en_una_sola_llamada() {

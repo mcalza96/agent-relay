@@ -114,7 +114,7 @@ fn plist_is_byte_for_byte_the_old_one() {
         "\t</array>\n",
         "\t<key>EnvironmentVariables</key>\n",
         "\t<dict>\n",
-        "\t\t<key>AGENT_RELAY_DIR</key>\n",
+        "\t\t<key>AGENT_RELAY_CASA</key>\n",
         "\t\t<string>/Users/po/.agent-relay</string>\n",
         "\t\t<key>PATH</key>\n",
         "\t\t<string>/usr/bin:/bin</string>\n",

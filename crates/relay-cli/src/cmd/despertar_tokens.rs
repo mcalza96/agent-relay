@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use relay_core::entorno::{Entorno, Sistema};
@@ -192,12 +192,9 @@ pub fn aviso(
 /// Main repo of this inbox: first registered project with a git tree whose
 /// gestion is this one.
 pub(crate) fn repo_principal(gestion: &Path) -> Option<String> {
-    let casa = Sistema
-        .var("AGENT_RELAY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(&Sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
-        });
+    let casa = relay_core::entorno::casa_de_entorno(&Sistema).unwrap_or_else(|| {
+        Path::new(&Sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
+    });
     let registro = relay_config::leer_registro(&casa.join("proyectos.toml")).ok()?;
     let aqui = relay_core::fs::canonical(gestion).unwrap_or_else(|_| gestion.to_path_buf());
     registro

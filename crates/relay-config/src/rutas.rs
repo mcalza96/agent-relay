@@ -99,6 +99,22 @@ pub fn gestion_del_checkout_principal(project: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Gestion variables in precedence order: `AGENT_RELAY_GESTION` wins over
+/// `GESTION`; blank values never win. The single two-variable resolver
+/// every gestion reader shares (PUE-5 unified `lanzables` onto it).
+const GESTION_ENV: [&str; 2] = ["AGENT_RELAY_GESTION", "GESTION"];
+
+/// The gestion named by an injected environment: `AGENT_RELAY_GESTION`
+/// when set and non-blank, else `GESTION`. `None` when neither names one.
+/// `AGENT_RELAY_DIR`/`AGENT_RELAY_CASA` are house variables and are never
+/// read here: they must not resolve a gestion.
+#[must_use]
+pub fn gestion_de_entorno(sistema: &impl Entorno) -> Option<String> {
+    GESTION_ENV
+        .iter()
+        .find_map(|nombre| sistema.var(nombre).filter(|g| !g.trim().is_empty()))
+}
+
 /// The management folder of `project`: the declared one (`AGENT_RELAY_GESTION`,
 /// `GESTION` or the config's `gestion`), or itself. A linked worktree
 /// without its own `local.toml` and without a declared `gestion`
@@ -106,10 +122,7 @@ pub fn gestion_del_checkout_principal(project: &Path) -> Option<PathBuf> {
 #[must_use]
 pub fn gestion_declarada(project: &Path) -> PathBuf {
     let sistema = Sistema;
-    let declarada = sistema
-        .var("AGENT_RELAY_GESTION")
-        .or_else(|| sistema.var("GESTION"))
-        .filter(|g| !g.trim().is_empty())
+    let declarada = gestion_de_entorno(&sistema)
         .or_else(|| proyecto::leer(project).ok().and_then(|c| c.gestion));
     if declarada.is_none() {
         if let Some(gestion) = gestion_del_checkout_principal(project) {
@@ -164,11 +177,8 @@ pub fn gestion_de_args(flag: Option<String>, repo: &Path) -> PathBuf {
         return PathBuf::from(gestion);
     }
     let sistema = Sistema;
-    for var in ["AGENT_RELAY_GESTION", "GESTION"] {
-        let crudo = sistema.var(var).unwrap_or_default();
-        if !crudo.trim().is_empty() {
-            return PathBuf::from(crudo.trim());
-        }
+    if let Some(crudo) = gestion_de_entorno(&sistema) {
+        return PathBuf::from(crudo.trim());
     }
     let propia = proyecto::leer(repo).ok().and_then(|c| c.gestion);
     if let Some(gestion) = propia
@@ -473,4 +483,63 @@ pub fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gestion_de_entorno;
+    use relay_core::entorno::Entorno;
+    use std::collections::HashMap;
+
+    struct EnvDePrueba(HashMap<String, String>);
+
+    impl Entorno for EnvDePrueba {
+        fn var(&self, nombre: &str) -> Option<String> {
+            self.0.get(nombre).cloned()
+        }
+    }
+
+    fn env_con(pares: &[(&str, &str)]) -> EnvDePrueba {
+        EnvDePrueba(
+            pares
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        )
+    }
+
+    /// PUE-5: the shared two-variable gestion resolver accepts `GESTION`
+    /// exactly like `AGENT_RELAY_GESTION`, with the precedence between
+    /// them fixed (`AGENT_RELAY_GESTION` first); house variables never
+    /// resolve a gestion.
+    #[test]
+    fn gestion_de_entorno_acepta_gestion_y_fija_la_precedencia() {
+        assert_eq!(
+            gestion_de_entorno(&env_con(&[("GESTION", "/tmp/gestion-corta")])),
+            Some("/tmp/gestion-corta".to_string())
+        );
+        assert_eq!(
+            gestion_de_entorno(&env_con(&[
+                ("AGENT_RELAY_GESTION", "/tmp/gestion-larga"),
+                ("GESTION", "/tmp/gestion-corta"),
+            ])),
+            Some("/tmp/gestion-larga".to_string())
+        );
+        assert_eq!(
+            gestion_de_entorno(&env_con(&[
+                ("AGENT_RELAY_GESTION", " "),
+                ("GESTION", "/tmp/gestion-corta"),
+            ])),
+            Some("/tmp/gestion-corta".to_string()),
+            "una en blanco no tapa a la otra"
+        );
+        assert_eq!(
+            gestion_de_entorno(&env_con(&[
+                ("AGENT_RELAY_CASA", "/tmp/casa"),
+                ("AGENT_RELAY_DIR", "/tmp/casa-vieja"),
+            ])),
+            None,
+            "las variables de casa nunca son gestión"
+        );
+    }
 }

@@ -5,13 +5,14 @@
 //! row per launchable ticket.
 //!
 //! Defaults: the gestion resolves from `--gestion`, `AGENT_RELAY_GESTION`
-//! or the cwd; the casa from `--casa`, `AGENT_RELAY_DIR` or
-//! `~/.agent-relay`. The clock
+//! or `GESTION` (the shared two-variable resolver) or the cwd; the casa
+//! from `--casa`, `AGENT_RELAY_CASA` (else the legacy alias
+//! `AGENT_RELAY_DIR`) or `~/.agent-relay`. The clock
 //! is UTC wall time (`Sistema::ahora`), with the documented gap for
 //! `hora:` conditions on non-UTC machines.
 
 use crate::args::tomar;
-use relay_core::entorno::{Entorno, Reloj, Sistema};
+use relay_core::entorno::{Reloj, Sistema};
 use relay_engine_base::lanzables::espera::minutos_de_instante;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -41,12 +42,7 @@ pub fn run(args: &[String]) -> i32 {
     // binary dir). Casa: flag, environment, then `~/.agent-relay`.
     let gestion = tomar(args, "--gestion")
         .map(PathBuf::from)
-        .or_else(|| {
-            Sistema
-                .var("AGENT_RELAY_GESTION")
-                .filter(|g| !g.trim().is_empty())
-                .map(PathBuf::from)
-        })
+        .or_else(|| relay_config::gestion_de_entorno(&Sistema).map(PathBuf::from))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let casa = tomar(args, "--casa")
         .map(PathBuf::from)
