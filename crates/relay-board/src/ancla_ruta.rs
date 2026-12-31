@@ -166,10 +166,7 @@ fn gestion_declarada(base: &Path) -> Result<Option<String>, Error> {
 /// Folder holding `epic-*/`, `focus/` and `inbox/` (`core/config.py`).
 pub fn raiz_gestion(ent: &dyn Entorno, repo: &Path) -> Result<PathBuf, Error> {
     let base = norma(repo);
-    let mut crudo = ent
-        .var("AGENT_RELAY_GESTION")
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| ent.var("GESTION").filter(|v| !v.trim().is_empty()));
+    let mut crudo = relay_config::gestion_de_entorno(ent);
     if crudo.is_none() {
         let prueba = ent.var("AGENT_RELAY_TEST_REPO").unwrap_or_default();
         let gestion = ent.var("AGENT_RELAY_TEST_GESTION_DIR").unwrap_or_default();

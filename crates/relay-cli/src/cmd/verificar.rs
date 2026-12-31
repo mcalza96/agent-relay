@@ -17,10 +17,7 @@ use std::path::{Path, PathBuf};
 /// answers with its owning gestion), else the declared gestion (env,
 /// config or itself). An inconsistent marker rejects.
 pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<PathBuf, String> {
-    let sin_env = sistema
-        .var("AGENT_RELAY_GESTION")
-        .is_none_or(|v| v.trim().is_empty())
-        && sistema.var("GESTION").is_none_or(|v| v.trim().is_empty());
+    let sin_env = relay_config::gestion_de_entorno(sistema).is_none();
     if sin_env {
         match relay_engine::delivery::marker(proyecto) {
             Ok(Some(datos)) => {

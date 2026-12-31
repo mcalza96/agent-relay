@@ -109,7 +109,7 @@ const GESTION_ENV: [&str; 2] = ["AGENT_RELAY_GESTION", "GESTION"];
 /// `AGENT_RELAY_DIR`/`AGENT_RELAY_CASA` are house variables and are never
 /// read here: they must not resolve a gestion.
 #[must_use]
-pub fn gestion_de_entorno(sistema: &impl Entorno) -> Option<String> {
+pub fn gestion_de_entorno(sistema: &(impl Entorno + ?Sized)) -> Option<String> {
     GESTION_ENV
         .iter()
         .find_map(|nombre| sistema.var(nombre).filter(|g| !g.trim().is_empty()))

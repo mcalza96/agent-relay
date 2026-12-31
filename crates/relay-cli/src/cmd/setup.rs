@@ -3422,11 +3422,7 @@ fn resolver_gestion(
         let clave = clave_relativa(proyecto, &destino);
         return Ok((destino, Some(clave)));
     }
-    if let Some(env) = sistema
-        .var("AGENT_RELAY_GESTION")
-        .or_else(|| sistema.var("GESTION"))
-        .filter(|g| !g.trim().is_empty())
-    {
+    if let Some(env) = relay_config::gestion_de_entorno(sistema) {
         return Ok((absoluta(Path::new(&env)), None));
     }
     match existente.gestion.as_deref() {
@@ -6264,6 +6260,24 @@ mod pruebas {
         .expect("sin declarada no hay conflicto");
         assert_eq!(destino, Path::new("/tmp/raiz/app/../mi-gestion"));
         assert_eq!(clave.as_deref(), Some("../mi-gestion"));
+    }
+
+    /// PUE-5: a blank `AGENT_RELAY_GESTION` does not hide `GESTION`, so
+    /// setup registers the same gestion every other command resolves.
+    #[test]
+    fn a_blank_gestion_variable_does_not_hide_the_other() {
+        let env = Vars(std::collections::HashMap::from([
+            ("AGENT_RELAY_GESTION".to_string(), " ".to_string()),
+            ("GESTION".to_string(), "/tmp/raiz/corta".to_string()),
+        ]));
+        let existente = Existente {
+            gestion: Some("/tmp/raiz/declarada".to_string()),
+            ..Existente::default()
+        };
+        let (destino, clave) = resolver_gestion(Path::new("/tmp/raiz/app"), &env, None, &existente)
+            .expect("no conflict");
+        assert_eq!(destino, Path::new("/tmp/raiz/corta"));
+        assert_eq!(clave, None);
     }
 
     #[test]

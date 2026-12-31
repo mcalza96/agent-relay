@@ -217,9 +217,7 @@ fn canon(p: &Path) -> PathBuf {
 /// owns this inbox.
 fn es_casa(dir: &Path, root: &Path) -> bool {
     let sistema = Sistema;
-    let por_entorno = ["AGENT_RELAY_GESTION", "GESTION"]
-        .iter()
-        .any(|v| sistema.var(v).is_some_and(|s| !s.trim().is_empty()));
+    let por_entorno = relay_config::gestion_de_entorno(&sistema).is_some();
     let declarada = por_entorno || relay_config::leer(dir).is_ok_and(|c| c.gestion.is_some());
     if !declarada {
         return false;
