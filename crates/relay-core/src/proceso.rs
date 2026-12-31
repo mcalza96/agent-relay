@@ -8,8 +8,8 @@
 //!
 //! Portable contract, one owner: on unix this file uses `nix` (signals)
 //! and a `sysinfo` snapshot ([`listar`]); on Windows it uses Job Objects (a kill-on-close job holds every
-//! detached child, so orphans die with the launcher) plus a ToolHelp ppid
-//! walk for trees started elsewhere. No caller knows which OS it runs on.
+//! detached child, so orphans die with the launcher) plus the ppid walk
+//! for trees started elsewhere. No caller knows which OS it runs on.
 //! Raw `unsafe` lives only behind `#[allow]` here (the Windows calls) and in
 //! `fs.rs` (the unix `statvfs` read): no second process module may grow
 //! elsewhere (see `primitivas_unicas`).
@@ -40,7 +40,7 @@ const PASO: Duration = Duration::from_millis(50);
 /// Bound on the wait after SIGKILL: no caller hangs on an unreaped zombie.
 const LIMITE_KILL: Duration = Duration::from_secs(2);
 
-/// The Windows half of the contract: Job Objects, ToolHelp snapshots and
+/// The Windows half of the contract: Job Objects, snapshots and
 /// console breaks. Every function here is best-effort like its unix twin
 /// (an unreadable table reads as an empty tree, a dead pid reads as dead).
 /// The only `unsafe` in the workspace lives here (raw OS calls have no safe
@@ -49,20 +49,15 @@ const LIMITE_KILL: Duration = Duration::from_secs(2);
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod windows {
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetProcessTimes, OpenProcess,
-        TerminateProcess, CREATE_NEW_PROCESS_GROUP, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_TERMINATE,
+        GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess, TerminateProcess,
+        CREATE_NEW_PROCESS_GROUP, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
 
     /// Still running. A just-exited pid whose handle is gone reads as dead;
@@ -85,32 +80,6 @@ mod windows {
             CloseHandle(proceso);
             ok != 0 && codigo == STILL_ACTIVE as u32
         }
-    }
-
-    /// Parent pid of this process from a ToolHelp snapshot (the ppid walk the
-    /// unix twin reads from the OS). Falls back to its own pid when the
-    /// snapshot is unreadable, like the callers did before.
-    pub(super) fn padre_propio() -> u32 {
-        let propio = unsafe { GetCurrentProcessId() };
-        let mut padre = propio;
-        unsafe {
-            let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if foto == INVALID_HANDLE_VALUE {
-                return propio;
-            }
-            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
-            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            let mut ok = Process32FirstW(foto, &mut entrada);
-            while ok != 0 {
-                if entrada.th32ProcessID == propio {
-                    padre = entrada.th32ParentProcessID;
-                    break;
-                }
-                ok = Process32NextW(foto, &mut entrada);
-            }
-            CloseHandle(foto);
-        }
-        padre
     }
 
     /// CPU time (user + system, ms) and peak working set (MB) of this
@@ -1012,23 +981,6 @@ impl Drop for ArbolRetenido {
         if let Some(trabajo) = self.trabajo.take() {
             windows::cerrar_trabajo(trabajo);
         }
-    }
-}
-
-/// Parent pid of this process: the `ppid` the cost rows record.
-///
-/// Unix reads it from the OS; Windows walks the ToolHelp table for its own
-/// entry, falling back to its own pid when the snapshot is unreadable (the
-/// same shape the callers used before).
-#[must_use]
-pub fn padre() -> u32 {
-    #[cfg(unix)]
-    {
-        std::os::unix::process::parent_id()
-    }
-    #[cfg(windows)]
-    {
-        windows::padre_propio()
     }
 }
 

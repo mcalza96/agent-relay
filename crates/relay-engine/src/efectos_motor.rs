@@ -407,7 +407,7 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
 }
 
 /// Every STATUS board row (COMPROMISO-C2): ticket, lane holder if the cell
-/// names a managed role mailbox (same rule as [`pm_del_ticket`]), and the
+/// names a managed role mailbox (same rule as [`Ejecutor::pm_del_ticket`]), and the
 /// written state normalized through `estado_escrito`. Duplicate rows for one
 /// ticket collapse to the first, like every other board reader here.
 #[must_use]
@@ -456,14 +456,6 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
         });
     }
     rows
-}
-
-/// Holder that owns the board row of `ticket` (its `Lane` cell), if any.
-#[must_use]
-pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
-    let gestion = raiz.parent().unwrap_or(raiz);
-    let cfg = crate::avisos_real::config_de(raiz);
-    pm_de_filas(&relay_core::status_table::board_rows(gestion), ticket, &cfg)
 }
 
 fn pm_de_filas(

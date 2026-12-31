@@ -205,14 +205,6 @@ pub fn tiene_buzon_posible(nombre: &str, es_sistema: bool) -> bool {
     relay_notify::format::is_valid_name(nombre) && !es_sistema
 }
 
-/// `store.send` gate: a role alias without a real mailbox refuses.
-pub fn validar(destino: &str, po: &str, validos: &HashSet<String>) -> Result<(), String> {
-    if alias_de_rol(destino, po) && !validos.contains(destino) {
-        return Err(error(destino, validos));
-    }
-    Ok(())
-}
-
 /// A launch record of `inbox/.lanzar/log`: the fields the dev check reads.
 #[derive(Debug, Clone, Default)]
 pub struct Lanzamiento {

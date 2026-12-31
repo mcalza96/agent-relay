@@ -63,11 +63,6 @@ impl FakeProcess {
             killed: false,
         }
     }
-
-    /// Advances the fake clock; past `deadline` the child reads as finished.
-    pub fn advance(&mut self, now: f64) {
-        self.now = now;
-    }
 }
 
 impl Proceso for FakeProcess {
