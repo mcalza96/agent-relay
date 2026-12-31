@@ -175,13 +175,13 @@ mod pruebas {
     #[test]
     fn aviso_faltantes_con_51_entradas_mide_menos_de_400_y_nombra_el_comando() {
         let faltan: Vec<String> = (0..51)
-            .map(|i| format!("/proyecto/.opencode/plugin/entrada-{i:02}.js"))
+            .map(|i| format!("/proyecto/.motor/plugin/entrada-{i:02}.js"))
             .collect();
         let bases: Vec<&Path> = vec![Path::new("/proyecto")];
         let t = aviso_faltantes(&faltan, &bases);
         assert!(t.len() < 400, "{} chars: {t}", t.len());
         assert!(t.contains("faltan 51"), "{t}");
-        assert!(t.contains(".opencode/plugin/entrada-00.js"), "{t}");
+        assert!(t.contains(".motor/plugin/entrada-00.js"), "{t}");
         assert!(t.contains(", y 46 más"), "{t}");
         assert!(t.contains("lista completa: relay setup --check"), "{t}");
         assert!(!t.contains("/proyecto"), "sin rutas absolutas: {t}");
