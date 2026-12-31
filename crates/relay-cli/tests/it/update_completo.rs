@@ -748,3 +748,193 @@ fn con_merge_en_curso_repetir_ya_al_dia_no_reinicia_el_motor() {
     );
     drop(candado);
 }
+
+/// Like [`stub_que_anota`], but `generar` runs the real program under
+/// test: what the close leaves in the project is what `relay generar`
+/// really writes.
+#[cfg(unix)]
+fn stub_with_real_generar(log: &Path) -> Vec<u8> {
+    let real = relay_core::testkit::bin::relay!();
+    format!(
+        "#!/bin/sh\nprintf '%s|%s|RELAY_REPO=%s\\n' \"$0\" \"$*\" \"${{RELAY_REPO-}}\" >> '{}'\n\
+         case \"$1\" in\n install) [ -d \"$3\" ] || exit 1; printf 'instalado\\n' > \"$3/AGENTS.md\" ;;\n \
+         generar) exec '{}' \"$@\" ;;\n esac\nexit 0\n",
+        log.display(),
+        Path::new(real.get_program()).display()
+    )
+    .into_bytes()
+}
+
+/// A git project whose committed `.agent-relay/README.md` comes from an
+/// older template, plus a committed file of the person's own.
+#[cfg(unix)]
+fn project_with_old_template(repo: &Path) -> String {
+    let tree = repo.join(".agent-relay");
+    std::fs::create_dir_all(&tree).expect("tree");
+    std::fs::write(tree.join("proyecto.toml"), "gate = \"true\"\n").expect("config");
+    relay_gate::arbol_generado::escribir_vigente(repo).expect("generated tree");
+    std::fs::write(tree.join("README.md"), "text of an older template\n").expect("old readme");
+    relay_gate::arbol_generado::verificar(repo).expect_err("the old template is stale");
+    relay_core::testkit::git::init(repo, "notes.txt", "mine\n").expect("git")
+}
+
+/// Registers `repos`, each with its own management folder; the ones in
+/// `paused` are paused.
+#[cfg(unix)]
+fn register(esc: &Escena, repos: &[&Path], paused: &[&Path]) {
+    let gestion = |repo: &Path| format!("{}-gestion", repo.display());
+    let mut text = String::new();
+    for repo in repos {
+        text.push_str(&format!(
+            "[[proyecto]]\nrepo = {:?}\ngestion = {:?}\n",
+            repo.to_string_lossy(),
+            gestion(repo)
+        ));
+    }
+    for repo in paused {
+        text.push_str(&format!("[[pausado]]\ngestion = {:?}\n", gestion(repo)));
+    }
+    std::fs::write(esc.casa.join("proyectos.toml"), text).expect("registry");
+}
+
+/// One update to a package whose program is `program`, cut off from any
+/// git repository above the temp dir.
+#[cfg(unix)]
+fn update_to(tmp: &Path, esc: &Escena, program: Vec<u8>) -> (i32, String, String) {
+    let api = sirve_release("v0.3.0", &paquete_con_binario("0.3.0", program));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.env("GIT_CEILING_DIRECTORIES", tmp);
+    cmd.args(args_update(esc, &[]));
+    correr(&mut cmd)
+}
+
+/// The summary line that lists what `repo` has to commit.
+#[cfg(unix)]
+fn commit_line<'a>(out: &'a str, repo: &Path) -> Option<&'a str> {
+    out.lines()
+        .find(|l| l.starts_with("  commit:") && l.contains(&*repo.to_string_lossy()))
+}
+
+/// ACTUALIZAR-REGENERA: the template moved with the new version, so the
+/// update regenerates the project and names what is left to commit. The
+/// person's own change is not on the list and nothing is committed.
+#[cfg(unix)]
+#[test]
+fn the_update_regenerates_a_stale_project_and_names_the_files_to_commit() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    let project = tmp.path().join("proyecto ñandú");
+    let head = project_with_old_template(&project);
+    std::fs::write(project.join("notes.txt"), "mine, edited\n").expect("own change");
+    register(&esc, &[&project], &[]);
+    let log = tmp.path().join("calls.log");
+    let (code, out, err) = update_to(tmp.path(), &esc, stub_with_real_generar(&log));
+
+    assert_eq!(code, 0, "files to commit are a notice: {out}{err}");
+    relay_gate::arbol_generado::verificar(&project).expect("the generated tree is current");
+    let line = commit_line(&out, &project).unwrap_or_else(|| panic!("no commit line: {out}"));
+    assert!(line.contains(".agent-relay/README.md"), "{line}");
+    assert!(line.contains("AGENTS.md"), "written by install: {line}");
+    assert!(line.contains("push them to main"), "{line}");
+    assert!(!line.contains("ORG.md"), "unchanged file: {line}");
+    assert!(!out.contains("notes.txt"), "the person's own file: {out}");
+    assert!(!out.contains("PENDING"), "{out}");
+    assert_eq!(
+        relay_core::testkit::git::run(&project, &["rev-parse", "HEAD"]),
+        head,
+        "the update never commits"
+    );
+    let calls = std::fs::read_to_string(&log).expect("calls");
+    let installed = esc.skill.join("bin/relay");
+    let install = calls.find(&format!(
+        "{}|install --repo {}",
+        installed.display(),
+        project.display()
+    ));
+    let generar = calls.find(&format!(
+        "{}|generar {}|RELAY_REPO=\n",
+        installed.display(),
+        project.display()
+    ));
+    assert!(
+        install.is_some() && install < generar,
+        "the installed program regenerates after install: {calls}"
+    );
+
+    // Once committed there is nothing left to say.
+    relay_core::testkit::git::run(&project, &["add", "-A"]);
+    relay_core::testkit::git::run(&project, &["commit", "-qm", "relay files"]);
+    let (code, out, err) = update_to(tmp.path(), &esc, stub_with_real_generar(&log));
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(commit_line(&out, &project), None, "{out}");
+}
+
+/// A project that never declared a generated tree does not get one, and a
+/// folder that is not a git repository has nothing to commit.
+#[cfg(unix)]
+#[test]
+fn a_project_without_config_is_not_generated() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    let log = tmp.path().join("calls.log");
+    let (code, out, err) = update_to(tmp.path(), &esc, stub_with_real_generar(&log));
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!esc.repo1.join(".agent-relay").exists());
+    let calls = std::fs::read_to_string(&log).expect("calls");
+    assert!(!calls.contains("generar"), "{calls}");
+    assert!(esc.repo1.join("AGENTS.md").is_file(), "still refreshed");
+    assert!(!out.contains("  commit:"), "not a git repository: {out}");
+}
+
+/// A broken `proyecto.toml` stays pending with its command; the project
+/// after it, paused, is still brought up to date.
+#[cfg(unix)]
+#[test]
+fn a_broken_config_is_pending_and_a_paused_project_is_still_regenerated() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    let broken = tmp.path().join("a-broken");
+    let paused = tmp.path().join("b-paused");
+    project_with_old_template(&broken);
+    project_with_old_template(&paused);
+    std::fs::write(broken.join(".agent-relay/proyecto.toml"), "gate = [[\n").expect("broken");
+    register(&esc, &[&broken, &paused], &[&paused]);
+    let log = tmp.path().join("calls.log");
+    let (code, out, err) = update_to(tmp.path(), &esc, stub_with_real_generar(&log));
+    assert_eq!(code, 1, "{out}{err}");
+    let pending: Vec<&str> = out.lines().filter(|l| l.contains("PENDING")).collect();
+    assert_eq!(pending.len(), 1, "{out}");
+    assert!(
+        pending[0].ends_with(&format!("relay generar {}", broken.display())),
+        "{out}"
+    );
+    relay_gate::arbol_generado::verificar(&paused).expect("the paused project is current");
+    assert!(commit_line(&out, &paused).is_some(), "{out}");
+}
+
+/// A registered path that cannot be read is not a missing project: it is
+/// left pending, never advised for removal, and nothing runs on it.
+#[cfg(unix)]
+#[test]
+fn a_repo_that_cannot_be_read_is_pending_and_never_called_missing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    let looped = tmp.path().join("loop");
+    std::os::unix::fs::symlink(&looped, &looped).expect("symlink loop");
+    register(&esc, &[&looped, &esc.repo1], &[]);
+    let log = tmp.path().join("calls.log");
+    let (code, out, err) = update_to(tmp.path(), &esc, stub_que_anota(&log));
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(!out.contains("  missing:"), "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l.contains("PENDING") && l.contains(&*looped.to_string_lossy())),
+        "{out}"
+    );
+    let calls = std::fs::read_to_string(&log).expect("calls");
+    assert!(!calls.contains(&*looped.to_string_lossy()), "{calls}");
+    assert!(
+        calls.contains(&format!("install --repo {}", esc.repo1.display())),
+        "the other project is still refreshed: {calls}"
+    );
+}

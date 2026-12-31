@@ -344,7 +344,7 @@ fn evaluar_con(args: &[String], sistema: &impl Entorno, anunciar: bool) -> Resul
     }
     let actual = match relay_gate::arbol_generado::verificar(&arbol) {
         Ok(hash) => hash,
-        Err(_) => return Err(format!("sin `.agent-relay/` vigente: {pasos}")),
+        Err(motivo) => return Err(format!("sin `.agent-relay/` vigente: {motivo}; {pasos}")),
     };
     let raiz = raiz_gestion(sistema, &arbol)?;
     let muertas = archivadas(&raiz);
@@ -576,6 +576,26 @@ mod pruebas {
         let sesion = mensaje_rechazo("sesión no registrada: hazlo");
         assert!(!sesion.contains("relay setup --check"), "{sesion}");
         assert_eq!(sesion, "sesión no registrada: hazlo");
+    }
+
+    /// ACTUALIZAR-REGENERA: with a stale generated tree the rejection says
+    /// which file differs and the command that fixes it.
+    #[test]
+    fn a_stale_tree_is_rejected_naming_the_file_and_relay_generar() {
+        let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_ociosa");
+        std::fs::write(
+            proyecto.path().join(".agent-relay/proyecto.toml"),
+            "gate = \"true\"\n",
+        )
+        .expect("config");
+        relay_gate::arbol_generado::escribir_vigente(proyecto.path()).expect("tree");
+        std::fs::write(proyecto.path().join(".agent-relay/README.md"), "old\n").expect("old");
+        let env = entorno(&db, "ses_ociosa");
+        let arg = proyecto.path().to_string_lossy().into_owned();
+        let mensaje = evaluar_silencioso(&[arg], &env).expect_err("stale tree");
+        assert!(mensaje.contains("relay generar"), "{mensaje}");
+        assert!(mensaje.contains("README.md)"), "{mensaje}");
+        assert!(!es_causa_de_sesion(&mensaje), "{mensaje}");
     }
 
     /// A supervisor at rest: the row is registered, the store keeps it
