@@ -265,7 +265,7 @@ fn a_symlink_to_a_linked_worktree_is_not_exempt() {
     let git = FalsoGit::default()
         .con(
             "rev-parse --show-toplevel",
-            Ok(&otro.to_string_lossy().into_owned()),
+            Ok(&otro.to_string_lossy()),
         )
         .con(
             "worktree list --porcelain",
