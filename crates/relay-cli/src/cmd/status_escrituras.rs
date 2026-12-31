@@ -224,6 +224,34 @@ fn mapa_del_alta(gestion: &Path, titulo: &str) {
     }
 }
 
+/// `Some(message)` when `buzon` is no declared role's mailbox in this
+/// gestion's project: the wake path (`efectos_motor::board_rows`, via
+/// `es_pm`) only wakes a Lane cell naming a declared mailbox, so an alta
+/// or reasignar to an undeclared one orphans the ticket silently. The
+/// project resolves exactly like [`mapa_del_alta`] (`repo_de`, then the
+/// gestion's own config overlaid by `roles_efectivos_en`); a mailbox
+/// that cannot be read counts as the empty config, whose PO default
+/// still passes. Declaration is all that is required: a declared
+/// mailbox whose folder/session is created later stays valid, so no
+/// existence on disk is ever demanded here.
+fn lane_no_declarada(gestion: &Path, ticket: &str, buzon: &str) -> Option<String> {
+    let buzon = buzon.trim();
+    let proyecto = relay_config::repo_de(gestion, gestion.parent().unwrap_or(gestion));
+    let cfg = relay_config::proyecto::leer(&proyecto)
+        .unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
+    let roles = relay_config::roles_efectivos_en(&cfg, gestion);
+    if relay_config::roles::es_buzon_de_rol(&roles, buzon) {
+        return None;
+    }
+    Some(format!(
+        "{ticket}: buzón «{buzon}» no declarado: ningún rol de \
+         .agent-relay/proyecto.toml lo usa y nadie lo despertará; declara \
+         el rol ([roles.<rol>] buzon = \"{buzon}\") o usa el buzón del PO \
+         ({})",
+        relay_config::po_de(&cfg)
+    ))
+}
+
 pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     let Some(ticket) = args.first().cloned() else {
         eprintln!("uso: relay status alta RAIZ TICKET --titulo T --pm BUZON [--depende|--deps D]");
@@ -236,6 +264,10 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     let argumento = tomar(args, "--depende").or_else(|| tomar(args, "--deps"));
     if let Err(e) = mando::validar_alta(&ticket, &titulo, &pm) {
         eprintln!("error: {e}");
+        return 2;
+    }
+    if let Some(aviso) = lane_no_declarada(gestion, &ticket, &pm) {
+        eprintln!("error: {aviso}");
         return 2;
     }
     // Same format/anti-cycle block as `cmd_depende` (`deps_de_argumento`);
@@ -495,6 +527,10 @@ pub(super) fn cmd_reasignar(gestion: &Path, args: &[String]) -> i32 {
     };
     if let Err(e) = mando::validar_pm(&ticket, &pm) {
         eprintln!("error: {e}");
+        return 2;
+    }
+    if let Some(aviso) = lane_no_declarada(gestion, &ticket, &pm) {
+        eprintln!("error: {aviso}");
         return 2;
     }
     let rows = filas::filas(gestion, Some(&ticket), "STATUS.md");

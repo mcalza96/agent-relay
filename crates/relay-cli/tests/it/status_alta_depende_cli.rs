@@ -12,6 +12,12 @@ fn gestion() -> (tempfile::TempDir, PathBuf) {
     let g = tmp.path().join("gestion");
     let epica = g.join("epic-ejemplo");
     std::fs::create_dir_all(epica.join("tickets")).expect("tickets");
+    std::fs::create_dir_all(g.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        g.join(".agent-relay").join("proyecto.toml"),
+        "[roles.pm-calidad]\nbuzon = \"PM-calidad\"\n",
+    )
+    .expect("proyecto.toml");
     for t in ["EXISTE-1", "EXISTE-2", "NUEVO-A", "NUEVO-B", "NUEVO-C"] {
         std::fs::write(
             epica.join("tickets").join(format!("{t}.md")),
