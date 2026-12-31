@@ -183,14 +183,47 @@ pub fn casa() -> Option<std::path::PathBuf> {
         .filter(|h| !h.as_os_str().is_empty())
 }
 
-/// The machine registry dir: `AGENT_RELAY_DIR` when set and non-blank, else
-/// `~/.agent-relay` under [`casa`]. The single definition every caller that
-/// used to copy this resolution now shares (CONS-PRIMITIVAS).
+/// Canonical name of the machine house (`~/.agent-relay`): the single
+/// precedence point for the house is [`CASAS_ENV`].
+pub const CASA_ENV: &str = "AGENT_RELAY_CASA";
+
+/// Legacy alias of the machine house: house-only, **never** a gestion
+/// (the gestion is `AGENT_RELAY_GESTION`/`GESTION`, see `gestion_declarada`
+/// in `relay-config`). Kept so the installed motor service and the testkit,
+/// which pin `AGENT_RELAY_DIR`, keep working unchanged.
+pub const DIR_LEGACY_ENV: &str = "AGENT_RELAY_DIR";
+
+/// House variables in precedence order: canonical `AGENT_RELAY_CASA` wins
+/// over the legacy alias `AGENT_RELAY_DIR`; blank values never win.
+const CASAS_ENV: [&str; 2] = [CASA_ENV, DIR_LEGACY_ENV];
+
+fn no_blanca(valor: &str) -> bool {
+    !valor.trim().is_empty()
+}
+
+/// The machine house named by an injected environment: [`CASA_ENV`] when
+/// set and non-blank, else the legacy alias [`DIR_LEGACY_ENV`]. `None`
+/// when neither names a house (the caller falls back to `~/.agent-relay`).
+#[must_use]
+pub fn casa_de_entorno(sistema: &impl Entorno) -> Option<std::path::PathBuf> {
+    CASAS_ENV
+        .iter()
+        .find_map(|nombre| sistema.var(nombre).filter(|v| no_blanca(v)))
+        .map(std::path::PathBuf::from)
+}
+
+/// The machine registry dir: `AGENT_RELAY_CASA` when set and non-blank,
+/// else the legacy alias `AGENT_RELAY_DIR`, else `~/.agent-relay` under
+/// [`casa`]. The single definition every caller that used to copy this
+/// resolution now shares (CONS-PRIMITIVAS); the legacy name is house-only
+/// and never resolves a gestion.
 #[must_use]
 pub fn agent_relay_dir() -> Option<std::path::PathBuf> {
-    if let Some(dir) = std::env::var_os("AGENT_RELAY_DIR") {
-        if !dir.to_string_lossy().trim().is_empty() {
-            return Some(std::path::PathBuf::from(dir));
+    for nombre in CASAS_ENV {
+        if let Some(dir) = std::env::var_os(nombre) {
+            if !dir.to_string_lossy().trim().is_empty() {
+                return Some(std::path::PathBuf::from(dir));
+            }
         }
     }
     casa()
@@ -512,10 +545,62 @@ pub use crate::testkit;
 #[cfg(test)]
 mod tests {
     use super::{
-        dias_desde_civil, entorno_git, epoch_now, exe_actual, live_exe_path, local_offset_at,
-        pin_no_editor, stamp_local, GIT_ENV, SESSION_NO_EDITOR,
+        casa_de_entorno, dias_desde_civil, entorno_git, epoch_now, exe_actual, live_exe_path,
+        local_offset_at, pin_no_editor, stamp_local, Entorno, CASA_ENV, DIR_LEGACY_ENV, GIT_ENV,
+        SESSION_NO_EDITOR,
     };
     use std::collections::HashMap;
+
+    struct EnvDePrueba(HashMap<String, String>);
+
+    impl Entorno for EnvDePrueba {
+        fn var(&self, nombre: &str) -> Option<String> {
+            self.0.get(nombre).cloned()
+        }
+    }
+
+    fn env_con(pares: &[(&str, &str)]) -> EnvDePrueba {
+        EnvDePrueba(
+            pares
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        )
+    }
+
+    /// PUE-5: `AGENT_RELAY_CASA` is the canonical house and wins over the
+    /// legacy alias `AGENT_RELAY_DIR`; with only the legacy name the house
+    /// resolves exactly as before (the ~122 test pins stay valid).
+    #[test]
+    fn casa_canonica_manda_sobre_el_alias_legacy() {
+        let solo_canonica = env_con(&[(CASA_ENV, "/tmp/casa-nueva")]);
+        assert_eq!(
+            casa_de_entorno(&solo_canonica),
+            Some(std::path::PathBuf::from("/tmp/casa-nueva"))
+        );
+        let ambas = env_con(&[
+            (CASA_ENV, "/tmp/casa-nueva"),
+            (DIR_LEGACY_ENV, "/tmp/casa-vieja"),
+        ]);
+        assert_eq!(
+            casa_de_entorno(&ambas),
+            Some(std::path::PathBuf::from("/tmp/casa-nueva")),
+            "con ambas variables manda la canónica"
+        );
+        let solo_legacy = env_con(&[(DIR_LEGACY_ENV, "/tmp/casa-vieja")]);
+        assert_eq!(
+            casa_de_entorno(&solo_legacy),
+            Some(std::path::PathBuf::from("/tmp/casa-vieja")),
+            "con solo el alias legacy la casa es la de siempre"
+        );
+        let canonica_en_blanco = env_con(&[(CASA_ENV, "  "), (DIR_LEGACY_ENV, "/tmp/casa-vieja")]);
+        assert_eq!(
+            casa_de_entorno(&canonica_en_blanco),
+            Some(std::path::PathBuf::from("/tmp/casa-vieja")),
+            "una canónica en blanco no tapa al alias"
+        );
+        assert_eq!(casa_de_entorno(&env_con(&[])), None);
+    }
 
     #[test]
     fn pinning_adds_the_four_editor_vars() {

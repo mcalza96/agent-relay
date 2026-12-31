@@ -55,7 +55,7 @@ pub struct ServiceSpec {
 #[must_use]
 pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) -> ServiceSpec {
     let mut env = vec![
-        ("AGENT_RELAY_DIR".to_string(), casa.to_string()),
+        ("AGENT_RELAY_CASA".to_string(), casa.to_string()),
         ("PATH".to_string(), path_gate.to_string()),
     ];
     if !self_hosted.is_empty() {
@@ -1022,7 +1022,7 @@ mod tests {
             "\n",
             "[Service]\n",
             "ExecStart=\"/opt/relay bin/relay\" \"motor\"\n",
-            "Environment=\"AGENT_RELAY_DIR=/home/po/.relay\"\n",
+            "Environment=\"AGENT_RELAY_CASA=/home/po/.relay\"\n",
             "Environment=\"PATH=/usr/bin:/bin\"\n",
             "Environment=\"AGENT_RELAY_SELF_HOSTED=1\"\n",
             "StandardOutput=append:/home/po/.relay/motor.log\n",

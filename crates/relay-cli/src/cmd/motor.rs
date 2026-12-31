@@ -57,8 +57,8 @@ fn casa_de(args: &[String]) -> PathBuf {
         }
         i += 1;
     }
-    if let Some(dir) = Sistema.var("AGENT_RELAY_DIR") {
-        return PathBuf::from(dir);
+    if let Some(dir) = relay_core::entorno::casa_de_entorno(&Sistema) {
+        return dir;
     }
     let home = Sistema.var("HOME").unwrap_or_default();
     Path::new(&home).join(".agent-relay")

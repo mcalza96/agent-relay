@@ -236,18 +236,16 @@ fn es_repositorio(proyecto: &Path) -> bool {
 }
 
 /// The machine dir the motor will use, resolved exactly as `motor`
-/// resolves it: `--casa` when given, else `AGENT_RELAY_DIR`, else
-/// `~/.agent-relay`. Setup registers the project in that same dir, so the
-/// motor installed right after already sees it.
+/// resolves it: `--casa` when given, else `AGENT_RELAY_CASA` (else the
+/// legacy alias `AGENT_RELAY_DIR`), else `~/.agent-relay`. Setup registers
+/// the project in that same dir, so the motor installed right after
+/// already sees it.
 fn casa_maquina(opciones: &Opciones, sistema: &impl Entorno) -> PathBuf {
     if let Some(casa) = &opciones.casa {
         return casa.clone();
     }
-    if let Some(dir) = sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|d| !d.trim().is_empty())
-    {
-        return PathBuf::from(dir);
+    if let Some(dir) = relay_core::entorno::casa_de_entorno(sistema) {
+        return dir;
     }
     PathBuf::from(sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
 }
@@ -2064,11 +2062,14 @@ fn probar_modelo(
         }
     }
     let permitir: Vec<String> = entorno.keys().cloned().collect();
-    if let Some(dir) = sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|v| !v.trim().is_empty())
-    {
-        extra.insert("AGENT_RELAY_DIR".to_string(), dir);
+    // Forward the house under its canonical name: the child resolves
+    // `AGENT_RELAY_CASA` first and the legacy alias after it, so a house
+    // inherited only as `AGENT_RELAY_DIR` still reaches the child.
+    if let Some(dir) = relay_core::entorno::casa_de_entorno(sistema) {
+        extra.insert(
+            relay_core::entorno::CASA_ENV.to_string(),
+            dir.to_string_lossy().into_owned(),
+        );
     }
     let sufijo_modelo = modelo
         .filter(|m| !m.trim().is_empty())
@@ -3421,11 +3422,7 @@ fn resolver_gestion(
         let clave = clave_relativa(proyecto, &destino);
         return Ok((destino, Some(clave)));
     }
-    if let Some(env) = sistema
-        .var("AGENT_RELAY_GESTION")
-        .or_else(|| sistema.var("GESTION"))
-        .filter(|g| !g.trim().is_empty())
-    {
+    if let Some(env) = relay_config::gestion_de_entorno(sistema) {
         return Ok((absoluta(Path::new(&env)), None));
     }
     match existente.gestion.as_deref() {
@@ -6193,7 +6190,20 @@ mod pruebas {
         let sin_flag = parsear(&[]).expect("sin flag");
         assert_eq!(
             casa_maquina(&sin_flag, &vars),
-            PathBuf::from("/tmp/env-casa")
+            PathBuf::from("/tmp/env-casa"),
+            "con solo el alias legacy, la casa es la de siempre"
+        );
+        let mut ambas = std::collections::HashMap::new();
+        ambas.insert(
+            "AGENT_RELAY_CASA".to_string(),
+            "/tmp/casa-canonica".to_string(),
+        );
+        ambas.insert("AGENT_RELAY_DIR".to_string(), "/tmp/env-casa".to_string());
+        ambas.insert("HOME".to_string(), "/tmp/home".to_string());
+        assert_eq!(
+            casa_maquina(&sin_flag, &Vars(ambas)),
+            PathBuf::from("/tmp/casa-canonica"),
+            "con ambas variables manda AGENT_RELAY_CASA"
         );
         let mut solo_home = std::collections::HashMap::new();
         solo_home.insert("HOME".to_string(), "/tmp/home".to_string());
@@ -6252,6 +6262,24 @@ mod pruebas {
         .expect("sin declarada no hay conflicto");
         assert_eq!(destino, Path::new("/tmp/raiz/app/../mi-gestion"));
         assert_eq!(clave.as_deref(), Some("../mi-gestion"));
+    }
+
+    /// PUE-5: a blank `AGENT_RELAY_GESTION` does not hide `GESTION`, so
+    /// setup registers the same gestion every other command resolves.
+    #[test]
+    fn a_blank_gestion_variable_does_not_hide_the_other() {
+        let env = Vars(std::collections::HashMap::from([
+            ("AGENT_RELAY_GESTION".to_string(), " ".to_string()),
+            ("GESTION".to_string(), "/tmp/raiz/corta".to_string()),
+        ]));
+        let existente = Existente {
+            gestion: Some("/tmp/raiz/declarada".to_string()),
+            ..Existente::default()
+        };
+        let (destino, clave) = resolver_gestion(Path::new("/tmp/raiz/app"), &env, None, &existente)
+            .expect("no conflict");
+        assert_eq!(destino, Path::new("/tmp/raiz/corta"));
+        assert_eq!(clave, None);
     }
 
     #[test]

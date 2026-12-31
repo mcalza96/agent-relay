@@ -52,17 +52,10 @@ fn es_checkout_principal(ruta: &Path, git: &dyn Git) -> Result<bool, String> {
 #[must_use]
 pub fn es_copia_de_skill(ruta: &Path, git: &dyn Git) -> bool {
     let skill = relay_core::fs::skill_dir();
-    let base = std::env::var("AGENT_RELAY_DIR")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map_or_else(
-            || {
-                relay_core::entorno::casa()
-                    .unwrap_or_else(|| PathBuf::from("/"))
-                    .join(".agent-relay")
-            },
-            PathBuf::from,
-        );
+    // The machine house through the single resolver: `AGENT_RELAY_CASA`,
+    // else the legacy alias `AGENT_RELAY_DIR`, else `~/.agent-relay`.
+    let base = relay_core::entorno::agent_relay_dir()
+        .unwrap_or_else(|| PathBuf::from("/").join(".agent-relay"));
     let objetivo = real(ruta);
     if objetivo.starts_with(real(&base.join("skill"))) {
         return true;
