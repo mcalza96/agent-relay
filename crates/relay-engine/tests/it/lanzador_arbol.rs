@@ -431,8 +431,11 @@ fn a_project_without_its_canonical_entries_is_refused_before_the_worktree() {
     assert!(e.contains("lista completa: relay setup --check"), "{e}");
     assert!(e.len() < 400, "{} chars: {e}", e.len());
     assert!(
-        !e.contains(&*d.path().to_string_lossy()),
-        "sin rutas absolutas: {e}"
+        e.contains(&format!(
+            "relay install {}",
+            relay_core::citar(&d.path().display().to_string())
+        )),
+        "debe nombrar relay install con la ruta del proyecto: {e}"
     );
 }
 
