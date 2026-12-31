@@ -308,22 +308,20 @@ fn estado_hook_ancla(settings: &Value, project: &Path) -> HookAncla {
 
 /// The one-line `--check` problem of the ancla hook, or `None` when fine.
 fn mensaje_hook(path: &Path, project: &Path, estado: &HookAncla) -> Option<String> {
+    let proyecto = relay_core::citar(&project.display().to_string());
     match estado {
         HookAncla::Bien => None,
         HookAncla::Falta => Some(format!(
-            "falta el hook SessionStart de ancla: sin instalar en {} (corre `relay install {}`)",
+            "falta el hook SessionStart de ancla: sin instalar en {} (corre `relay install {proyecto}`)",
             path.display(),
-            project.display()
         )),
         HookAncla::Roto(binario) => Some(format!(
-            "el hook SessionStart de ancla apunta a {binario}, que no existe: sin instalar en {} (corre `relay install {}`)",
+            "el hook SessionStart de ancla apunta a {binario}, que no existe: sin instalar en {} (corre `relay install {proyecto}`)",
             path.display(),
-            project.display()
         )),
         HookAncla::SinCompactar(matcher) => Some(format!(
-            "el hook SessionStart de ancla no corre tras compactar (matcher \"{matcher}\"): sin instalar en {} (corre `relay install {}`)",
+            "el hook SessionStart de ancla no corre tras compactar (matcher \"{matcher}\"): sin instalar en {} (corre `relay install {proyecto}`)",
             path.display(),
-            project.display()
         )),
     }
 }
@@ -766,7 +764,7 @@ pub fn estado(project: &Path, skill: &Path) -> Option<String> {
         format!(
             "{}: plugin buzon-relay sin instalar o desactualizado (corre `relay install {}`)",
             path.display(),
-            project.display()
+            relay_core::citar(&project.display().to_string())
         )
     })
 }
@@ -1139,6 +1137,24 @@ mod pruebas {
             hook_roto(&project),
             None,
             "a missing hook is not the broken case"
+        );
+    }
+
+    /// COMANDOS-COPIABLES 1: el proyecto dentro de `relay install …`
+    /// va citado para la shell (espacio y apóstrofo); la ruta de
+    /// settings fuera del comando queda tal cual.
+    #[test]
+    fn mensaje_hook_cita_el_proyecto_dentro_del_comando_sugerido() {
+        let path = Path::new("/tmp/proyecto de D'Paolo/app/.claude/settings.local.json");
+        let project = Path::new("/tmp/proyecto de D'Paolo/app viaje");
+        let mensaje = mensaje_hook(path, project, &HookAncla::Falta).expect("falta el hook");
+        assert!(
+            mensaje.contains("corre `relay install '/tmp/proyecto de D'\\''Paolo/app viaje'`"),
+            "el proyecto debe ir citado en el comando: {mensaje}"
+        );
+        assert!(
+            mensaje.contains(&format!("sin instalar en {}", path.display())),
+            "fuera del comando la ruta va tal cual: {mensaje}"
         );
     }
 

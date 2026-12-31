@@ -66,13 +66,14 @@ fn mensaje_sin_arbol(cwd: &Path, rol: &str) -> String {
     while let Some(dir) = nivel {
         if dir.join("inbox").is_dir() {
             let gestion = dir.display();
+            let gestion_citada = relay_core::citar(&gestion.to_string());
             return format!(
                 "no `.agent-relay/` found; {gestion} looks like a management \
                  directory (it holds `inbox/`): register from the application \
                  checkout with `cd <application checkout> && \
-                 AGENT_RELAY_GESTION={gestion} relay registrar --rol {rol}`, or \
+                 AGENT_RELAY_GESTION={gestion_citada} relay registrar --rol {rol}`, or \
                  passing the checkout as the positional: \
-                 `AGENT_RELAY_GESTION={gestion} relay registrar --rol {rol} \
+                 `AGENT_RELAY_GESTION={gestion_citada} relay registrar --rol {rol} \
                  <application checkout>`"
             );
         }
@@ -128,7 +129,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             &format!(
                 "no inbox at {}; run `relay init {}`",
                 inbox.display(),
-                gestion.display()
+                relay_core::citar(&gestion.display().to_string())
             ),
         );
     }
@@ -191,12 +192,13 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             ) {
                 Ok(relay_avisos::identidad::Asignacion::Asignada { .. }) => {}
                 Ok(relay_avisos::identidad::Asignacion::Ocupada { buzon, vigente }) => {
+                    let tope_citado = relay_core::citar(&tope);
                     return crate::salida::falla(
                         "relay registrar",
                         &format!(
                             "mailbox {buzon} is held by session {vigente}; nothing was \
                              written. To replace it run: relay registrar --rol {rol} \
-                             --reemplazar {vigente} {tope}"
+                             --reemplazar {vigente} {tope_citado}"
                         ),
                     );
                 }
@@ -349,6 +351,31 @@ mod pruebas {
         assert_eq!(
             mensaje,
             "no `.agent-relay/` found; run `relay generar .` first"
+        );
+    }
+
+    /// COMANDOS-COPIABLES 1: la ruta de la gestion dentro de los comandos
+    /// sugeridos va citada para la shell (espacio y apóstrofo); fuera de
+    /// ellos queda tal cual.
+    #[test]
+    fn sin_arbol_cita_la_gestion_dentro_del_comando_sugerido() {
+        let gestion = tempfile::Builder::new()
+            .prefix("gestion de D'Paolo ")
+            .tempdir()
+            .expect("gestion");
+        std::fs::create_dir_all(gestion.path().join("inbox")).expect("inbox");
+        let mensaje = mensaje_sin_arbol(gestion.path(), "po");
+        let cruda = gestion.path().display().to_string();
+        let citada = format!("'{}'", cruda.replace('\'', "'\\''"));
+        assert!(
+            mensaje.contains(&format!(
+                "AGENT_RELAY_GESTION={citada} relay registrar --rol po"
+            )),
+            "la gestion debe ir citada en el comando: {mensaje}"
+        );
+        assert!(
+            mensaje.contains(&format!("{cruda} looks like a management")),
+            "fuera del comando la ruta va tal cual: {mensaje}"
         );
     }
 

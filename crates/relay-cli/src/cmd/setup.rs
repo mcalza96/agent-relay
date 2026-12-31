@@ -555,11 +555,12 @@ fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig
     let mut faltan: Vec<String> = Vec::new();
     let mut limpios: Vec<&String> = Vec::new();
     for rel in archivos {
+        let rel_citado = relay_core::citar(rel);
         let listado = match correr_git(proyecto, &["ls-files", "--error-unmatch", "--", rel]) {
             Ok(s) => s,
             Err(e) => {
                 return CommitConfig::ErrorGit(format!(
-                    "`git ls-files --error-unmatch -- {rel}` could not run: {e}"
+                    "`git ls-files --error-unmatch -- {rel_citado}` could not run: {e}"
                 ));
             }
         };
@@ -569,7 +570,7 @@ fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig
             // anything else (128/fatal, …) is git failing to answer.
             if listado.status.code() != Some(1) || detalle.starts_with("fatal:") {
                 return CommitConfig::ErrorGit(format!(
-                    "`git ls-files --error-unmatch -- {rel}` failed: {}",
+                    "`git ls-files --error-unmatch -- {rel_citado}` failed: {}",
                     if detalle.is_empty() {
                         listado.status.to_string()
                     } else {
@@ -584,14 +585,14 @@ fn verificar_commit_config(proyecto: &Path, archivos: &[String]) -> CommitConfig
             Ok(s) => s,
             Err(e) => {
                 return CommitConfig::ErrorGit(format!(
-                    "`git status --porcelain -- {rel}` could not run: {e}"
+                    "`git status --porcelain -- {rel_citado}` could not run: {e}"
                 ));
             }
         };
         if !estado.status.success() {
             let detalle = primera_linea(&estado);
             return CommitConfig::ErrorGit(format!(
-                "`git status --porcelain -- {rel}` failed: {}",
+                "`git status --porcelain -- {rel_citado}` failed: {}",
                 if detalle.is_empty() {
                     estado.status.to_string()
                 } else {
@@ -910,7 +911,7 @@ fn arreglo_motor_sin_sesion(casa: &Path, opciones: &Opciones) -> String {
         format!(
             "run the motor loop in the foreground in a terminal that stays open \
              (for example under tmux or nohup): `relay motor run --casa {}`",
-            casa.display()
+            relay_core::citar(&casa.display().to_string())
         )
     } else {
         "run the motor loop in the foreground in a terminal that stays open \
@@ -1063,6 +1064,7 @@ fn fila_motor(m: &LecturaMaquina, motor_proyecto: Option<bool>, proyecto: &Path)
 /// itself, names the blocker and inherits its fix and actor.
 fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
     let proyecto = lectura.proyecto.display().to_string();
+    let proyecto_citado = relay_core::citar(&proyecto);
     let faltas = requisitos_faltantes(&lectura.requisitos);
     let falta = |nombre: &str| faltas.iter().find(|f| f.nombre == nombre);
 
@@ -1260,7 +1262,7 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
             "config",
             EstadoCheck::Pending,
             "no .agent-relay/proyecto.toml".to_string(),
-            format!("run `relay setup {proyecto}` to write the minimal config"),
+            format!("run `relay setup {proyecto_citado}` to write the minimal config"),
             "agent",
         )
     } else if cfg.harness_dev.is_none() {
@@ -1310,10 +1312,10 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
             };
             let arreglo = match cfg.gate_deducido {
                 Some(d) => format!(
-                    "set `gate = \"{d}\"` in .agent-relay/proyecto.toml (deduced from this layout), then run `relay generar {proyecto}` and re-run `relay setup --check`"
+                    "set `gate = \"{d}\"` in .agent-relay/proyecto.toml (deduced from this layout), then run `relay generar {proyecto_citado}` and re-run `relay setup --check`"
                 ),
                 None => format!(
-                    "declare a real gate command: set `gate = \"<command>\"` in .agent-relay/proyecto.toml (not `true`), then run `relay generar {proyecto}` and re-run `relay setup --check`"
+                    "declare a real gate command: set `gate = \"<command>\"` in .agent-relay/proyecto.toml (not `true`), then run `relay generar {proyecto_citado}` and re-run `relay setup --check`"
                 ),
             };
             fila("gate", EstadoCheck::Pending, observado, arreglo, "agent")
@@ -1331,7 +1333,7 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
             "generated-files",
             EstadoCheck::Pending,
             format!("generated files are not current: {motivo}"),
-            format!("run `relay generar {proyecto}` and commit the generated files"),
+            format!("run `relay generar {proyecto_citado}` and commit the generated files"),
             "agent",
         ),
     };
@@ -1344,7 +1346,7 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
             EstadoCheck::Pending,
             format!("`relay install --check` could not run: {error}"),
             format!(
-                "run `relay install {proyecto} --check`, fix what it names, then re-run `relay setup --check`"
+                "run `relay install {proyecto_citado} --check`, fix what it names, then re-run `relay setup --check`"
             ),
             "agent",
         ),
@@ -1379,7 +1381,7 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
                     "install-entries",
                     EstadoCheck::Pending,
                     format!("install check is not current: {}", problemas.join(", ")),
-                    format!("run `relay install {proyecto}`"),
+                    format!("run `relay install {proyecto_citado}`"),
                     "agent",
                 )
             }
@@ -1404,10 +1406,15 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
             let arreglo = if faltan.iter().all(|f| f.ends_with("(not in origin/main)")) {
                 format!("in {proyecto}: `git push origin main`")
             } else {
+                let archivos_citados: Vec<String> = lectura
+                    .archivos_versionados
+                    .iter()
+                    .map(|f| relay_core::citar(f))
+                    .collect();
                 format!(
                     "in {proyecto}: `git add {} && git commit -m \"relay setup: commit \
                      project config\" && git push origin main`",
-                    lectura.archivos_versionados.join(" ")
+                    archivos_citados.join(" ")
                 )
             };
             fila(
@@ -1461,7 +1468,7 @@ fn filas_check(lectura: &LecturaCheck) -> Vec<FilaCheck> {
                         EstadoCheck::Pending,
                         format!("project is not registered in {}", lectura.registro_ruta.display()),
                         format!(
-                            "run `relay setup {proyecto}` to register this project in {}",
+                            "run `relay setup {proyecto_citado}` to register this project in {}",
                             lectura.registro_ruta.display()
                         ),
                         "agent",
@@ -1827,7 +1834,10 @@ fn lectura_maquina(proyecto: &Path, casa: &Path, opciones: &Opciones) -> Lectura
     .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
     .and_then(|v| v.get("ts")?.as_f64());
     let arreglo_motor = if opciones.casa.is_some() {
-        format!("run `relay motor instalar --casa {}`", casa.display())
+        format!(
+            "run `relay motor instalar --casa {}`",
+            relay_core::citar(&casa.display().to_string())
+        )
     } else {
         "run `relay motor instalar`".to_string()
     };
@@ -2013,7 +2023,7 @@ fn probar_modelo(
     let arreglo = format!(
         "run a minimal call with the declared dev harness `{harness}` and fix what it reports, \
          then re-run `relay setup {} --probar`",
-        proyecto.display()
+        relay_core::citar(&proyecto.display().to_string())
     );
     let binario = relay_harness::fabrica::binario_de(harness);
     let skill = relay_core::fs::skill_dir();
@@ -2188,7 +2198,7 @@ fn probar_gate(
     let arreglo = format!(
         "fix the project gate (`{}`), then re-run `relay setup {} --probar`",
         fases.join(", "),
-        proyecto.display()
+        relay_core::citar(&proyecto.display().to_string())
     );
     if fases.is_empty() {
         return fila(
@@ -2369,7 +2379,7 @@ fn probar_aviso(proyecto: &Path, gestion: &Path, sistema: &impl Entorno) -> Fila
     let arreglo = format!(
         "open the PO session in the project and register it (`relay registrar --rol po`), \
          then re-run `relay setup {} --probar`",
-        proyecto.display()
+        relay_core::citar(&proyecto.display().to_string())
     );
     let cuando = crate::salida::ahora_sello();
     let evento = format!(
@@ -2452,7 +2462,7 @@ fn probar_aviso(proyecto: &Path, gestion: &Path, sistema: &impl Entorno) -> Fila
                 let arreglo_plugin = format!(
                     "make sure the PO session is open, its plugin installed and no turn \
                      is in course, then re-run `relay setup {} --probar`",
-                    proyecto.display()
+                    relay_core::citar(&proyecto.display().to_string())
                 );
                 return match esperar_aviso_visto(&inbox, &buzon, &envio.id, espera) {
                     Some(actor) => fila_ready(
@@ -2478,7 +2488,7 @@ fn probar_aviso(proyecto: &Path, gestion: &Path, sistema: &impl Entorno) -> Fila
                 format!(
                     "wait for the current PO turn to finish, then re-run \
                      `relay setup {} --probar`",
-                    proyecto.display()
+                    relay_core::citar(&proyecto.display().to_string())
                 )
             } else {
                 arreglo
@@ -2546,7 +2556,7 @@ fn ejecutar_probar(
             let arreglo = format!(
                 "fix the `gestion` declaration in .agent-relay/proyecto.toml ({e}), \
                  then re-run `relay setup {} --probar`",
-                proyecto.display()
+                relay_core::citar(&proyecto.display().to_string())
             );
             filas.push(fila(
                 "gate",
@@ -4087,7 +4097,7 @@ fn sesion_que_atiende(gestion: &Path, buzon: &str) -> Option<String> {
 fn comando_reemplazo_po(asignada: &str, proyecto: &Path) -> String {
     format!(
         "relay registrar --rol po --reemplazar {asignada} {}",
-        proyecto.display()
+        relay_core::citar(&proyecto.display().to_string())
     )
 }
 
@@ -4336,7 +4346,10 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         return paso_fallido(
             "init",
             codigo,
-            &format!("re-run `relay init {}`", gestion.display()),
+            &format!(
+                "re-run `relay init {}`",
+                relay_core::citar(&gestion.display().to_string())
+            ),
         );
     }
     if let Err(motivo) =
@@ -4357,7 +4370,10 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         return paso_fallido(
             "generar",
             codigo,
-            &format!("re-run `relay generar {}`", proyecto.display()),
+            &format!(
+                "re-run `relay generar {}`",
+                relay_core::citar(&proyecto.display().to_string())
+            ),
         );
     }
     let mut install_args: Vec<String> = vec![proyecto.to_string_lossy().into_owned()];
@@ -6175,6 +6191,134 @@ mod pruebas {
             crate::motor::destino(args.get(2).copied()),
             crate::motor::Destino::Correr,
             "{comando}"
+        );
+    }
+
+    /// Shell-like split of a suggested command: single quotes group,
+    /// a backslash outside them escapes the next char.
+    fn tokens_shell(comando: &str) -> Vec<String> {
+        let mut tokens: Vec<String> = Vec::new();
+        let mut actual = String::new();
+        let mut en_comillas = false;
+        let mut escapado = false;
+        let mut hay_token = false;
+        for c in comando.chars() {
+            if escapado {
+                actual.push(c);
+                escapado = false;
+                hay_token = true;
+                continue;
+            }
+            if en_comillas {
+                if c == '\'' {
+                    en_comillas = false;
+                } else {
+                    actual.push(c);
+                }
+                hay_token = true;
+                continue;
+            }
+            match c {
+                '\\' => escapado = true,
+                '\'' => {
+                    en_comillas = true;
+                    hay_token = true;
+                }
+                c if c.is_whitespace() => {
+                    if hay_token {
+                        tokens.push(std::mem::take(&mut actual));
+                        hay_token = false;
+                    }
+                }
+                _ => {
+                    actual.push(c);
+                    hay_token = true;
+                }
+            }
+        }
+        if hay_token {
+            tokens.push(actual);
+        }
+        tokens
+    }
+
+    fn comandos_entre_backticks(texto: &str) -> Vec<&str> {
+        texto.split('`').skip(1).step_by(2).collect()
+    }
+
+    #[test]
+    fn comandos_sugeridos_citan_la_ruta_con_espacio_y_apostrofo() {
+        let sintetico = "/tmp/proyecto de D'Paolo/app viaje";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = |dir: &Path| {
+            let mut lectura = lectura_check_completa(dir);
+            lectura.proyecto = PathBuf::from(sintetico);
+            lectura
+        };
+        let assert_token = |fila: &FilaCheck, buscado: &str| {
+            let comandos = comandos_entre_backticks(&fila.arreglo);
+            assert!(
+                comandos
+                    .iter()
+                    .any(|comando| { tokens_shell(comando).iter().any(|t| t == buscado) }),
+                "ningun comando entre backticks contiene {buscado:?} como token: {:?} en {:?}",
+                comandos,
+                fila.arreglo
+            );
+        };
+
+        // config ausente: `relay setup <proyecto>`
+        let mut lectura = base(dir.path());
+        lectura.config = LecturaConfigCheck::default();
+        let filas = filas_check(&lectura);
+        assert_token(por_id(&filas, "config"), sintetico);
+
+        // generados desactualizados: `relay generar <proyecto>`
+        let mut lectura = base(dir.path());
+        lectura.generado = Err("missing README.md".to_string());
+        let filas = filas_check(&lectura);
+        assert_token(por_id(&filas, "generated-files"), sintetico);
+
+        // install que no pudo correr: `relay install <proyecto> --check`
+        let mut lectura = base(dir.path());
+        lectura.install = Err("sin skill".to_string());
+        let filas = filas_check(&lectura);
+        assert_token(por_id(&filas, "install-entries"), sintetico);
+
+        // proyecto sin registrar: `relay setup <proyecto>`
+        let mut lectura = base(dir.path());
+        lectura.registro = Ok(Vec::new());
+        let filas = filas_check(&lectura);
+        assert_token(por_id(&filas, "project-registered"), sintetico);
+
+        // sin commitear: `git add <cada archivo>` cita cada ruta
+        let mut lectura = base(dir.path());
+        lectura.archivos_versionados = vec!["archivo de prueba.txt".to_string()];
+        lectura.config_commit = CommitConfig::Faltan(vec![
+            "archivo de prueba.txt (not tracked by git)".to_string(),
+        ]);
+        let filas = filas_check(&lectura);
+        assert_token(por_id(&filas, "config-committed"), "archivo de prueba.txt");
+
+        // Fuera de un comando la ruta queda sin citar.
+        let fila = por_id(&filas, "config-committed");
+        assert!(
+            fila.arreglo.starts_with(&format!("in {sintetico}:")),
+            "fuera del comando la ruta va tal cual: {:?}",
+            fila.arreglo
+        );
+
+        // En una ruta simple el texto no cambia.
+        let mut lectura = base(dir.path());
+        lectura.proyecto = PathBuf::from("/tmp/proyecto-simple");
+        lectura.config = LecturaConfigCheck::default();
+        let filas = filas_check(&lectura);
+        assert!(
+            por_id(&filas, "config")
+                .arreglo
+                .contains("`relay setup /tmp/proyecto-simple`"),
+            "{:?}",
+            por_id(&filas, "config").arreglo
         );
     }
 

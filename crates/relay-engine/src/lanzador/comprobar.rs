@@ -79,20 +79,30 @@ fn relativo_a_base(ruta: &str, bases: &[&Path]) -> String {
 }
 
 /// Short notice for missing canonical entries: exact count, a capped
-/// sample of relative paths and the command that lists them all
+/// sample of relative paths, the command that installs them
+/// (`relay install <proyecto>`, the first of `bases` — the project in
+/// `validar_base` — quoted with `relay_core::citar` so it survives
+/// being copied into a shell) and the command that lists them all
 /// (`relay setup --check`, whose `install-entries` row runs the same
 /// entries check — `cmd/setup.rs` via `cmd/dist.rs::chequeo_install`).
-/// Never absolute paths (stale copies arrive absolute under the gestion
-/// folder) and never the full list: the same refusal is reported once
-/// per pedido, so the list would repeat verbatim. The 320 budget keeps
-/// the text under 400 chars even with the launcher's own prefix/suffix
-/// around this error.
+/// The sample paths are never absolute (stale copies arrive absolute
+/// under the gestion folder) and never the full list: the same refusal
+/// is reported once per pedido, so the list would repeat verbatim. The
+/// 320 budget keeps the text under 400 chars even with the launcher's
+/// own prefix/suffix around this error.
 #[must_use]
 pub fn aviso_faltantes(faltan: &[String], bases: &[&Path]) -> String {
     const MAX: usize = 320;
     const TOPE: usize = 5;
     let rels: Vec<String> = faltan.iter().map(|f| relativo_a_base(f, bases)).collect();
     let total = rels.len();
+    let cola_install = match bases.first() {
+        Some(proyecto) => format!(
+            " — corre `relay install {}`",
+            relay_core::citar(&proyecto.display().to_string())
+        ),
+        None => String::new(),
+    };
     let montar = |muestra: &[String]| {
         let mas = if muestra.len() < total {
             format!(", y {} más", total - muestra.len())
@@ -100,7 +110,7 @@ pub fn aviso_faltantes(faltan: &[String], bases: &[&Path]) -> String {
             String::new()
         };
         format!(
-            "instala las entradas canónicas antes de lanzar: faltan {total} ({}{mas}) — lista completa: relay setup --check",
+            "instala las entradas canónicas antes de lanzar: faltan {total} ({}{mas}){cola_install} — lista completa: relay setup --check",
             muestra.join(", ")
         )
     };
@@ -186,7 +196,11 @@ mod pruebas {
         assert!(t.contains(".motor/plugin/entrada-00.js"), "{t}");
         assert!(t.contains(", y 46 más"), "{t}");
         assert!(t.contains("lista completa: relay setup --check"), "{t}");
-        assert!(!t.contains("/proyecto"), "sin rutas absolutas: {t}");
+        assert!(t.contains("corre `relay install /proyecto`"), "{t}");
+        assert!(
+            !t.contains("/proyecto/.motor"),
+            "la muestra va sin rutas absolutas: {t}"
+        );
     }
 
     #[test]
@@ -204,6 +218,21 @@ mod pruebas {
         let t = aviso_faltantes(&[enorme], &bases);
         assert!(t.len() <= 320, "{} chars: {t}", t.len());
         assert!(t.contains("relay setup --check"), "{t}");
+    }
+
+    /// COMANDOS-COPIABLES 2: el rechazo por entradas faltantes nombra
+    /// `relay install <proyecto>` con la ruta citada para la shell.
+    #[test]
+    fn aviso_faltantes_nombra_relay_install_con_la_ruta_citada() {
+        let proyecto = Path::new("/tmp/proyecto de D'Paolo/app viaje");
+        let bases: Vec<&Path> = vec![proyecto, Path::new("/tmp/gestion inventada")];
+        let faltan = vec!["/tmp/proyecto de D'Paolo/app viaje/adapters/implante.js".to_string()];
+        let t = aviso_faltantes(&faltan, &bases);
+        assert!(
+            t.contains("corre `relay install '/tmp/proyecto de D'\\''Paolo/app viaje'`"),
+            "debe nombrar relay install con la ruta citada: {t}"
+        );
+        assert!(t.len() < 400, "{} chars: {t}", t.len());
     }
 
     #[test]

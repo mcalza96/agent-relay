@@ -146,7 +146,10 @@ fn en_commit(project: &Path, sha: &str, rel: &str) -> Option<String> {
 }
 
 fn commiteada(rel: &str) -> String {
-    format!("la entrada canónica debe estar commiteada en main: {rel}")
+    format!(
+        "la entrada canónica debe estar commiteada en main: {rel}; \
+         haz commit de ese archivo y push a main"
+    )
 }
 
 /// `_validar_base_consumidor`: every canonical entry committed in `main`.
@@ -184,4 +187,28 @@ pub fn validar_auto_hospedada(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::commiteada;
+
+    /// COMANDOS-COPIABLES 3: el rechazo por entrada sin commitear dice
+    /// que se haga commit de ese archivo y push a main.
+    #[test]
+    fn rechazo_sin_commitear_dice_hacer_commit_y_push_a_main() {
+        let mensaje = commiteada("adapters/implante de prueba.js");
+        assert!(
+            mensaje.contains("la entrada canónica debe estar commiteada en main"),
+            "{mensaje}"
+        );
+        assert!(
+            mensaje.contains("adapters/implante de prueba.js"),
+            "debe nombrar el archivo: {mensaje}"
+        );
+        assert!(
+            mensaje.contains("haz commit de ese archivo y push a main"),
+            "debe decir el arreglo (commit y push a main): {mensaje}"
+        );
+    }
 }
