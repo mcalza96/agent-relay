@@ -346,6 +346,30 @@ pub fn estado(args: &[String]) -> i32 {
             r.ticket, r.pedido, r.motivo, r.arreglo
         );
     }
+    // A request queued with no motor watching its gestion (PUE-4): the
+    // durable mark its receipt carries, with its cause, while it waits.
+    for (pid, datos) in lecturas.recibos_por_id() {
+        let encolado = datos
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| relay_log::consultas::normalizar(s) == "encolado");
+        if !encolado {
+            continue;
+        }
+        let Some(causa) = datos
+            .get(crate::inbox_lanzar::MARCA_ESPERA_SIN_MOTOR)
+            .and_then(serde_json::Value::as_str)
+            .filter(|c| !c.is_empty())
+        else {
+            continue;
+        };
+        let ticket = datos
+            .get("ticket")
+            .and_then(serde_json::Value::as_str)
+            .filter(|t| !t.is_empty())
+            .unwrap_or(pid);
+        println!("espera-sin-motor: {ticket} ({pid}): {causa}");
+    }
     // REVISORES-FUERA-DEL-CUPO: one line per lane, each against its own cap.
     let corriendo =
         |e: &serde_json::Value| relay_engine::lanzador::vivos::corriendo(Some(&puerto), e);

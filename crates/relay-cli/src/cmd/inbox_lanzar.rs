@@ -5,6 +5,7 @@ use relay_core::entorno::Sistema;
 use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoHarness};
 use relay_engine_base::consumidor::{asegurar, CriadorReal, Evento};
 use relay_harness::sesion::Opencode;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const VALORES: [&str; 8] = [
@@ -27,14 +28,133 @@ pub fn relay_instalado(skill: &Path) -> Option<PathBuf> {
     instalado.is_file().then_some(instalado)
 }
 
-/// Fires the `lanzar` consumer event so the launcher runs now.
-///
-/// Without an installed binary it fires nothing: the motor's own tick takes
-/// the queue.
-pub fn evento_lanzar(root: &Path) {
-    let Some(argv_relay) = relay_instalado(&relay_engine::lanzador::comprobar::skill()) else {
-        eprintln!("relay: sin binario instalado en la skill; el motor toma la cola");
+/// Receipt field that durably marks a request queued with no motor watching
+/// its gestion (shown as `espera-sin-motor` by `relay estado`).
+pub(crate) const MARCA_ESPERA_SIN_MOTOR: &str = "espera_sin_motor";
+
+/// Whether a live motor watches `root`'s gestion.
+enum Vigilancia {
+    Vigilada {
+        pid: i32,
+    },
+    /// `registrada`: the gestion is among the registry's valid entries (what
+    /// is missing is the live motor); otherwise the queue is unwatched
+    /// because the gestion is unregistered, paused or its repo is gone.
+    SinVigilancia {
+        registrada: bool,
+    },
+}
+
+/// The daemon's valid-entry filter (`daemon.rs`): the entry's repo is a
+/// directory and its gestion is not paused, and the entry's gestion is this
+/// inbox's gestion (or the inbox itself, as registered).
+fn entrada_valida(registro: &relay_config::Registro, root: &Path) -> bool {
+    let gestion = relay_config::gestion_de(root);
+    registro.lista().iter().any(|e| {
+        Path::new(&e.repo).is_dir()
+            && !registro.pausada(&e.gestion)
+            && (relay_core::fs::misma_ruta(Path::new(&e.gestion), &gestion)
+                || relay_core::fs::misma_ruta(Path::new(&e.gestion), root))
+    })
+}
+
+/// The motor's pid from `<casa>/motor.pid` (written when it takes the lock).
+fn pid_motor(casa: &Path) -> Option<i32> {
+    std::fs::read_to_string(casa.join("motor.pid"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn vigilancia(root: &Path) -> Vigilancia {
+    let Some(casa) = relay_core::entorno::agent_relay_dir() else {
+        return Vigilancia::SinVigilancia { registrada: false };
+    };
+    let registro = relay_config::leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
+    if !entrada_valida(&registro, root) {
+        return Vigilancia::SinVigilancia { registrada: false };
+    }
+    match pid_motor(&casa).filter(|pid| relay_core::proceso::viva(*pid)) {
+        Some(pid) => Vigilancia::Vigilada { pid },
+        None => Vigilancia::SinVigilancia { registrada: true },
+    }
+}
+
+/// The durable BD mark of an unwatched enqueue: the queued receipt gains
+/// [`MARCA_ESPERA_SIN_MOTOR`] through the single queue writer, so
+/// `relay estado` shows the wait and its cause. Best-effort: the launch
+/// already failed loudly (exit ≠ 0); a mark that cannot land changes
+/// nothing about that.
+fn marcar_espera_sin_motor(root: &Path, id: &str, causa: &str) {
+    let ruta = relay_engine_base::lanzador::tick::qdir(root).join(format!("{id}.json"));
+    let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
         return;
+    };
+    let Some(mut datos) = relay_log::receipt_at_en(Some(&base), root, id) else {
+        return;
+    };
+    let Some(objeto) = datos.as_object_mut() else {
+        return;
+    };
+    objeto.insert(MARCA_ESPERA_SIN_MOTOR.into(), json!(causa));
+    let _ = relay_engine::lanzador::reserva::escribir(
+        root,
+        &ruta,
+        &datos,
+        &relay_engine_base::consumidor::ahora_iso(),
+    );
+}
+
+/// The no-installed-binary branch of [`evento_lanzar`]: never the caller's
+/// binary. Watched: say so precisely and answer 0. Unwatched: mark the
+/// receipt, name both causes and the fix, and answer 1 — an enqueue never
+/// exits 0 without verified surveillance.
+fn sin_binario(root: &Path, id: Option<&str>) -> i32 {
+    match vigilancia(root) {
+        Vigilancia::Vigilada { pid } => {
+            eprintln!(
+                "relay: sin binario instalado en la skill; el motor (pid {pid}) vigila esta gestión y toma la cola en su próximo tick (~10 min)"
+            );
+            0
+        }
+        Vigilancia::SinVigilancia { registrada } => {
+            let gestion = relay_config::gestion_de(root);
+            let detalle = if registrada {
+                format!(
+                    "la gestión {} figura en el registro pero el motor no está vivo",
+                    gestion.display()
+                )
+            } else {
+                format!(
+                    "la gestión {} no está registrada como válida en el registro de la casa (proyectos.toml)",
+                    gestion.display()
+                )
+            };
+            if let Some(id) = id {
+                marcar_espera_sin_motor(
+                    root,
+                    id,
+                    &format!("sin binario en la skill y gestión sin motor: {detalle}"),
+                );
+            }
+            eprintln!(
+                "error: el pedido quedó encolado pero ningún motor lo va a tomar: sin binario instalado en la skill y {detalle}; instala el binario (relay update) o registra la gestión con relay init y arranca el motor (relay motor); el pedido ya está en cola, no se perdió"
+            );
+            1
+        }
+    }
+}
+
+/// Fires the `lanzar` consumer event so the launcher runs now; returns the
+/// exit code the enqueue contributes.
+///
+/// With an installed binary it fires the consumer and answers 0. Without
+/// one, [`sin_binario`] verifies that a live motor watches this gestion:
+/// the motor's own tick takes the queue only when watched.
+pub fn evento_lanzar(root: &Path, id: Option<&str>) -> i32 {
+    let Some(argv_relay) = relay_instalado(&relay_engine::lanzador::comprobar::skill()) else {
+        return sin_binario(root, id);
     };
     let argv = vec![
         argv_relay.to_string_lossy().into_owned(),
@@ -59,6 +179,7 @@ pub fn evento_lanzar(root: &Path) {
         cwd: root,
     };
     let _ = asegurar(&e, relay_core::entorno::epoch_now(), &mut criador);
+    0
 }
 
 /// Whitespace-insensitive shape of a text: every run of whitespace
@@ -229,8 +350,7 @@ pub fn run(args: &[String]) -> i32 {
     match encolar(&q, &puerto) {
         Ok(id) => {
             println!("{id}");
-            evento_lanzar(&real);
-            0
+            evento_lanzar(&real, Some(&id))
         }
         Err(e) => {
             // The retry-cause refusal is the exact usage (same shape and
@@ -246,7 +366,7 @@ pub fn run(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{comando_gate_en_el_prompt, relay_instalado};
+    use super::{comando_gate_en_el_prompt, entrada_valida, pid_motor, relay_instalado};
     use relay_config::proyecto::{ListaFases, ProyectoConfig, StrOLista};
 
     const GATE: &str = "cargo nextest run --workspace --profile ci";
@@ -312,6 +432,63 @@ mod tests {
         let instalado = relay_core::fs::ruta_programa_instalado(&dir);
         std::fs::write(&instalado, "").unwrap();
         assert_eq!(relay_instalado(&dir), Some(instalado));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The daemon's valid-entry filter decides surveillance: existing repo,
+    /// this gestion, not paused — each failure alone unwatches the queue.
+    #[test]
+    fn la_entrada_valida_exige_repo_gestion_propia_sin_pausa() {
+        use relay_config::{EntradaRegistro, Pausado, Registro};
+        let dir = std::env::temp_dir().join(format!("relay-vigilancia-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        let gestion = dir.join("gestion");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+        let root = gestion.join("inbox");
+        let registro =
+            |repo_r: &std::path::Path, gestion_r: &std::path::Path, pausada: bool| Registro {
+                proyecto: vec![EntradaRegistro {
+                    repo: repo_r.to_string_lossy().into_owned(),
+                    gestion: gestion_r.to_string_lossy().into_owned(),
+                }],
+                pausado: pausada
+                    .then(|| Pausado {
+                        gestion: gestion_r.to_string_lossy().into_owned(),
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+        assert!(entrada_valida(&registro(&repo, &gestion, false), &root));
+        assert!(
+            !entrada_valida(&registro(&repo, &gestion, true), &root),
+            "pausada no vigila"
+        );
+        assert!(
+            !entrada_valida(
+                &registro(&dir.join("repo-fantasma"), &gestion, false),
+                &root
+            ),
+            "sin repo en disco el daemon tampoco la barre"
+        );
+        assert!(
+            !entrada_valida(&registro(&repo, &dir.join("otra-gestion"), false), &root),
+            "otra gestión no vigila esta"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pid_motor_lee_el_numero_y_tolera_ausencia_o_basura() {
+        let dir = std::env::temp_dir().join(format!("relay-pidmotor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(pid_motor(&dir), None);
+        std::fs::write(dir.join("motor.pid"), " 4242\n").unwrap();
+        assert_eq!(pid_motor(&dir), Some(4242));
+        std::fs::write(dir.join("motor.pid"), "no-es-un-pid").unwrap();
+        assert_eq!(pid_motor(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
