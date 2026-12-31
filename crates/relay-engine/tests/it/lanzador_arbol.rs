@@ -425,10 +425,15 @@ fn a_project_without_its_canonical_entries_is_refused_before_the_worktree() {
     };
     let e = r.validar_base(d.path(), "abc", "abc").unwrap_err();
     assert!(
-        e.starts_with("instala las entradas canónicas antes de lanzar: "),
+        e.starts_with("instala las entradas canónicas antes de lanzar: faltan "),
         "{e}"
     );
-    assert!(e.contains("CLAUDE.md"), "{e}");
+    assert!(e.contains("lista completa: relay setup --check"), "{e}");
+    assert!(e.len() < 400, "{} chars: {e}", e.len());
+    assert!(
+        !e.contains(&*d.path().to_string_lossy()),
+        "sin rutas absolutas: {e}"
+    );
 }
 
 #[test]

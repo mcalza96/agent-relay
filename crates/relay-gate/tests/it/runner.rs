@@ -281,6 +281,31 @@ fn cubre_candados_escanean_y_resumen() {
     );
 }
 
+#[test]
+fn resumen_capa_los_ficheros_a_tres_sin_tocar_el_conteo_de_asserts() {
+    let mut hallados: Vec<candados::Hallazgo> = Vec::new();
+    for (ruta, n) in [
+        ("tests/a.py", 3),
+        ("tests/b.py", 1),
+        ("tests/c.py", 1),
+        ("tests/d.py", 1),
+        ("tests/e.py", 1),
+    ] {
+        for i in 0..n {
+            hallados.push(candados::Hallazgo {
+                referencia: "abc".to_string(),
+                ruta: ruta.to_string(),
+                linea: format!("assert {i}"),
+            });
+        }
+    }
+    assert_eq!(hallados.len(), 7);
+    assert_eq!(
+        candados::resumen(&hallados, candados::ARCHIVOS_EN_RESUMEN),
+        "7 assert borrados en tests/a.py, tests/b.py, tests/c.py y 2 más"
+    );
+}
+
 fn diff_de_un_archivo(ruta: &str, cuerpo: &str) -> String {
     format!("diff --git a/{ruta} b/{ruta}\n--- a/{ruta}\n+++ b/{ruta}\n{cuerpo}")
 }

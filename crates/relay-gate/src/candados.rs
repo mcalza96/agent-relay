@@ -283,6 +283,11 @@ pub fn funciones_borradas_en_diff(diff: &str, pruebas: &BTreeSet<String>) -> Vec
         .collect()
 }
 
+/// Files named by [`resumen`] in a caller-facing message: fixed short
+/// for every caller, so no aviso pastes a long file list. The assertion
+/// count in the text is always exact; only the file list is capped.
+pub const ARCHIVOS_EN_RESUMEN: usize = 3;
+
 /// One line for a message: how many, and in which files.
 #[must_use]
 pub fn resumen(hallados: &[Hallazgo], archivos: usize) -> String {

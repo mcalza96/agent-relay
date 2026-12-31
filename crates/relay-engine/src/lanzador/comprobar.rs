@@ -60,6 +60,72 @@ impl<G: Git> Reales<'_, G> {
     }
 }
 
+fn relativo_a_base(ruta: &str, bases: &[&Path]) -> String {
+    let p = Path::new(ruta);
+    for base in bases {
+        if let Ok(rel) = p.strip_prefix(base) {
+            return rel.to_string_lossy().into_owned();
+        }
+    }
+    // `has_root`, not `is_relative`: on Windows a path without a drive
+    // (`/a/b`) is not absolute, and it would travel whole.
+    if !p.has_root() {
+        ruta.to_string()
+    } else {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "…".to_string())
+    }
+}
+
+/// Short notice for missing canonical entries: exact count, a capped
+/// sample of relative paths and the command that lists them all
+/// (`relay setup --check`, whose `install-entries` row runs the same
+/// entries check — `cmd/setup.rs` via `cmd/dist.rs::chequeo_install`).
+/// Never absolute paths (stale copies arrive absolute under the gestion
+/// folder) and never the full list: the same refusal is reported once
+/// per pedido, so the list would repeat verbatim. The 320 budget keeps
+/// the text under 400 chars even with the launcher's own prefix/suffix
+/// around this error.
+#[must_use]
+pub fn aviso_faltantes(faltan: &[String], bases: &[&Path]) -> String {
+    const MAX: usize = 320;
+    const TOPE: usize = 5;
+    let rels: Vec<String> = faltan.iter().map(|f| relativo_a_base(f, bases)).collect();
+    let total = rels.len();
+    let montar = |muestra: &[String]| {
+        let mas = if muestra.len() < total {
+            format!(", y {} más", total - muestra.len())
+        } else {
+            String::new()
+        };
+        format!(
+            "instala las entradas canónicas antes de lanzar: faltan {total} ({}{mas}) — lista completa: relay setup --check",
+            muestra.join(", ")
+        )
+    };
+    let mut muestra: Vec<String> = Vec::new();
+    for rel in rels.iter().take(TOPE) {
+        let mut prueba = muestra.clone();
+        prueba.push(rel.clone());
+        if montar(&prueba).len() <= MAX {
+            muestra = prueba;
+        } else {
+            break;
+        }
+    }
+    if muestra.is_empty() {
+        if let Some(primera) = rels.first() {
+            let mut trunc = primera.clone();
+            while !trunc.is_empty() && montar(&[format!("{trunc}…")]).len() > MAX {
+                trunc.pop();
+            }
+            muestra.push(format!("{trunc}…"));
+        }
+    }
+    montar(&muestra)
+}
+
 /// The hint for `count` local commits not on `origin/main` (empty for none).
 #[must_use]
 pub fn sin_push_hint(count: Option<&str>) -> String {
@@ -88,10 +154,7 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
         };
         let faltan = errores(project, &i);
         if !faltan.is_empty() {
-            return Err(format!(
-                "instala las entradas canónicas antes de lanzar: {}",
-                faltan.join(", ")
-            ));
+            return Err(aviso_faltantes(&faltan, &[project, gestion.as_path()]));
         }
         if auto {
             validar_auto_hospedada(project, base, main, &adapters, &skill())
@@ -108,7 +171,40 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
 
 #[cfg(test)]
 mod pruebas {
-    use super::sin_push_hint;
+    use super::{aviso_faltantes, sin_push_hint};
+    use std::path::Path;
+
+    #[test]
+    fn aviso_faltantes_con_51_entradas_mide_menos_de_400_y_nombra_el_comando() {
+        let faltan: Vec<String> = (0..51)
+            .map(|i| format!("/proyecto/.motor/plugin/entrada-{i:02}.js"))
+            .collect();
+        let bases: Vec<&Path> = vec![Path::new("/proyecto")];
+        let t = aviso_faltantes(&faltan, &bases);
+        assert!(t.len() < 400, "{} chars: {t}", t.len());
+        assert!(t.contains("faltan 51"), "{t}");
+        assert!(t.contains(".motor/plugin/entrada-00.js"), "{t}");
+        assert!(t.contains(", y 46 más"), "{t}");
+        assert!(t.contains("lista completa: relay setup --check"), "{t}");
+        assert!(!t.contains("/proyecto"), "sin rutas absolutas: {t}");
+    }
+
+    #[test]
+    fn aviso_faltantes_relativiza_la_gestion_y_trunca_una_ruta_enorme() {
+        let bases: Vec<&Path> = vec![Path::new("/proyecto"), Path::new("/gestion")];
+        let t = aviso_faltantes(&["/gestion/adapters/implante.js".to_string()], &bases);
+        assert!(t.contains("faltan 1 (adapters/implante.js)"), "{t}");
+        assert!(!t.contains("más"), "{t}");
+        // Una base que no calca (p. ej. ruta resuelta por enlace) nunca
+        // deja pasar la ruta absoluta: queda solo el nombre de fichero.
+        let t = aviso_faltantes(&["/otro/lugar/entrada.js".to_string()], &bases);
+        assert!(t.contains("faltan 1 (entrada.js)"), "{t}");
+        assert!(!t.contains("/otro"), "{t}");
+        let enorme = format!("/proyecto/{}", "x".repeat(500));
+        let t = aviso_faltantes(&[enorme], &bases);
+        assert!(t.len() <= 320, "{} chars: {t}", t.len());
+        assert!(t.contains("relay setup --check"), "{t}");
+    }
 
     #[test]
     fn unpushed_main_names_the_push() {
