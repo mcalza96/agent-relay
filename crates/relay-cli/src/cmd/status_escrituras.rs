@@ -110,6 +110,23 @@ pub(super) fn cmd_marcar(gestion: &Path, args: &[String]) -> i32 {
         eprintln!("error: {e}");
         return 2;
     }
+    // PUE-3 (issue #2566 falla 4): a RAIZ naming the inbox itself resolves
+    // to a nested root (`<gestion>/inbox/inbox`); refuse before opening
+    // any database there, naming the gestion root and the exact fix.
+    let raiz_db = gestion.join("inbox");
+    if relay_core::inbox::not_inbox_reason(&raiz_db)
+        .is_some_and(|m| m.contains("nested in an inbox"))
+    {
+        let raiz_gestion = gestion.parent().unwrap_or(gestion);
+        eprintln!(
+            "error: la raíz ({}) está anidada dentro de su buzón; pasa la \
+             gestión raíz ({}) como RAIZ, no su inbox: {}",
+            gestion.display(),
+            raiz_gestion.display(),
+            relay_core::inbox::arreglo_gestion_anidada(None)
+        );
+        return 2;
+    }
     let (_, hoy) = sellos();
     let rows = filas::filas(gestion, Some(&ticket), "STATUS.md");
     let anterior = rows

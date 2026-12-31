@@ -57,6 +57,30 @@ fn veto_toma_buzon(
     None
 }
 
+/// The refusal when no generated tree is found: from a gestion-looking cwd
+/// (it holds `inbox/`, itself or through an ancestor) `relay generar .` is
+/// useless — registration only works from the application checkout, naming
+/// this gestion — so the message carries that exact command instead.
+fn mensaje_sin_arbol(cwd: &Path, rol: &str) -> String {
+    let mut nivel = Some(cwd);
+    while let Some(dir) = nivel {
+        if dir.join("inbox").is_dir() {
+            let gestion = dir.display();
+            return format!(
+                "no `.agent-relay/` found; {gestion} looks like a management \
+                 directory (it holds `inbox/`): register from the application \
+                 checkout with `cd <application checkout> && \
+                 AGENT_RELAY_GESTION={gestion} relay registrar --rol {rol}`, or \
+                 passing the checkout as the positional: \
+                 `AGENT_RELAY_GESTION={gestion} relay registrar --rol {rol} \
+                 <application checkout>`"
+            );
+        }
+        nivel = dir.parent();
+    }
+    "no `.agent-relay/` found; run `relay generar .` first".to_string()
+}
+
 pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         return crate::salida::uso(USO);
@@ -83,12 +107,9 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         })
         .or_else(|| sistema.var("PWD"))
         .unwrap_or_else(|| ".".to_string());
-    let tope = super::quien::tope_git(&cwd).unwrap_or(cwd);
+    let tope = super::quien::tope_git(&cwd).unwrap_or_else(|| cwd.clone());
     let Some(arbol) = super::verificar::arbol_vigente(Path::new(&tope)) else {
-        return crate::salida::falla(
-            "relay registrar",
-            "no `.agent-relay/` found; run `relay generar .` first",
-        );
+        return crate::salida::falla("relay registrar", &mensaje_sin_arbol(Path::new(&cwd), &rol));
     };
     let hash = match relay_gate::arbol_generado::verificar(&arbol) {
         Ok(h) => h,
@@ -305,6 +326,30 @@ mod pruebas {
             "po".to_string(),
             proyecto.to_string_lossy().into_owned(),
         ]
+    }
+
+    /// PUE-3 (issue #2566 falla 6): from a gestion-looking cwd the refusal
+    /// names the exact registration command instead of `relay generar .`;
+    /// from anywhere else the generar hint stays.
+    #[test]
+    fn sin_arbol_desde_una_gestion_nombra_el_registro_exacto() {
+        let gestion = tempfile::tempdir().expect("gestion");
+        std::fs::create_dir_all(gestion.path().join("inbox")).expect("inbox");
+        let mensaje = mensaje_sin_arbol(gestion.path(), "po");
+        assert!(
+            mensaje.contains(&format!("AGENT_RELAY_GESTION={}", gestion.path().display())),
+            "{mensaje}"
+        );
+        assert!(mensaje.contains("relay registrar --rol po"), "{mensaje}");
+        assert!(mensaje.contains("cd <application checkout>"), "{mensaje}");
+        assert!(!mensaje.contains("relay generar"), "{mensaje}");
+
+        let pelado = tempfile::tempdir().expect("pelado");
+        let mensaje = mensaje_sin_arbol(pelado.path(), "po");
+        assert_eq!(
+            mensaje,
+            "no `.agent-relay/` found; run `relay generar .` first"
+        );
     }
 
     /// SESION-PO-SE-DETECTA 1: only the adapter's session variable set,

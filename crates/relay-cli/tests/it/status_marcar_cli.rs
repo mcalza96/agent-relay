@@ -49,6 +49,43 @@ fn a_pending_row_can_be_dropped_with_a_reason() {
     assert!(status.contains("| dropped"), "{status}");
 }
 
+/// PUE-3 (issue #2566 falla 4): a RAIZ naming the inbox itself must be
+/// refused before any database opens under the nested root, naming the
+/// gestion root and the exact fix (declaration, env, commands).
+#[test]
+fn marcar_with_an_inbox_root_is_refused_before_opening_the_db() {
+    let g = gestion_con_fila("pending 2026-12-09");
+    let inbox = g.path().join("inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let out = Command::new(relay())
+        .args(["status", "marcar"])
+        .arg(&inbox)
+        .args(["T-1", "dropped", "--nota", "superseded"])
+        .env("AGENT_RELAY_BUZON", "claude")
+        .env_remove("AGENT_RELAY_GESTION")
+        .env_remove("GESTION")
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains(&g.path().display().to_string()), "{err}");
+    assert!(err.contains("gestion = '<gestión externa>'"), "{err}");
+    assert!(
+        err.contains("AGENT_RELAY_GESTION=<gestión externa>"),
+        "{err}"
+    );
+    assert!(err.contains("relay init <gestión externa>"), "{err}");
+    assert!(err.contains("relay setup"), "{err}");
+    assert!(
+        !inbox.join("inbox").exists(),
+        "no database under the nested root"
+    );
+}
+
 #[test]
 fn a_derived_state_is_still_never_written_by_hand() {
     let g = gestion_con_fila("pending 2026-12-09");
