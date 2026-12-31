@@ -53,7 +53,12 @@ pub fn pointer_plugin() -> String {
 /// next `relay install` replaces it.
 #[must_use]
 pub fn is_old_pointer_plugin(rel: &str, text: &str) -> bool {
-    rel == POINTER_PLUGIN && text.trim() == format!("export default {{}}; // {PUNTERO}").trim()
+    if rel != POINTER_PLUGIN {
+        return false;
+    }
+    let esperado = format!("export default {{}}; // {PUNTERO}");
+    relay_core::texto::normalizar_finales(text).trim()
+        == relay_core::texto::normalizar_finales(&esperado).trim()
 }
 
 /// Entries that only carry the pointer: the project files plus the OpenCode
@@ -154,7 +159,12 @@ pub fn entrada_vigente(
     puntero: &str,
 ) -> bool {
     let Some(texto) = texto else { return false };
+    // A CRLF checkout (`core.autocrlf=true`) is the same entry as the LF
+    // canonical content: normalize both sides before comparing.
+    let texto = relay_core::texto::normalizar_finales(texto);
+    let contenido = relay_core::texto::normalizar_finales(contenido);
     if es_proyecto {
+        let puntero = relay_core::texto::normalizar_finales(puntero);
         return texto.lines().any(|l| l.trim() == puntero.trim());
     }
     let vieja = format!(
@@ -190,7 +200,8 @@ pub fn entrada_vigente_loader_viejo(
     puntero: &str,
 ) -> bool {
     let import_viejo = format!("../lib/{LOADER_VIEJO}");
-    let normalizado = texto.replace(&import_viejo, "../lib/relay.js");
+    let normalizado =
+        relay_core::texto::normalizar_finales(texto).replace(&import_viejo, "../lib/relay.js");
     entrada_vigente(Some(&normalizado), contenido, es_proyecto, puntero)
 }
 

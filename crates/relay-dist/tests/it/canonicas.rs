@@ -253,3 +253,79 @@ fn a_project_with_the_old_pointer_plugin_still_launches() {
     assert_eq!(stale(repo.app()), [plugin]);
     assert!(canonicas::validar_consumidor(repo.app(), "HEAD", d.path()).is_err());
 }
+
+/// A Windows checkout (`core.autocrlf=true`) leaves every entry with CRLF:
+/// the set still counts as current (both generations and the old pointer
+/// plugin), and a real content difference under CRLF is still refused.
+#[test]
+fn entradas_con_finales_windows_siguen_vigentes() {
+    let d = adapters();
+    let gestion = tempfile::tempdir().expect("tempdir");
+    let a_crlf = |t: &str| t.replace('\n', "\r\n");
+    let faltan = |raiz: &std::path::Path| {
+        canonicas::errores(
+            raiz,
+            &canonicas::Instalacion {
+                adapters: d.path(),
+                gestion: gestion.path(),
+            },
+        )
+    };
+    let construir = |transform: &dyn Fn(&str, String) -> (String, String)| {
+        let mut builder = relay_core::testkit::repo::Builder::new();
+        for (rel, contenido) in canonicas::entradas(d.path()) {
+            let (ruta, texto) = transform(&rel, contenido);
+            builder = builder.file(ruta, texto);
+        }
+        builder.build().expect("repo")
+    };
+
+    // The complete new set, every file CRLF.
+    let mut repo = construir(&|rel, contenido| (rel.to_string(), a_crlf(&contenido)));
+    assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+    assert_eq!(
+        canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+        Ok(())
+    );
+    // A real difference under CRLF is still refused.
+    repo.write(".opencode/plugin/guard.js", "editado a mano\r\n")
+        .expect("write");
+    repo.commit("edit").expect("commit");
+    assert_eq!(faltan(repo.app()), [".opencode/plugin/guard.js"]);
+
+    // The complete old-loader set, every file CRLF.
+    let loader = ".opencode/lib/relay.js";
+    let loader_viejo = relay_dist::entradas::ruta_loader_vieja(loader).expect("old loader");
+    let import_viejo = format!("../lib/{}", relay_dist::entradas::LOADER_VIEJO);
+    let skill_vieja = format!("skills/{}", relay_dist::skill::SKILL_NAME_VIEJA);
+    let repo = construir(&|rel, contenido| {
+        if rel == loader {
+            (
+                loader_viejo.clone(),
+                a_crlf(&contenido.replace("skills/agent-relay", &skill_vieja)),
+            )
+        } else {
+            (
+                rel.to_string(),
+                a_crlf(&contenido.replace("../lib/relay.js", &import_viejo)),
+            )
+        }
+    });
+    assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+    assert_eq!(
+        canonicas::validar_consumidor(repo.app(), "HEAD", d.path()),
+        Ok(())
+    );
+
+    // The old pointer plugin, CRLF.
+    let plugin = relay_dist::entradas::POINTER_PLUGIN;
+    let repo = construir(&|rel, contenido| {
+        let texto = if rel == plugin {
+            format!("export default {{}}; // {}", relay_dist::entradas::PUNTERO)
+        } else {
+            contenido
+        };
+        (rel.to_string(), a_crlf(&texto))
+    });
+    assert!(faltan(repo.app()).is_empty(), "{:?}", faltan(repo.app()));
+}

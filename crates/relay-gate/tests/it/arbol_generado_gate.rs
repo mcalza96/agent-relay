@@ -430,3 +430,42 @@ fn entrega_que_cambia(generador: &str) {
     let report = deliver(&req, &GitCli, p.path()).unwrap();
     assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
 }
+
+/// A CRLF checkout (`core.autocrlf=true`) of a vigente tree is the same
+/// tree: `verificar`, `verificar_commit` and `hash_archivos` agree with
+/// the LF hash, and a real difference under CRLF stays refused.
+#[test]
+fn un_arbol_con_finales_crlf_es_el_mismo_arbol() {
+    let (p, _g) = repo_vigente("");
+    let hash_lf = relay_gate::arbol_generado::verificar(p.path()).unwrap();
+    for nombre in ["README.md", "ORG.md", "FLUJO.md"] {
+        let ruta = p.path().join(".agent-relay").join(nombre);
+        let texto = std::fs::read_to_string(&ruta).unwrap();
+        std::fs::write(&ruta, texto.replace('\n', "\r\n")).unwrap();
+    }
+    let en_disco = relay_gate::arbol_generado::verificar(p.path());
+    assert_eq!(
+        en_disco.as_deref(),
+        Ok(hash_lf.as_str()),
+        "el disco CRLF debe dar el hash LF: {en_disco:?}"
+    );
+    assert_eq!(
+        relay_gate::arbol_generado::hash_archivos(p.path()).as_deref(),
+        Some(hash_lf.as_str())
+    );
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "checkout CRLF"]);
+    let en_commit = relay_gate::arbol_generado::verificar_commit(p.path(), &head(p.path()));
+    assert_eq!(
+        en_commit.as_deref(),
+        Ok(hash_lf.as_str()),
+        "el commit CRLF debe dar el hash LF: {en_commit:?}"
+    );
+    let ruta = p.path().join(".agent-relay/README.md");
+    let texto = std::fs::read_to_string(&ruta).unwrap();
+    std::fs::write(&ruta, format!("{texto}extra\r\n")).unwrap();
+    assert!(
+        relay_gate::arbol_generado::verificar(p.path()).is_err(),
+        "una diferencia real con CRLF sigue rechazando"
+    );
+}
