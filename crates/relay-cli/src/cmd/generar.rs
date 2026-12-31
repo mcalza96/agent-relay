@@ -360,11 +360,20 @@ pub fn run(args: &[String]) -> i32 {
         .filter(|a| !a.starts_with('-'))
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let ruta_config = relay_gate::arbol_config::RUTA_CONFIG;
-    let propio = std::fs::read_to_string(proyecto.join(ruta_config)).ok();
-    if propio.is_none() {
-        println!("sin config que migrar: {}", proyecto.display());
-        return 0;
-    }
+    let propio = match std::fs::read_to_string(proyecto.join(ruta_config)) {
+        Ok(texto) => Some(texto),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("sin config que migrar: {}", proyecto.display());
+            return 0;
+        }
+        Err(e) => {
+            eprintln!(
+                "relay generar: cannot read {} ({e})",
+                proyecto.join(ruta_config).display()
+            );
+            return 1;
+        }
+    };
     if let Err(e) = relay_config::proyecto::leer_estricto(&proyecto) {
         eprintln!("relay generar: {e}");
         return 1;

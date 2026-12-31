@@ -511,7 +511,7 @@ const ORIGEN_MAIN: &str = "refs/remotes/origin/main";
 /// archivos_exigidos` — the one list the launcher's own base check
 /// decides from, so this row covers at least what the first ticket
 /// will be refused for). Duplicates keep their first place.
-fn archivos_versionados(adapters: &Path) -> Vec<String> {
+pub(crate) fn archivos_versionados(adapters: &Path) -> Vec<String> {
     let mut rutas = vec![".agent-relay/proyecto.toml".to_string()];
     for nombre in relay_gate::arbol_generado::ARCHIVOS_GENERADOS {
         rutas.push(format!(".agent-relay/{nombre}"));

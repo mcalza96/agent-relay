@@ -29,7 +29,7 @@ The supervisor sent the request back once more, for the agent block not standing
 
 A package install (the skill folder with `SKILL.md` + `bin/relay`) updates whole — program, skill and plugins together — with one command, no `gh` and no token:
 
-After the swap, every registered project's entries are refreshed and the motor service is reloaded. If a merge is in course, the update stops before changing anything, and rollback refuses when a newer `eventos.db` schema is present. Coming from a lone `relay` binary with no package folder to swap, run the one-line installer from step 2 once to land the package install, and use `relay update` from then on.
+After the swap, every registered project's entries are refreshed, its generated files (`.agent-relay/`) are brought to the new version's templates and the motor service is reloaded. The summary lists the files left to commit in each project; relay never commits them for you. If a merge is in course, the update stops before changing anything, and rollback refuses when a newer `eventos.db` schema is present. Coming from a lone `relay` binary with no package folder to swap, run the one-line installer from step 2 once to land the package install, and use `relay update` from then on.
 
 A git clone of agent-relay used as the installed skill updates with the same command, run through its own `bin/relay`. It takes the latest `main`, not the latest release:
 
