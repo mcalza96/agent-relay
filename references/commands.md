@@ -29,7 +29,7 @@
 - `relay update` — dist alias (native)
 - `relay generar` — generated tree (native): [proyecto]
 - `relay quien` — session mailbox (native): [cwd] [--sesion SID]
-- `relay init` — create a management directory (native, idempotent): <gestion>
+- `relay init` — create a management directory (native, idempotent, registers the pair): <gestion> [--repo DIR]
 - `relay setup` — guided project setup (native): [project] [--yes] [--gate CMD] [--harness H] [--modelo M] [--gestion DIR] [--check] [--probar] [--demo] [--json]
 - `relay registrar` — register this session (native): --rol <rol> [--harness H] [--sesion ID]
 - `relay canal` — alarm channel to your phone or a command (native): telegram | comando -- <program> [args…] | probar | estado | quitar
