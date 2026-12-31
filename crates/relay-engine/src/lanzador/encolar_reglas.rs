@@ -12,7 +12,10 @@ fn nombre_ok(t: &str, primero: bool) -> bool {
             .all(|(i, c)| c.is_ascii_alphanumeric() || (!(primero && i == 0) && ".-_".contains(c)))
 }
 
-pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn validar(
+    q: &Pedido,
+    git: &dyn relay_git::arbol::Git,
+) -> Result<(PathBuf, PathBuf), String> {
     if !nombre_ok(q.ticket, false) {
         return Err(format!("bad ticket '{}'", q.ticket));
     }
@@ -89,7 +92,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     } else {
         real(Path::new(&project))
     };
-    if relay_engine_base::lanzamiento::es_copia_de_skill(&project) {
+    if relay_engine_base::lanzamiento::es_copia_de_skill(&project, git) {
         return Err(format!("el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; encola desde el checkout de la aplicación o con --repo <checkout de la aplicación> ({origen})", project.display()));
     }
     // The gestion is a git checkout too: run from its cwd without --repo it
