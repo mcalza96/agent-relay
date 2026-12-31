@@ -398,8 +398,9 @@ fn init_con_repo_ya_registrado_con_otra_gestion_no_promete_el_par_local() {
     // Nothing was appended: the pre-existing entry is the only one.
     let reg = relay_config::leer_registro(&registro_ruta).expect("registry parses");
     assert_eq!(reg.proyecto.len(), 1, "{reg:?}");
-    assert_eq!(reg.proyecto[0].repo, repo.to_string_lossy());
-    assert_eq!(reg.proyecto[0].gestion, vieja_gestion.to_string_lossy());
+    // Paths, not text: Windows writes the same path with either slash.
+    assert_eq!(Path::new(&reg.proyecto[0].repo), repo);
+    assert_eq!(Path::new(&reg.proyecto[0].gestion), vieja_gestion);
 }
 
 #[test]
