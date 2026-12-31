@@ -40,6 +40,10 @@ impl Mundo {
             gestion.display()
         );
         std::fs::write(machine.join("proyectos.toml"), registro).expect("registro");
+        // Motor vivo simulado (este proceso): encolar sin binario en la
+        // skill solo sale 0 con vigilancia verificada (PUE-4).
+        std::fs::write(machine.join("motor.pid"), std::process::id().to_string())
+            .expect("motor.pid");
         Mundo {
             _tmp: tmp,
             gestion,
@@ -234,6 +238,20 @@ impl MundoLanzar {
             }
         }
         let repo = builder.build().expect("repo");
+        // Mundo vigilado en la casa del testkit (PUE-4): sin binario en la
+        // skill mínima, `inbox lanzar` solo sale 0 vigilado.
+        let casa = relay_core::testkit::bin::test_home();
+        std::fs::create_dir_all(&casa).expect("casa");
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+                repo.app().display(),
+                gestion.display()
+            ),
+        )
+        .expect("registro");
+        std::fs::write(casa.join("motor.pid"), std::process::id().to_string()).expect("motor.pid");
         MundoLanzar {
             _tmp: tmp,
             repo,

@@ -2995,7 +2995,7 @@ fn ejecutar_demo(opciones: &Opciones, proyecto: &Path, sistema: &impl Entorno) -
             }
             match relay_engine::lanzador::encolar::encolar(&q, &puerto) {
                 Ok(id) => {
-                    crate::inbox_lanzar::evento_lanzar(&inbox);
+                    let _ = crate::inbox_lanzar::evento_lanzar(&inbox, Some(&id));
                     id
                 }
                 Err(e) => return error(e),

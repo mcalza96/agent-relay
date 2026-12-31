@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> i32 {
         pass.launched()
     };
     tick(&root, trabajar, || {
-        crate::inbox_lanzar::evento_lanzar(&root)
+        let _ = crate::inbox_lanzar::evento_lanzar(&root, None);
     });
     println!(
         "{}",

@@ -44,6 +44,7 @@ mod identidad_agente_cli;
 mod inbox_ack;
 mod inbox_avisar;
 mod inbox_ayuda;
+mod inbox_lanzar_sin_motor;
 mod inbox_listo_cli;
 mod inbox_messages;
 mod inbox_pide;

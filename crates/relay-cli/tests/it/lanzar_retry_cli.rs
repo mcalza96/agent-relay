@@ -66,6 +66,21 @@ fn mundo_con(
     std::fs::write(&prompt, "TO: dev T-1\n").unwrap();
     let skill = base.join("skill-vacia");
     std::fs::create_dir_all(&skill).unwrap();
+    // El mundo queda vigilado en la casa del testkit: entrada válida en el
+    // registro y motor.pid vivo (este proceso). Sin binario en la skill
+    // vacía, `inbox lanzar` solo sale 0 vigilado (PUE-4).
+    let casa = relay_core::testkit::bin::test_home();
+    std::fs::create_dir_all(&casa).unwrap();
+    std::fs::write(
+        casa.join("proyectos.toml"),
+        format!(
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+            project.display(),
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(casa.join("motor.pid"), std::process::id().to_string()).unwrap();
     (dir, project, root, prompt, skill)
 }
 
