@@ -35,10 +35,6 @@ fn filas_gates(project: &Path) -> Vec<Value> {
     relay_log::gate::rows_for(&relay_config::gestion_declarada(project))
 }
 
-fn alcance(entry: &Value) -> String {
-    format!("(pedido {},)", campo(entry, "id"))
-}
-
 /// What `avisar` touched (the first mailbox row it wrote, if any).
 pub struct Aviso<'a> {
     pub root: &'a Path,
@@ -78,7 +74,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         .and_then(|r| std::fs::read_to_string(r).ok());
     let (dec, _) = decisiones(texto_reporte.as_deref(), &[campo(data, "commit"), head]);
     let criterios = relay_engine::delivery_check::tabla_criterios(texto_reporte.as_deref());
-    let alcance = alcance(entry);
     let ui = relay_engine::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
     let project = Path::new(campo(entry, "project"));
     let cfg = relay_config::proyecto::leer(project).ok();
@@ -181,14 +176,13 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
             decisiones: dec.as_deref(),
             token: &token,
-            alcance: &alcance,
             filas: &filas,
             margen,
         });
         let mut texto = format!("{ETIQUETA}{cuerpo}\n\n{mapa}");
-        // The report's criteria table travels with the signature
-        // request, outside the one-line budget: the PO reviews
-        // `fuera:` rows and cited tests first.
+        // The criteria summary travels with the signature request: the
+        // row count and the `fuera:` rows only; the full table stays in
+        // the linked report.
         if let Some(tabla) = &criterios {
             texto.push_str("\n\ncriterios: ");
             texto.push_str(tabla);
@@ -233,7 +227,6 @@ pub struct LineaAviso<'a> {
     pub entry: &'a Value,
     pub data: &'a Value,
     pub firmas: &'a [String],
-    pub alcance: &'a str,
     pub reporte: Option<&'a str>,
     pub decisiones: Option<&'a str>,
     pub filas: &'a [Value],
@@ -243,8 +236,11 @@ pub struct LineaAviso<'a> {
 
 /// One-line notice body; the caller adds the `[encargo]` tag.
 ///
-/// Same truncation ladder as the Python original, step by step: scope,
-/// report path and head.
+/// What the signature needs in the notice itself: PR, head, ticket, PM,
+/// gate, required signer, report path, PR url, the report's decisions
+/// outside the ticket (the PO signs them) and the token. The scope
+/// (`(pedido …)`) stays out: the full pedido id travels in the envio
+/// metadata. Truncation ladder: report path, decisions, then head.
 pub fn linea_aviso(a: &LineaAviso) -> String {
     const TOPE: usize = 300;
     let texto = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
@@ -278,7 +274,6 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     if !pm.is_empty() {
         partes.insert(3, format!("PM {pm}"));
     }
-    let alcance = a.alcance;
     let reporte = a.reporte.unwrap_or("");
     let reporte_corto = Path::new(reporte)
         .file_name()
@@ -292,7 +287,6 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     };
     let decisiones = a.decisiones;
     let token = a.token;
-    partes.push(alcance.to_string());
     partes.push(format!("ver reporte {reporte_largo}"));
     partes.push(url.clone());
     if let Some(dec) = decisiones {
@@ -300,9 +294,6 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     }
     partes.push(token.to_string());
     let mut cuerpo = partes.join(" ");
-    if cuerpo.len() > tope {
-        cuerpo = cuerpo.replacen(&format!(" {alcance}"), "", 1);
-    }
     if cuerpo.len() > tope {
         cuerpo = cuerpo.replacen(&reporte_largo, &reporte_corto, 1);
     }

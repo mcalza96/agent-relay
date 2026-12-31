@@ -4601,13 +4601,13 @@ mod pruebas {
         );
         let buzon = std::fs::read_to_string(c.root.join("PO.md")).unwrap();
         // The path may be shortened by the one-line budget; its file name
-        // and the criteria table only exist when the entry named the gestion.
+        // and the criteria summary only exist when the entry named the gestion.
         let nombre = reporte.file_name().unwrap().to_str().unwrap();
         assert!(
             buzon.contains("ver reporte") && buzon.contains(nombre),
             "{buzon}"
         );
-        assert!(buzon.contains("criterios: C1"), "{buzon}");
+        assert!(buzon.contains("criterios: 1 criterios"), "{buzon}");
     }
 
     // PREFIRMA-MARCA-TRAS-DEVOLUCION: the presign finds a notice (deleted
