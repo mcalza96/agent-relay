@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use relay_board::ancla::{buzon_po, focus_dir, leer, lineas_ancla, raiz_pendientes};
+use relay_board::ancla::{
+    buzon_po, focus_dir, leer, lineas_ancla, lineas_objetivo, raiz_pendientes,
+};
 use relay_board::ancla_check::{directivas, revisar};
 use relay_core::entorno::{exe_real, Entorno, Sistema};
 
@@ -197,55 +199,29 @@ fn pie_sin_caber(restantes: &[&FilaAncla]) -> String {
 /// its first blockquote, else its first prose paragraph (real epic files
 /// carry the objective as a paragraph, with no section of their own).
 fn objetivo_de_foco(texto: &str) -> String {
-    let lineas = lineas_ancla(texto);
-    let es_titulo = |l: &str| l.trim().starts_with('#');
-    for (i, linea) in lineas.iter().enumerate() {
-        let t = linea.trim();
-        let titulo = t.trim_start_matches('#').trim();
-        if t.starts_with("##") && !t.starts_with("###") && titulo.eq_ignore_ascii_case("Objective")
-        {
-            let cuerpo: Vec<&str> = lineas[i + 1..]
-                .iter()
-                .take_while(|l| !es_titulo(l))
-                .copied()
-                .collect();
-            let objetivo = cuerpo.join("\n").trim().to_string();
-            if !objetivo.is_empty() {
-                return objetivo;
-            }
-        }
+    lineas_objetivo(texto).join("\n").trim().to_string()
+}
+
+/// How many in-force project rules trigger the review notice at the top
+/// of the anchor.
+const REGLAS_SIN_REVISAR_AVISO: usize = 10;
+
+/// The review notice when `PROJECT.md` text holds 10 or more in-force
+/// rules newer than its `**Reviewed:**` mark: the count, that the
+/// supervisor proposes to the owner which ones to archive, and the
+/// `focus archivar --revisado` command that clears it. Not a format
+/// notice ([`es_aviso_formato`] leaves it on top).
+fn aviso_reglas_sin_revisar(texto: &str, gestion: &Path) -> Option<String> {
+    let n = relay_board::foco_mantener::reglas_sin_revisar(texto);
+    if n < REGLAS_SIN_REVISAR_AVISO {
+        return None;
     }
-    let mut cita: Vec<&str> = Vec::new();
-    for linea in &lineas {
-        if linea.trim_start().starts_with('>') {
-            cita.push(linea);
-        } else if !cita.is_empty() {
-            break;
-        }
-    }
-    if !cita.is_empty() {
-        return cita.join("\n").trim().to_string();
-    }
-    let mut parrafo: Vec<&str> = Vec::new();
-    for linea in &lineas {
-        let t = linea.trim();
-        if parrafo.is_empty()
-            && (t.is_empty()
-                || es_titulo(t)
-                || t.starts_with('|')
-                || t.starts_with("**Level:**")
-                || t.starts_with("**State:**")
-                || t.starts_with("**PM:**")
-                || t.starts_with("**PO:**"))
-        {
-            continue;
-        }
-        if t.is_empty() || es_titulo(t) || t.starts_with('|') {
-            break;
-        }
-        parrafo.push(linea);
-    }
-    parrafo.join("\n").trim().to_string()
+    Some(format!(
+        "Hay {n} reglas nuevas sin revisar en PROJECT.md desde la marca Reviewed: \
+         el supervisor propone al dueño cuáles archivar y marca la revisión con \
+         `relay focus archivar {} --revisado`",
+        gestion.display()
+    ))
 }
 
 /// The in-force directives of one focus file, as visible rows.
@@ -762,7 +738,7 @@ fn banderas(
                 if es_epica && !tiene_forma {
                     continue;
                 }
-                for f in revisar(&texto, 60, 12000) {
+                for f in revisar(&texto, 60, 12000, es_epica) {
                     flags.push(format!(
                         "[ancla] {}: {f}",
                         ruta.file_name().unwrap_or_default().to_string_lossy()
@@ -894,6 +870,9 @@ pub(crate) fn ancla_completa(
     let mut linea_anota: Option<String> = None;
     match std::fs::read_to_string(&proyecto_ruta) {
         Ok(texto) => {
+            if let Some(aviso) = aviso_reglas_sin_revisar(&texto, &gestion_del_foco(&foco)) {
+                avisos.push(aviso);
+            }
             objetivos.push((proyecto_ruta.clone(), objetivo_de_foco(&texto)));
             let filas_proyecto = filas_de_foco(&proyecto_ruta, &texto, 0);
             // Without PROJECT.md there is no line: the missing-file
@@ -1199,11 +1178,68 @@ mod pruebas {
     }
 
     #[test]
+    fn aviso_reglas_sin_revisar_salta_a_las_diez_y_no_es_de_formato() {
+        fn proyecto(nuevas: usize, revisado: Option<u32>) -> String {
+            let mut texto =
+                String::from("# Foco sintetico\n\n**Level:** project\n**State:** active\n");
+            if let Some(n) = revisado {
+                texto.push_str(&format!("**Reviewed:** 2026-01-01 (D-{n})\n"));
+            }
+            texto.push_str(
+                "\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | objetivo sintetico | 2026-01-01 | — | in force |\n",
+            );
+            for i in 2..(2 + nuevas) {
+                texto.push_str(&format!(
+                    "| D-{i} | nuance | project | regla sintetica {i} | 2026-01-02 | — | in force |\n"
+                ));
+            }
+            texto
+        }
+        let gestion = Path::new("/gestion/sintetica");
+        assert!(
+            aviso_reglas_sin_revisar(&proyecto(9, Some(1)), gestion).is_none(),
+            "con 9 reglas nuevas tras la marca no hay aviso"
+        );
+        let aviso = aviso_reglas_sin_revisar(&proyecto(10, Some(1)), gestion)
+            .expect("con 10 reglas nuevas sí hay aviso");
+        assert!(
+            aviso.contains("Hay 10 reglas nuevas sin revisar"),
+            "{aviso}"
+        );
+        assert!(
+            aviso.contains("el supervisor propone al dueño cuáles archivar"),
+            "{aviso}"
+        );
+        assert!(
+            aviso.contains("`relay focus archivar /gestion/sintetica --revisado`"),
+            "{aviso}"
+        );
+        assert!(
+            !es_aviso_formato(&aviso),
+            "el aviso va arriba, junto a los que no son de formato: {aviso}"
+        );
+        assert!(
+            aviso_reglas_sin_revisar(&proyecto(8, None), gestion).is_none(),
+            "sin marca, objetivo más 8 nuevas son 9: sin aviso"
+        );
+        assert!(
+            aviso_reglas_sin_revisar(&proyecto(9, None), gestion).is_some(),
+            "sin marca, objetivo más 9 nuevas son 10: con aviso"
+        );
+    }
+
+    #[test]
     fn el_objetivo_sin_seccion_salta_al_primer_parrafo() {
         let texto = "# Épica real\n\nEl objetivo va en este párrafo suelto, sin sección propia.\n\n## Resultados\n\n| Id | Resultado |\n|---|---|\n| R1 | nada |\n";
         assert!(
             objetivo_de_foco(texto).contains("El objetivo va en este párrafo suelto"),
             "sin sección, el primer párrafo es el objetivo"
+        );
+        let revisado = "# Foco\n\n**Level:** project\n**State:** active\n**Reviewed:** 2026-01-01 (D-3)\n\nEl objetivo va aquí.\n";
+        assert_eq!(
+            objetivo_de_foco(revisado),
+            "El objetivo va aquí.",
+            "la marca de revisión no es el objetivo"
         );
     }
 

@@ -75,7 +75,9 @@ a directive (`D-<n>`) with the human's words quoted:
   take the same id four times in one day.
 - **Lint after writing.** `relay focus check focus/` prints one `FLAG <archivo>: …` line per
   finding — an anchor over `60` lines or `12000` bytes (`--max-anchor-lines`/`--max-anchor-bytes`,
-  defaults `60`/`12000`), directive ids that repeat, zero or several objectives in force, and
+  defaults `60`/`12000`; the measure never counts `ticket`-only rows, and in an `EPIC.md` it counts
+  only the objective and the in-force rows, so plan prose does not count — the same measure
+  `relay ancla` flags), directive ids that repeat, zero or several objectives in force, and
   `decisiones/` files in force newer than the newest directive that no row cites — and exits
   `0` whether it flagged anything or not. Exit `2` is only a usage error (a missing path, an
   unknown flag; `--stale-days` was removed: there is no staleness window). Read the `FLAG`
@@ -108,6 +110,17 @@ and classify instead:
   decision in one file makes every reader load all of them.
 - Move superseded directives to `## Archived` at the end; everything from `## Archived` down is
   never printed. The words move unchanged.
+- **The review of the project file is marked, not guessed.** `relay focus archivar <gestion>
+  --revisado` writes `**Reviewed:** AAAA-MM-DD (D-<n>)` in the header of `PROJECT.md` — `<n>` the
+  largest numeric directive id in the file — in the same single write as any row moves, and even
+  when nothing moves; `--dry-run` writes neither the moves nor the mark, and a plain
+  `archivar` leaves the mark untouched. When `PROJECT.md` holds 10 or more in-force rules with a
+  number greater than that `<n>` (without the line, `<n>` is `0`; archived rules and ids without a
+  number, like `D-PO1`, never sum), `relay ancla` says so at the top, next to the warnings that
+  are not format notices: how many there are, that the supervisor proposes to the owner which ones
+  to archive, and the `relay focus archivar <gestion> --revisado` command. The notice clears when
+  the mark is written, even if no row was archived: marking is the review, archiving is the
+  owner's choice.
 - La poda cubre también `decisiones/`: cada archivo lleva `estado:` (vigente | cumplida | reemplazada | temporal | mixta), `reemplazada-por:` cuando corresponde y `caduca:` en las temporales. De eso, `relay focus check` solo marca las decisiones `vigente` posteriores a la directiva más nueva sin fila que lo cite (`FLAG <archivo> (<fecha>) sin fila que lo cite`); el resto de la poda lo verifica el PO, no el comando.
 - **A closed ticket does not retire its decisions.** «Minimum order 100 USD», answered at a STOP
   point, governs the product long after that ticket closes: it stays `in force`. Only what ended
@@ -116,7 +129,10 @@ and classify instead:
   rule costs drift.
 - If what remains still doesn't fit (more than 60 lines or 12 KB, `--max-anchor-lines`,
   `--max-anchor-bytes`), `relay focus check` prints `FLAG <archivo>: anchor is <n> lines/bytes (max ...)`
-  and still exits `0`. El trabajo tiene demasiados frentes abiertos: rule 7 applies.
+  and still exits `0`. El trabajo tiene demasiados frentes abiertos: rule 7 applies. The size is
+  the one measure both commands share: `ticket`-only rows do not count anywhere (they never print
+  whole in the anchor), and an `EPIC.md` counts only its objective and its in-force rows — hundreds
+  of lines of epic plan with a handful of rules is not an oversized anchor.
 
 Measured in one project, 2026-11-02: one anchor held 67 lines but 29 KB, because one row had
 grown to 17 KB with 47 decisions appended to its cell; 13 of them were executed one-shot
@@ -195,7 +211,9 @@ objective. Where the runtime can inject text into the context, let it:
   exists, or sits under a matcher that never fires after compaction, and exits `1`, the
   same code it uses when the plugin is missing.
   `relay ancla` is the ONLY entry that formats and prints an anchor: missing-file and
-  paused-epic warnings first, then the project objective, the epic objective when `--epic`
+  paused-epic warnings first — and, with them at the top, the review notice when 10 or more
+  in-force project rules are newer than the `**Reviewed:**` mark (see «The review of the project
+  file is marked, not guessed») — then the project objective, the epic objective when `--epic`
   names it, and the directives in force by kind (`objective`, `constraint`, `decision`,
   `nuance`, any other value last; newest first inside each kind), one per line as
   `- D-51 (ámbito): texto` without the table columns (rows whose status is not `in force`

@@ -239,6 +239,199 @@ fn archivar_trabaja_sobre_la_epica() {
 }
 
 #[test]
+fn archivar_revisado_marca_proyecto_aunque_no_mueva_y_dry_run_no_escribe() {
+    let dir = gestion();
+    let ruta_proyecto = dir.join("focus").join("PROJECT.md");
+    let (rc, texto, _) = relay(&["focus", "archivar", "--dry-run", "--revisado"], &dir);
+    assert_eq!(rc, 0, "el dry-run sale 0:\n{texto}");
+    assert!(
+        texto.contains("PROJECT.md: marca Reviewed sin escribir (--dry-run)"),
+        "el dry-run no dice que la escribió:\n{texto}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ruta_proyecto).unwrap(),
+        PROJECT,
+        "--dry-run no escribe la marca"
+    );
+    let (rc, texto, _) = relay(&["focus", "archivar", "--revisado"], &dir);
+    assert_eq!(rc, 0, "archivar --revisado sale 0:\n{texto}");
+    assert!(
+        texto.contains("PROJECT.md: marca Reviewed escrita"),
+        "el cambio se nombra:\n{texto}"
+    );
+    let marcacion = std::fs::read_to_string(&ruta_proyecto).unwrap();
+    assert_eq!(cuenta(&marcacion, "**Reviewed:**"), 1, "una sola marca");
+    let linea = marcacion
+        .lines()
+        .find(|l| l.starts_with("**Reviewed:**"))
+        .unwrap();
+    assert!(
+        linea.ends_with("(D-1)"),
+        "la marca nombra el mayor id del archivo: {linea}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("epic-ui").join("EPIC.md")).unwrap(),
+        EPIC,
+        "la marca solo va en PROJECT.md"
+    );
+    let (rc, _, _) = relay(&["focus", "archivar", "--revisado"], &dir);
+    assert_eq!(rc, 0);
+    let remarcado = std::fs::read_to_string(&ruta_proyecto).unwrap();
+    assert_eq!(
+        cuenta(&remarcado, "**Reviewed:**"),
+        1,
+        "la segunda vez deja una sola línea:\n{remarcado}"
+    );
+    let (rc, _, _) = relay(&["focus", "archivar"], &dir);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        std::fs::read_to_string(&ruta_proyecto).unwrap(),
+        remarcado,
+        "archivar sin --revisado no toca la marca"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn archivar_revisado_marca_y_mueve_en_la_misma_escritura() {
+    let dir = gestion();
+    let ruta_proyecto = dir.join("focus").join("PROJECT.md");
+    let texto = format!(
+        "{PROJECT}| D-2 | decision | project | ya hecha sintetica | 2026-12-10 | — | executed (rep.md) |\n"
+    );
+    std::fs::write(&ruta_proyecto, texto).unwrap();
+    let (rc, texto_salida, _) = relay(&["focus", "archivar", "--revisado"], &dir);
+    assert_eq!(rc, 0, "sale 0:\n{texto_salida}");
+    let marcado = std::fs::read_to_string(&ruta_proyecto).unwrap();
+    assert_eq!(cuenta(&marcado, "**Reviewed:**"), 1);
+    assert!(
+        marcado.contains("**Reviewed:**") && marcado.lines().any(|l| l.ends_with("(D-2)")),
+        "la marca cubre la fila movida:\n{marcado}"
+    );
+    let posicion_archived = marcado.find("## Archived").unwrap();
+    assert!(
+        marcado[posicion_archived..].contains("D-2"),
+        "la fila quedó bajo ## Archived:\n{marcado}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ancla_avisa_de_diez_reglas_nuevas_y_tras_revisar_el_aviso_desaparece() {
+    fn proyecto(nuevas: usize) -> String {
+        let mut texto = String::from(
+            "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n**Reviewed:** 2026-12-09 (D-1)\n\n## Objective\n\n> probar el ancla\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | probar el ancla | 2026-12-09 | — | in force |\n",
+        );
+        for i in 2..(2 + nuevas) {
+            texto.push_str(&format!(
+                "| D-{i} | nuance | project | regla sintetica {i} | 2026-12-10 | — | in force |\n"
+            ));
+        }
+        texto
+    }
+    let dir = gestion();
+    let ruta_proyecto = dir.join("focus").join("PROJECT.md");
+    std::fs::write(&ruta_proyecto, proyecto(9)).unwrap();
+    let (rc, ancla, _) = relay(&["ancla"], &dir);
+    assert_eq!(rc, 0);
+    assert!(
+        !ancla.contains("reglas nuevas sin revisar"),
+        "con 9 nuevas no hay aviso:\n{ancla}"
+    );
+    std::fs::write(&ruta_proyecto, proyecto(10)).unwrap();
+    let (rc, ancla, _) = relay(&["ancla"], &dir);
+    assert_eq!(rc, 0);
+    let aviso = ancla
+        .find("Hay 10 reglas nuevas sin revisar")
+        .unwrap_or_else(|| panic!("con 10 nuevas el aviso está arriba:\n{ancla}"));
+    let objetivo = ancla.find("probar el ancla").unwrap();
+    assert!(
+        aviso < objetivo,
+        "el aviso va junto a los de arriba, antes del objetivo:\n{ancla}"
+    );
+    assert!(
+        ancla.contains(&format!(
+            "`relay focus archivar {} --revisado`",
+            dir.display()
+        )),
+        "el aviso nombra el comando que lo borra:\n{ancla}"
+    );
+    let (rc, _, _) = relay(&["focus", "archivar", "--revisado"], &dir);
+    assert_eq!(rc, 0);
+    let (rc, ancla, _) = relay(&["ancla"], &dir);
+    assert_eq!(rc, 0);
+    assert!(
+        !ancla.contains("reglas nuevas sin revisar"),
+        "tras --revisado el aviso desaparece sin mover filas:\n{ancla}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ancla_con_foco_lleno_conserva_el_aviso_bajo_el_tope() {
+    let dir = gestion();
+    let ruta_proyecto = dir.join("focus").join("PROJECT.md");
+    let mut texto = String::from(
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n**Reviewed:** 2026-12-09 (D-1)\n\n## Objective\n\n> probar el ancla\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | probar el ancla | 2026-12-09 | — | in force |\n",
+    );
+    let largas = "palabra sintetica ".repeat(10);
+    for i in 2..=81 {
+        texto.push_str(&format!(
+            "| D-{i} | nuance | project | {largas}{i} | 2026-12-10 | — | in force |\n"
+        ));
+    }
+    std::fs::write(&ruta_proyecto, texto).unwrap();
+    let (rc, ancla, _) = relay(&["ancla"], &dir);
+    assert_eq!(rc, 0);
+    assert!(
+        ancla.chars().count() <= 9_500,
+        "la salida no pasa el tope: {}",
+        ancla.chars().count()
+    );
+    assert!(
+        ancla.contains("Hay 80 reglas nuevas sin revisar"),
+        "con el foco lleno el aviso se conserva:\n{ancla}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_no_marca_tamano_por_solo_filas_ticket_ni_plan_de_epica() {
+    let dir = gestion();
+    let mut proyecto = String::from(
+        "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> probar el ancla\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-1 | objective | project | probar el ancla | 2026-12-09 | — |  | in force |\n",
+    );
+    for i in 2..=71 {
+        proyecto.push_str(&format!(
+            "| D-{i} | nuance | project | regla de ticket sintetica {i} | 2026-12-10 | — | ticket | in force |\n"
+        ));
+    }
+    std::fs::write(dir.join("focus").join("PROJECT.md"), proyecto).unwrap();
+    let mut epica = String::from(
+        "# Focus of epic ui\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> mandar la epica ui\n\n## Plan\n\n",
+    );
+    for i in 1..=200 {
+        epica.push_str(&format!("Linea de plan sintetica {i}\n"));
+    }
+    epica.push_str(
+        "\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-10 | objective | epic | mandar la epica ui | 2026-12-09 | — | in force |\n",
+    );
+    for i in 11..=17 {
+        epica.push_str(&format!(
+            "| D-{i} | nuance | epic | regla sintetica {i} | 2026-12-10 | — | in force |\n"
+        ));
+    }
+    std::fs::write(dir.join("epic-ui").join("EPIC.md"), epica).unwrap();
+    let (rc, texto, _) = relay(&["focus", "check"], &dir);
+    assert_eq!(rc, 0, "el check sale 0:\n{texto}");
+    assert!(
+        !texto.contains("anchor is"),
+        "ni las filas ticket del proyecto ni el plan de la épica marcan tamaño:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn check_de_focus_relativo_ilega_a_las_epicas() {
     let dir = gestion();
     // A flag inside the epic: only visible when the gestion of `focus` is `.`.

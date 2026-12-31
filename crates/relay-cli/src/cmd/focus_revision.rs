@@ -83,20 +83,22 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
             // `check_texto` already prefixes `{nombre}:`; keep it as the FLAG.
             flags.push(format!("FLAG {flag}"));
         }
-        // Anchor size topes (Python `check`).
-        let ancla = relay_board::focus::anchor_lines(&texto);
-        if ancla.len() > max_lineas {
+        // Anchor size topes: the one measure `relay ancla` also uses.
+        let es_epica = archivo.file_name().is_some_and(|n| n == "EPIC.md");
+        let (lineas_medidas, bytes_medidos) =
+            relay_board::ancla_check::medida_tamano(&texto, es_epica);
+        if lineas_medidas > max_lineas {
             flags.push(format!(
                 "FLAG {}: anchor is {} lines (max {max_lineas}): archive superseded directives, or the work has too many open fronts (rule 7)",
                 archivo.display(),
-                ancla.len()
+                lineas_medidas
             ));
         }
-        if ancla.join("\n").len() > max_bytes {
+        if bytes_medidos > max_bytes {
             flags.push(format!(
                 "FLAG {}: anchor is {} bytes (max {max_bytes}): archive executed and superseded directives; never summarize the human's words to fit",
                 archivo.display(),
-                ancla.join("\n").len()
+                bytes_medidos
             ));
         }
     }
