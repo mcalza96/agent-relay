@@ -263,10 +263,7 @@ fn a_symlink_to_a_linked_worktree_is_not_exempt() {
     let _skill = SkillEnv::hold(&link, &base.path().join("casa"));
     // Git sees `otro` as a toplevel, but the first worktree stays `project`.
     let git = FalsoGit::default()
-        .con(
-            "rev-parse --show-toplevel",
-            Ok(&otro.to_string_lossy()),
-        )
+        .con("rev-parse --show-toplevel", Ok(&otro.to_string_lossy()))
         .con(
             "worktree list --porcelain",
             Ok(&format!(
