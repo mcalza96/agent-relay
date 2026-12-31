@@ -342,6 +342,92 @@ fn init_avisa_basename_duplicado_con_otro_path_y_registra_ademas_el_par_local() 
 }
 
 #[test]
+fn init_con_repo_ya_registrado_con_otra_gestion_no_promete_el_par_local() {
+    let (_t, base) = mundo();
+    let repo = base.join("aplicacion");
+    std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+    let gestion = base.join("aplicacion-gestion");
+    let registro_ruta = base.join(".agent-relay").join("proyectos.toml");
+    std::fs::create_dir_all(registro_ruta.parent().unwrap()).unwrap();
+    // Same repo (identical path), a different gestion already registered:
+    // `registrar_proyecto` refuses the new pair, so the aviso must not
+    // promise it nor suggest re-running this same command.
+    let vieja_gestion = Path::new("/ruta-que-no-es/aplicacion-gestion");
+    std::fs::write(
+        &registro_ruta,
+        format!(
+            "[[proyecto]]\nrepo = {}\ngestion = {}\n",
+            relay_core::testkit::repo::quoted_path(&repo),
+            relay_core::testkit::repo::quoted_path(vieja_gestion)
+        ),
+    )
+    .unwrap();
+    let args = [
+        "init",
+        gestion.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+    ];
+    let o = relay(&args, &base, &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", texto(&o));
+    let t = texto(&o);
+    assert!(
+        t.contains("/ruta-que-no-es/aplicacion-gestion"),
+        "nombra la gestion ya registrada para ese repo: {t}"
+    );
+    assert!(
+        t.contains("un repo tiene una sola gestión"),
+        "dice que un repo tiene una sola gestion: {t}"
+    );
+    assert!(
+        t.contains("quita esa entrada a mano"),
+        "ofrece quitar esa entrada a mano: {t}"
+    );
+    assert!(
+        !t.contains("se registra además"),
+        "no promete registrar el par local: {t}"
+    );
+    assert!(
+        !t.contains(&format!(
+            "relay init {} --repo {}",
+            gestion.display(),
+            repo.display()
+        )),
+        "no sugiere repetir este mismo comando: {t}"
+    );
+    // Nothing was appended: the pre-existing entry is the only one.
+    let reg = relay_config::leer_registro(&registro_ruta).expect("registry parses");
+    assert_eq!(reg.proyecto.len(), 1, "{reg:?}");
+    assert_eq!(reg.proyecto[0].repo, repo.to_string_lossy());
+    assert_eq!(reg.proyecto[0].gestion, vieja_gestion.to_string_lossy());
+}
+
+#[test]
+fn init_repo_con_forma_de_flag_es_uso_y_no_crea_la_gestion() {
+    let (_t, base) = mundo();
+    // `--repo` followed by another flag, and the `=` spelling with a
+    // flag-shaped value: both are uso (exit 2), and neither may swallow
+    // the flag as the repo path nor create the gestion.
+    for (nombre, extra) in [
+        ("gestion-flag-espacio", vec!["--repo", "--otra-cosa"]),
+        ("gestion-flag-igual", vec!["--repo=--otra-cosa"]),
+        ("gestion-flag-vacia", vec!["--repo="]),
+    ] {
+        let gestion = base.join(nombre);
+        let mut args: Vec<&str> = vec!["init", gestion.to_str().unwrap()];
+        args.extend(extra.iter().copied());
+        let o = relay(&args, &base, &[]);
+        assert_eq!(o.status.code(), Some(2), "{extra:?}: {}", texto(&o));
+        let t = texto(&o);
+        assert!(
+            t.contains("uso: relay init <gestion> [--repo DIR]"),
+            "{extra:?} muestra el uso: {t}"
+        );
+        assert!(!gestion.exists(), "{extra:?} no crea la gestion: {t}");
+    }
+}
+
+#[test]
 fn init_sin_repo_resoluble_avisa_no_registra_ni_inventa_rutas() {
     let (_t, base) = mundo();
     let gestion = base.join("suelta");

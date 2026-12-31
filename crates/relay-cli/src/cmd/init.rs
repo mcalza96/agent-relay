@@ -53,9 +53,14 @@ fn ruta_para_mostrar(ruta: &Path) -> PathBuf {
 /// it on the next tick without a restart, and the exact PO registration
 /// command. An existing entry with the same basename at a different path
 /// is named (never deleted or replaced) and the local pair is still
-/// appended: registration stays append-only. With no resolvable repo it
-/// warns, invents no path and registers nothing (exit 0: the management
-/// itself was created). A registry error is reported and exits 1.
+/// appended: registration stays append-only. The one case that cannot
+/// append is the repo itself already registered with another gestion
+/// ([`relay_config::registrar_proyecto`] refuses it): then nothing is
+/// promised or registered, the already-registered gestion is named and
+/// the caller is told a repo has a single gestion (use it, or remove
+/// that entry by hand). With no resolvable repo it warns, invents no
+/// path and registers nothing (exit 0: the management itself was
+/// created). A registry error is reported and exits 1.
 fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
     let Some(casa) = relay_core::entorno::agent_relay_dir() else {
         eprintln!(
@@ -78,14 +83,47 @@ fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
         return 0;
     };
     if let Ok(leido) = relay_config::leer_registro(&registro) {
+        // Same repo, different gestion: `registrar_proyecto` will refuse
+        // this pair, so do not promise the append below. Name the gestion
+        // already registered for the repo and stop (exit 1, as the
+        // registry error did): a repo has a single gestion.
+        for entrada in &leido.proyecto {
+            if relay_core::fs::misma_ruta(Path::new(&entrada.repo), &repo)
+                && !relay_core::fs::misma_ruta(Path::new(&entrada.gestion), gestion)
+            {
+                eprintln!(
+                    "relay init: aviso: el repo {} ya está registrado en {} con la \
+                     gestión {}; un repo tiene una sola gestión: usa esa gestión ya \
+                     registrada (`relay init {} --repo {}`) o quita esa entrada a \
+                     mano de {}; no se registró el par local ({}, {})",
+                    repo.display(),
+                    registro.display(),
+                    entrada.gestion,
+                    entrada.gestion,
+                    entrada.repo,
+                    registro.display(),
+                    repo.display(),
+                    gestion.display()
+                );
+                return 1;
+            }
+        }
+        // The basename aviso promises the append, so only print it when
+        // the pair could actually be registered (both paths absolute or
+        // canonicalizable, as `registrar_proyecto` requires); otherwise
+        // the error branch below reports that nothing was registered.
+        let registrable =
+            |ruta: &Path| relay_core::fs::canonical(ruta).is_ok() || ruta.is_absolute();
         for entrada in &leido.proyecto {
             let mismo_basename = |otra: &Path, propia: &Path| {
                 otra.file_name().is_some()
                     && otra.file_name() == propia.file_name()
                     && !relay_core::fs::misma_ruta(otra, propia)
             };
-            if mismo_basename(Path::new(&entrada.repo), &repo)
-                || mismo_basename(Path::new(&entrada.gestion), gestion)
+            if registrable(&repo)
+                && registrable(gestion)
+                && (mismo_basename(Path::new(&entrada.repo), &repo)
+                    || mismo_basename(Path::new(&entrada.gestion), gestion))
             {
                 eprintln!(
                     "relay init: aviso: ya hay una entrada con el mismo basename y otro \
@@ -116,10 +154,11 @@ fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
         Err(e) => {
             eprintln!(
                 "relay init: aviso: no se pudo registrar el par en {}: {e}; \
-                 corrige esa entrada o el registro y re-run `relay init {} --repo {}`",
+                 no se registró nada: corrige esa entrada o el registro (un repo \
+                 tiene una sola gestión: usa la ya registrada o quita esa \
+                 entrada a mano de {})",
                 registro.display(),
-                gestion.display(),
-                repo.display()
+                registro.display()
             );
             return 1;
         }
@@ -148,12 +187,30 @@ fn ejecutar_interno(args: &[String], registrar: bool) -> i32 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         return crate::salida::uso(USO);
     }
-    let repo = match crate::args::tomar_o_igual(args, "--repo") {
-        Some(valor) if !valor.trim().is_empty() => Some(PathBuf::from(valor)),
-        Some(_) => return crate::salida::uso(USO),
-        None if args.iter().any(|a| a == "--repo") => return crate::salida::uso(USO),
-        None => None,
+    // `--repo` goes through the validated primitive (`tomar_validado`):
+    // a flag-shaped next token (`--repo --otra`) is uso, never a repo
+    // path swallowed as a flag. The `--repo=DIR` spelling keeps working
+    // with the same validation: empty or flag-shaped (`--repo=--otra`)
+    // is uso too.
+    let repo_igual = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--repo="))
+        .map(str::to_string);
+    if let Some(valor) = &repo_igual {
+        if valor.trim().is_empty() || valor.starts_with('-') {
+            return crate::salida::uso(USO);
+        }
+    }
+    let validado = match crate::args::tomar_validado(args, "--repo") {
+        Ok(valor) => valor,
+        Err(_) => return crate::salida::uso(USO),
     };
+    if let Some(valor) = &validado {
+        if valor.trim().is_empty() {
+            return crate::salida::uso(USO);
+        }
+    }
+    let repo = repo_igual.or(validado).map(PathBuf::from);
     let Some(destino) = crate::args::posicional(args, &["--repo"]) else {
         return crate::salida::uso(USO);
     };
