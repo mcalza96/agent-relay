@@ -643,7 +643,7 @@ pub fn comprobar_previo(q: &Pedido) -> Result<(), String> {
     // The retry-cause gate first, as in `encolar`: its refusal is the
     // exact usage, ahead of every validation below.
     causa_resuelta(q, q.retry || q.rework.is_some())?;
-    let (_prompt, project) = validar(q)?;
+    let (_prompt, project) = validar(q, &relay_git::arbol::GitCli)?;
     let root = real(q.root);
     let retry = q.retry || q.rework.is_some();
     if let Some(gestion) = root.parent() {
@@ -704,7 +704,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // keeps its id, so nothing is superseded and no cause is demanded.
     let retry = q.retry || q.rework.is_some();
     let cause = causa_resuelta(q, retry)?;
-    let (prompt, project) = validar(q)?;
+    let (prompt, project) = validar(q, &relay_git::arbol::GitCli)?;
     let root = real(q.root);
     // Read before the queue lock (it gathers the board), reported after the
     // open-order refusals: an order already queued is the first answer.

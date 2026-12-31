@@ -24,9 +24,33 @@ fn real(p: &Path) -> PathBuf {
     relay_core::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
+/// Whether `ruta` (already canonicalized by [`real`]) is the git toplevel
+/// and the first entry of `git worktree list`: the main checkout, not a
+/// linked worktree or a subdirectory of one.
+fn es_checkout_principal(ruta: &Path, git: &dyn Git) -> Result<bool, String> {
+    let top = git
+        .correr(ruta, &["rev-parse", "--show-toplevel"])
+        .map_err(|e| e.to_string())?;
+    let lista = git
+        .correr(ruta, &["worktree", "list", "--porcelain"])
+        .map_err(|e| e.to_string())?;
+    let primero = lista
+        .lines()
+        .find_map(|l| l.strip_prefix("worktree "))
+        .unwrap_or_default();
+    Ok(real(Path::new(top.trim())) == ruta && real(Path::new(primero)) == ruta)
+}
+
 /// Whether `ruta` is the installed skill or a gate snapshot of it.
+///
+/// The one exemption: the installed skill reached `ruta` through a symlink
+/// (the dev/dogfood layout, where the skill is installed as a link to the
+/// source checkout) and `ruta` is that checkout's main worktree, verified
+/// with `git`. The exemption is by checkout identity, never by path form:
+/// a real installed copy, a snapshot under the machine dir, a linked
+/// worktree and a subdirectory all stay rejected.
 #[must_use]
-pub fn es_copia_de_skill(ruta: &Path) -> bool {
+pub fn es_copia_de_skill(ruta: &Path, git: &dyn Git) -> bool {
     let skill = relay_core::fs::skill_dir();
     let base = std::env::var("AGENT_RELAY_DIR")
         .ok()
@@ -40,7 +64,14 @@ pub fn es_copia_de_skill(ruta: &Path) -> bool {
             PathBuf::from,
         );
     let objetivo = real(ruta);
-    objetivo == real(&skill) || objetivo.starts_with(real(&base.join("skill")))
+    if objetivo.starts_with(real(&base.join("skill"))) {
+        return true;
+    }
+    if objetivo != real(&skill) {
+        return false;
+    }
+    let es_symlink = std::fs::symlink_metadata(&skill).is_ok_and(|m| m.file_type().is_symlink());
+    !(es_symlink && es_checkout_principal(&objetivo, git).unwrap_or(false))
 }
 
 /// `project` must be the application's main checkout and own this inbox.
@@ -50,7 +81,7 @@ pub fn es_copia_de_skill(ruta: &Path) -> bool {
 /// through to the inbox mismatch below.
 pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, String> {
     let project = real(project);
-    if es_copia_de_skill(&project) {
+    if es_copia_de_skill(&project, git) {
         return Err(format!(
             "el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; \
              encola desde el checkout de la aplicación o con --repo <checkout de la aplicación>",
@@ -60,17 +91,7 @@ pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, St
     if let Err(broken) = relay_config::proyecto::leer(&project) {
         return Err(broken.to_string());
     }
-    let top = git
-        .correr(&project, &["rev-parse", "--show-toplevel"])
-        .map_err(|e| e.to_string())?;
-    let lista = git
-        .correr(&project, &["worktree", "list", "--porcelain"])
-        .map_err(|e| e.to_string())?;
-    let primero = lista
-        .lines()
-        .find_map(|l| l.strip_prefix("worktree "))
-        .unwrap_or_default();
-    if real(Path::new(top.trim())) != project || real(Path::new(primero)) != project {
+    if !es_checkout_principal(&project, git)? {
         return Err("project debe ser el checkout principal de la aplicación".to_string());
     }
     if real(&relay_config::inbox_de(&project)) != real(root) {
