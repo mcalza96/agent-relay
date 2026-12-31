@@ -4329,7 +4329,9 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     let antes = estado_git(&proyecto);
     let config_era_nueva = !proyecto.join(".agent-relay/proyecto.toml").is_file();
 
-    let codigo = super::init::run(&[gestion.to_string_lossy().into_owned()]);
+    // Sin registro: setup registra el par más abajo contra la casa que
+    // resuelve su propio `--casa`, no contra `AGENT_RELAY_DIR`.
+    let codigo = super::init::ejecutar_desde_setup(&[gestion.to_string_lossy().into_owned()]);
     if codigo != 0 {
         return paso_fallido(
             "init",
