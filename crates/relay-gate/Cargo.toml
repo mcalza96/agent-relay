@@ -26,7 +26,6 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
-fs4.workspace = true
 sha2.workspace = true
 quick-xml.workspace = true
 regex.workspace = true

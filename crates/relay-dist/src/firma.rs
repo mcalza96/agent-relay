@@ -170,12 +170,7 @@ fn programa_cargo() -> PathBuf {
     }
 }
 
-/// Builds the skill (`cargo build --profile skill --bin relay` in `skill`) with [`BUILD_TIMEOUT`].
-pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
-    compile_in(skill, &programa_cargo(), BUILD_TIMEOUT)
-}
-
-/// [`compile`] with its program and bound injected (tests).
+/// Builds the skill (`cargo build --profile skill --bin relay` in `skill`) with [`BUILD_TIMEOUT`], its program and bound injected (tests).
 ///
 /// The child inherits the caller's environment plus the marks added
 /// below (`BUILD_HEAD`, `SLOT_HELD`) and two normalizations

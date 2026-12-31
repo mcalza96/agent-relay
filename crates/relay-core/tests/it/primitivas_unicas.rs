@@ -679,10 +679,6 @@ fn no_raw_file_lock_outside_fs() {
             "fuera del alcance de los 8 archivos del ticket",
         ),
         (
-            "relay-gate/src/candados.rs",
-            "fuera del alcance de los 8 archivos del ticket",
-        ),
-        (
             "relay-gate/src/cola_io.rs",
             "fuera del alcance de los 8 archivos del ticket",
         ),

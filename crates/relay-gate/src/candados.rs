@@ -2,14 +2,11 @@
 //!
 //! Ports the pure half of `scripts/gate/locks.py`: scanning a unified
 //! diff for removed assertion lines, and the one-line summary.
-//! Git stays in the Python bridge; this module never spawns. Per-tree
-//! file locks go through `fs4`, never global.
+//! Git stays in the Python bridge; this module never spawns.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::path::Path;
 
-use crate::Error;
 use relay_rules::scan::es_afirmacion;
 
 /// A removed assertion line: `(ref, path, line)`.
@@ -305,12 +302,4 @@ pub fn resumen(hallados: &[Hallazgo], archivos: usize) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("{} assert borrados en {muestra}{mas}", hallados.len())
-}
-
-/// Release a lock taken with [`tomar`].
-pub fn soltar(archivo: &std::fs::File, ruta: &Path) -> Result<(), Error> {
-    fs4::FileExt::unlock(archivo).map_err(|e| Error::Io {
-        path: ruta.display().to_string(),
-        reason: e.to_string(),
-    })
 }
