@@ -846,27 +846,28 @@ pub fn puntos_para_prompt(gestion: &Path, ticket: &str) -> Option<String> {
     )
 }
 
-/// The report's `## Criterios` table as one line for the `registrar-pr`
-/// notice to the PO (`None` without the section or without rows): `fuera:`
-/// rows come first so the PO reviews them and the cited tests first.
-/// Whitespace-collapsed and capped like `decisiones_entrega::contenido`.
+/// Summary of the report's `## Criterios` table for the `registrar-pr`
+/// notice to the PO (`None` without the section or without rows): the row
+/// count and only the `fuera:` rows, which are the ones the PO must still
+/// judge. The full table stays in the linked report. Whitespace-collapsed.
 #[must_use]
 pub fn tabla_criterios(informe: Option<&str>) -> Option<String> {
     let filas = filas_criterios(informe?)?;
     if filas.is_empty() {
         return None;
     }
-    let mut filas: Vec<&FilaCriterio> = filas.iter().collect();
-    filas.sort_by_key(|f| !f.celdas.iter().any(|c| es_fuera(c)));
-    let una: String = filas
-        .iter()
-        .map(|f| format!("{} | {}", f.punto, f.celdas.join(" | ")))
-        .collect::<Vec<_>>()
+    let mut partes = vec![format!("{} criterios", filas.len())];
+    partes.extend(
+        filas
+            .iter()
+            .filter(|f| f.celdas.iter().any(|c| es_fuera(c)))
+            .map(|f| format!("{} | {}", f.punto, f.celdas.join(" | "))),
+    );
+    let una: String = partes
         .join(" · ")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let una: String = una.chars().take(600).collect();
     if una.is_empty() {
         None
     } else {

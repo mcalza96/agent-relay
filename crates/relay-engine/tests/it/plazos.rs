@@ -189,6 +189,7 @@ fn paridad_aviso() {
     struct Caso<'a> {
         firmas: Vec<String>,
         reporte: &'a str,
+        decisiones: Option<&'a str>,
         token: &'a str,
         margen: usize,
     }
@@ -198,6 +199,7 @@ fn paridad_aviso() {
             Caso {
                 firmas: vec!["PM-uno".to_string()],
                 reporte: "/r/rep.txt",
+                decisiones: None,
                 token: "tok",
                 margen: 0,
             },
@@ -207,6 +209,7 @@ fn paridad_aviso() {
             Caso {
                 firmas: vec!["PM-uno".to_string(), "PM-dos".to_string()],
                 reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
+                decisiones: Some("cambia el alcance del pedido sin pasar por el ticket"),
                 token: "tok",
                 margen: 0,
             },
@@ -220,8 +223,11 @@ fn paridad_aviso() {
                     "PM-tres".to_string(),
                 ],
                 reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
+                decisiones: Some(
+                    "cambia el alcance del pedido sin pasar por el ticket y mueve la fecha",
+                ),
                 token: "tok",
-                // The margin forces the ladder: report path, then head.
+                // The margin forces the ladder: report path, decisions, head.
                 margen: 115,
             },
         ),
@@ -236,14 +242,21 @@ fn paridad_aviso() {
             data: &datos,
             firmas: &c.firmas,
             reporte: Some(c.reporte),
+            decisiones: c.decisiones,
             filas: &filas,
             margen: c.margen,
             token: c.token,
         });
         assert_eq!(texto, f[caso].as_str().expect("esperado"), "caso {caso}");
-        // AV-1: scope and report decisions no longer travel in the notice;
-        // the long fixture keeps every actionable field under 600 chars.
-        assert!(!texto.contains("decisiones:"), "caso {caso}: {texto}");
+        // AV-1: the scope stays out of the line; the report decisions the
+        // PO signs travel in it (the ladder drops them only over the cap).
+        assert!(!texto.contains("(pedido "), "caso {caso}: {texto}");
+        if caso == "largo" {
+            assert!(
+                texto.contains("decisiones: cambia el alcance del pedido"),
+                "largo: {texto}"
+            );
+        }
         if caso == "largo" {
             assert!(
                 texto.chars().count() < 600,
@@ -375,6 +388,7 @@ fn aviso_sin_preview() {
         data: &datos,
         firmas: &firmas,
         reporte: Some("/r"),
+        decisiones: None,
         filas: &[],
         margen: 0,
         token: "t",

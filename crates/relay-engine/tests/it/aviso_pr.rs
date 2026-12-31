@@ -122,16 +122,10 @@ fn avisa_una_vez_por_head() {
     assert!(primero.is_some(), "{texto}");
     assert!(texto.contains("[encargo] PR #9"), "{texto}");
     assert!(texto.contains(&format!("[pr:o/r#9@{head}]")), "{texto}");
-    // AV-1: the base ticket and the signing command travel in the notice;
-    // the full pedido id stays in the envio metadata, not the text.
+    // AV-1: the base ticket travels in the notice; the full pedido id
+    // stays in the envio metadata, and no signing command rides along.
     assert!(texto.contains(" T-9 "), "{texto}");
-    assert!(
-        texto.contains(&format!(
-            "relay dev_worktree aprobar \"{}\" --pr 9 --sha {head}",
-            root.display()
-        )),
-        "{texto}"
-    );
+    assert!(!texto.contains("dev_worktree aprobar"), "{texto}");
     assert!(!texto.contains("(pedido "), "{texto}");
     assert_eq!(
         llamar(root, &entry, &data),
@@ -427,10 +421,11 @@ fn vencida_la_espera_el_encargo_nombra_la_lente_que_no_respondio() {
     assert!(texto.contains("comportamiento: sin respuesta"), "{texto}");
 }
 
-/// The `registrar-pr` notice carries the report's `## Criterios` table, so
-/// the PO reviews `fuera:` rows and cited tests first.
+/// The `registrar-pr` notice carries the report's `## Criterios` summary
+/// (count plus `fuera:` rows only), so the PO reviews what is still out;
+/// the full table stays in the linked report.
 #[test]
-fn the_signature_notice_carries_the_criteria_table_for_the_po() {
+fn the_signature_notice_carries_the_criteria_summary_for_the_po() {
     let d = repo();
     let p = d.app();
     let base = commit(p, "a.txt", "uno\n");
@@ -452,9 +447,70 @@ fn the_signature_notice_carries_the_criteria_table_for_the_po() {
     let data = json!({"pr": 9, "pr_head": head, "pr_repo": "o/r"});
     assert!(llamar(root, &entry, &data).is_some());
     let texto = buzones(root);
-    assert!(texto.contains("criterios:"), "{texto}");
+    assert!(texto.contains("criterios: 2 criterios"), "{texto}");
     assert!(texto.contains("fuera: se mueve a otro ticket"), "{texto}");
-    assert!(texto.contains("tests/test_a.rs::test_hacer"), "{texto}");
+    assert!(!texto.contains("tests/test_a.rs::test_hacer"), "{texto}");
+    assert!(!texto.contains("src/a.rs::hacer"), "{texto}");
+}
+
+/// AV-1: the COMPLETE notice `avisar` sends (line plus mapa plus criteria
+/// summary) stays under 600 chars for a report of 4 criteria, decisions
+/// included and scope/command out.
+#[test]
+fn el_aviso_completo_de_firma_mide_menos_de_600_con_cuatro_criterios() {
+    let d = repo();
+    let p = d.app();
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    let gestion = root.join("gestion");
+    let epic = gestion.join("epic-aviso");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    std::fs::create_dir_all(epic.join("reports")).unwrap();
+    std::fs::write(epic.join("tickets/T-46.md"), "# T-46 · demo\n").unwrap();
+    std::fs::write(
+        epic.join("reports/T-46.md"),
+        "## Decisiones fuera del ticket\nSe conserva la decision de firma en la linea.\n\n## Criterios\n\n| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n| C1 | crates/relay-engine-entrega/src/aviso_pr.rs::linea_aviso | crates/relay-engine/tests/it/plazos.rs::paridad_aviso |\n| C2 | crates/relay-engine/src/delivery_check.rs::tabla_criterios | crates/relay-engine/tests/it/aviso_pr.rs::avisa_una_vez_por_head |\n| C3 | fuera: el mapa de duplicados ya viaja en su propio bloque | — |\n| C4 | crates/relay-engine-entrega/src/aviso_pr.rs::avisar | crates/relay-engine/tests/it/aviso_pr.rs::sin_ui_el_encargo_pide_solo_la_firma_tecnica_en_una_linea |\n",
+    )
+    .unwrap();
+    let entry = json!({"id": "T-46--PM-x--1", "ticket": "T-46", "gestion": gestion.to_str().unwrap(),
+                       "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 46, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(root, &entry, &data).is_some(), "{}", buzones(root));
+    let buzon = std::fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .find_map(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x == "md")
+                .then(|| e.path().file_stem().unwrap().to_string_lossy().into_owned())
+        })
+        .expect("buzon del aviso");
+    let filas = relay_notify::mailbox::Mailbox::new(root, &buzon)
+        .unwrap()
+        .messages()
+        .unwrap();
+    assert_eq!(filas.len(), 1, "{filas:#?}");
+    let texto = &filas[0].text;
+    assert!(
+        texto.chars().count() < 600,
+        "aviso completo: {} caracteres\n{texto}",
+        texto.chars().count()
+    );
+    assert!(
+        texto.contains("decisiones: Se conserva la decision de firma en la linea."),
+        "{texto}"
+    );
+    assert!(texto.contains("criterios: 4 criterios"), "{texto}");
+    assert!(
+        texto.contains("fuera: el mapa de duplicados ya viaja en su propio bloque"),
+        "{texto}"
+    );
+    assert!(!texto.contains("aviso_pr.rs::linea_aviso"), "{texto}");
+    assert!(!texto.contains("(pedido "), "{texto}");
+    assert!(!texto.contains("dev_worktree aprobar"), "{texto}");
 }
 
 /// Port of `test_tecnica_buzon_propio::test_con_ui_encargo_a_po_y_tecnica`:
