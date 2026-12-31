@@ -8,11 +8,6 @@ use std::path::PathBuf;
 
 const USO_IMPORT: &str = "usage: relay log import [--seco] [--inbox DIR]";
 
-fn usage() -> i32 {
-    eprintln!("{USO_IMPORT}");
-    2
-}
-
 fn take(args: &[String], flag: &str) -> Option<String> {
     let mut i = 0;
     while i + 1 < args.len() {
@@ -43,7 +38,7 @@ fn root(args: &[String]) -> Result<PathBuf, String> {
 /// `0` on import (or dry run), `1` on failure, `2` on misuse.
 pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) != Some("import") {
-        return usage();
+        return crate::salida::uso(USO_IMPORT);
     }
     let root = match root(args) {
         Ok(resuelto) => resuelto,
@@ -53,11 +48,11 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let resultado = if args.iter().any(|a| a == "--seco") {
-        relay_log::importar_seco(&root)
+        relay_log::importar::importar_seco(&root)
     } else {
         let ruta = relay_log::ruta_db(&root);
         match relay_log::conectar(&ruta) {
-            Ok(mut base) => relay_log::importar(&mut base, &root),
+            Ok(mut base) => relay_log::importar::importar(&mut base, &root),
             Err(e) => {
                 eprintln!("relay log import: no database ({e})");
                 return 1;
