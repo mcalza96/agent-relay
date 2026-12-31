@@ -124,6 +124,17 @@ pub fn es_sin_entrega(estado: &str) -> bool {
     es_final(estado) && normalizar(estado) != "closed"
 }
 
+/// Whether `receipt` is a fallen attempt: it ended as `Estado::Caido`, in
+/// any spelling, and holds no `commit`. Unlike [`es_sin_entrega`] the state
+/// is not final (it can be retried), but the attempt delivered nothing.
+#[must_use]
+pub fn is_fallen_attempt(receipt: &Value) -> bool {
+    use relay_core::estado::Estado;
+    let text = |key: &str| receipt.get(key).and_then(Value::as_str).unwrap_or("");
+    Estado::desde_legacy(normalizar(text("status")), ".delivery") == Ok(Estado::Caido)
+        && text("commit").is_empty()
+}
+
 /// Sufijo vigente (solo `.delivery`).
 const SUFIJO_VIGENTE: &str = ".delivery";
 
@@ -1757,6 +1768,30 @@ pub fn escaladas(base: &Connection) -> Vec<Escalada> {
 #[cfg(test)]
 mod finales_tests {
     use super::*;
+
+    #[test]
+    fn a_fallen_attempt_is_a_caido_receipt_without_a_commit() {
+        for status in ["sin_entrega", "excepcion"] {
+            assert!(is_fallen_attempt(&json!({"status": status})));
+            assert!(is_fallen_attempt(
+                &json!({"status": status, "commit": null})
+            ));
+            assert!(!is_fallen_attempt(
+                &json!({"status": status, "commit": "039049d2b02d"})
+            ));
+        }
+        for status in [
+            "delivered",
+            "closed",
+            "superseded",
+            "descartado",
+            "blocked",
+            "?",
+        ] {
+            assert!(!is_fallen_attempt(&json!({"status": status})), "{status}");
+        }
+        assert!(!is_fallen_attempt(&json!({})));
+    }
 
     // VIGIA-SUPERVISOR: an escalation pairs with the act that resolved it,
     // never with an unrelated event, and a later escalation of the same

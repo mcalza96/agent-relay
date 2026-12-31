@@ -41,7 +41,8 @@ pub(crate) enum Derivacion {
 ///
 /// A non-terminal receipt excludes the row (in progress); a `closed` receipt
 /// or a commit already in main closes it — but only when the deliveries cover
-/// the declared `## Partes`: with pending parts the row stays a candidate.
+/// the declared `## Partes`: with pending parts the row stays a candidate,
+/// and a fallen attempt delivers no part.
 /// Anything else (only terminal receipts, no queue) stays a candidate.
 pub(crate) fn derivacion<D: Diffs>(
     ticket: &str,
@@ -88,7 +89,11 @@ pub(crate) fn derivacion_de<D: Diffs>(
     });
     if cerrada {
         let declaradas = partes_de(gestion, ticket).len().max(1);
-        if entregas.len() >= declaradas {
+        let delivered = entregas
+            .iter()
+            .filter(|e| !relay_log::consultas::is_fallen_attempt(e))
+            .count();
+        if delivered >= declaradas {
             return Derivacion::Cerrada;
         }
         return Derivacion::Abierta;

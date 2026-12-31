@@ -104,3 +104,71 @@ fn the_win_ci_bloqueante_row_derives_closed_from_its_real_receipts() {
         ("closed", "entrega en origin/main")
     );
 }
+
+/// Attempts of `T-1` in launch order; a `closed` one is in main.
+fn attempts(receipts: &[serde_json::Value]) -> Vec<Entrega> {
+    receipts
+        .iter()
+        .enumerate()
+        .map(|(n, datos)| {
+            entrega(
+                &format!("T-1--2026121512000{n}"),
+                datos.clone(),
+                datos["status"] == "closed",
+            )
+        })
+        .collect()
+}
+
+fn state_of(receipts: &[serde_json::Value], parts: usize) -> String {
+    derivar(
+        "T-1",
+        "in progress 2026-12-15",
+        &attempts(receipts),
+        NO_LAUNCHES,
+        parts,
+        false,
+    )
+    .0
+}
+
+/// The real T-RUST-19AK sequence: an attempt that fell after the
+/// integration delivered nothing, so the row stays closed.
+#[test]
+fn a_fallen_attempt_does_not_hide_the_integrated_one() {
+    let fallen = json!({"status": "sin_entrega", "motivo": "lanzado sin dev 600s"});
+    let closed = json!({"status": "closed", "commit": "4adf6f2ba630"});
+    let superseded = json!({"status": "superseded"});
+    assert_eq!(
+        state_of(&[superseded, closed.clone(), fallen.clone()], 1),
+        "closed"
+    );
+    // Neither do several falls, nor one after every declared part is in.
+    assert_eq!(
+        state_of(&[closed.clone(), fallen.clone(), fallen.clone()], 1),
+        "closed"
+    );
+    assert_eq!(state_of(&[closed.clone(), closed, fallen], 2), "closed");
+}
+
+/// Without an integrated attempt covering the declared parts, the fallen
+/// one still decides the row.
+#[test]
+fn a_fallen_attempt_decides_while_the_work_is_not_all_integrated() {
+    let fallen = json!({"status": "sin_entrega"});
+    let closed = json!({"status": "closed", "commit": "4adf6f2ba630"});
+    let returned = json!({"status": "delivered", "commit": "039049d2b02d", "pr": 7,
+        "revision": {"veredicto": "devuelve", "commit": "039049d2b02d"}});
+    assert_eq!(state_of(std::slice::from_ref(&returned), 1), "returned");
+    assert_eq!(state_of(std::slice::from_ref(&fallen), 1), "in progress");
+    assert_eq!(state_of(&[returned, fallen.clone()], 1), "in progress");
+    assert_eq!(state_of(&[closed, fallen], 2), "in progress");
+}
+
+/// A fallen receipt that carries a commit holds work: it still decides.
+#[test]
+fn a_fallen_attempt_with_a_commit_still_decides() {
+    let closed = json!({"status": "closed", "commit": "4adf6f2ba630"});
+    let with_commit = json!({"status": "sin_entrega", "commit": "039049d2b02d"});
+    assert_eq!(state_of(&[closed, with_commit], 1), "in progress");
+}

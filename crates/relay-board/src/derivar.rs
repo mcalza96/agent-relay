@@ -208,6 +208,9 @@ fn merged(entrega: &Entrega) -> bool {
 /// closes; migration grace for written `closed`/`reported` without any
 /// receipt or live launch; else `pending`. Returns `(derivado, motivo)`.
 ///
+/// A fallen attempt does not decide when the other deciding attempts
+/// include an integrated one and cover the declared parts.
+///
 /// FUENTE-UNICA-S6: no `Cierra:`-trailer input (the mechanism is dead).
 #[must_use]
 pub fn derivar(
@@ -238,9 +241,18 @@ pub fn derivar(
         let motivo = motivo_para("in progress").to_string();
         return ("in progress".to_string(), motivo);
     }
-    let decidibles: Vec<&Entrega> = entregas.iter().filter(|e| decides_row(e)).collect();
+    let integrated = |e: &Entrega| e.en_main || merged(e);
+    let mut decidibles: Vec<&Entrega> = entregas.iter().filter(|e| decides_row(e)).collect();
+    let standing: Vec<&Entrega> = decidibles
+        .iter()
+        .copied()
+        .filter(|e| !relay_log::consultas::is_fallen_attempt(&e.datos))
+        .collect();
+    if standing.len() >= partes_len.max(1) && standing.iter().any(|e| integrated(e)) {
+        decidibles = standing;
+    }
     if let Some(vigente) = decidibles.last() {
-        let puesta = vigente.en_main || merged(vigente);
+        let puesta = integrated(vigente);
         if deriva_returned(&vigente.datos, puesta) {
             let motivo = motivo_para("returned").to_string();
             return ("returned".to_string(), motivo);
