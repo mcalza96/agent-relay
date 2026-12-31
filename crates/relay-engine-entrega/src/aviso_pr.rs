@@ -18,7 +18,7 @@ use relay_core::json::texto;
 use relay_core::merge_decision::{
     merge_decision, Approval, Candados, Decision, MergeFacts, Precheck,
 };
-use relay_engine_servicio::decisiones_entrega::{decisiones, ruta_reporte};
+use relay_engine_servicio::decisiones_entrega::ruta_reporte;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::Path;
@@ -33,10 +33,6 @@ fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
 /// Gate rows of the project's management (the recorded gate events).
 fn filas_gates(project: &Path) -> Vec<Value> {
     relay_log::gate::rows_for(&relay_config::gestion_declarada(project))
-}
-
-fn alcance(entry: &Value) -> String {
-    format!("(pedido {},)", campo(entry, "id"))
 }
 
 /// What `avisar` touched (the first mailbox row it wrote, if any).
@@ -76,9 +72,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let texto_reporte = reporte
         .as_ref()
         .and_then(|r| std::fs::read_to_string(r).ok());
-    let (dec, _) = decisiones(texto_reporte.as_deref(), &[campo(data, "commit"), head]);
     let criterios = relay_engine::delivery_check::tabla_criterios(texto_reporte.as_deref());
-    let alcance = alcance(entry);
     let ui = relay_engine::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
     let project = Path::new(campo(entry, "project"));
     let cfg = relay_config::proyecto::leer(project).ok();
@@ -179,13 +173,22 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             data,
             firmas: &pedidas[..],
             reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
-            decisiones: dec.as_deref(),
             token: &token,
-            alcance: &alcance,
             filas: &filas,
             margen,
         });
-        let mut texto = format!("{ETIQUETA}{cuerpo}\n\n{mapa}");
+        // The signing command travels with the request, outside the
+        // one-line budget, as the criteria table below does.
+        let comando = (!head.is_empty()).then(|| {
+            format!(
+                "relay dev_worktree aprobar \"{}\" --pr {pr} --sha {head}",
+                a.root.display()
+            )
+        });
+        let mut texto = match &comando {
+            Some(c) => format!("{ETIQUETA}{cuerpo}\n{c}\n\n{mapa}"),
+            None => format!("{ETIQUETA}{cuerpo}\n\n{mapa}"),
+        };
         // The report's criteria table travels with the signature
         // request, outside the one-line budget: the PO reviews
         // `fuera:` rows and cited tests first.
@@ -233,9 +236,7 @@ pub struct LineaAviso<'a> {
     pub entry: &'a Value,
     pub data: &'a Value,
     pub firmas: &'a [String],
-    pub alcance: &'a str,
     pub reporte: Option<&'a str>,
-    pub decisiones: Option<&'a str>,
     pub filas: &'a [Value],
     pub margen: usize,
     pub token: &'a str,
@@ -243,8 +244,10 @@ pub struct LineaAviso<'a> {
 
 /// One-line notice body; the caller adds the `[encargo]` tag.
 ///
-/// Same truncation ladder as the Python original, step by step: scope,
-/// report path and head.
+/// Only what the signature needs in the notice itself: PR, head, ticket,
+/// PM, gate, required signer, report path, PR url and token. Scope and
+/// the report's decisions stay in the linked report. Truncation ladder:
+/// report path, then head.
 pub fn linea_aviso(a: &LineaAviso) -> String {
     const TOPE: usize = 300;
     let texto = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
@@ -278,7 +281,6 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     if !pm.is_empty() {
         partes.insert(3, format!("PM {pm}"));
     }
-    let alcance = a.alcance;
     let reporte = a.reporte.unwrap_or("");
     let reporte_corto = Path::new(reporte)
         .file_name()
@@ -290,26 +292,13 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     } else {
         reporte.to_string()
     };
-    let decisiones = a.decisiones;
     let token = a.token;
-    partes.push(alcance.to_string());
     partes.push(format!("ver reporte {reporte_largo}"));
     partes.push(url.clone());
-    if let Some(dec) = decisiones {
-        partes.push(format!("decisiones: {dec}"));
-    }
     partes.push(token.to_string());
     let mut cuerpo = partes.join(" ");
     if cuerpo.len() > tope {
-        cuerpo = cuerpo.replacen(&format!(" {alcance}"), "", 1);
-    }
-    if cuerpo.len() > tope {
         cuerpo = cuerpo.replacen(&reporte_largo, &reporte_corto, 1);
-    }
-    if cuerpo.len() > tope {
-        if let Some(dec) = decisiones {
-            cuerpo = cuerpo.replacen(&format!(" decisiones: {dec}"), "", 1);
-        }
     }
     if cuerpo.len() > tope {
         cuerpo = cuerpo.replacen(&head12, &head7, 1);

@@ -122,7 +122,17 @@ fn avisa_una_vez_por_head() {
     assert!(primero.is_some(), "{texto}");
     assert!(texto.contains("[encargo] PR #9"), "{texto}");
     assert!(texto.contains(&format!("[pr:o/r#9@{head}]")), "{texto}");
-    assert!(texto.contains("(pedido T-9--PM-x--1,)"), "{texto}");
+    // AV-1: the base ticket and the signing command travel in the notice;
+    // the full pedido id stays in the envio metadata, not the text.
+    assert!(texto.contains(" T-9 "), "{texto}");
+    assert!(
+        texto.contains(&format!(
+            "relay dev_worktree aprobar \"{}\" --pr 9 --sha {head}",
+            root.display()
+        )),
+        "{texto}"
+    );
+    assert!(!texto.contains("(pedido "), "{texto}");
     assert_eq!(
         llamar(root, &entry, &data),
         None,

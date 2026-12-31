@@ -189,9 +189,8 @@ fn paridad_aviso() {
     struct Caso<'a> {
         firmas: Vec<String>,
         reporte: &'a str,
-        decisiones: Option<&'a str>,
         token: &'a str,
-        alcance: &'a str,
+        margen: usize,
     }
     let comun: HashMap<&str, Caso> = HashMap::from([
         (
@@ -199,9 +198,8 @@ fn paridad_aviso() {
             Caso {
                 firmas: vec!["PM-uno".to_string()],
                 reporte: "/r/rep.txt",
-                decisiones: None,
                 token: "tok",
-                alcance: "alc",
+                margen: 0,
             },
         ),
         (
@@ -209,9 +207,8 @@ fn paridad_aviso() {
             Caso {
                 firmas: vec!["PM-uno".to_string(), "PM-dos".to_string()],
                 reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
-                decisiones: Some("cambia el alcance del pedido sin pasar por el ticket"),
                 token: "tok",
-                alcance: "alcance-largo",
+                margen: 0,
             },
         ),
         (
@@ -223,11 +220,9 @@ fn paridad_aviso() {
                     "PM-tres".to_string(),
                 ],
                 reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
-                decisiones: Some(
-                    "cambia el alcance del pedido sin pasar por el ticket y mueve la fecha",
-                ),
                 token: "tok",
-                alcance: "alcance-muy-largo-que-se-recorta-primero",
+                // The margin forces the ladder: report path, then head.
+                margen: 115,
             },
         ),
     ]);
@@ -240,14 +235,38 @@ fn paridad_aviso() {
             entry: &entrada,
             data: &datos,
             firmas: &c.firmas,
-            alcance: c.alcance,
             reporte: Some(c.reporte),
-            decisiones: c.decisiones,
             filas: &filas,
-            margen: 0,
+            margen: c.margen,
             token: c.token,
         });
         assert_eq!(texto, f[caso].as_str().expect("esperado"), "caso {caso}");
+        // AV-1: scope and report decisions no longer travel in the notice;
+        // the long fixture keeps every actionable field under 600 chars.
+        assert!(!texto.contains("decisiones:"), "caso {caso}: {texto}");
+        if caso == "largo" {
+            assert!(
+                texto.chars().count() < 600,
+                "largo: {}",
+                texto.chars().count()
+            );
+            for trozo in [
+                "PR #42",
+                "aaaaaaaaaaaa",
+                "T1--x",
+                "PM PM-uno",
+                "gate rojo 100/3/1",
+                "firma PM-uno+PM-dos",
+                "ver reporte",
+                "https://github.com/org/repo/pull/42",
+                "tok",
+            ] {
+                assert!(texto.contains(trozo), "largo sin {trozo}: {texto}");
+            }
+        }
+        if caso == "sin_fila" {
+            assert!(texto.contains("gate sin fila"), "{texto}");
+        }
     }
 }
 
@@ -355,9 +374,7 @@ fn aviso_sin_preview() {
         entry: &entrada,
         data: &datos,
         firmas: &firmas,
-        alcance: "a",
         reporte: Some("/r"),
-        decisiones: None,
         filas: &[],
         margen: 0,
         token: "t",
