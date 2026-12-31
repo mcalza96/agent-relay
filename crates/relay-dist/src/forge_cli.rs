@@ -31,7 +31,7 @@ impl Forge for ForgeCli {
         let mut actual = url.to_string();
         for _ in 0..5 {
             let (codigo, destino, cuerpo) =
-                salto(&actual, token, accept, conserva_auth(&primero, &actual));
+                salto(&actual, token, accept, conserva_auth(&primero, &actual))?;
             if [301, 302, 303, 307, 308].contains(&codigo) {
                 if let Some(destino) = destino {
                     actual = resolver(&actual, &destino);
@@ -41,14 +41,9 @@ impl Forge for ForgeCli {
             if codigo == 200 {
                 return Ok(cuerpo);
             }
-            let detalle = if codigo == 0 {
-                "sin curl".to_string()
-            } else {
-                format!("HTTP {codigo}")
-            };
-            return Err(format!("descarga con token falló ({detalle}); sin cambios"));
+            return Err(format!("download failed (HTTP {codigo}); nothing changed"));
         }
-        Err("descarga con token falló (redirecciones); sin cambios".to_string())
+        Err("download failed (too many redirects); nothing changed".to_string())
     }
 }
 
@@ -89,17 +84,26 @@ fn resolver(base: &str, destino: &str) -> String {
 /// `update._SinAuthEnRedirect`). The body travels on stdout; the status,
 /// redirect target and byte count ride a trailing write-out line, so no
 /// temp file is needed. Returns status, redirect target and body.
+///
+/// The limit is on a stalled transfer, never on its total length: a slow
+/// link that keeps moving finishes. A `curl` that ends in error is an
+/// error here even with status 200, because the body it leaves is partial
+/// and would surface later as a checksum mismatch.
 fn salto(
     url: &str,
     token: Option<&str>,
     accept: &str,
     mismo_host: bool,
-) -> (u16, Option<String>, Vec<u8>) {
+) -> Result<(u16, Option<String>, Vec<u8>), String> {
     let mut args = vec![
         "-sS".to_string(),
         "-w".to_string(),
         "\n%{http_code} %{redirect_url} %{size_download}".to_string(),
-        "--max-time".to_string(),
+        "--connect-timeout".to_string(),
+        "30".to_string(),
+        "--speed-limit".to_string(),
+        "1".to_string(),
+        "--speed-time".to_string(),
         "60".to_string(),
         "-H".to_string(),
         format!("Accept: {accept}"),
@@ -115,9 +119,17 @@ fn salto(
         }
     }
     args.push(url.to_string());
-    let Ok(salida) = std::process::Command::new("curl").args(&args).output() else {
-        return (0, None, Vec::new());
-    };
+    let salida = std::process::Command::new("curl")
+        .args(&args)
+        .output()
+        .map_err(|e| format!("cannot run curl ({e}); nothing changed"))?;
+    if !salida.status.success() {
+        let motivo = String::from_utf8_lossy(&salida.stderr);
+        return Err(format!(
+            "download did not complete ({}); nothing changed: check the connection and run it again",
+            motivo.trim()
+        ));
+    }
     let crudo = salida.stdout;
     let corte = crudo.iter().rposition(|&b| b == b'\n').unwrap_or(0);
     let (cuerpo, cola) = crudo.split_at(corte);
@@ -136,11 +148,11 @@ fn salto(
         .and_then(|t| t.parse::<usize>().ok())
         .unwrap_or(usize::MAX);
     if cuerpo.len() != tamano {
-        return (0, None, Vec::new());
+        return Err("download did not complete (size mismatch); nothing changed".to_string());
     }
     if destino.is_some() {
-        (codigo, destino, Vec::new())
+        Ok((codigo, destino, Vec::new()))
     } else {
-        (codigo, None, cuerpo.to_vec())
+        Ok((codigo, None, cuerpo.to_vec()))
     }
 }
