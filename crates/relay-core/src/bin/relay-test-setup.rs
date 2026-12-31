@@ -53,6 +53,10 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot open {}: {e}", env_path.display()))?;
     writeln!(file, "AGENT_RELAY_DIR={}", dir.display())
         .map_err(|e| format!("cannot write {}: {e}", env_path.display()))?;
+    // Blank never wins (`relay_core::entorno::casa_de_entorno`): an inherited
+    // canonical house must not beat the scratch dir the tests pin above.
+    writeln!(file, "AGENT_RELAY_CASA=")
+        .map_err(|e| format!("cannot write {}: {e}", env_path.display()))?;
     writeln!(file, "AGENT_RELAY_TEST_REPO=1")
         .map_err(|e| format!("cannot write {}: {e}", env_path.display()))?;
     writeln!(file, "GIT_CEILING_DIRECTORIES={ceiling}")
