@@ -597,6 +597,44 @@ fn refuses_the_gestion_as_the_application_repo() {
     assert!(cola(&m.root, ".json").is_empty());
 }
 
+/// PUE-3 (issue #2566 falla 4): with the application checkout already
+/// resolved as `--repo` and no external gestion declared, the default
+/// inbox is nested in the checkout; the refusal names the exact fix
+/// (declaration, env, `relay init`/`setup`) instead of suggesting
+/// `--repo` again.
+#[test]
+fn nested_default_inbox_names_the_exact_fix_without_repo() {
+    let m = mundo();
+    let app = m
+        .root
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("app-anidada");
+    let inbox = app.join("inbox");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+    let p = m.prompt.to_str().unwrap();
+    let mut q = pedido(&m, p, false, None);
+    q.root = &inbox;
+    q.project = Some(app.to_str().unwrap());
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("gestion = '<gestión externa>'"), "{err}");
+    assert!(
+        err.contains(&format!("{}/.agent-relay/local.toml", app.display())),
+        "{err}"
+    );
+    assert!(
+        err.contains("AGENT_RELAY_GESTION=<gestión externa>"),
+        "{err}"
+    );
+    assert!(err.contains("relay init <gestión externa>"), "{err}");
+    assert!(err.contains("relay setup"), "{err}");
+    assert!(!err.contains("usa --repo"), "{err}");
+    assert!(cola(&inbox, ".json").is_empty());
+}
+
 /// Records `id` as a launched request of T-1 whose session is alive.
 fn launched_alive(m: &Mundo, id: &str) {
     // The request launched with a live session. `sin-lector` is not

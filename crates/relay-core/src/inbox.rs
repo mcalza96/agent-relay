@@ -46,6 +46,28 @@ pub fn not_inbox_reason(root: &Path) -> Option<String> {
     None
 }
 
+/// The exact fix for a gestion nested inside the application checkout (or
+/// pointed at as a nested inbox): declare the external gestion, export it,
+/// or create it. With `proyecto` the declaration is named at that checkout;
+/// without it the declaration stays generic to the application checkout.
+#[must_use]
+pub fn arreglo_gestion_anidada(proyecto: Option<&Path>) -> String {
+    let donde = match proyecto {
+        Some(p) => format!(
+            "en `{}/.agent-relay/local.toml` (o en `{}/.agent-relay/proyecto.toml`)",
+            p.display(),
+            p.display()
+        ),
+        None => "en el checkout de la aplicación (`.agent-relay/local.toml` o `.agent-relay/proyecto.toml`)"
+            .to_string(),
+    };
+    format!(
+        "declara `gestion = '<gestión externa>'` {donde}, exporta \
+         `AGENT_RELAY_GESTION=<gestión externa>`, o corre `relay setup` / \
+         `relay init <gestión externa>`"
+    )
+}
+
 /// A directory named `inbox` is the mailbox root, never a gestion: a stray
 /// `inbox/inbox` child must not capture it. Without this, the first stray
 /// child made every later send resolve into it and the stray fed itself
@@ -155,6 +177,38 @@ mod positional {
 
     fn canonical(s: &str) -> PathBuf {
         crate::fs::absolute_as_typed(std::path::Path::new(s)).unwrap_or_else(|_| PathBuf::from(s))
+    }
+
+    #[test]
+    fn nested_fix_names_the_exact_declaration_env_and_commands() {
+        let con_proyecto = arreglo_gestion_anidada(Some(Path::new("/tmp/app-ejemplo")));
+        assert!(
+            con_proyecto.contains("gestion = '<gestión externa>'"),
+            "{con_proyecto}"
+        );
+        assert!(
+            con_proyecto.contains("/tmp/app-ejemplo/.agent-relay/local.toml"),
+            "{con_proyecto}"
+        );
+        assert!(
+            con_proyecto.contains("AGENT_RELAY_GESTION=<gestión externa>"),
+            "{con_proyecto}"
+        );
+        assert!(
+            con_proyecto.contains("relay init <gestión externa>"),
+            "{con_proyecto}"
+        );
+        assert!(con_proyecto.contains("relay setup"), "{con_proyecto}");
+        let generico = arreglo_gestion_anidada(None);
+        assert!(
+            generico.contains("gestion = '<gestión externa>'"),
+            "{generico}"
+        );
+        assert!(
+            generico.contains("AGENT_RELAY_GESTION=<gestión externa>"),
+            "{generico}"
+        );
+        assert!(!generico.contains("--repo"), "{generico}");
     }
 
     #[test]

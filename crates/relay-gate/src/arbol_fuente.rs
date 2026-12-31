@@ -115,7 +115,7 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
          nada:\n\n1. Carga la skill (versión mínima `{minimo}`).\n2. Regístrate: \
          `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\n\
          `local.toml` (no versionado) solo puede fijar estas claves, que \
-         mandan sobre `proyecto.toml` en esa máquina: {claves}.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
+         mandan sobre `proyecto.toml` en esa máquina: {claves}.\n\n`gestion` no está en esa lista: en `local.toml` solo rellena el hueco cuando `proyecto.toml` no declara ninguna (no manda sobre lo versionado). Para una gestión externa también valen las variables `AGENT_RELAY_GESTION` y `GESTION`, que mandan sobre la declarada, y `relay setup` crea la gestión hermana por defecto (`<proyecto>-gestion`) si no hay declarada.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
          `relay init <gestion>` en una máquina limpia), nunca con una ruta absoluta.\n\n{aviso}\n\n"
     );
     let mut org = format!(

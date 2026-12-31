@@ -99,6 +99,18 @@ pub(crate) fn validar(
     // resolves as the project and the dev reads no [roles.dev] (12-12:
     // NR-ENGINE-DESPERTAR/TEXTO blocked on harness '').
     if root.parent().is_some_and(|g| real(g) == project) {
+        // The resolved repo already is the application checkout (it carries
+        // its `.agent-relay/` tree): suggesting `--repo` again loops, and
+        // the real fix is declaring an external gestion instead of the
+        // default `<repo>/inbox` nested in the checkout.
+        if project.join(".agent-relay").is_dir() {
+            return Err(format!(
+                "el buzón ({}) está anidado dentro del repo resuelto ({}), que ya es el checkout de la aplicación: {} ({origen})",
+                root.display(),
+                project.display(),
+                relay_core::inbox::arreglo_gestion_anidada(Some(&project))
+            ));
+        }
         return Err(format!(
             "el repo resuelto ({}) es la gestión, no la aplicación; usa --repo <checkout de la aplicación> ({origen})",
             project.display()
