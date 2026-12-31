@@ -56,3 +56,24 @@ pub fn primera_linea(t: &str, vacio: &str) -> String {
 pub fn corto(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
+
+/// Line endings as LF: CRLF and lone CR become LF, so the same text
+/// checked out with CRLF (`core.autocrlf=true`, the Windows default)
+/// compares and hashes equal to the LF original.
+#[must_use]
+pub fn normalizar_finales(texto: &str) -> String {
+    texto.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn crlf_y_cr_pasan_a_lf() {
+        assert_eq!(normalizar_finales("a\r\nb\rc\n"), "a\nb\nc\n");
+        assert_eq!(normalizar_finales("\r\n\r"), "\n\n");
+        assert_eq!(normalizar_finales("sin finales"), "sin finales");
+        assert_eq!(normalizar_finales("ya\nlf\n"), "ya\nlf\n");
+    }
+}

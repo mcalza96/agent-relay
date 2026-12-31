@@ -17,9 +17,12 @@ use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente};
 pub const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
 const TABLA_PROYECTO: &str = "project";
 
-/// Lee un archivo del árbol en disco; `None` si falta o no se lee.
+/// Lee un archivo del árbol en disco, con los finales normalizados a LF
+/// (un checkout CRLF, `core.autocrlf=true`, es el mismo árbol que el LF);
+/// `None` si falta o no se lee.
 pub(crate) fn leer_archivo(arbol: &Path, nombre: &str) -> Option<String> {
-    std::fs::read_to_string(arbol.join(".agent-relay").join(nombre)).ok()
+    let texto = std::fs::read_to_string(arbol.join(".agent-relay").join(nombre)).ok()?;
+    Some(relay_core::texto::normalizar_finales(&texto))
 }
 
 /// Hash vigente del árbol en disco, o `None` si falta algún archivo.

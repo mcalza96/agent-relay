@@ -163,11 +163,7 @@ impl State {
 /// (an editor, a hand fixture) is still the same key.
 fn clave_bytes(path: &Path) -> Option<Vec<u8>> {
     let bytes = std::fs::read(path).ok()?;
-    Some(normalize_line_endings(&String::from_utf8_lossy(&bytes)).into_bytes())
-}
-
-fn normalize_line_endings(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+    Some(relay_core::texto::normalizar_finales(&String::from_utf8_lossy(&bytes)).into_bytes())
 }
 
 /// Whether `text` spells an absolute path in either family: `/...` or
@@ -733,7 +729,7 @@ fn store(project: &Path, tree: &Path, keys: &[String]) -> Option<(PathBuf, PathB
     let mut content = String::new();
     for name in keys {
         content.push_str(name);
-        content.push_str(&normalize_line_endings(
+        content.push_str(&relay_core::texto::normalizar_finales(
             &std::fs::read_to_string(tree.join(name)).unwrap_or_default(),
         ));
     }
@@ -2628,7 +2624,10 @@ mod tests {
         assert!(!state.needs_install(project.path(), tree.path()));
         std::fs::write(project.path().join("lock.txt"), "v1\n").unwrap();
         assert!(state.needs_install(project.path(), tree.path()));
-        assert_eq!(normalize_line_endings("a\r\nb\rc\n"), "a\nb\nc\n");
+        assert_eq!(
+            relay_core::texto::normalizar_finales("a\r\nb\rc\n"),
+            "a\nb\nc\n"
+        );
     }
 
     #[test]

@@ -36,7 +36,13 @@ fn divergencia(
 ) -> Option<String> {
     let mut mal: Vec<&str> = Vec::new();
     for nombre in ARCHIVOS_GENERADOS {
-        if esperados.get(nombre) != reales.get(nombre) {
+        let esperado = esperados
+            .get(nombre)
+            .map(|t| relay_core::texto::normalizar_finales(t));
+        let real = reales
+            .get(nombre)
+            .map(|t| relay_core::texto::normalizar_finales(t));
+        if esperado != real {
             mal.push(nombre);
         }
     }
@@ -114,7 +120,10 @@ pub fn verificar_commit(project: &Path, commit: &str) -> Result<String, String> 
     for nombre in ARCHIVOS_GENERADOS {
         match mostrar(project, commit, &format!(".agent-relay/{nombre}")) {
             Some(texto) => {
-                reales.insert(nombre.to_string(), texto);
+                reales.insert(
+                    nombre.to_string(),
+                    relay_core::texto::normalizar_finales(&texto),
+                );
             }
             None => {
                 return Err(format!(
