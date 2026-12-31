@@ -421,6 +421,44 @@ fn reexpresar_recibo(
     Ok(())
 }
 
+/// Adds one field to the receipt of an order that is still queued, in one
+/// write transaction, and says whether it landed. Nothing else changes: no
+/// event, no state, no other key. An order that already moved on (another
+/// process took, returned or closed it) is left untouched, so a late note
+/// about the queue never rolls it back to `Encolado`.
+pub fn annotate_queued(
+    base: &mut Connection,
+    id: &PedidoId,
+    key: &str,
+    value: &Value,
+) -> Result<bool, Error> {
+    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if proyeccion::leer(&tx, id)?.is_some_and(|p| !matches!(p.estado(), Estado::Encolado)) {
+        return Ok(false);
+    }
+    let Some((texto_previo, _)) = fila_cruda(&tx, id)? else {
+        return Ok(false);
+    };
+    let mut datos: Value = serde_json::from_str(&texto_previo).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    let encolado = texto_opt(&datos, "status")
+        .is_some_and(|s| crate::consultas::normalizar(s) == estado_legacy(&Estado::Encolado));
+    let Some(mapa) = datos.as_object_mut().filter(|_| encolado) else {
+        return Ok(false);
+    };
+    mapa.insert(key.to_string(), value.clone());
+    let texto = serde_json::to_string(&datos).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    tx.execute(
+        "UPDATE recibos SET datos = ?2, huella = ?3 WHERE id = ?1",
+        params![id.as_str(), texto, huella(texto.as_bytes())],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
 /// Target state of a receipt document, refined with the PR fields the
 /// receipt carries (an `en_gate`/`verified` receipt with `pr` stands for
 /// `PrAbierta`; `registrado`/`firmado` take `pr`/`head` from the document).
