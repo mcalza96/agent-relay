@@ -633,3 +633,47 @@ fn tabla_resto_sin_binario() {
     assert_eq!(update::activo_para("freebsd", "x86_64"), None);
     assert_eq!(update::activo_para("linux", "arm"), None);
 }
+
+/// One local HTTP answer: announces `anunciado` bytes, sends `cuerpo` and
+/// closes. Returns the URL.
+fn sirve_una_vez(anunciado: usize, cuerpo: &'static [u8]) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    let oyente = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let puerto = oyente.local_addr()?.port();
+    std::thread::spawn(move || {
+        let Ok((mut conexion, _)) = oyente.accept() else {
+            return;
+        };
+        let mut pedido = Vec::new();
+        let mut bloque = [0_u8; 1024];
+        while !pedido.windows(4).any(|v| v == b"\r\n\r\n") {
+            match conexion.read(&mut bloque) {
+                Ok(n) if n > 0 => pedido.extend_from_slice(&bloque[..n]),
+                _ => break,
+            }
+        }
+        let cabecera =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {anunciado}\r\nConnection: close\r\n\r\n");
+        let _ = conexion.write_all(cabecera.as_bytes());
+        let _ = conexion.write_all(cuerpo);
+        let _ = conexion.flush();
+    });
+    Ok(format!("http://127.0.0.1:{puerto}/package"))
+}
+
+/// A transfer cut halfway answers 200 with a partial body: it is reported
+/// as an incomplete download, never handed on to fail as a bad checksum.
+#[test]
+fn a_cut_download_is_an_incomplete_download_not_a_body() {
+    use relay_dist::forge::Forge;
+    let forge = relay_dist::forge_cli::ForgeCli::con_path(String::new());
+    let error = forge
+        .http_get(&sirve_una_vez(1000, b"partial").unwrap(), None, "*/*")
+        .unwrap_err();
+    assert!(error.contains("download did not complete"), "{error}");
+    assert!(error.contains("nothing changed"), "{error}");
+    let entero = forge
+        .http_get(&sirve_una_vez(5, b"whole").unwrap(), None, "*/*")
+        .unwrap();
+    assert_eq!(entero, b"whole");
+}
