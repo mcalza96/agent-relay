@@ -5,7 +5,7 @@
 //! lines, decisiones) is NOT part of the anchor: `ancla_flags` only calls
 //! this on the files the anchor included.
 
-use super::ancla::{encabezado, estado, lineas_ancla};
+use super::ancla::{encabezado, estado, lineas_ancla, lineas_objetivo};
 
 /// Row of the directives table.
 #[derive(Debug, Clone)]
@@ -347,9 +347,54 @@ fn estado_ok(estado: &str) -> bool {
     false
 }
 
-/// Flags of one focus file (empty when the file is clean).
+/// The one size measure behind `relay ancla` and `relay focus check`:
+/// `(lines, bytes)` over the counted lines, bytes as their
+/// `"\n"`-joined length. `ticket`-only rows never count (they are not
+/// printed whole in the anchor). In an epic only the objective lines
+/// and the in-force rows count, so an `EPIC.md` plan in prose is not
+/// measured; everywhere else every anchor line but the `ticket` rows
+/// counts.
 #[must_use]
-pub fn revisar(texto: &str, max_lineas: usize, max_bytes: usize) -> Vec<String> {
+pub fn medida_tamano(texto: &str, es_epica: bool) -> (usize, usize) {
+    let ancla = lineas_ancla(texto);
+    let ds = directivas(&ancla);
+    let contadas: Vec<&str> = if es_epica {
+        let mut v = lineas_objetivo(texto);
+        for d in ds
+            .iter()
+            .filter(|d| d.estado.trim() == "in force" && !d.es_solo_ticket())
+        {
+            if let Some(linea) = ancla.get(d.linea - 1) {
+                v.push(linea);
+            }
+        }
+        v
+    } else {
+        let ticket: std::collections::HashSet<usize> = ds
+            .iter()
+            .filter(|d| d.es_solo_ticket())
+            .map(|d| d.linea)
+            .collect();
+        ancla
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !ticket.contains(&(i + 1)))
+            .map(|(_, l)| *l)
+            .collect()
+    };
+    (contadas.len(), contadas.join("\n").len())
+}
+
+/// Flags of one focus file (empty when the file is clean). The caller
+/// names the file kind (`es_epica`, by file name) because an `EPIC.md`
+/// header need not say so.
+#[must_use]
+pub fn revisar_con_epica(
+    texto: &str,
+    max_lineas: usize,
+    max_bytes: usize,
+    es_epica: bool,
+) -> Vec<String> {
     let mut flags = Vec::new();
     match estado(texto) {
         None => flags
@@ -386,13 +431,13 @@ pub fn revisar(texto: &str, max_lineas: usize, max_bytes: usize) -> Vec<String> 
             .push("level 'None': expected a \"**Level:**\" line with project or epic".to_string()),
     }
     let ancla = lineas_ancla(texto);
-    if ancla.len() > max_lineas {
+    let (lineas_medidas, tamano) = medida_tamano(texto, es_epica);
+    if lineas_medidas > max_lineas {
         flags.push(format!(
             "anchor is {} lines (max {max_lineas}): archive superseded directives, or the work has too many open fronts (rule 7)",
-            ancla.len()
+            lineas_medidas
         ));
     }
-    let tamano = ancla.join("\n").len();
     if tamano > max_bytes {
         flags.push(format!(
             "anchor is {tamano} bytes (max {max_bytes}): archive executed and superseded directives; never summarize the human's words to fit"
@@ -559,7 +604,7 @@ fn banderas_sustituye(
 
 #[cfg(test)]
 mod pruebas {
-    use super::{directivas, revisar};
+    use super::{directivas, medida_tamano, revisar_con_epica};
 
     const ENCABEZADO: &str = "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n\
          |---|---|---|---|---|---|---|\n";
@@ -676,7 +721,7 @@ mod pruebas {
              | D-102 | raro | project | texto sintetico roto |\n\
              | D-103 | objective | project | objetivo sintetico roto |\n"
         );
-        let flags = revisar(&texto, 60, 12000);
+        let flags = revisar_con_epica(&texto, 60, 12000, false);
         assert_eq!(
             flags
                 .iter()
@@ -699,6 +744,63 @@ mod pruebas {
         assert!(
             !flags.iter().any(|f| f.contains("objectives in force")),
             "la fila rota objetivo no cuenta como objetivo en vigor: {flags:?}"
+        );
+    }
+
+    #[test]
+    fn medida_proyecto_no_cuenta_las_filas_ticket() {
+        let mut texto = String::from(
+            "# Foco sintetico\n\n**Level:** project\n**State:** active\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-1 | objective | project | objetivo sintetico | 2026-01-01 | — |  | in force |\n",
+        );
+        for n in 2..=71 {
+            texto.push_str(&format!(
+                "| D-{n} | nuance | project | regla de ticket sintetica {n} | 2026-01-02 | — | ticket | in force |\n"
+            ));
+        }
+        assert_eq!(
+            medida_tamano(&texto, false).0,
+            8,
+            "78 líneas de ancla menos las 70 filas ticket"
+        );
+        let flags = revisar_con_epica(&texto, 60, 12000, false);
+        assert!(
+            !flags.iter().any(|f| f.contains("anchor is")),
+            "sobre 60 solo por filas ticket no hay aviso de tamaño: {flags:?}"
+        );
+    }
+
+    #[test]
+    fn medida_epica_solo_cuenta_objetivo_y_filas_vigentes() {
+        let mut texto = String::from(
+            "# Epica sintetica\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> objetivo sintetico de la epica\n\n## Plan\n\n",
+        );
+        for i in 1..=200 {
+            texto.push_str(&format!("Linea de plan sintetica {i} con texto\n"));
+        }
+        texto.push_str(
+            "\n| Id | Kind | Scope | Human's words | Date | Supersedes | When | Status |\n|---|---|---|---|---|---|---|---|\n| D-1 | objective | epic | objetivo sintetico de la epica | 2026-01-01 | — |  | in force |\n",
+        );
+        for n in 2..=8 {
+            texto.push_str(&format!(
+                "| D-{n} | nuance | epic | regla vigente sintetica {n} | 2026-01-02 | — |  | in force |\n"
+            ));
+        }
+        texto.push_str(
+            "| D-9 | nuance | epic | regla sustituida sintetica | 2026-01-02 | — |  | superseded by D-2 |\n| D-10 | nuance | epic | regla de ticket sintetica | 2026-01-02 | — | ticket | in force |\n",
+        );
+        assert_eq!(
+            medida_tamano(&texto, true).0,
+            9,
+            "la línea del objetivo más las 8 filas vigentes no ticket"
+        );
+        assert!(
+            medida_tamano(&texto, false).0 > 60,
+            "como proyecto sí pasaría de 60: el plan contaría"
+        );
+        let flags = revisar_con_epica(&texto, 60, 12000, true);
+        assert!(
+            !flags.iter().any(|f| f.contains("anchor is")),
+            "200 líneas de plan y 8 reglas no marcan tamaño en una épica: {flags:?}"
         );
     }
 }

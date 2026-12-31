@@ -2,10 +2,16 @@
 
 **Level:** project
 **State:** active
+**Reviewed:** YYYY-MM-DD (D-0)
 
 Read the anchor whole at the start of every session, after every compaction, and before every
 ticket, verdict, or closing plan. Every directive is the PO's words. The project file is
 shared by every epic; only the supervisor writes focus files. See `references/focus-log.md`.
+`**Reviewed:**` is the project file's review mark: `relay focus archivar <gestion> --revisado`
+rewrites it as `**Reviewed:** AAAA-MM-DD (D-<n>)`, where `<n>` is the largest numeric directive id
+in the file, even when no row moves. When 10 or more in-force project rules are newer than that
+`<n>`, `relay ancla` says so at the top so the supervisor proposes to the owner which ones to
+archive.
 
 ## Objective
 

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-const USO: &str = "uso: relay focus <anchor|check|claim|archivar|agregar|resultados|resultado|reglas> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
+const USO: &str = "uso: relay focus <anchor|check|claim|archivar|agregar|resultados|resultado|reglas> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run] [--revisado]";
 
 /// Read a file, `None` when missing.
 pub(crate) fn leer(ruta: &Path) -> Option<String> {

@@ -58,6 +58,123 @@ pub fn archivar_texto(texto: &str, _hoy: &str) -> (String, usize) {
     (salida, movidas.len())
 }
 
+/// The pure numeric id of a row id (`D-51` -> `Some(51)`); an id without
+/// a number (`D-PO1`, `D-3b`) has none.
+fn numero_de_id(id: &str) -> Option<u32> {
+    let resto = id.trim().strip_prefix("D-")?;
+    if resto.is_empty() || !resto.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    resto.parse().ok()
+}
+
+/// The largest numeric row id in the whole text, archived rows included
+/// (only row ids count, never numbers in prose or other cells); `0`
+/// when no row carries a number.
+#[must_use]
+pub fn mayor_numero(texto: &str) -> u32 {
+    let lineas: Vec<&str> = texto.lines().collect();
+    crate::ancla_check::directivas(&lineas)
+        .iter()
+        .filter_map(|d| numero_de_id(&d.id))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The `N` of the `**Reviewed:** AAAA-MM-DD (D-N)` header, or `0` when
+/// the line is missing or names no number.
+#[must_use]
+pub fn numero_revisado(texto: &str) -> u32 {
+    let Some(valor) = crate::focus::header(texto, "Reviewed") else {
+        return 0;
+    };
+    if let Some(resto) = valor.split("(D-").nth(1) {
+        let digitos: String = resto.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digitos.parse() {
+            return n;
+        }
+    }
+    let mut resto = valor.as_str();
+    while let Some(i) = resto.find("D-") {
+        let cola = &resto[i + 2..];
+        let digitos: String = cola.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digitos.is_empty() {
+            if let Ok(n) = digitos.parse() {
+                return n;
+            }
+        }
+        resto = cola;
+    }
+    0
+}
+
+/// In-force rows whose numeric id is newer than the `**Reviewed:**`
+/// mark (`N` is `0` without the line). Archived rows never sum, and
+/// ids without a number never sum either.
+#[must_use]
+pub fn reglas_sin_revisar(texto: &str) -> usize {
+    let revisado = numero_revisado(texto);
+    let ancla = crate::ancla::lineas_ancla(texto);
+    crate::ancla_check::directivas(&ancla)
+        .iter()
+        .filter(|d| d.estado.trim() == "in force")
+        .filter_map(|d| numero_de_id(&d.id))
+        .filter(|n| *n > revisado)
+        .count()
+}
+
+/// `texto` with the `**Reviewed:** {hoy} (D-{mayor})` header written:
+/// the existing line is replaced (duplicates drop, so one line stays),
+/// or the mark is inserted after `**State:**` (else `**Level:**`, else
+/// the first heading, else at the top). Line endings and the rest of
+/// the file stay byte for byte.
+#[must_use]
+pub fn marcar_revisado(texto: &str, hoy: &str) -> String {
+    let marca = format!("**Reviewed:** {hoy} (D-{})", mayor_numero(texto));
+    let cr_defecto = if texto.contains("\r\n") { "\r" } else { "" };
+    let mut salida: Vec<String> = Vec::new();
+    let mut puesta = false;
+    for linea in texto.split('\n') {
+        let sin_cr = linea.strip_suffix('\r').unwrap_or(linea);
+        if sin_cr.trim_start().starts_with("**Reviewed:**") {
+            if !puesta {
+                let cr = if linea.ends_with('\r') {
+                    "\r"
+                } else {
+                    cr_defecto
+                };
+                salida.push(format!("{marca}{cr}"));
+                puesta = true;
+            }
+            continue;
+        }
+        salida.push(linea.to_string());
+    }
+    if !puesta {
+        let limite = salida
+            .iter()
+            .position(|l| l.trim_start().starts_with("## "))
+            .unwrap_or(salida.len());
+        let tras = |prefijo: &str| {
+            salida[..limite]
+                .iter()
+                .position(|l| l.trim_start().starts_with(prefijo))
+                .map(|i| i + 1)
+        };
+        let idx = tras("**State:**")
+            .or_else(|| tras("**Level:**"))
+            .or_else(|| {
+                salida[..limite]
+                    .iter()
+                    .position(|l| l.trim_start().starts_with('#'))
+                    .map(|i| i + 1)
+            })
+            .unwrap_or(0);
+        salida.insert(idx, format!("{marca}{cr_defecto}"));
+    }
+    salida.join("\n")
+}
+
 /// Header of a directives table created by [`agregar_texto`]: the columns
 /// of `templates/FOCUS.md`.
 const ENCABEZADO_NUEVO: [&str; 8] = [
@@ -552,7 +669,10 @@ pub fn numeros_de(textos: &[&str], prefijo: &str) -> Vec<u32> {
 mod pruebas {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{agregar_texto, numeros_de, NuevaRegla};
+    use super::{
+        agregar_texto, marcar_revisado, mayor_numero, numero_revisado, numeros_de,
+        reglas_sin_revisar, NuevaRegla,
+    };
 
     fn regla<'a>(numero: u32, palabras: &'a str) -> NuevaRegla<'a> {
         NuevaRegla {
@@ -732,5 +852,62 @@ mod pruebas {
         let mut misma = regla(9, "regla vigente sintética");
         misma.reemplaza = &["D-8"];
         assert!(agregar_texto(base, &misma).is_ok());
+    }
+
+    const CON_MARCAS: &str = "# Foco sintético\n\n**Level:** project\n**State:** active\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-3 | nuance | project | regla tres sintética | 2026-01-01 | — | in force |\n| D-10 | nuance | project | regla diez sintética | 2026-01-02 | — | in force |\n| D-PO1 | nuance | project | regla sin número sintética | 2026-01-03 | — | in force |\n\n## Archived\n\n| D-20 | nuance | project | archivada sintética | 2025-01-01 | — | superseded by D-10 |\n";
+
+    #[test]
+    fn marcar_revisado_inserta_tras_state_y_dos_veces_deja_una_sola_linea() {
+        let marcado = marcar_revisado(CON_MARCAS, "2026-02-03");
+        assert!(
+            marcado.contains("**State:** active\n**Reviewed:** 2026-02-03 (D-20)\n"),
+            "la marca va en la cabecera con el mayor id numérico del archivo:\n{marcado}"
+        );
+        assert_eq!(mayor_numero(CON_MARCAS), 20);
+        let remarcado = marcar_revisado(&marcado, "2026-02-04");
+        assert_eq!(remarcado.matches("**Reviewed:**").count(), 1);
+        assert!(remarcado.contains("**Reviewed:** 2026-02-04 (D-20)"));
+        assert!(!remarcado.contains("2026-02-03"));
+        assert_eq!(numero_revisado(&remarcado), 20);
+    }
+
+    #[test]
+    fn marcar_revisado_conserva_crlf_y_el_resto_byte_a_byte() {
+        let texto = "# Foco sintético\r\n\r\n**Level:** project\r\n**State:** active\r\n**Reviewed:** 2026-01-01 (D-3)\r\n\r\n| D-3 | nuance | project | regla tres sintética | 2026-01-01 | — | in force |\r\n| D-4 | nuance | project | regla cuatro sintética | 2026-01-02 | — | in force |\r\n";
+        let esperado = "# Foco sintético\r\n\r\n**Level:** project\r\n**State:** active\r\n**Reviewed:** 2026-02-03 (D-4)\r\n\r\n| D-3 | nuance | project | regla tres sintética | 2026-01-01 | — | in force |\r\n| D-4 | nuance | project | regla cuatro sintética | 2026-01-02 | — | in force |\r\n";
+        assert_eq!(marcar_revisado(texto, "2026-02-03"), esperado);
+        let sin_marca = texto.replace("**Reviewed:** 2026-01-01 (D-3)\r\n", "");
+        let esperado_insertado = sin_marca.replace(
+            "**State:** active\r\n",
+            "**State:** active\r\n**Reviewed:** 2026-02-03 (D-4)\r\n",
+        );
+        assert_eq!(
+            marcar_revisado(&sin_marca, "2026-02-03"),
+            esperado_insertado,
+            "al insertar, la línea nueva lleva el CRLF del archivo"
+        );
+    }
+
+    #[test]
+    fn reglas_sin_revisar_no_cuenta_archivadas_ni_ids_sin_numero() {
+        let texto = "# Foco sintético\n\n**Level:** project\n**State:** active\n**Reviewed:** 2026-01-01 (D-5)\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | objetivo sintético | 2026-01-01 | — | in force |\n| D-5 | nuance | project | ya revisada sintética | 2026-01-01 | — | in force |\n| D-6 | nuance | project | nueva seis sintética | 2026-01-02 | — | in force |\n| D-7 | nuance | project | nueva siete sintética | 2026-01-02 | — | in force |\n| D-8 | nuance | project | sustituida sintética | 2026-01-02 | — | superseded by D-6 |\n| D-PO9 | nuance | project | sin número sintética | 2026-01-02 | — | in force |\n| D-10b | nuance | project | número con letra sintética | 2026-01-02 | — | in force |\n\n## Archived\n\n| D-50 | nuance | project | archivada sintética | 2025-01-01 | — | in force |\n";
+        assert_eq!(numero_revisado(texto), 5);
+        assert_eq!(
+            reglas_sin_revisar(texto),
+            2,
+            "solo D-6 y D-7 son vigentes, numéricas y posteriores a la marca"
+        );
+        let sin_marca = texto.replace("**Reviewed:** 2026-01-01 (D-5)\n", "");
+        assert_eq!(numero_revisado(&sin_marca), 0, "sin línea, N es 0");
+        assert_eq!(
+            numero_revisado("**Reviewed:** sin número\n"),
+            0,
+            "una marca sin número tampoco fija ningún N"
+        );
+        assert_eq!(
+            reglas_sin_revisar(&sin_marca),
+            4,
+            "D-1, D-5, D-6 y D-7 suman sin marca; la archivada no"
+        );
     }
 }

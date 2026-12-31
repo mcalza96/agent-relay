@@ -46,9 +46,12 @@ pub(crate) fn cmd_claim(args: &[String]) -> i32 {
 
 pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
     let seco = args.iter().any(|a| a == "--dry-run");
+    let revisado = args.iter().any(|a| a == "--revisado");
     let epica_arg = crate::args::tomar(args, "--epic");
     let Some(p) = crate::args::posicional(args, &["--epic"]) else {
-        return crate::salida::uso("uso: relay focus archivar PATH [--epic EPIC] [--dry-run]");
+        return crate::salida::uso(
+            "uso: relay focus archivar PATH [--epic EPIC] [--dry-run] [--revisado]",
+        );
     };
     let root = PathBuf::from(&p);
     let foco = if root.join("PROJECT.md").is_file() {
@@ -69,10 +72,18 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
             None => archivos.extend(epicas(&gestion_del_foco(&foco))),
         },
     }
+    let proyecto_ruta = foco.join("PROJECT.md");
     for ruta in archivos {
         let Some(texto) = leer(&ruta) else { continue };
-        let (nuevo, movidas) = relay_board::foco_mantener::archivar_texto(&texto, "");
-        if movidas == 0 {
+        let (mut nuevo, movidas) = relay_board::foco_mantener::archivar_texto(&texto, "");
+        // `--revisado` stamps PROJECT.md in the same single write as the
+        // row moves, even when nothing moved; `--dry-run` writes neither.
+        let marca = revisado && ruta == proyecto_ruta;
+        if marca {
+            let hoy = crate::status::sellos().1;
+            nuevo = relay_board::foco_mantener::marcar_revisado(&nuevo, &hoy);
+        }
+        if nuevo == texto {
             continue;
         }
         if !seco {
@@ -88,7 +99,12 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
             .strip_prefix(&foco)
             .map(|q| q.display().to_string())
             .unwrap_or_else(|_| ruta.display().to_string());
-        cambios.push(format!("{rel}: {movidas} directivas a ## Archived"));
+        if movidas > 0 {
+            cambios.push(format!("{rel}: {movidas} directivas a ## Archived"));
+        }
+        if marca {
+            cambios.push(format!("{rel}: marca Reviewed escrita"));
+        }
     }
     for c in cambios {
         println!("{c}");
