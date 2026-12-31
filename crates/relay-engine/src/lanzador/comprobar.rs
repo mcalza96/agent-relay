@@ -67,7 +67,9 @@ fn relativo_a_base(ruta: &str, bases: &[&Path]) -> String {
             return rel.to_string_lossy().into_owned();
         }
     }
-    if p.is_relative() {
+    // `has_root`, not `is_relative`: on Windows a path without a drive
+    // (`/a/b`) is not absolute, and it would travel whole.
+    if !p.has_root() {
         ruta.to_string()
     } else {
         p.file_name()
