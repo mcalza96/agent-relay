@@ -204,8 +204,21 @@ fn bloque_pendientes(texto: &str) -> Option<&str> {
         .find(|seccion| seccion.starts_with("[pendientes]"))
 }
 
+/// The notice sections the anchor prints above its first objective,
+/// directive or bracketed block: the recorded hash covers them, so a
+/// difference that dropped them would count them as delivered unseen.
+fn avisos_de_cabeza(texto: &str) -> impl Iterator<Item = &str> {
+    texto.split("\n\n").take_while(|seccion| {
+        !(seccion.starts_with("<!-- ")
+            || seccion.starts_with("- D-")
+            || seccion.starts_with("[pendientes]")
+            || seccion.starts_with("[compromiso]"))
+    })
+}
+
 /// Only the rows that are new or changed since the last delivery,
-/// with the `[pendientes]` block of the new text kept alongside, as
+/// under the head notices ([`avisos_de_cabeza`]) and with the
+/// `[pendientes]` block of the new text kept alongside, as
 /// the wake on `main` appended it after the difference. When no
 /// directive row is new or changed, the whole text goes out.
 #[must_use]
@@ -222,10 +235,12 @@ pub fn diferencia(texto: &str, previas: Option<&BTreeMap<String, String>>) -> St
     if nuevas.is_empty() {
         return texto.to_string();
     }
-    let mut salida = format!(
-        "Cambio de ancla desde tu último despertar (solo lo nuevo):\n\n{}",
-        nuevas.join("\n")
-    );
+    let mut salida = String::from("Cambio de ancla desde tu último despertar (solo lo nuevo):\n\n");
+    for aviso in avisos_de_cabeza(texto) {
+        salida.push_str(aviso);
+        salida.push_str("\n\n");
+    }
+    salida.push_str(&nuevas.join("\n"));
     if let Some(bloque) = bloque_pendientes(texto) {
         salida.push_str("\n\n");
         salida.push_str(bloque);
@@ -265,10 +280,21 @@ mod pruebas {
     }
 
     #[test]
+    fn diferencia_conserva_los_avisos_de_cabeza_y_omite_el_objetivo() {
+        let previas = filas_ancla(UNO);
+        let entregado = "Última instrucción anotada: D-3.\n\nHay 10 reglas nuevas sin revisar\n\n<!-- PROJECT.md -->\n> objetivo sintético\n\n- D-1 (project): primera instrucción\n- D-3 (project): tercera instrucción\n\n[pendientes]\nPO: nada";
+        let salida = diferencia(entregado, Some(&previas));
+        assert_eq!(
+            salida,
+            "Cambio de ancla desde tu último despertar (solo lo nuevo):\n\nÚltima instrucción anotada: D-3.\n\nHay 10 reglas nuevas sin revisar\n\n- D-3 (project): tercera instrucción\n\n[pendientes]\nPO: nada"
+        );
+    }
+
+    #[test]
     fn registro_vacio_previo_trae_todas_las_directivas_y_pendientes() {
         // A record written before this format was read holds no rows
         // (or old status values): every directive counts as new once,
-        // but the objectives and warnings still stay out.
+        // but the objectives still stay out.
         let previas = BTreeMap::new();
         let salida = diferencia(UNO, Some(&previas));
         assert!(

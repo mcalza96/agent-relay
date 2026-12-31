@@ -103,7 +103,12 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
             cambios.push(format!("{rel}: {movidas} directivas a ## Archived"));
         }
         if marca {
-            cambios.push(format!("{rel}: marca Reviewed escrita"));
+            let hecho = if seco {
+                "sin escribir (--dry-run)"
+            } else {
+                "escrita"
+            };
+            cambios.push(format!("{rel}: marca Reviewed {hecho}"));
         }
     }
     for c in cambios {

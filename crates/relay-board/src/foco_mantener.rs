@@ -88,12 +88,6 @@ pub fn numero_revisado(texto: &str) -> u32 {
     let Some(valor) = crate::focus::header(texto, "Reviewed") else {
         return 0;
     };
-    if let Some(resto) = valor.split("(D-").nth(1) {
-        let digitos: String = resto.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Ok(n) = digitos.parse() {
-            return n;
-        }
-    }
     let mut resto = valor.as_str();
     while let Some(i) = resto.find("D-") {
         let cola = &resto[i + 2..];

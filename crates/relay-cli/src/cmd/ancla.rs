@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use relay_board::ancla::{
     buzon_po, focus_dir, leer, lineas_ancla, lineas_objetivo, raiz_pendientes,
 };
-use relay_board::ancla_check::{directivas, revisar_con_epica};
+use relay_board::ancla_check::{directivas, revisar};
 use relay_core::entorno::{exe_real, Entorno, Sistema};
 
 use super::focus::{aviso_lineas, epica_de, epica_nombrada, epicas, gestion_del_foco};
@@ -738,7 +738,7 @@ fn banderas(
                 if es_epica && !tiene_forma {
                     continue;
                 }
-                for f in revisar_con_epica(&texto, 60, 12000, es_epica) {
+                for f in revisar(&texto, 60, 12000, es_epica) {
                     flags.push(format!(
                         "[ancla] {}: {f}",
                         ruta.file_name().unwrap_or_default().to_string_lossy()
@@ -1234,6 +1234,12 @@ mod pruebas {
         assert!(
             objetivo_de_foco(texto).contains("El objetivo va en este párrafo suelto"),
             "sin sección, el primer párrafo es el objetivo"
+        );
+        let revisado = "# Foco\n\n**Level:** project\n**State:** active\n**Reviewed:** 2026-01-01 (D-3)\n\nEl objetivo va aquí.\n";
+        assert_eq!(
+            objetivo_de_foco(revisado),
+            "El objetivo va aquí.",
+            "la marca de revisión no es el objetivo"
         );
     }
 

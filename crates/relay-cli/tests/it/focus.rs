@@ -244,6 +244,10 @@ fn archivar_revisado_marca_proyecto_aunque_no_mueva_y_dry_run_no_escribe() {
     let ruta_proyecto = dir.join("focus").join("PROJECT.md");
     let (rc, texto, _) = relay(&["focus", "archivar", "--dry-run", "--revisado"], &dir);
     assert_eq!(rc, 0, "el dry-run sale 0:\n{texto}");
+    assert!(
+        texto.contains("PROJECT.md: marca Reviewed sin escribir (--dry-run)"),
+        "el dry-run no dice que la escribió:\n{texto}"
+    );
     assert_eq!(
         std::fs::read_to_string(&ruta_proyecto).unwrap(),
         PROJECT,

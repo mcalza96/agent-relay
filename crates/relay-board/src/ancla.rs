@@ -87,6 +87,7 @@ pub fn lineas_objetivo(texto: &str) -> Vec<&str> {
                 || t.starts_with('|')
                 || t.starts_with("**Level:**")
                 || t.starts_with("**State:**")
+                || t.starts_with("**Reviewed:**")
                 || t.starts_with("**PM:**")
                 || t.starts_with("**PO:**"))
         {

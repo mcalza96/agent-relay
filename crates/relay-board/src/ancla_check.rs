@@ -389,12 +389,7 @@ pub fn medida_tamano(texto: &str, es_epica: bool) -> (usize, usize) {
 /// names the file kind (`es_epica`, by file name) because an `EPIC.md`
 /// header need not say so.
 #[must_use]
-pub fn revisar_con_epica(
-    texto: &str,
-    max_lineas: usize,
-    max_bytes: usize,
-    es_epica: bool,
-) -> Vec<String> {
+pub fn revisar(texto: &str, max_lineas: usize, max_bytes: usize, es_epica: bool) -> Vec<String> {
     let mut flags = Vec::new();
     match estado(texto) {
         None => flags
@@ -604,7 +599,7 @@ fn banderas_sustituye(
 
 #[cfg(test)]
 mod pruebas {
-    use super::{directivas, medida_tamano, revisar_con_epica};
+    use super::{directivas, medida_tamano, revisar};
 
     const ENCABEZADO: &str = "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n\
          |---|---|---|---|---|---|---|\n";
@@ -721,7 +716,7 @@ mod pruebas {
              | D-102 | raro | project | texto sintetico roto |\n\
              | D-103 | objective | project | objetivo sintetico roto |\n"
         );
-        let flags = revisar_con_epica(&texto, 60, 12000, false);
+        let flags = revisar(&texto, 60, 12000, false);
         assert_eq!(
             flags
                 .iter()
@@ -762,7 +757,7 @@ mod pruebas {
             8,
             "78 líneas de ancla menos las 70 filas ticket"
         );
-        let flags = revisar_con_epica(&texto, 60, 12000, false);
+        let flags = revisar(&texto, 60, 12000, false);
         assert!(
             !flags.iter().any(|f| f.contains("anchor is")),
             "sobre 60 solo por filas ticket no hay aviso de tamaño: {flags:?}"
@@ -797,7 +792,7 @@ mod pruebas {
             medida_tamano(&texto, false).0 > 60,
             "como proyecto sí pasaría de 60: el plan contaría"
         );
-        let flags = revisar_con_epica(&texto, 60, 12000, true);
+        let flags = revisar(&texto, 60, 12000, true);
         assert!(
             !flags.iter().any(|f| f.contains("anchor is")),
             "200 líneas de plan y 8 reglas no marcan tamaño en una épica: {flags:?}"
