@@ -78,7 +78,7 @@ fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
              re-run `relay init {} --repo <repo>`",
             gestion.display(),
             registro.display(),
-            gestion.display()
+            relay_core::citar(&gestion.display().to_string())
         );
         return 0;
     };
@@ -99,8 +99,8 @@ fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
                     repo.display(),
                     registro.display(),
                     entrada.gestion,
-                    entrada.gestion,
-                    entrada.repo,
+                    relay_core::citar(&entrada.gestion),
+                    relay_core::citar(&entrada.repo),
                     registro.display(),
                     repo.display(),
                     gestion.display()
@@ -166,8 +166,8 @@ fn registrar_par(gestion: &Path, repo: Option<PathBuf>) -> i32 {
     println!("relay init: el motor lo toma en el próximo tick (~10 min), sin reinicio");
     println!(
         "relay init: registro del PO: cd {} && AGENT_RELAY_GESTION={} relay registrar --rol po",
-        repo_abs.display(),
-        gestion_abs.display()
+        relay_core::citar(&repo_abs.display().to_string()),
+        relay_core::citar(&gestion_abs.display().to_string())
     );
     0
 }

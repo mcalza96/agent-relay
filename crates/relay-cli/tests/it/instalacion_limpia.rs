@@ -232,6 +232,40 @@ fn init_avisa_gate_sin_gate_entrega_y_el_codigo_no_cambia() {
     assert!(!texto(&o).contains("falta gate_entrega"), "{}", texto(&o));
 }
 
+/// A folder with a space and an apostrophe: every command `init` suggests
+/// can be pasted as it is.
+#[test]
+fn init_quotes_the_paths_of_the_commands_it_suggests() {
+    let (_t, base) = mundo();
+    let repo = base.join("Ana's projects").join("app");
+    std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+    let gestion = base.join("Ana's projects").join("app-gestion");
+    let quoted = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
+    let init = |gestion: &Path, extra: &[&str]| {
+        let mut args = vec!["init", gestion.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        texto(&relay(&args, &base, &[]))
+    };
+
+    let lonely = base.join("Ana's projects").join("lonely");
+    let t = init(&lonely, &[]);
+    let expected = format!("`relay init {} --repo <repo>`", quoted(&lonely));
+    assert!(t.contains(&expected), "no repo: {t}");
+
+    let repo_arg = ["--repo", repo.to_str().unwrap()];
+    let t = init(&gestion, &repo_arg);
+    let expected = format!(
+        "cd {} && AGENT_RELAY_GESTION={} relay registrar --rol po",
+        quoted(&repo),
+        quoted(&gestion)
+    );
+    assert!(t.contains(&expected), "registered: {t}");
+
+    let t = init(&base.join("another-gestion"), &repo_arg);
+    let expected = format!("`relay init {} --repo {}`", quoted(&gestion), quoted(&repo));
+    assert!(t.contains(&expected), "repo already taken: {t}");
+}
+
 #[test]
 fn init_con_repo_registra_el_par_en_casa_temporal_y_nombra_el_paso_siguiente() {
     let (_t, base) = mundo();
@@ -259,8 +293,8 @@ fn init_con_repo_registra_el_par_en_casa_temporal_y_nombra_el_paso_siguiente() {
     assert!(
         t.contains(&format!(
             "cd {} && AGENT_RELAY_GESTION={} relay registrar --rol po",
-            repo.display(),
-            gestion.display()
+            relay_core::citar(&repo.display().to_string()),
+            relay_core::citar(&gestion.display().to_string())
         )),
         "nombra el comando exacto de registro del PO: {t}"
     );
@@ -390,8 +424,8 @@ fn init_con_repo_ya_registrado_con_otra_gestion_no_promete_el_par_local() {
     assert!(
         !t.contains(&format!(
             "relay init {} --repo {}",
-            gestion.display(),
-            repo.display()
+            relay_core::citar(&gestion.display().to_string()),
+            relay_core::citar(&repo.display().to_string())
         )),
         "no sugiere repetir este mismo comando: {t}"
     );
