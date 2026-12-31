@@ -574,20 +574,6 @@ fn maqueta_declarada_en_texto(texto: &str) -> MaquetaDeclarada {
     MaquetaDeclarada::Ausente
 }
 
-/// The mockup route declared in a ticket text's `**Maqueta:**` header
-/// line (before the first `##`), if readable: a route relative to the
-/// gestion (`maquetas/<archivo>.html`). Single reader of `**Maqueta:**`
-/// for the launch gate and the dev prompt; an empty or illegible value
-/// reads as `None` here, but the gate refuses it through
-/// [`maqueta_declarada_en_texto`].
-#[must_use]
-pub fn maqueta_en_texto(texto: &str) -> Option<String> {
-    match maqueta_declarada_en_texto(texto) {
-        MaquetaDeclarada::Ruta(ruta) => Some(ruta),
-        MaquetaDeclarada::Ausente | MaquetaDeclarada::Ilegible => None,
-    }
-}
-
 /// What `ticket` declares in its `**Maqueta:**` header: absent when the
 /// ticket file cannot be read or carries no marker.
 fn maqueta_declarada_de_ticket(gestion: &Path, ticket: &str) -> MaquetaDeclarada {
@@ -598,15 +584,6 @@ fn maqueta_declarada_de_ticket(gestion: &Path, ticket: &str) -> MaquetaDeclarada
         return MaquetaDeclarada::Ausente;
     };
     maqueta_declarada_en_texto(&texto)
-}
-
-/// The mockup route `ticket` declares in its header, if readable.
-#[must_use]
-pub fn maqueta_de_ticket(gestion: &Path, ticket: &str) -> Option<String> {
-    match maqueta_declarada_de_ticket(gestion, ticket) {
-        MaquetaDeclarada::Ruta(ruta) => Some(ruta),
-        MaquetaDeclarada::Ausente | MaquetaDeclarada::Ilegible => None,
-    }
 }
 
 /// The SHA-256 of the mockup file `ruta` under `gestion` as it is now,
