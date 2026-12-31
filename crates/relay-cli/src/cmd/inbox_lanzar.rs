@@ -46,15 +46,14 @@ enum Vigilancia {
 }
 
 /// The daemon's valid-entry filter (`daemon.rs`): the entry's repo is a
-/// directory and its gestion is not paused, and the entry's gestion is this
-/// inbox's gestion (or the inbox itself, as registered).
+/// directory and its gestion is not paused, and the root the daemon sweeps
+/// for the entry, `raiz_inbox(&e.gestion)`, is this inbox. An entry whose
+/// gestion *is* the inbox sweeps `<inbox>/inbox`, never this queue.
 fn entrada_valida(registro: &relay_config::Registro, root: &Path) -> bool {
-    let gestion = relay_config::gestion_de(root);
     registro.lista().iter().any(|e| {
         Path::new(&e.repo).is_dir()
             && !registro.pausada(&e.gestion)
-            && (relay_core::fs::misma_ruta(Path::new(&e.gestion), &gestion)
-                || relay_core::fs::misma_ruta(Path::new(&e.gestion), root))
+            && relay_core::fs::misma_ruta(&relay_config::raiz_inbox(Path::new(&e.gestion)), root)
     })
 }
 
@@ -475,6 +474,10 @@ mod tests {
         assert!(
             !entrada_valida(&registro(&repo, &dir.join("otra-gestion"), false), &root),
             "otra gestión no vigila esta"
+        );
+        assert!(
+            !entrada_valida(&registro(&repo, &root, false), &root),
+            "gestion=inbox barre <inbox>/inbox, nunca esta cola"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

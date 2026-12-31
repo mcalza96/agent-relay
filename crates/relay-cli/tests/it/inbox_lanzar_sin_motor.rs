@@ -96,6 +96,19 @@ impl Mundo {
         )
     }
 
+    fn estado_json(&self) -> (i32, String, String) {
+        let out = self
+            .relay()
+            .args(["estado", self.gestion.to_str().unwrap(), "--json"])
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
     fn registrar(&self, pausada: bool) {
         let mut texto = format!(
             "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
@@ -176,6 +189,32 @@ fn sin_registro_encola_con_marca_y_sale_distinto_de_cero() {
         "estado muestra la espera:\n{out}"
     );
     assert!(out.contains("T-1"), "estado nombra el ticket:\n{out}");
+    let (code, out, err) = m.estado_json();
+    assert_eq!(code, 0, "estado --json sale 0: {err}");
+    let json: serde_json::Value = serde_json::from_str(&out)
+        .unwrap_or_else(|e| panic!("estado --json imprime JSON válido ({e}):\n{out}"));
+    let esperas = json
+        .get("espera_sin_motor")
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("--json lleva espera_sin_motor:\n{out}"));
+    assert_eq!(esperas.len(), 1, "una espera sin motor:\n{out}");
+    assert_eq!(
+        esperas[0].get("ticket").and_then(serde_json::Value::as_str),
+        Some("T-1"),
+        "el JSON nombra el ticket:\n{out}"
+    );
+    assert_eq!(
+        esperas[0].get("pedido").and_then(serde_json::Value::as_str),
+        Some(id.as_str()),
+        "el JSON nombra el pedido:\n{out}"
+    );
+    assert!(
+        esperas[0]
+            .get("causa")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|c| c.contains("sin binario")),
+        "el JSON lleva la causa:\n{out}"
+    );
 }
 
 /// Registrada y con motor vivo (simulado): exit 0 y mensaje preciso de
@@ -227,6 +266,28 @@ fn registrada_sin_motor_vivo_cuenta_como_no_vigilada() {
         err.contains("no está vivo"),
         "nombra el motor muerto:\n{err}"
     );
+    let id = out.trim().to_string();
+    assert!(m.marca(&id).is_some(), "marca presente en la BD");
+}
+
+/// Entrada registrada con la gestión igual al propio inbox: el daemon
+/// barre `<inbox>/inbox`, nunca esta cola, así que tampoco es vigilancia
+/// verificada aunque el motor viva.
+#[test]
+fn gestion_igual_al_inbox_no_vigila() {
+    let m = Mundo::nuevo();
+    std::fs::write(
+        m.casa.join("proyectos.toml"),
+        format!(
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+            m.project.display(),
+            m.root.display()
+        ),
+    )
+    .unwrap();
+    m.motor_vivo();
+    let (code, out, err) = m.lanzar();
+    assert_ne!(code, 0, "gestion=inbox no vigila esta cola:\n{err}");
     let id = out.trim().to_string();
     assert!(m.marca(&id).is_some(), "marca presente en la BD");
 }

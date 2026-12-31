@@ -348,26 +348,7 @@ pub fn estado(args: &[String]) -> i32 {
     }
     // A request queued with no motor watching its gestion (PUE-4): the
     // durable mark its receipt carries, with its cause, while it waits.
-    for (pid, datos) in lecturas.recibos_por_id() {
-        let encolado = datos
-            .get("status")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|s| relay_log::consultas::normalizar(s) == "encolado");
-        if !encolado {
-            continue;
-        }
-        let Some(causa) = datos
-            .get(crate::inbox_lanzar::MARCA_ESPERA_SIN_MOTOR)
-            .and_then(serde_json::Value::as_str)
-            .filter(|c| !c.is_empty())
-        else {
-            continue;
-        };
-        let ticket = datos
-            .get("ticket")
-            .and_then(serde_json::Value::as_str)
-            .filter(|t| !t.is_empty())
-            .unwrap_or(pid);
+    for (pid, ticket, causa) in esperas_sin_motor(&lecturas) {
         println!("espera-sin-motor: {ticket} ({pid}): {causa}");
     }
     // REVISORES-FUERA-DEL-CUPO: one line per lane, each against its own cap.
@@ -522,6 +503,34 @@ fn uso_estado() -> i32 {
     2
 }
 
+/// Queued receipts carrying the durable no-motor-surveillance mark
+/// (PUE-4): `(pedido, ticket, causa)` per still-`encolado` receipt, the
+/// single source for both the text line and the `--json` field.
+fn esperas_sin_motor(lecturas: &vida_lecturas::Lecturas) -> Vec<(String, String, String)> {
+    lecturas
+        .recibos_por_id()
+        .iter()
+        .filter(|(_, datos)| {
+            datos
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| relay_log::consultas::normalizar(s) == "encolado")
+        })
+        .filter_map(|(pid, datos)| {
+            let causa = datos
+                .get(crate::inbox_lanzar::MARCA_ESPERA_SIN_MOTOR)
+                .and_then(serde_json::Value::as_str)
+                .filter(|c| !c.is_empty())?;
+            let ticket = datos
+                .get("ticket")
+                .and_then(serde_json::Value::as_str)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(pid);
+            Some((pid.clone(), ticket.to_string(), causa.to_string()))
+        })
+        .collect()
+}
+
 /// `relay estado --json`: the board as JSON. Rows come from the
 /// generated `STATUS.md` view (static cells); `state` is the derived
 /// state with hand decisions applied (`ticket.decidido` events), the
@@ -577,7 +586,15 @@ fn estado_json(gestion: &Path, lecturas: &vida_lecturas::Lecturas) -> String {
                 })
             })
             .collect();
-    serde_json::json!({"tickets": tickets, "rechazados": rechazados}).to_string()
+    // Queued with no motor watching its gestion (PUE-4), same mark and
+    // causes as the text `espera-sin-motor` lines.
+    let espera_sin_motor: Vec<serde_json::Value> = esperas_sin_motor(lecturas)
+        .into_iter()
+        .map(|(pedido, ticket, causa)| {
+            serde_json::json!({"ticket": ticket, "pedido": pedido, "causa": causa})
+        })
+        .collect();
+    serde_json::json!({"tickets": tickets, "rechazados": rechazados, "espera_sin_motor": espera_sin_motor}).to_string()
 }
 
 #[cfg(test)]
