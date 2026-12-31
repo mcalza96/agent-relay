@@ -182,6 +182,8 @@ mod tiempos;
 mod trinquete;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
+#[path = "cmd/update_cierre.rs"]
+mod update_cierre;
 #[path = "cmd/verificar.rs"]
 mod verificar;
 #[path = "cmd/wake.rs"]
