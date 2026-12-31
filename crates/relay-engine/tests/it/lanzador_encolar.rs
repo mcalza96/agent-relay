@@ -355,6 +355,7 @@ fn refuses_a_harness_without_its_mark() {
 /// the message names the ones available (surfaces and doubles are not).
 #[test]
 fn refuses_a_retired_harness_naming_the_available_ones() {
+    let _lock = crate::vinculo::skill_env_lock();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     std::env::set_var("AGENT_RELAY_SKILL", &repo);
     let m = mundo();
@@ -363,6 +364,50 @@ fn refuses_a_retired_harness_naming_the_available_ones() {
     let err = encolar(&q, &Caido).unwrap_err();
     assert!(
         err.contains("harness invalido 'codex': available: claude, grok, opencode;"),
+        "{err}"
+    );
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
+/// PUE-2: with the installed skill symlinked to the source checkout (the
+/// dev/dogfood layout), enqueuing from that checkout is not a skill copy.
+#[cfg(unix)]
+#[test]
+fn enqueues_when_the_installed_skill_symlinks_to_the_project() {
+    let _lock = crate::vinculo::skill_env_lock();
+    let m = mundo();
+    let link = m.project.parent().unwrap().join("skill-link");
+    std::os::unix::fs::symlink(&m.project, &link).unwrap();
+    let previo = std::env::var_os("AGENT_RELAY_SKILL");
+    std::env::set_var("AGENT_RELAY_SKILL", &link);
+    let r = encolar(&pedido(&m, m.prompt.to_str().unwrap(), false, None), &Caido);
+    match previo {
+        Some(v) => std::env::set_var("AGENT_RELAY_SKILL", v),
+        None => std::env::remove_var("AGENT_RELAY_SKILL"),
+    }
+    let id = r.expect("symlinked source checkout enqueues");
+    assert!(cola(&m.root, ".json").contains(&format!("{id}.json")));
+}
+
+/// PUE-2: a real installed copy of the skill still refuses at enqueue with
+/// the current message.
+#[test]
+fn a_real_installed_skill_copy_still_refuses_at_enqueue() {
+    let _lock = crate::vinculo::skill_env_lock();
+    let m = mundo();
+    let previo = std::env::var_os("AGENT_RELAY_SKILL");
+    std::env::set_var("AGENT_RELAY_SKILL", &m.project);
+    let r = encolar(&pedido(&m, m.prompt.to_str().unwrap(), false, None), &Caido);
+    match previo {
+        Some(v) => std::env::set_var("AGENT_RELAY_SKILL", v),
+        None => std::env::remove_var("AGENT_RELAY_SKILL"),
+    }
+    let err = r.unwrap_err();
+    assert!(
+        err.contains(
+            "es la skill instalada o un snapshot suyo, no la aplicación; \
+             encola desde el checkout de la aplicación o con --repo <checkout de la aplicación>"
+        ),
         "{err}"
     );
     assert!(cola(&m.root, ".json").is_empty());
