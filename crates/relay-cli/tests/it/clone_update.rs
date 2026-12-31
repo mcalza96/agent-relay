@@ -276,7 +276,11 @@ fn a_failed_build_leaves_the_clone_and_the_program_as_they_were() {
 #[test]
 fn a_project_that_cannot_be_refreshed_is_left_pending_with_its_command() {
     let scene = Scene::new();
+    // A registered path that exists but is not a directory: install
+    // fails on it. (A path that no longer exists at all is the missing
+    // case instead: named in the summary, never recreated.)
     let missing = scene.repo.base().join("missing");
+    std::fs::write(&missing, b"not a directory\n").unwrap();
     scene.register(&[&missing, &scene.project]);
     let (code, out) = scene.update(&[], 0);
     assert_eq!(code, 1, "{out}");

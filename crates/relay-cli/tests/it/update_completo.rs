@@ -56,6 +56,19 @@ fn stub_que_anota(log: &Path) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Like [`stub_que_anota`], but `motor instalar` fails until the
+/// `marca` file exists (the marker is the repaired motor).
+fn stub_motor_que_falla(log: &Path, marca: &Path) -> Vec<u8> {
+    format!(
+        "#!/bin/sh\nprintf '%s|%s|RELAY_REPO=%s\\n' \"$0\" \"$*\" \"${{RELAY_REPO-}}\" >> '{}'\n\
+         case \"$1\" in\n install) [ -d \"$3\" ] || exit 1; printf 'instalado\\n' > \"$3/AGENTS.md\" ;;\n \
+         motor) [ -f '{}' ] || exit 1 ;;\n esac\nexit 0\n",
+        log.display(),
+        marca.display()
+    )
+    .into_bytes()
+}
+
 /// An installed motor service file under `home` (both unit layouts).
 fn servicio_motor(home: &Path) {
     let unit = home.join(".config/systemd/user/relay-motor.service");
@@ -271,10 +284,14 @@ fn update_actualiza_el_paquete_refresca_entradas_y_nombra_el_fallo() {
     let (codigo, out, err) = correr(&mut cmd);
     assert_ne!(codigo, 0, "repo2 falla: sale distinto de 0\n{out}{err}");
     assert!(out.contains("is now v0.3.0"), "{out}");
-    assert!(err.contains("entry refresh failed"), "{err}");
     assert!(
-        err.contains(&esc.repo2.to_string_lossy().into_owned()),
-        "nombra el proyecto que falló: {err}"
+        out.contains("plugin:"),
+        "el resumen del paquete incluye la línea del plugin: {out}"
+    );
+    assert!(out.contains("PENDING"), "{out}");
+    assert!(
+        out.contains(&format!("--repo {}", esc.repo2.display())),
+        "nombra el proyecto que falló con su comando: {out}"
     );
     // Tras el swap corrió el binario INSTALADO como hijo (su ruta y
     // sus argumentos en el registro), nunca el proceso viejo ni el
@@ -505,10 +522,14 @@ fn rollback_refresca_con_el_binario_restaurado_y_nombra_el_fallo() {
     cmd.args(args_update(&esc, &["--rollback"]));
     let (codigo, out, err) = correr(&mut cmd);
     assert_ne!(codigo, 0, "repo2 nombra el fallo del rollback\n{out}{err}");
-    assert!(err.contains("entry refresh failed"), "{err}");
     assert!(
-        err.contains(&esc.repo2.to_string_lossy().into_owned()),
-        "nombra el proyecto que falló: {err}"
+        out.contains("plugin:"),
+        "el rollback cierra con el mismo resumen, plugin incluido: {out}"
+    );
+    assert!(out.contains("PENDING"), "{out}");
+    assert!(
+        out.contains(&format!("--repo {}", esc.repo2.display())),
+        "nombra el proyecto que falló con su comando: {out}"
     );
     assert_eq!(
         std::fs::read(esc.skill.join("bin/relay")).expect("binario restaurado"),
@@ -614,4 +635,116 @@ fn rollback_con_registro_o_base_ilegibles_se_niega_nombrando_el_archivo() {
         stub("0.3.0"),
         "nada se restauró"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn paquete_repite_ya_al_dia_y_completa_el_reinicio_que_fallo() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    servicio_motor(&esc.home);
+    let log = tmp.path().join("llamadas-motor.log");
+    let marca = tmp.path().join("motor-arreglado");
+    let bin_nuevo = stub_motor_que_falla(&log, &marca);
+    let api = sirve_release("v0.3.0", &paquete_con_binario("0.3.0", bin_nuevo.clone()));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(
+        codigo, 0,
+        "el reinicio fallido sale distinto de 0\n{out}{err}"
+    );
+    assert!(out.contains("is now v0.3.0"), "{out}");
+    assert!(
+        out.contains("plugin:"),
+        "el resumen del paquete incluye la línea del plugin: {out}"
+    );
+    assert!(out.contains("NOT restarted"), "{out}");
+    assert!(
+        out.contains("PENDING") && out.contains("relay motor instalar"),
+        "nombra el comando que lo arregla: {out}"
+    );
+    // El paquete ya quedó actualizado; al quedar el motor reparable,
+    // repetir ya al día corre el mismo cierre y sale 0.
+    std::fs::write(&marca, b"ok\n").expect("marca");
+    let _ = std::fs::remove_file(&log);
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_eq!(codigo, 0, "{out}{err}");
+    assert!(out.contains("already up to date (0.3.0)"), "{out}");
+    assert!(out.contains("plugin:"), "{out}");
+    assert!(!out.contains("PENDING"), "{out}");
+    let llamadas = std::fs::read_to_string(&log).expect("registro de llamadas");
+    assert!(
+        llamadas.contains("motor instalar"),
+        "ya al día también reinicia el motor: {llamadas}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn un_repo_registrado_que_no_existe_no_se_crea_y_el_resumen_lo_nombra() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    std::fs::remove_dir(&esc.repo2).expect("repo2 borrado");
+    let log = tmp.path().join("llamadas-ausente.log");
+    let bin_nuevo = stub_que_anota(&log);
+    let api = sirve_release("v0.3.0", &paquete_con_binario("0.3.0", bin_nuevo.clone()));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_eq!(codigo, 0, "un repo ausente no cambia la salida\n{out}{err}");
+    assert!(!esc.repo2.exists(), "la carpeta borrada no se recrea");
+    assert!(
+        out.contains(&esc.repo2.to_string_lossy().into_owned()),
+        "el resumen lo nombra: {out}"
+    );
+    assert!(
+        out.contains("proyectos.toml"),
+        "el resumen dice que se quite del registro: {out}"
+    );
+    assert!(!out.contains("PENDING"), "{out}");
+    assert!(out.contains("plugin:"), "{out}");
+    let llamadas = std::fs::read_to_string(&log).expect("registro de llamadas");
+    assert!(
+        llamadas.contains(&format!("install --repo {}", esc.repo1.display())),
+        "el repo que existe sí se refresca: {llamadas}"
+    );
+    assert!(
+        !llamadas.contains(&format!("install --repo {}", esc.repo2.display())),
+        "el repo ausente ni se intenta: {llamadas}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn con_merge_en_curso_repetir_ya_al_dia_no_reinicia_el_motor() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let esc = escena(tmp.path(), false);
+    servicio_motor(&esc.home);
+    let log = tmp.path().join("llamadas-merge.log");
+    let bin_nuevo = stub_que_anota(&log);
+    let api = sirve_release("v0.3.0", &paquete_con_binario("0.3.0", bin_nuevo.clone()));
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_eq!(codigo, 0, "{out}{err}");
+
+    let candado_dir = esc.gestion.join(".lanzar");
+    std::fs::create_dir_all(&candado_dir).expect("lanzar");
+    let candado = std::fs::File::create(candado_dir.join(".merge.lock")).expect("candado");
+    candado.try_lock().expect("tomar el candado");
+    let _ = std::fs::remove_file(&log);
+    let mut cmd = relay_en(&esc.home, &esc.casa, &api);
+    cmd.args(args_update(&esc, &[]));
+    let (codigo, out, err) = correr(&mut cmd);
+    assert_ne!(codigo, 0, "{out}{err}");
+    assert!(err.contains("merge is in course"), "{err}");
+    let llamadas = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !llamadas.contains("motor instalar"),
+        "con un merge en curso no reinicia el motor: {llamadas}"
+    );
+    drop(candado);
 }

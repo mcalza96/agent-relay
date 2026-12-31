@@ -70,7 +70,7 @@ fn skill_destino(args: &[String]) -> Result<PathBuf, String> {
 }
 
 /// Machine registry dir (`AGENT_RELAY_DIR` or `~/.agent-relay`).
-fn casa_registro() -> PathBuf {
+pub(crate) fn casa_registro() -> PathBuf {
     relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay"))
 }
 
@@ -97,89 +97,6 @@ fn version_db_registrada(reg: &relay_config::Registro) -> Result<Option<i64>, St
         }
     }
     Ok(mas_nueva)
-}
-
-/// Runs the installed binary as a child (`<skill>/bin/relay ...`),
-/// never in this process: after the swap this process is the old
-/// program, and on Linux `/proc/self/exe` still resolves into
-/// `<skill>.anterior`, so only the child writes the new entries.
-/// `RELAY_REPO` is not inherited.
-fn corre_instalado(skill: &Path, args: &[&str]) -> i32 {
-    let binario = relay_core::fs::ruta_programa_instalado(skill);
-    match std::process::Command::new(&binario)
-        .args(args)
-        .env_remove("RELAY_REPO")
-        .status()
-    {
-        Ok(estado) => estado.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("update: cannot run {} ({e})", binario.display());
-            1
-        }
-    }
-}
-
-/// Refreshes every registered project's entries through the installed
-/// binary's one `relay install` path; a failing project is named and
-/// skipped, the rest still run (UPDATE-COMPLETO point 2).
-pub(crate) fn refresca_entradas(skill: &Path, reg: &relay_config::Registro) -> Vec<String> {
-    let mut fallos: Vec<String> = Vec::new();
-    let mut vistos: Vec<String> = Vec::new();
-    for entrada in reg.lista() {
-        if entrada.repo.is_empty() || vistos.contains(&entrada.repo) {
-            continue;
-        }
-        vistos.push(entrada.repo.clone());
-        if corre_instalado(skill, &["install", "--repo", &entrada.repo]) != 0 {
-            fallos.push(entrada.repo.clone());
-        }
-    }
-    fallos
-}
-
-/// Reloads the motor service through the one install function
-/// (MOTOR-INSTALAR-RECARGA) when this machine has it installed; a
-/// machine without the service has nothing to restart (`Ok(false)`).
-pub(crate) fn reinicia_motor(skill: &Path) -> Result<bool, String> {
-    use relay_engine_base::instalacion;
-    let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
-    let binario = relay_core::fs::ruta_programa_instalado(skill);
-    let spec = instalacion::motor_spec(
-        &binario.to_string_lossy(),
-        &casa_registro().to_string_lossy(),
-        &Sistema.var("PATH").unwrap_or_default(),
-        &instalacion::self_hosted_para_instalar(
-            &home,
-            Sistema.var("AGENT_RELAY_SELF_HOSTED").as_deref(),
-        ),
-    );
-    let instalado = {
-        #[cfg(target_os = "macos")]
-        {
-            instalacion::agents_dir(&home)
-                .join(format!("{}.plist", spec.label))
-                .is_file()
-        }
-        #[cfg(target_os = "linux")]
-        {
-            instalacion::systemd_unit_path(&home, &spec).is_file()
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            let _ = &spec;
-            true
-        }
-    };
-    if !instalado {
-        println!("motor: service not installed on this machine; skipping restart");
-        return Ok(false);
-    }
-    // The installed binary reloads its own service as a child; this
-    // process is the old program after the swap (see corre_instalado).
-    if corre_instalado(skill, &["motor", "instalar"]) != 0 {
-        return Err("motor service reload failed".to_string());
-    }
-    Ok(true)
 }
 
 /// `relay dist update [--destino RUTA] [--releases R] [--rollback] [--check]`.
@@ -231,22 +148,7 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
                     "rollback: {} is the previous package again",
                     skill.display()
                 );
-                let fallos = refresca_entradas(&skill, &reg);
-                if !fallos.is_empty() {
-                    eprintln!("update: entry refresh failed for: {}", fallos.join(", "));
-                }
-                let motor_ok = match reinicia_motor(&skill) {
-                    Ok(_) => true,
-                    Err(detalle) => {
-                        eprintln!("update: {detalle}");
-                        false
-                    }
-                };
-                if fallos.is_empty() && motor_ok {
-                    0
-                } else {
-                    1
-                }
+                crate::update_cierre::finish(&skill, &reg, "previous package restored")
             }
             Err(e) => falla(PROG, &e.to_string()),
         };
@@ -300,7 +202,9 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
                 "update: {} is already up to date ({version})",
                 skill.display()
             );
-            0
+            // Already up to date is no excuse to skip the close: a
+            // repeat run finishes whatever a failed run left pending.
+            crate::update_cierre::finish(&skill, &reg, "already up to date")
         }
         Ok(update::ResultadoActualizacion::SinPaqueteEnUltima { tag, version }) => {
             let paquete = update::paquete_objetivo().unwrap_or_else(|_| "a package".to_string());
@@ -322,22 +226,7 @@ pub(crate) fn update_cli(args: &[String]) -> i32 {
             if let Some(anterior) = &informe.anterior {
                 println!("update: previous package kept at {}", anterior.display());
             }
-            let fallos = refresca_entradas(&skill, &reg);
-            if !fallos.is_empty() {
-                eprintln!("update: entry refresh failed for: {}", fallos.join(", "));
-            }
-            let motor_ok = match reinicia_motor(&skill) {
-                Ok(_) => true,
-                Err(detalle) => {
-                    eprintln!("update: {detalle}");
-                    false
-                }
-            };
-            if fallos.is_empty() && motor_ok {
-                0
-            } else {
-                1
-            }
+            crate::update_cierre::finish(&skill, &reg, &format!("release {}", informe.tag))
         }
         Err(detalle) => falla(PROG, &detalle),
     }
