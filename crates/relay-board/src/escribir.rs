@@ -140,6 +140,11 @@ pub fn escribir_celdas(
         while cs.len() < 4 {
             cs.push(String::new());
         }
+        // `celdas` reads `\|` as a literal `|`; re-escape it on the way
+        // out or the rebuilt row splits that cell in two. The new State
+        // and Updated texts go in verbatim afterwards: their builders
+        // (`mando::texto_auto`/`texto_decision`) already escape `|`.
+        let mut cs: Vec<String> = cs.iter().map(|c| c.replace('|', "\\|")).collect();
         cs[3] = texto.clone();
         if cs.len() > 6 {
             cs[6] = actualizado.clone();
@@ -222,5 +227,27 @@ mod pruebas {
         let resultado = escribir_atomico(&ruta, "a\n", &["b".to_string()]);
         assert_eq!(resultado, Ok(()), "atomic write: {resultado:?}");
         assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "b");
+    }
+
+    /// `escribir_celdas` rebuilds the row from parsed cells: an escaped
+    /// pipe in an untouched cell must survive the round trip (CON-1
+    /// witness w3: before the re-escape it split the cell in two).
+    #[test]
+    fn escribir_celda_conserva_el_pipe_escapado_de_las_otras_celdas() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("STATUS.md");
+        std::fs::write(
+            &ruta,
+            "| Ticket | PM | Depende | Estado | Ultimo | Ruta | Actualizado |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T-1 x | a \\| b | — | pending | — | tickets/T-1.md | stamp |\n",
+        )
+        .unwrap();
+        escribir_celda(&ruta, "T-1", "closed 2026-01-01", "2026-01-02").unwrap();
+        let leido = std::fs::read_to_string(&ruta).unwrap();
+        assert!(leido.contains("a \\| b"), "se perdio el escape: {leido}");
+        let cs = celdas(leido.lines().last().unwrap()).unwrap();
+        assert_eq!(cs[1], "a | b", "ida y vuelta: {cs:?}");
+        assert!(cs[3].starts_with("closed"), "estado nuevo: {cs:?}");
     }
 }

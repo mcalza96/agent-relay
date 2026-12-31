@@ -516,62 +516,16 @@ pub fn madre_en_texto(texto: &str) -> Option<(String, String)> {
     None
 }
 
-/// The `**Maqueta:**` header marker: the single reader lives in
-/// [`maqueta_declarada_en_texto`].
-const MAQUETA_MARCA: &str = "**Maqueta:**";
+/// The `**Maqueta:**` verdict type: owned by the one ticket-header
+/// reader (`relay-rules`), like `deps_declaradas`/`aporta_a_declarados`.
+type MaquetaDeclarada = relay_rules::ticket::MaquetaDeclarada;
 
-/// What a ticket's `**Maqueta:**` header declares: no marker at all, a
-/// readable route, or a marker whose value is empty or illegible. The
-/// gate must refuse the third case instead of treating it as absent.
-enum MaquetaDeclarada {
-    Ausente,
-    Ruta(String),
-    Ilegible,
-}
-
-/// Reads the `**Maqueta:**` value in `texto` (before the first `##`).
-/// The value ends at the next field separator (`·` or the next
-/// `**field**` marker); only backticks wrapping that value count, and
-/// an unbalanced backtick inside it makes it illegible.
+/// Reads the `**Maqueta:**` value in `texto` (before the first `##`),
+/// through the one ticket-header reader in `relay-rules` (CON-1:
+/// moved verbatim from here so every ticket header field has the same
+/// owner).
 fn maqueta_declarada_en_texto(texto: &str) -> MaquetaDeclarada {
-    for linea in texto.lines() {
-        if linea.trim().starts_with("##") {
-            break;
-        }
-        let Some(i) = linea.find(MAQUETA_MARCA) else {
-            continue;
-        };
-        let resto = &linea[i + MAQUETA_MARCA.len()..];
-        let mut fin = resto.len();
-        if let Some(pos) = resto.find('·') {
-            fin = fin.min(pos);
-        }
-        if let Some(pos) = resto.find("**") {
-            fin = fin.min(pos);
-        }
-        let valor = resto[..fin].trim();
-        if valor.is_empty() || valor.matches('`').count() % 2 == 1 {
-            return MaquetaDeclarada::Ilegible;
-        }
-        if let Some(tras_apertura) = valor.strip_prefix('`') {
-            let Some(cierre) = tras_apertura.find('`') else {
-                return MaquetaDeclarada::Ilegible;
-            };
-            let despues = &tras_apertura[cierre + 1..];
-            let ruta = tras_apertura[..cierre].trim();
-            if ruta.is_empty() || (!despues.is_empty() && !despues.starts_with(char::is_whitespace))
-            {
-                return MaquetaDeclarada::Ilegible;
-            }
-            return MaquetaDeclarada::Ruta(ruta.to_string());
-        }
-        let ruta = valor.split_whitespace().next().unwrap_or("");
-        if ruta.is_empty() || ruta.contains('`') {
-            return MaquetaDeclarada::Ilegible;
-        }
-        return MaquetaDeclarada::Ruta(ruta.to_string());
-    }
-    MaquetaDeclarada::Ausente
+    relay_rules::ticket::maqueta_declarada(texto)
 }
 
 /// The mockup route declared in a ticket text's `**Maqueta:**` header

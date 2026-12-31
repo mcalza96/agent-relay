@@ -1,6 +1,6 @@
 //! The one reader of ticket fields: the dependencies a ticket declares
-//! (`**Depende de:**`) and the epic results it contributes to
-//! (`**Aporta a:**`, same shape).
+//! (`**Depende de:**`), the epic results it contributes to
+//! (`**Aporta a:**`, same shape) and the mockup header (`**Maqueta:**`).
 //!
 //! Input is the raw markdown; I/O (reading the file, STATUS rows) stays
 //! caller-side.
@@ -104,6 +104,75 @@ fn depende_lista(valor: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `**Maqueta:**` header marker: the single reader lives in
+/// [`maqueta_declarada`].
+const MAQUETA_MARCA: &str = "**Maqueta:**";
+
+/// What a ticket's `**Maqueta:**` header declares: no marker at all, a
+/// readable route, or a marker whose value is empty or illegible. The
+/// launch gate must refuse the third case instead of treating it as absent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaquetaDeclarada {
+    /// No `**Maqueta:**` marker before the first `##`.
+    Ausente,
+    /// The declared mockup route, relative to the gestion.
+    Ruta(String),
+    /// A marker whose value is empty or illegible.
+    Ilegible,
+}
+
+/// Reads the `**Maqueta:**` value in `texto` (before the first `##`).
+/// The value ends at the next field separator (`·` or the next
+/// `**field**` marker); only backticks wrapping that value count, and
+/// an unbalanced backtick inside it makes it illegible.
+///
+/// Scope differs from [`deps_declaradas`] on purpose: the mockup is a
+/// header field (read up to the first `##`), the dependencies are read
+/// from the whole body. A quoted mention of the marker is prose for
+/// [`deps_declaradas`], but here the literal marker is found and its
+/// trailing backtick makes the value illegible.
+#[must_use]
+pub fn maqueta_declarada(texto: &str) -> MaquetaDeclarada {
+    for linea in texto.lines() {
+        if linea.trim().starts_with("##") {
+            break;
+        }
+        let Some(i) = linea.find(MAQUETA_MARCA) else {
+            continue;
+        };
+        let resto = &linea[i + MAQUETA_MARCA.len()..];
+        let mut fin = resto.len();
+        if let Some(pos) = resto.find('·') {
+            fin = fin.min(pos);
+        }
+        if let Some(pos) = resto.find("**") {
+            fin = fin.min(pos);
+        }
+        let valor = resto[..fin].trim();
+        if valor.is_empty() || valor.matches('`').count() % 2 == 1 {
+            return MaquetaDeclarada::Ilegible;
+        }
+        if let Some(tras_apertura) = valor.strip_prefix('`') {
+            let Some(cierre) = tras_apertura.find('`') else {
+                return MaquetaDeclarada::Ilegible;
+            };
+            let despues = &tras_apertura[cierre + 1..];
+            let ruta = tras_apertura[..cierre].trim();
+            if ruta.is_empty() || (!despues.is_empty() && !despues.starts_with(char::is_whitespace))
+            {
+                return MaquetaDeclarada::Ilegible;
+            }
+            return MaquetaDeclarada::Ruta(ruta.to_string());
+        }
+        let ruta = valor.split_whitespace().next().unwrap_or("");
+        if ruta.is_empty() || ruta.contains('`') {
+            return MaquetaDeclarada::Ilegible;
+        }
+        return MaquetaDeclarada::Ruta(ruta.to_string());
+    }
+    MaquetaDeclarada::Ausente
+}
+
 fn campo(linea: &str, nombre: &str) -> Option<String> {
     let recortada = linea.trim();
     let sin_marcas = recortada.trim_start_matches('*').trim_start();
@@ -199,5 +268,49 @@ mod pruebas {
             aporta_a_declarados("no ve `**Aporta a:**` en prosa\n"),
             None
         );
+    }
+
+    #[test]
+    fn maqueta_declarada_reads_the_header_shapes() {
+        use MaquetaDeclarada::{Ausente, Ilegible, Ruta};
+        for (texto, esperado) in [
+            (
+                "**Maqueta:** maquetas/ejemplo.html\n",
+                Ruta("maquetas/ejemplo.html".to_string()),
+            ),
+            (
+                "**Maqueta:** `maquetas/ejemplo.html`\n",
+                Ruta("maquetas/ejemplo.html".to_string()),
+            ),
+            (
+                "**Maqueta:** maquetas/ejemplo.html · **Prioridad:** `alta`\n",
+                Ruta("maquetas/ejemplo.html".to_string()),
+            ),
+            ("# T-1\n\nsin línea\n", Ausente),
+            ("**Maqueta:**\n", Ilegible),
+            ("**Maqueta:** maquetas/ejemplo.html `\n", Ilegible),
+            // Header only: after the first `##` the marker is not read.
+            (
+                "# T-1\n\n## Parte\n\n**Maqueta:** maquetas/ejemplo.html\n",
+                Ausente,
+            ),
+            // A quoted mention is found literally (unlike deps, which
+            // ignore quoted fields) and its closing backtick makes it
+            // illegible.
+            ("prosa `**Maqueta:** maquetas/ejemplo.html` fin\n", Ilegible),
+        ] {
+            assert_eq!(maqueta_declarada(texto), esperado, "{texto}");
+        }
+    }
+
+    #[test]
+    fn maqueta_y_deps_difieren_en_alcance() {
+        // CON-1 witness: deps scan the whole body, maqueta stops at the
+        // first `##`. Same text, both readings are the documented scope
+        // of each field; unifying the scope is a PO decision (STOP).
+        let texto =
+            "# T-1\n\n## Parte\n\n**Depende de:** T-0\n\n**Maqueta:** maquetas/ejemplo.html\n";
+        assert_eq!(deps_declaradas(texto), Some(vec!["T-0".to_string()]));
+        assert_eq!(maqueta_declarada(texto), MaquetaDeclarada::Ausente);
     }
 }
