@@ -80,29 +80,21 @@ fn vigilancia(root: &Path) -> Vigilancia {
     }
 }
 
-/// The durable BD mark of an unwatched enqueue: the queued receipt gains
-/// [`MARCA_ESPERA_SIN_MOTOR`] through the single queue writer, so
-/// `relay estado` shows the wait and its cause. Best-effort: the launch
-/// already failed loudly (exit ≠ 0); a mark that cannot land changes
-/// nothing about that.
+/// The durable BD mark of an unwatched enqueue: the receipt gains
+/// [`MARCA_ESPERA_SIN_MOTOR`] while it is still queued, so `relay estado`
+/// shows the wait and its cause. The order is already published here, so
+/// the write is atomic and conditional: rewriting a receipt read earlier
+/// rolled back an order somebody had taken in between. Best-effort: the
+/// launch already failed loudly (exit ≠ 0); a mark that cannot land
+/// changes nothing about that.
 fn marcar_espera_sin_motor(root: &Path, id: &str, causa: &str) {
-    let ruta = relay_engine_base::lanzador::tick::qdir(root).join(format!("{id}.json"));
-    let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
+    let Ok(pedido) = relay_core::ids::PedidoId::nuevo(id) else {
         return;
     };
-    let Some(mut datos) = relay_log::receipt_at_en(Some(&base), root, id) else {
+    let Ok(mut base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
         return;
     };
-    let Some(objeto) = datos.as_object_mut() else {
-        return;
-    };
-    objeto.insert(MARCA_ESPERA_SIN_MOTOR.into(), json!(causa));
-    let _ = relay_engine::lanzador::reserva::escribir(
-        root,
-        &ruta,
-        &datos,
-        &relay_engine_base::consumidor::ahora_iso(),
-    );
+    let _ = relay_log::annotate_queued(&mut base, &pedido, MARCA_ESPERA_SIN_MOTOR, &json!(causa));
 }
 
 /// The no-installed-binary branch of [`evento_lanzar`]: never the caller's

@@ -2,8 +2,8 @@
 
 use relay_core::ids::PedidoId;
 use relay_log::{
-    conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
-    recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
+    annotate_queued, conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola,
+    queue_sustains, recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
     recibos_vivos_con_ruta, registrar_recibo, registrar_recibo_con_quitar, ruta_db,
     show_deliveries, show_queue, Error,
 };
@@ -1301,4 +1301,78 @@ fn schema_migration_applies_retention_once_to_existing_terminals() {
     drop(otra);
     let _tercera = valor(conectar(&ruta_db(&raiz)));
     assert!(t1_out.exists(), "migration runs only once");
+}
+
+/// A queue note reaches an order still waiting, and never one that moved
+/// on: `relay inbox lanzar` publishes the order before it marks it, so
+/// another process may stop it in between. Rewriting the receipt read
+/// before that rolled the order back to `Encolado`.
+#[test]
+fn a_queue_note_never_rolls_back_an_order_that_moved_on() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path();
+    let mut base = valor(conectar(&ruta_db(raiz)));
+    let id = valor(PedidoId::nuevo("T-1--20261231130909-1"));
+    let queued = json!({"id": id.as_str(), "ticket": "T-1", "status": "encolado",
+        "branch": "dev/T-1", "base": COMMIT, "intento": "I-1"});
+    let write = |base: &mut rusqlite::Connection, doc: &Value, n: u32| {
+        valor(registrar_recibo(
+            base,
+            raiz,
+            &id,
+            doc,
+            "2026-12-31T13:09:09Z",
+            "test",
+            &format!("test/{n}"),
+        ))
+    };
+    write(&mut base, &queued, 1);
+
+    assert!(valor(annotate_queued(
+        &mut base,
+        &id,
+        "nota",
+        &json!("sin motor")
+    )));
+    let marked = opcion(valor(mostrar_recibo(&base, raiz, &id)));
+    assert_eq!(marked["nota"], "sin motor");
+    assert_eq!(marked["status"], "encolado");
+    assert_eq!(marked["ticket"], "T-1", "the other keys stay");
+
+    write(
+        &mut base,
+        &json!({"status": "descartado", "motivo": "otro proceso"}),
+        2,
+    );
+    let row = |base: &rusqlite::Connection| -> (String, String, String) {
+        valor(base.query_row(
+            "SELECT datos, huella, sufijo FROM recibos WHERE id = ?1",
+            [id.as_str()],
+            |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)),
+        ))
+    };
+    let state = |base: &rusqlite::Connection| {
+        opcion(valor(relay_log::proyeccion::leer(base, &id)))
+            .estado()
+            .nombre()
+            .to_string()
+    };
+    let (before, state_before) = (row(&base), state(&base));
+    assert!(!valor(annotate_queued(
+        &mut base,
+        &id,
+        "nota",
+        &json!("tarde")
+    )));
+    assert_eq!(row(&base), before, "the receipt is left as it was");
+    assert_eq!(state(&base), state_before);
+    assert_eq!(state_before, "Descartado");
+
+    let missing = valor(PedidoId::nuevo("T-9--20261231130909-1"));
+    assert!(!valor(annotate_queued(
+        &mut base,
+        &missing,
+        "nota",
+        &json!("x")
+    )));
 }
