@@ -71,7 +71,10 @@ fn medir(
             .map(|r| (r.clone(), relay_rules::red::es_test(r, &globs)))
             .collect(),
         conflictos,
-        borrados_resumen: relay_gate::candados::resumen(&hallados, 3),
+        borrados_resumen: relay_gate::candados::resumen(
+            &hallados,
+            relay_gate::candados::ARCHIVOS_EN_RESUMEN,
+        ),
         borrados: hallados
             .into_iter()
             .map(|h| (h.referencia, h.ruta, h.linea))

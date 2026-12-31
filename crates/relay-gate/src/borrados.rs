@@ -117,7 +117,7 @@ pub fn revisar_con_lectura(
             .join("\n");
         return Ok((Salida::Tipos(texto), lectura));
     }
-    let resumen = candados::resumen(&hallados, 3);
+    let resumen = candados::resumen(&hallados, candados::ARCHIVOS_EN_RESUMEN);
     let salida = match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
         Veredicto::Verde => Salida::Pasa(None),
         Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
