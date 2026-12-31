@@ -5115,7 +5115,7 @@ mod pruebas {
         let esperado = format!(
             "run `relay registrar --rol po --reemplazar ses-otra {}` from the PO session, \
              then re-run `relay setup --check`",
-            dir.path().display()
+            relay_core::citar(&dir.path().display().to_string())
         );
         let filas = filas_check(&lectura);
         let fila = por_id(&filas, "po-session");

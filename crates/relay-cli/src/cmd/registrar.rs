@@ -339,7 +339,10 @@ mod pruebas {
         std::fs::create_dir_all(gestion.path().join("inbox")).expect("inbox");
         let mensaje = mensaje_sin_arbol(gestion.path(), "po");
         assert!(
-            mensaje.contains(&format!("AGENT_RELAY_GESTION={}", gestion.path().display())),
+            mensaje.contains(&format!(
+                "AGENT_RELAY_GESTION={}",
+                relay_core::citar(&gestion.path().display().to_string())
+            )),
             "{mensaje}"
         );
         assert!(mensaje.contains("relay registrar --rol po"), "{mensaje}");

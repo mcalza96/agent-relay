@@ -361,7 +361,7 @@ fn registrar_ocupado_muestra_el_reemplazo_con_la_ruta_y_desde_otra_carpeta_compl
         // On Windows git prints forward slashes; the temp path has backslashes.
         err.replace('\\', "/").contains(&format!(
             "relay registrar --rol po --reemplazar ses_a {}",
-            app.replace('\\', "/")
+            relay_core::citar(&app.replace('\\', "/"))
         )),
         "{err}"
     );
