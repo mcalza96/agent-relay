@@ -115,10 +115,7 @@ pub fn estado(entry: &Value, o: &Observado) -> (Estado, bool) {
         }
         return (cola, true);
     }
-    let final_ = matches!(
-        relay_log::consultas::normalizar(sit.as_str()),
-        "closed" | "discarded" | "superseded"
-    );
+    let final_ = relay_log::consultas::es_final(sit.as_str());
     if !final_ && (o.en_gate)() {
         return (Estado::EnGate, true);
     }
@@ -189,5 +186,42 @@ pub fn vida(e: Estado, observado: bool) -> Vida {
         Vida::Vivo
     } else {
         Vida::Terminal
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use serde_json::json;
+
+    /// AV-3: `estado` pregunta el final a `consultas::es_final` (dueño
+    /// único); una grafía final nunca cae al gate aunque `en_gate` diga sí.
+    #[test]
+    fn final_sin_gate_en_ninguna_grafia() {
+        let o = Observado {
+            recibo: None,
+            en_cola: &|| None,
+            lanzado: &|| false,
+            en_gate: &|| true,
+            procesado: &|_| false,
+            firmado: &|_| false,
+            corriendo: &|| None,
+            nacio_muerta: &|| false,
+        };
+        for (grafia, esperado) in [
+            ("closed", Estado::Cerrado),
+            ("cerrado", Estado::Cerrado),
+            ("discarded", Estado::Descartado),
+            ("descartado", Estado::Descartado),
+            ("dropped", Estado::Descartado),
+            ("superseded", Estado::Superseded),
+        ] {
+            let (e, _) = estado(&json!({"status": grafia}), &o);
+            assert_eq!(e, esperado, "{grafia}");
+        }
+        for grafia in ["delivered", "lanzado", "encolado", "blocked", "desconocido"] {
+            let (e, _) = estado(&json!({"status": grafia}), &o);
+            assert_eq!(e, Estado::EnGate, "{grafia}");
+        }
     }
 }
