@@ -173,9 +173,10 @@ pub fn registrar(
     nuevo.insert("session".into(), json!(sid));
     // The harness that launched it, so readers never guess it from the
     // session id (2026-12-17: a grok dev read as a dead opencode session
-    // and the finished-dev pass killed it 53 s after launch).
+    // and the finished-dev pass killed it 53 s after launch). It replaces
+    // the `null` the queue stores while no harness is chosen.
     if !harness.is_empty() {
-        nuevo.entry("harness").or_insert(json!(harness));
+        nuevo.insert("harness".into(), json!(harness));
     }
     if let Some((pid, desde)) = dev.and_then(|p| relay_core::proceso::inicio(p).map(|t| (p, t))) {
         nuevo.insert("dev".into(), json!({"pid": pid, "inicio": desde}));

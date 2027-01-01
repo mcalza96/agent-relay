@@ -103,7 +103,7 @@ pub fn exigir_idle(
 /// session id names (the port's map), else the project's dev role. The
 /// role is today's config: a launch older than a harness change must not
 /// be read with the new one.
-pub fn harness_de<'a>(entry: &'a Value, propio: &'a str) -> &'a str {
+fn harness_de<'a>(entry: &'a Value, propio: &'a str) -> &'a str {
     relay_harness::fabrica::harness_de_sesion(
         texto(entry, "harness"),
         texto(entry, "session"),

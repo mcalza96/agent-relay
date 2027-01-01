@@ -671,3 +671,34 @@ fn orphan_claims_record_return_or_hold_uncertain_with_one_notice() {
     reconciliar(&mut r, &root, 1e10);
     assert_eq!(r.avisos.len(), 2, "the uncertain notice goes once");
 }
+
+/// The queue stores `harness: null` until the launch decides it. The receipt
+/// must end with the harness that ran: null reads as the default one, and a
+/// stop then asks the wrong harness.
+#[test]
+fn registrar_replaces_the_null_harness_the_queue_left() {
+    use relay_engine::lanzador::registrar::registrar;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("inbox");
+    let q = root.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let claim = q.join("P3.json.claim");
+    std::fs::write(&claim, "{}").unwrap();
+    std::fs::write(
+        q.join("P3.delivery"),
+        r#"{"id":"P3","status":"encolado","ticket":"T","harness":null}"#,
+    )
+    .unwrap();
+    let e = serde_json::json!({"id": "P3", "ticket": "T", "pm": "PM-a", "harness": null, "_path": claim.to_str().unwrap(), "branch": "dev/P3", "base": "b".repeat(40)});
+    registrar(
+        &root,
+        &e,
+        "56a8388e-7870-40c0-a69c-25a226c6cb87",
+        "claude",
+        None,
+        "2027-01-01T10:00:00-03:00",
+    )
+    .unwrap();
+    let r = relay_log::receipt_at(&root, "P3").expect("receipt row");
+    assert_eq!(r["harness"], "claude");
+}

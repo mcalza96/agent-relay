@@ -451,12 +451,8 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Detencion {
         Err(e) => return Detencion::SinPrueba(e),
         Ok(entry) => entry,
     };
-    let project = PathBuf::from(texto(&entry, "project"));
-    let propio = harness_propio(&project);
-    let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
-    let sesion = texto(&entry, "session").to_string();
     // The one stop door, shared with the motor's effect.
-    relay_engine::detencion::detener(root, id, &harness, &sesion, &entry)
+    relay_engine::detencion::detener(root, id, texto(&entry, "session"), &entry)
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {

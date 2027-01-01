@@ -117,17 +117,11 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 
     fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
-        // The harness is the receipt's own; the factory resolves it by name.
         let datos = relay_engine_base::receipt_base::show(self.raiz, pedido).unwrap_or(Value::Null);
-        let harness = datos
-            .get("harness")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
         // The one stop door, shared with the CLI and the delivered-dev
         // closure (DETENER-CON-PRUEBA): the outbox keeps the row on
         // `SinPrueba`.
-        match crate::detencion::detener(self.raiz, pedido, &harness, sesion, &datos) {
+        match crate::detencion::detener(self.raiz, pedido, sesion, &datos) {
             relay_core::proceso::Detencion::Probada(_) => Ok(()),
             relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
         }
