@@ -232,6 +232,22 @@ pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
     head_vigente(&base, pedido).ok().flatten()
 }
 
+/// Whether `pedido` ever delivered `head` under the inbox `root`: any of its
+/// `Entregado` events, from any attempt. `false` without an event DB or on a
+/// read failure.
+#[must_use]
+pub fn delivered_at(root: &Path, pedido: &str, head: &str) -> bool {
+    crate::connect_if_present(&crate::ruta_db(root)).is_some_and(|base| {
+        base.query_row(
+            "SELECT EXISTS(SELECT 1 FROM eventos WHERE tipo = 'Entregado' AND pedido = ?1
+              AND json_extract(datos, '$.Entregado.head') = ?2)",
+            rusqlite::params![pedido, head],
+            |fila| fila.get(0),
+        )
+        .unwrap_or(false)
+    })
+}
+
 /// `(pedido, pr, rama, estado)` of every pedido of `ticket` whose
 /// projection registers a PR, newest pedido first by id.
 ///

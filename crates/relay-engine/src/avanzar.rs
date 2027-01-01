@@ -116,12 +116,21 @@ pub fn ticket_de<'a>(entry: &'a Value, datos: &'a Value, id: &'a str) -> &'a str
         .unwrap_or(id)
 }
 
+/// The fact a failed rule is, for the mailbox idempotence: one notice per
+/// order, commit and `paso` (the notice, its reminder, its escalation). A
+/// key without the commit silenced every failure after an order's first.
+#[must_use]
+pub fn hecho_de_fallo(regla: &str, id: &str, datos: &Value, paso: &str) -> String {
+    let commit = texto_lleno(datos, "commit").unwrap_or("");
+    format!("motor:{regla}:{id}@{commit}{paso}")
+}
+
 fn aviso_excepcion(
     ctx: &mut Contexto,
     entry: &Value,
     datos: &Value,
     id: &str,
-    regla: &str,
+    (regla, paso): (&str, &str),
     motivo: &str,
 ) {
     let ticket = ticket_de(entry, datos, id).to_string();
@@ -130,8 +139,8 @@ fn aviso_excepcion(
         "[encargo] {ticket}: el motor no pudo aplicar {regla} a {id}: {motivo}. \
          Resuélvelo para desbloquear el pedido"
     );
-    ctx.efectos
-        .avisar(&pm, &ticket, Some(&format!("motor:{regla}")), &texto);
+    let hecho = hecho_de_fallo(regla, id, datos, paso);
+    ctx.efectos.avisar(&pm, &ticket, Some(&hecho), &texto);
 }
 
 /// Writes the new reason; notices only when the rule or the commit changed.
@@ -159,7 +168,7 @@ pub fn excepcion(
             &MARCAS_AVISO[1..],
         );
         if !relay_request::register_pr::es_reintentable(regla, motivo) {
-            aviso_excepcion(ctx, entry, datos, id, regla, motivo);
+            aviso_excepcion(ctx, entry, datos, id, (regla, ""), motivo);
         }
     } else {
         *datos = ctx.proyectar(datos, json!({"excepcion": nueva}), &[]);
@@ -202,7 +211,7 @@ pub fn seguimiento(
         } else {
             motivo
         };
-        aviso_excepcion(ctx, entry, datos, id, &regla, &motivo);
+        aviso_excepcion(ctx, entry, datos, id, (&regla, "#reminder"), &motivo);
         return true;
     }
     *datos = ctx.proyectar(datos, json!({"escalado_ts": ctx.ahora}), &[]);
@@ -212,8 +221,8 @@ pub fn seguimiento(
         "[encargo] {ticket}: {id} sin acción tras recordatorio ({regla}, commit {head}): {motivo}"
     );
     let po = ctx.po.to_string();
-    ctx.efectos
-        .avisar(&po, &ticket, Some(&format!("motor:{regla}")), &texto);
+    let hecho = hecho_de_fallo(&regla, id, datos, "#escalation");
+    ctx.efectos.avisar(&po, &ticket, Some(&hecho), &texto);
     true
 }
 

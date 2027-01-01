@@ -458,6 +458,85 @@ fn descendiente_de_la_cabeza_del_evento_empuja_normal() {
     assert_eq!(head_remoto(&c, &rama), hijo);
 }
 
+/// Seeds the `Entregado` event of one delivered head of `id`.
+fn sembrar_entrega(c: &Caso, id: &str, head: &str) {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES (?1, 'Entregado', ?2, 'relay-cli', '2026-12-21T00:00:00Z', ?3)",
+        rusqlite::params![
+            id,
+            json!({"Entregado": {"pedido": id, "head": head}}).to_string(),
+            format!("test-entrega-{head}")
+        ],
+    )
+    .unwrap();
+}
+
+/// The first delivery was pushed and its registration refused (conflict with
+/// main), so no PR head was ever recorded. The retry, rebuilt on the new
+/// main, does not descend from it: the push leases the head this order left
+/// on origin instead of failing non-fast-forward forever.
+#[test]
+fn a_retry_replaces_the_head_its_refused_registration_left_on_origin() {
+    let (c, rama, viejo, nuevo, _tercero) = caso_remoto();
+    sembrar_entrega(&c, A, &viejo);
+    sembrar_entrega(&c, A, &nuevo);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    sembrar_remoto(&c, &rama, &viejo);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+}
+
+/// The same with a PR registered two deliveries ago: the head on origin, not
+/// the registered one, is the lease.
+#[test]
+fn the_head_left_on_origin_wins_over_an_older_registered_one() {
+    let (c, rama, viejo, nuevo, tercero) = caso_remoto();
+    sembrar_pr_abierta(&c, A, 7, &viejo);
+    sembrar_entrega(&c, A, &tercero);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    sembrar_remoto(&c, &rama, &tercero);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+}
+
+/// A head nobody of this order delivered is someone else's work: the push is
+/// refused and origin keeps it.
+#[test]
+fn a_head_this_order_never_delivered_is_not_replaced() {
+    let (c, rama, viejo, nuevo, tercero) = caso_remoto();
+    sembrar_entrega(&c, A, &viejo);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &nuevo, None))];
+    sembrar_remoto(&c, &rama, &tercero);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap_err();
+    assert_eq!(head_remoto(&c, &rama), tercero);
+}
+
 /// An order with no PR at all (no event, no receipt fields) pushes plainly.
 #[test]
 fn sin_pr_abierta_empuja_sin_lease() {
