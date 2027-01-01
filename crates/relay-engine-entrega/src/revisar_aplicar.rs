@@ -1,7 +1,8 @@
 //! MOTOR-REVISAR native: `relay dev_worktree revisar <id> ok|devuelve`
 //! writes the PM/PO verdict on the receipt (was `worktree/review.py`).
 //! `devuelve` moves the receipt to `superseded` in the same step, so the
-//! single writer records `Evento::Devuelto{review}` (an invalid transition
+//! single writer records `Evento::Devuelto{review}`, or `{conflict}` for
+//! `--causa choque-pr` (an invalid transition
 //! for the current state fails and writes nothing) and the motor's rework
 //! follows it; the derived board already shows the request as returned from
 //! the receipt revision, so no `status marcar` recipe is printed. `ok`
@@ -71,7 +72,9 @@ fn registrar_en_log(
 /// Records `Devuelto` through the single writer with the reviewer as actor:
 /// an invalid transition for the current state fails and nothing is
 /// written. Legacy receipts without a projection seed as history first
-/// (CONS-MAQUINA R2), exactly like the other live writers.
+/// (CONS-MAQUINA R2), exactly like the other live writers. A return for a
+/// clash with main is `Conflict`, as the merge queue records it: wherever the
+/// clash shows up, it spends no round of the dev's.
 fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Result<(), String> {
     let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
     let fecha = texto_opt(revision, "fecha").unwrap_or_default().to_string();
@@ -82,7 +85,10 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
             .to_string(),
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
-        cause: Some(ReturnCause::Review),
+        cause: Some(match texto_opt(revision, "causa") {
+            Some("choque-pr") => ReturnCause::Conflict,
+            _ => ReturnCause::Review,
+        }),
     };
     registrar_en_log(root, id, por, revision, evento)
 }
