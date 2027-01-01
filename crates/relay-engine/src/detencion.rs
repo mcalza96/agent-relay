@@ -35,11 +35,17 @@ pub fn marcar(root: &Path, id: &str, estado: &str, razon: Option<&str>) -> Resul
 /// The one stop door (DETENER-CON-PRUEBA): closes the request's surface,
 /// marks `deteniendo`, stops `sesion` through the harness factory with the
 /// dev process the launch recorded, and records the outcome ([`anotar`]).
-/// `datos` is the receipt or launch entry (ticket, PM, `dev`). Every stop
+/// `datos` is the receipt or launch entry (ticket, PM, `dev`, `project`).
+/// The harness is resolved here, never by the caller: one that is not
+/// recorded would read as the default harness, which does not know the
+/// session and calls a living dev stopped (2027-01-01). Every stop
 /// comes through here: `descartar --detener`, the motor's `Detener` effect
 /// and the delivered-dev closure (DEV-VIDA-INTENTO point 2).
-pub fn detener(root: &Path, id: &str, harness: &str, sesion: &str, datos: &Value) -> Detencion {
+pub fn detener(root: &Path, id: &str, sesion: &str, datos: &Value) -> Detencion {
     crate::sesion_dev::cerrar_superficie(root, id);
+    let propio = crate::sesion_dev::harness_propio(Path::new(texto(datos, "project")));
+    let registrado = texto(datos, "harness");
+    let harness = relay_harness::fabrica::harness_de_sesion(registrado, sesion, &propio);
     let proceso = crate::reacciones::proceso_dev(datos);
     let _ = marcar(root, id, DETENIENDO, None);
     let resultado = relay_harness::fabrica::detener_de_recibo(harness, sesion, id, proceso);
@@ -194,5 +200,45 @@ mod pruebas {
             .messages()
             .unwrap();
         assert_eq!(avisos.len(), 1, "one notice, not one per pass");
+    }
+
+    /// A receipt that never recorded its harness stops through the harness
+    /// of the project's dev role: the default one does not know the session
+    /// and would call the living dev stopped.
+    #[cfg(unix)]
+    #[test]
+    fn a_receipt_without_harness_stops_through_the_dev_role_of_its_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        let config = dir.path().join("app/.agent-relay");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("proyecto.toml"),
+            "[roles.dev]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+        )
+        .unwrap();
+        let mut dev = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let datos = serde_json::json!({
+            "id": ID, "ticket": "T-1", "pm": "PM-x", "status": "delivered",
+            "commit": "a".repeat(40), "harness": null,
+            "project": dir.path().join("app"),
+            "dev": {"pid": dev.id(), "inicio": relay_core::proceso::inicio(dev.id())},
+        });
+        std::fs::write(
+            inbox.join(".lanzar").join(format!("{ID}.delivery")),
+            datos.to_string(),
+        )
+        .unwrap();
+        let sesion = "56a8388e-7870-40c0-a69c-25a226c6cb87";
+        let hecho = detener(&inbox, ID, sesion, &datos);
+        let vivo = dev.try_wait().unwrap().is_none();
+        let _ = dev.kill();
+        let _ = dev.wait();
+        assert!(hecho.es_probada(), "{hecho:?}");
+        assert!(!vivo, "a proven stop leaves no dev running");
     }
 }

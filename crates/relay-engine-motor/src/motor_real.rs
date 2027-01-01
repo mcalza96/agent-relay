@@ -653,9 +653,8 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn detener_dev(&self, id: &str, datos: &Value) -> Result<(), String> {
-        let harness = texto_lleno(datos, "harness").unwrap_or("");
         let sesion = texto_lleno(datos, "session").unwrap_or("");
-        match relay_engine::detencion::detener(&self.inbox, id, harness, sesion, datos) {
+        match relay_engine::detencion::detener(&self.inbox, id, sesion, datos) {
             relay_core::proceso::Detencion::Probada(_) => Ok(()),
             relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
         }

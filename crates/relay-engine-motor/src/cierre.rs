@@ -10,7 +10,7 @@ use crate::cierre_pasos::{
 };
 use relay_core::json::texto;
 use relay_engine::delivery::{dirty, resolve};
-use relay_engine::sesion_dev::{exigir_idle, harness_de, harness_propio};
+use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine_base::cierre_main::{fusion_vacia, sincronizar};
 use relay_engine_base::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
@@ -246,16 +246,13 @@ fn detener_dev_vivo(
     id: &str,
     entry: &Value,
     data: &Value,
-    project: &Path,
     err: String,
 ) -> Result<(), String> {
     let sesion = texto(entry, "session");
     if sesion.is_empty() || relay_engine::pedido_propio::es_sesion_propia(sesion) {
         return Err(err);
     }
-    let propio = harness_propio(project);
-    let harness = harness_de(entry, &propio);
-    match relay_engine::detencion::detener(root, id, harness, sesion, data) {
+    match relay_engine::detencion::detener(root, id, sesion, data) {
         relay_core::proceso::Detencion::Probada(_) => Ok(()),
         relay_core::proceso::Detencion::SinPrueba(_) => Err(err),
     }
@@ -326,7 +323,7 @@ pub fn cerrar(
     // merged head). A dev still alive is stopped with proof, never left as a
     // reason to keep the request open; its reviewers stop either way.
     if let Err(e) = exigir_idle(root, &entry, Some(&data), &harness_propio(&project)) {
-        detener_dev_vivo(root, id, &entry, &data, &project, e)?;
+        detener_dev_vivo(root, id, &entry, &data, e)?;
         data = relay_log::receipt_at(root, id).unwrap_or(data);
     }
     detener_revisores(root, id);
