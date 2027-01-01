@@ -25,6 +25,14 @@ push, open PRs, or run test suites: no guard rule blocks them for the
 reviewer role, so these limits are instructions you must follow and the
 worktree stays as the dev left it.
 
+## What was asked
+
+{{encargo}}
+
+## Previous review
+
+{{previa}}
+
 ## The diff (base...head)
 
 {{diff}}
@@ -86,6 +94,10 @@ A finding caused by the diff and verified in the code is always `blocking` if it
 - breaks a command, flag, template or usage doc, or contradicts what the head accepts;
 - leaves stale state (a marker, receipt, generated file or installed variable)
   that survives and is read as current.
+Any other finding is `blocking` only if someone using the change in a reasonable
+way would hit it: its evidence says who and how. A case that needs an input or a
+combination almost nobody uses is `minor`, even when you reproduced it, unless it
+loses data or lets someone skip a permission or a check.
 With a `blocking` finding the verdict is `devuelve`. Style, duplication
 without effect and improvements remain `minor`.
 

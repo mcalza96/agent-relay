@@ -46,6 +46,20 @@ pub const LENTE_NUCLEO: &str = "nucleo";
 /// The prompt template, versioned in this repo (English, no machine paths):
 /// every path it needs is filled at render time.
 pub const PLANTILLA: &str = include_str!("../../../templates/REVISOR.md");
+/// The previous-review section when this lens never judged the order.
+const PRIMERA_REVISION: &str = "This is the first review of this order by your lens. Report every \
+blocking defect you can find now: a later review only checks what was asked and what changed since.";
+/// The rule of a repeat review: it converges on what was asked, and a late
+/// find blocks only by the harm it does.
+const REVISION_REPETIDA: &str = "Your lens already reviewed this order at another head. Do not \
+start over. Check, in this order:
+
+1. Each blocking finding below: is it fixed at the head? One that is not stays `blocking`.
+2. The changes since that head: a defect they introduced is judged by the severity rules.
+3. A defect that was already there and the previous review missed is `minor`, unless it breaks what \
+the ticket asks for in so many words, fails in the ordinary use of the change, breaks what worked \
+before for someone who does not use the change, loses data, or lets someone skip a permission or a \
+check. Then it is `blocking`, and its evidence names which of these it is.";
 
 /// Reviewer config under `project`, only when it would run something.
 #[must_use]
@@ -226,6 +240,64 @@ fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
     crate::llamadores::para_revisar(&afectadas, reporte.as_deref())
 }
 
+/// The ticket of the order as its dev received it: what the delivery must do,
+/// so a lens can tell a missed request from a case nobody asked for. An order
+/// without a ticket file says so.
+fn encargado(e: &Encargo<'_>) -> String {
+    relay_config::rutas::ruta_ticket(Path::new(e.gestion), e.ticket)
+        .and_then(|r| std::fs::read_to_string(r).ok())
+        .map_or_else(
+            || "(no ticket file: judge the claims of the commit messages)".to_string(),
+            |t| acotar_con(&t, 200, 12_000, "\n[… ticket cut here]\n"),
+        )
+}
+
+/// The previous verdict of `lente` over another head of the same order: its
+/// head and its blocking findings. `None` on the first review.
+fn veredicto_previo(e: &Encargo<'_>, lente: &str) -> Option<(String, Vec<Finding>)> {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(e.root))?;
+    let previo = relay_log::consultas::revisiones_de(&base, e.pedido)
+        .into_iter()
+        .rfind(|r| r.lente == lente && r.head != e.head && r.veredicto.is_some())?;
+    let hallazgos = veredicto_de(&dir(e.root), e.pedido, &previo.head, lente)
+        .map(|v| v.hallazgos.into_iter().filter(|h| h.blocking).collect())
+        .unwrap_or_default();
+    Some((previo.head, hallazgos))
+}
+
+/// The previous-review section: on a repeat review, what this lens asked for
+/// and what the delivery changed since, over the files the order touches.
+fn revision_previa(e: &Encargo<'_>, lente: &str, git: &dyn Git) -> String {
+    let Some((head, hallazgos)) = veredicto_previo(e, lente) else {
+        return PRIMERA_REVISION.to_string();
+    };
+    let pedidos = if hallazgos.is_empty() {
+        "(none)".to_string()
+    } else {
+        hallazgos
+            .iter()
+            .map(|h| format!("- {}: {}", h.location(), h.evidence))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let rango = format!("{}...{}", e.base, e.head);
+    let cambio = git
+        .correr(e.workdir, &["diff", "--name-only", &rango])
+        .and_then(|lista| {
+            let mut args = vec!["diff", head.as_str(), e.head, "--"];
+            args.extend(lista.lines());
+            git.correr(e.workdir, &args)
+        })
+        .map_or_else(
+            |x| format!("(git diff not available: {x})"),
+            |t| acotar(&t, 600, 60_000),
+        );
+    format!(
+        "{REVISION_REPETIDA}\n\n### Blocking findings of the review of {head}\n\n{pedidos}\n\n\
+         ### Changes since {head}\n\n{cambio}"
+    )
+}
+
 /// The guide of one lens (English, the prompt's language).
 #[must_use]
 pub fn lente_guia(lente: &str) -> String {
@@ -367,6 +439,7 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
     let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
     let mut ids = Vec::new();
     let cuando = relay_engine_base::consumidor::ahora_iso();
+    let encargo = encargado(e);
     // One diff and one mcview run per round, shared by its lenses.
     let mut ronda: Option<(String, String, String)> = None;
     for lente in &lentes {
@@ -412,6 +485,8 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
                 ("diff", diff),
                 ("huerfanas", huer),
                 ("cambios", cambios),
+                ("encargo", &encargo),
+                ("previa", &revision_previa(e, lente, git)),
                 ("salida", &destino),
             ],
         );
@@ -2551,6 +2626,80 @@ mod pruebas {
         // Idempotent: the same head is not queued twice.
         encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
         assert_eq!(cola(&c).len(), 2);
+    }
+
+    // A repeat review gets the ticket, its own previous blocking findings and
+    // the rule that a late find blocks only by its harm; the other lens, which
+    // never judged the order, still gets the first-review text.
+    #[test]
+    fn a_repeat_review_carries_what_its_lens_asked_before() {
+        let c = caso(Some(CONFIG));
+        let tickets = Path::new(&c.gestion).join("epic-x/tickets");
+        std::fs::create_dir_all(&tickets).unwrap();
+        std::fs::write(tickets.join("T-1.md"), "# T-1 \u{b7} the requested thing\n").unwrap();
+        // A real checkout: the changes since the previous head come from git.
+        let git = |args: &[&str]| GitCli.correr(&c.workdir, args).unwrap();
+        let commit = |texto: &str| {
+            std::fs::write(c.workdir.join("a.rs"), texto).unwrap();
+            git(&["add", "a.rs"]);
+            git(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "c",
+            ]);
+            git(&["rev-parse", "HEAD"]).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        let (base, h1, h2) = (
+            commit("start\n"),
+            commit("first try\n"),
+            commit("second try\n"),
+        );
+        sembrar_pedido(&c, &h1);
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(
+            dir(&c.root).join(format!("{}.json", id("P-1", &h1, LENTE_COMPORTAMIENTO))),
+            format!(
+                r#"{{"pedido":"P-1","head_revisado":"{h1}","lente":"comportamiento","veredicto":"devuelve","confidence":"high","hallazgos":[
+                {{"archivo":"src/a.rs","linea":7,"evidencia":"the empty case panics","severity":"blocking"}},
+                {{"archivo":"src/b.rs","linea":9,"evidencia":"a nicer name","severity":"minor"}}]}}"#
+            ),
+        )
+        .unwrap();
+        let evento: relay_core::evento::Evento = serde_json::from_value(json!({"Revisado": {
+            "pedido": "P-1", "head": h1, "lente": LENTE_COMPORTAMIENTO, "veredicto": "devuelve",
+            "n_hallazgos": 2, "n_blocking": 1, "confidence": "high",
+            "actor": "r", "en": "2027-01-01T00:00:00Z"
+        }}))
+        .unwrap();
+        registrar_evento(&c.root, "P-1", &evento).unwrap();
+        let e = Encargo {
+            base: &base,
+            ..encargo(&c, &h2)
+        };
+        encolar(&cfg(), &e, &GitCli).unwrap();
+        let prompt = |lente: &str| {
+            std::fs::read_to_string(
+                dir(&c.root).join(format!("{}.prompt.md", id("P-1", &h2, lente))),
+            )
+            .unwrap()
+        };
+        let repetida = prompt(LENTE_COMPORTAMIENTO);
+        assert!(repetida.contains("the requested thing"), "{repetida}");
+        assert!(
+            repetida.contains("src/a.rs:7: the empty case panics"),
+            "{repetida}"
+        );
+        assert!(!repetida.contains("a nicer name"), "{repetida}");
+        assert!(repetida.contains(REVISION_REPETIDA), "{repetida}");
+        assert!(repetida.contains("-first try\n+second try"), "{repetida}");
+        let primera = prompt(LENTE_INVERSO);
+        assert!(primera.contains(PRIMERA_REVISION), "{primera}");
+        assert!(!primera.contains("the empty case panics"), "{primera}");
     }
 
     // (b) un head nuevo anula las revisiones pendientes del anterior.

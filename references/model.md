@@ -28,6 +28,8 @@ command ──asks──▶ transition (relay-core, pure) ──▶ event (relay
 - **Rework is a branch**: a red delivery, a blocking lens finding or a merge red arms a new
   one-shot dev with the evidence. The request keeps its id; round 3 escalates instead of
   relaunching.
+- **A repeat review converges**: the lens gets the ticket, its own previous blocking findings and
+  the changes since. An older defect found late blocks only by its harm; the rest stay as notes.
 
 Reference diagrams: the [architecture SVG](../docs/architecture/architecture.svg) and the
 request lifecycle above, generated from the
