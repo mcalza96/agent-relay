@@ -315,7 +315,8 @@ fn fallo(
              Resuélvelo y corre `relay dev_worktree cerrar {} --pedido {id} --integrado <sha>`",
             inbox.display()
         );
-        (pm, ticket, Some(format!("motor:{REGLA}")), texto_aviso)
+        let hecho = relay_engine::avanzar::hecho_de_fallo(REGLA, id, datos, "");
+        (pm, ticket, Some(hecho), texto_aviso)
     })
 }
 

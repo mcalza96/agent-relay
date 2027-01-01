@@ -20,6 +20,8 @@ const TOPE: f64 = 900.0;
 struct Efe {
     recibos: BTreeMap<String, Value>,
     avisos: Vec<(String, String, String)>,
+    /// Fact of each notice, the key the mailbox drops repeats by.
+    hechos: Vec<String>,
     estados: Vec<String>,
 }
 
@@ -46,7 +48,8 @@ impl Efectos for Efe {
         self.recibos.insert(id, actual.clone());
         Ok(actual)
     }
-    fn avisar(&mut self, buzon: &str, ticket: &str, _hecho: Option<&str>, texto: &str) {
+    fn avisar(&mut self, buzon: &str, ticket: &str, hecho: Option<&str>, texto: &str) {
+        self.hechos.push(hecho.unwrap_or(texto).into());
         self.avisos
             .push((buzon.into(), ticket.into(), texto.into()));
     }
@@ -292,6 +295,44 @@ fn seguimiento_recuerda_al_pm_y_luego_escala_al_po() {
     assert!(e.avisos[1].2.contains("sin acción tras recordatorio"));
     let (_, e) = correr(mundo(), uno("r1", Value::Null), ent, AHORA + 5.0 * TOPE, e);
     assert_eq!(e.avisos.len(), 2, "nunca se repite");
+}
+
+/// The mailbox keeps one notice per fact: a second refusal of the same order
+/// on a new commit, its reminder and its escalation are four facts, so none
+/// of them is dropped as a repeat of the first notice.
+#[test]
+fn each_refused_commit_and_each_follow_up_is_its_own_fact() {
+    let ent = vec![("r1".into(), entrada("r1", json!({})))];
+    let paso = |cambio: Value, ahora: f64, e: Efe| {
+        correr(
+            rechaza_registro("conflicto"),
+            uno("r1", cambio),
+            ent.clone(),
+            ahora,
+            e,
+        )
+        .1
+    };
+    let mut e = paso(recibo("r1", json!({})), AHORA, Efe::default());
+    // The retry rebuilds the receipt and delivers another commit.
+    e.recibos
+        .insert("r1".into(), recibo("r1", json!({"commit": "c2"})));
+    for vuelta in 0..3 {
+        e = paso(
+            Value::Null,
+            AHORA + f64::from(vuelta) * (TOPE + 1.0) + 1.0,
+            e,
+        );
+    }
+    assert_eq!(
+        e.hechos,
+        [
+            "motor:registrar:r1@c1",
+            "motor:registrar:r1@c2",
+            "motor:registrar:r1@c2#reminder",
+            "motor:registrar:r1@c2#escalation",
+        ]
+    );
 }
 
 #[test]

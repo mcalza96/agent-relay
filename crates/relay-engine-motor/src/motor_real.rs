@@ -344,6 +344,10 @@ fn cabeza_desde_eventos(
 /// `PrAbierta` event ([`cabeza_desde_eventos`]): a relaunched order's rebuilt
 /// receipt may carry neither `pr` nor `pr_head`, and the receipt stays only
 /// as the fallback for orders without events.
+///
+/// A push whose registration was then refused leaves no PR head anywhere,
+/// yet origin holds it: the last head seen on the branch is leased before
+/// the registered one when this order (or a predecessor) delivered it.
 pub fn empujar_rama(
     proyecto: &str,
     rama: &str,
@@ -364,8 +368,24 @@ pub fn empujar_rama(
                 .find(|(pid, d)| pid == nombre || texto_lleno(d, "id") == Some(nombre))
                 .and_then(|(_, d)| cabeza_registrada(inbox, d, rama))
         });
-        propio.or_else(|| {
-            let antecesores = crate::registro_completar::antecesores(inbox, nombre);
+        let antecesores = crate::registro_completar::antecesores(inbox, nombre);
+        let rastro = GitCli
+            .correr(
+                Path::new(proyecto),
+                &[
+                    "rev-parse",
+                    "--verify",
+                    &format!("refs/remotes/origin/{rama}"),
+                ],
+            )
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|head| {
+                std::iter::once(nombre)
+                    .chain(antecesores.iter().map(String::as_str))
+                    .any(|pedido| relay_log::delivered_at(inbox, pedido, head))
+            });
+        rastro.or(propio).or_else(|| {
             antecesores.iter().find_map(|a| {
                 let (_, d) = recibos
                     .iter()

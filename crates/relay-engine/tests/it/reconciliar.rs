@@ -234,7 +234,10 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
     assert_eq!(salidas.len(), 1);
     assert_eq!(avisos.len(), 1);
     assert_eq!(avisos[0].0, "PM-x");
-    assert_eq!(avisos[0].2.as_deref(), Some("motor:reconciliar"));
+    assert_eq!(
+        avisos[0].2.as_deref(),
+        Some(format!("motor:reconciliar:{id}@{}", "c".repeat(40)).as_str())
+    );
     assert!(avisos[0].3.starts_with("[encargo] T-1:"));
     let (_, campos) = &ejecutor.proyectados[0];
     assert_eq!(campos["excepcion"]["regla"], REGLA);
