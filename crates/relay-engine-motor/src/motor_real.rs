@@ -45,8 +45,10 @@ pub fn falla_forja(detalle: String) -> Falla {
     }
 }
 
+/// Whether two spellings name the same project: resolved, never as text. The
+/// registry may hold a link while the receipts carry the real directory.
 fn mismo_repo(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
+    relay_core::fs::misma_ruta(Path::new(a), Path::new(b))
 }
 
 /// Receipts the engine pass reasons over: the live ones of `inbox` for
@@ -1394,6 +1396,40 @@ mod tests {
         }
         fn avisar(&mut self, _buzon: &str, _ticket: &str, _hecho: Option<&str>, _texto: &str) {}
         fn estado(&mut self, _ticket: &str, _texto: &str) {}
+    }
+
+    /// The registry names the project through a symbolic link and the
+    /// receipts carry its real directory: both reads still find them, and
+    /// a receipt of another project stays out.
+    #[test]
+    fn a_project_registered_through_a_link_keeps_its_receipts() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real = tmp.path().join("real");
+        let other = tmp.path().join("other");
+        let link = tmp.path().join("link");
+        std::fs::create_dir(&real).expect("real");
+        std::fs::create_dir(&other).expect("other");
+        relay_core::fs::enlazar_dir(&real, &link).expect("link");
+        let (_tmp, inbox) = inbox_con(&[
+            (
+                "T-UNO--PM-z--1",
+                json!({"status": "delivered", "project": real.to_string_lossy()}),
+            ),
+            (
+                "T-DOS--PM-z--2",
+                json!({"status": "closed", "pr": 7, "project": real.to_string_lossy()}),
+            ),
+            (
+                "T-TRES--PM-z--3",
+                json!({"status": "delivered", "project": other.to_string_lossy()}),
+            ),
+        ]);
+        let base = relay_engine_base::receipt_base::base(&inbox);
+        let repo = link.to_string_lossy();
+        let pass = recibos_de_pasada(base.as_ref(), &inbox, &repo, None);
+        assert_eq!(ids(&pass), vec!["T-UNO--PM-z--1"]);
+        let sweep = recibos_del_barrido(base.as_ref(), &inbox, &repo);
+        assert_eq!(ids(&sweep), vec!["T-DOS--PM-z--2"]);
     }
 
     /// The pass only sees live receipts; the PR sweep gets the closed ones
