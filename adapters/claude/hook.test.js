@@ -83,6 +83,8 @@ test("a turn that ends in an error says why, on one line; a normal stop does not
     ["--fallo", "Autocompact is thrashing: the context refilled"]);
   assert.deepEqual(fallo({ error: "rate_limit" }), ["--fallo", "rate_limit"]);
   assert.deepEqual(fallo({}), ["--fallo", "unknown error"]);
+  assert.deepEqual(fallo({ error: "-- 529 overloaded" }), ["--fallo", "529 overloaded"]);
+  assert.deepEqual(fallo({ error: "--" }), ["--fallo", "unknown error"]);
   assert.ok(!pedidoReporte(pago("Stop", { last_assistant_message: "done" }), env).includes("--fallo"));
 });
 

@@ -25,9 +25,11 @@ enum Sabor {
 }
 
 /// Auto-compact window of a claude dev session (TURNOS-AGRUPADOS): the
-/// conversation compacts automatically at this size (the least the
-/// `--autocompact` flag accepts), so a dev session stays usable around 100k.
-pub const AUTOCOMPACT_CLAUDE: &str = "100k";
+/// conversation compacts automatically at this size. It has to leave room
+/// over what a compaction keeps (tools, instructions and the summary: about
+/// 67k measured with a full set of plugins); at 100k the context refilled
+/// within a turn or two and the harness gave the session up.
+pub const AUTOCOMPACT_CLAUDE: &str = "200k";
 
 /// Tools the claude guard hook watches (`_MATCHER`).
 pub const MATCHER_CLAUDE: &str = "Edit|Write|MultiEdit|Bash";
