@@ -119,7 +119,6 @@ fn a_git_failure_is_not_verified_and_never_a_pass() {
     let head = commit(p, "tests/test_x.py", UNO);
     let falso = "0123456789abcdef0123456789abcdef01234567";
     assert!(chequear(&GitCli, p, &main, falso).is_err());
-    assert!(chequear(&GitCli, p, falso, &head).is_err());
     assert!(borrados_de_pr(&GitCli, p, &main, falso).is_err());
     let entry = json!({"project": p.to_str().unwrap(), "base": main});
     assert!(prefirma_de_pr(&GitCli, &entry, &json!({"pr_head": falso})).is_err());
@@ -134,6 +133,7 @@ fn a_git_failure_is_not_verified_and_never_a_pass() {
     // Without `origin/main` nor a recorded base there is nothing to compare.
     git(p, &["update-ref", "-d", "refs/remotes/origin/main"]);
     assert!(borrados_de_pr(&GitCli, p, "", &head).is_err());
+    assert!(chequear(&GitCli, p, falso, &head).is_err());
     assert_eq!(borrados_de_pr(&GitCli, p, &main, &head).unwrap().len(), 1);
 }
 
@@ -153,6 +153,24 @@ fn un_conflicto_con_main_devuelve() {
         "{:?}",
         s.devoluciones
     );
+}
+
+/// The launch base is an ancestor of the delivery, so only today's main can
+/// show a clash: main moved on the same file after the order was launched.
+#[test]
+fn a_clash_with_the_main_of_today_is_seen_from_the_launch_base() {
+    let d = repo();
+    let p = d.path();
+    let base = commit(p, "a.txt", "one\n");
+    git(p, &["checkout", "-qb", "pr"]);
+    let head = commit(p, "a.txt", "pr\n");
+    git(p, &["update-ref", "refs/remotes/origin/main", &base]);
+    assert!(chequear(&GitCli, p, &base, &head).unwrap().ok);
+    git(p, &["checkout", "-q", "main"]);
+    let main = commit(p, "a.txt", "main\n");
+    git(p, &["update-ref", "refs/remotes/origin/main", &main]);
+    let s = chequear(&GitCli, p, &base, &head).unwrap();
+    assert_eq!(s.devoluciones, ["merge-tree: conflicto en a.txt"]);
 }
 
 #[test]

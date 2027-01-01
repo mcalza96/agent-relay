@@ -39,31 +39,28 @@ fn main_de(git: &dyn Git, project: &Path, respaldo: &str) -> Result<String, Stri
     Ok(main.to_string())
 }
 
-/// The three presign checks: the merge of `head` onto `base`, and the
-/// assertions its net work deletes or changes. `Err` is "not verified": git
-/// could not answer. It is never a pass, nor a finding against the PR.
+/// The three presign checks against today's main: the merge of `head` onto
+/// it, and the assertions its net work deletes or changes. `base` is only the
+/// fallback of a repo without `origin/main`: it is an ancestor of `head`, so a
+/// merge onto it never conflicts and would hide a clash until registration.
+/// `Err` is "not verified": git could not answer. It is never a pass, nor a
+/// finding against the PR.
 pub fn chequear(git: &dyn Git, project: &Path, base: &str, head: &str) -> Result<Salida, String> {
     if !project.join(".git").exists() {
         return Ok(vacio());
     }
     let main = main_de(git, project, base)?;
-    medir(git, project, base, &main, head)
+    medir(git, project, &main, head)
 }
 
-fn medir(
-    git: &dyn Git,
-    project: &Path,
-    base: &str,
-    main: &str,
-    head: &str,
-) -> Result<Salida, String> {
+fn medir(git: &dyn Git, project: &Path, main: &str, head: &str) -> Result<Salida, String> {
     let globs = globs_de(project);
     let Lectura {
         diff,
         hallados,
         funciones: _,
     } = borrados::leer(git, project, main, head, &globs)?;
-    let (_, conflictos) = previa_fusion(git, project, base, head)?;
+    let (_, conflictos) = previa_fusion(git, project, main, head)?;
     let archivos = relay_rules::diff::parse_diff(&diff);
     let entrada = Entrada {
         es_test: archivos
@@ -108,7 +105,7 @@ pub fn prefirma_de_pr(
     }
     let base = campo(data, "base").or_else(|| campo(entry, "base"));
     let main = main_de(git, project, base.unwrap_or_default())?;
-    medir(git, project, &main, &main, head)
+    medir(git, project, &main, head)
 }
 
 /// The assertions the net work of `head` deletes, as the merge reads them
