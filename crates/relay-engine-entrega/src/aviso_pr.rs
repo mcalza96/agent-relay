@@ -187,7 +187,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             texto.push_str("\n\ncriterios: ");
             texto.push_str(tabla);
         }
-        // Each lens's verdict and blocking findings, and the lenses that did
+        // Each lens's verdict and findings, and the lenses that did
         // not answer: the signer reads them before deciding. One block per
         // order of the PR, as the wait read them.
         if let Some(e) = &espera {
