@@ -1441,8 +1441,9 @@ fn una_linea(texto: &str) -> String {
 }
 
 /// The review block that travels with the signature request: each lens's
-/// verdict, its blocking findings (`archivo:línea` + one line) and the
-/// lenses that did not answer.
+/// verdict, its findings (`archivo:línea` + one line; the blocking ones
+/// first, the minor ones marked as notes, since nothing else shows them to
+/// the signer) and the lenses that did not answer.
 #[must_use]
 pub fn resumen_firma(root: &Path, pedido: &str, head: &str, e: &Espera) -> String {
     let corto = head.get(..12).unwrap_or(head);
@@ -1457,11 +1458,13 @@ pub fn resumen_firma(root: &Path, pedido: &str, head: &str, e: &Espera) -> Strin
                 lineas.push(format!(
                     "- {lente}: {veredicto} ({hallazgos} hallazgos, {blocking} blocking)"
                 ));
-                if *blocking > 0 {
-                    if let Ok(v) = veredicto_de(&dir(root), pedido, head, lente) {
-                        for h in v.hallazgos.iter().filter(|h| h.blocking) {
+                if *hallazgos > 0 {
+                    if let Ok(mut v) = veredicto_de(&dir(root), pedido, head, lente) {
+                        v.hallazgos.sort_by_key(|h| !h.blocking);
+                        for h in &v.hallazgos {
                             lineas.push(format!(
-                                "  - {}: {}",
+                                "  - {}{}: {}",
+                                if h.blocking { "" } else { "note · " },
                                 h.location(),
                                 una_linea(&h.evidence)
                             ));
@@ -2458,6 +2461,46 @@ mod pruebas {
         ] {
             assert!(PLANTILLA.contains(aguja), "plantilla omite: {aguja}");
         }
+    }
+
+    // The signer reads the notes too: a minor finding returns nothing, so the
+    // request is the only place that shows it, after the blocking ones.
+    #[test]
+    fn the_signature_request_lists_the_notes_after_the_blocking_findings() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(
+            dir(&c.root).join(format!("{}.json", id("P-1", &h, LENTE_COMPORTAMIENTO))),
+            json!({
+                "pedido": "P-1", "head_revisado": h, "lente": LENTE_COMPORTAMIENTO,
+                "veredicto": "devuelve", "confidence": "high",
+                "hallazgos": [
+                    {"archivo": "b.rs", "linea": 2, "evidencia": "a rare input", "severity": "minor"},
+                    {"archivo": "a.rs", "linea": 1, "evidencia": "asked: x", "severity": "blocking"},
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let espera = Espera {
+            lentes: vec![LENTE_COMPORTAMIENTO.to_string()],
+            estados: vec![LenteEstado::Veredicto {
+                veredicto: "devuelve".to_string(),
+                hallazgos: 2,
+                blocking: 1,
+            }],
+            faltan: Vec::new(),
+            restan_min: 0,
+            debida: true,
+            cierre_s: None,
+        };
+        let texto = resumen_firma(&c.root, "P-1", &h, &espera);
+        let (a, b) = (
+            texto.find("  - a.rs:1: asked: x"),
+            texto.find("  - note \u{b7} b.rs:2: a rare input"),
+        );
+        assert!(a.is_some() && a < b, "{texto}");
     }
 
     // The template says the limits are instructions, not a guard: no rule
