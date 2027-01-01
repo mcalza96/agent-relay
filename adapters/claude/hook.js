@@ -100,6 +100,15 @@ const ESTADO_POR_EVENTO = {
   sessionend: "ended",
 };
 
+// Why the turn failed, in claude's words: on `StopFailure` its last message
+// is the error text, and `error` only names its class. One line: it travels
+// in a mailbox notice.
+function motivoDelFallo(payload) {
+  const texto = [payload.last_assistant_message, payload.error_details, payload.error]
+    .find(t => typeof t === "string" && t.trim());
+  return (texto || "unknown error").replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 // argv of the report, or null: outside a relay launch (no
 // AGENT_RELAY_AGENTE, P5 guard) the hook does nothing at all.
 export function pedidoReporte(payload, env = process.env) {
@@ -114,6 +123,7 @@ export function pedidoReporte(payload, env = process.env) {
   ];
   const pid = Number.parseInt(env.AGENT_RELAY_HOOK_PID || "", 10);
   if (pid > 1) argv.push("--pid", String(pid));
+  if (evento === "stopfailure") argv.push("--fallo", motivoDelFallo(payload));
   return argv;
 }
 

@@ -1,6 +1,6 @@
 //! Devs that died without reporting. The caller's probe answers whether a session's last
 //! turn failed or was interrupted; this module reads the launch log, dedups
-//! by session in `.failed` and returns who to reap. The caller projects
+//! by session in `.failed` and returns who to reap; [`cosechar`] projects
 //! `sin_entrega` and sends the notice.
 
 use std::collections::BTreeSet;
@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use relay_engine::revisores;
 use relay_engine_base::lanzador::tick::qdir;
+use relay_request::recibo_escritor::{self, Cambio};
 
 /// Sessions already reaped, one per line.
 pub const FALLIDAS: &str = ".failed";
@@ -205,4 +206,45 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         let _ = std::fs::write(&marca, cuerpo);
     }
     out
+}
+
+/// Reaps every dev `fallida` names: its order falls (`sin_entrega`) and the
+/// supervisor hears it once, with the harness's own error. The one place a
+/// dead dev is acted on, for its two readers: the launcher pass, which asks
+/// the session store, and `relay borde --fallo`, where the harness says it
+/// the moment the turn fails. Returns who was reaped.
+pub fn cosechar(
+    root: &Path,
+    relay: Option<&Path>,
+    fallida: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Muerto> {
+    let caidos = muertos(root, fallida);
+    for m in &caidos {
+        // The store refuses a fall without its reason; the order would stay
+        // working while the notice says it died.
+        let cambio = Cambio {
+            a: Some("sin_entrega".into()),
+            datos: [("motivo".to_string(), Value::from(m.error.as_str()))]
+                .into_iter()
+                .collect(),
+            ..Cambio::default()
+        };
+        if let Err(e) = recibo_escritor::actualizar(root, &m.id, &cambio, "lanzador") {
+            eprintln!("[aviso] reap: {} did not fall ({e})", m.id);
+        }
+        let texto = m.aviso();
+        let envio = relay_avisos::envio::Envio {
+            clase: Muerto::CLASE,
+            remitente: "lanzador",
+            texto: &texto,
+            ticket: Some(m.ticket.as_str()).filter(|t| !t.is_empty()),
+            ..relay_avisos::envio::Envio::default()
+        };
+        let entorno = relay_engine::avisos_real::EntornoReal {
+            root: root.to_path_buf(),
+            relay: relay.map(Path::to_path_buf),
+        };
+        let _ = relay_avisos::envio::enviar(root, &envio, &entorno);
+    }
+    caidos
 }

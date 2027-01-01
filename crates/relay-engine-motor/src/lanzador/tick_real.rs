@@ -574,24 +574,9 @@ impl<G: Git> Tick for TickReal<'_, G> {
         let Some(o) = self.tienda.as_ref() else {
             return;
         };
-        for m in
-            relay_engine_entrega::lanzador::reap::muertos(self.root, &|sid| o.ultimo_fallo(sid))
-        {
-            let _ = actualizar(
-                self.root,
-                &m.id,
-                &Cambio {
-                    a: Some("sin_entrega".into()),
-                    ..Cambio::default()
-                },
-                "lanzador",
-            );
-            self.enviar(
-                relay_engine_entrega::lanzador::reap::Muerto::CLASE,
-                &json!({"ticket": m.ticket}),
-                &m.aviso(),
-            );
-        }
+        relay_engine_entrega::lanzador::reap::cosechar(self.root, self.relay, &|sid| {
+            o.ultimo_fallo(sid)
+        });
     }
     fn lanzar(&mut self, c: Candidato) -> Option<String> {
         let mut entry = c.datos.clone();
