@@ -106,7 +106,9 @@ const ESTADO_POR_EVENTO = {
 function motivoDelFallo(payload) {
   const texto = [payload.last_assistant_message, payload.error_details, payload.error]
     .find(t => typeof t === "string" && t.trim());
-  return (texto || "unknown error").replace(/\s+/g, " ").trim().slice(0, 300);
+  // A leading dash would read as a flag and the whole report be refused.
+  const linea = (texto || "").replace(/\s+/g, " ").replace(/^[\s-]+/, "").trim();
+  return linea.slice(0, 300) || "unknown error";
 }
 
 // argv of the report, or null: outside a relay launch (no

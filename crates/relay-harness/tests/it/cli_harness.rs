@@ -23,7 +23,7 @@ fn lanzar_claude_lleva_el_guard_y_el_buzon_en_settings() {
         &cmd[..5],
         ["/fake/claude", "--bg", "-n", "dev T [P-1]", "--settings"]
     );
-    assert_eq!(&cmd[6..], ["--autocompact", "100k", "--model", "opus"]);
+    assert_eq!(&cmd[6..], ["--autocompact", "200k", "--model", "opus"]);
     let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
     assert_eq!(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-x");
     let gancho = &ajustes["hooks"]["PreToolUse"][0];
