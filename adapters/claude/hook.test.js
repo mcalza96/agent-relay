@@ -74,6 +74,18 @@ test("el reporte de estado mapea los eventos de claude y nombra el proceso", () 
   assert.equal(pedidoReporte(pago("PreToolUse"), env), null);
 });
 
+test("a turn that ends in an error says why, on one line; a normal stop does not", () => {
+  const env = { AGENT_RELAY_AGENTE: "tok-1", AGENT_RELAY_RELAY: '["/bin/relay"]' };
+  const pago = (evento, extra) => ({ hook_event_name: evento, session_id: "s-1", cwd: tmpdir(), ...extra });
+  const fallo = extra => pedidoReporte(pago("StopFailure", extra), env).slice(-2);
+  assert.deepEqual(
+    fallo({ error: "invalid_request", last_assistant_message: "Autocompact is thrashing:\n the context refilled" }),
+    ["--fallo", "Autocompact is thrashing: the context refilled"]);
+  assert.deepEqual(fallo({ error: "rate_limit" }), ["--fallo", "rate_limit"]);
+  assert.deepEqual(fallo({}), ["--fallo", "unknown error"]);
+  assert.ok(!pedidoReporte(pago("Stop", { last_assistant_message: "done" }), env).includes("--fallo"));
+});
+
 test("sin AGENT_RELAY_AGENTE el reporte no hace nada", () => {
   const pago = { hook_event_name: "Stop", session_id: "s-1", cwd: tmpdir() };
   assert.equal(pedidoReporte(pago, { AGENT_RELAY_RELAY: '["/bin/relay"]' }), null);

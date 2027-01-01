@@ -1,5 +1,5 @@
 //! `relay borde <inbox> --sesion <sid> --estado idle|working|waiting
-//! [--pid <pid>]`: the inactivity edge of a session and the one channel an
+//! [--pid <pid>] [--fallo <error>]`: the inactivity edge of a session and the one channel an
 //! agent reports its own state through, harness-agnostic.
 //!
 //! A wake that found the session busy (or a recent wake window) leaves its
@@ -16,6 +16,11 @@
 //! (`reacciones::viveza_de`) reads it before any harness store or process
 //! scan, and only while that same process runs.
 //!
+//! `--fallo` says the turn ended in an error instead of a reply. A session
+//! nobody watches does not go on by itself after that, so if it is a dev
+//! still working its order falls and the supervisor hears the harness's own
+//! words, now: its process may stay up for hours and no later pass asks.
+//!
 //! SPOOL: when the store cannot take the fact, the line waits in
 //! `.relay/spool/<sesion>.jsonl` and the next successful call (or the motor
 //! pass) replays it in order; the hook always exits zero.
@@ -28,7 +33,7 @@ use crate::despertar;
 
 /// Exact usage of the command.
 pub const USO: &str =
-    "uso: relay borde <inbox> --sesion <sid> --estado idle|working|waiting|ended [--pid <pid>]";
+    "uso: relay borde <inbox> --sesion <sid> --estado idle|working|waiting|ended [--pid <pid>] [--fallo <error>]";
 
 /// State the adapter reports for the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +71,8 @@ pub struct Args {
     pub estado: Estado,
     /// The reporting agent process, when the hook named it.
     pub pid: Option<u32>,
+    /// The error that ended the turn, when it did not end in a reply.
+    pub fallo: Option<String>,
 }
 
 fn parsear(args: &[String]) -> Result<Args, String> {
@@ -93,7 +100,8 @@ fn parsear(args: &[String]) -> Result<Args, String> {
         ),
         None => None,
     };
-    let root = crate::args::posicional(args, &["--sesion", "--estado", "--pid"])
+    let fallo = crate::args::tomar_validado(args, "--fallo")?.filter(|f| !f.trim().is_empty());
+    let root = crate::args::posicional(args, &["--sesion", "--estado", "--pid", "--fallo"])
         .ok_or_else(|| "falta <inbox>".to_string())?;
     let inbox = relay_core::inbox::require_inbox_arg(Some(&root), USO)?;
     Ok(Args {
@@ -101,6 +109,7 @@ fn parsear(args: &[String]) -> Result<Args, String> {
         sesion,
         estado,
         pid,
+        fallo,
     })
 }
 
@@ -116,6 +125,19 @@ pub fn reportar(inbox: &Path, sesion: &str, estado: Estado, pid: Option<u32>) {
     if let Err(e) = relay_log::estado_agente::anotar(inbox, sesion, estado.nombre(), proceso, &ts) {
         eprintln!("[aviso] borde: the report of {sesion} was not stored ({e})");
     }
+}
+
+/// The dev of `sesion`, if it was still working, falls with `error`: one
+/// line per order. Any other session (the supervisor's, a delivered dev's)
+/// has no order to fall and answers nothing.
+fn caer(inbox: &Path, sesion: &str, error: &str) -> Vec<String> {
+    let relay = relay_core::entorno::exe_actual();
+    relay_engine_entrega::lanzador::reap::cosechar(inbox, relay.as_deref(), &|s| {
+        (s == sesion).then(|| error.to_string())
+    })
+    .into_iter()
+    .map(|m| format!("borde: {} fell: {}", m.id, m.error))
+    .collect()
 }
 
 /// Mailboxes the registry binds to `sesion`, sorted. A binding whose
@@ -184,6 +206,11 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     reportar(&a.inbox, &a.sesion, a.estado, a.pid);
+    if let Some(error) = a.fallo.as_deref() {
+        for linea in caer(&a.inbox, &a.sesion, error) {
+            println!("{linea}");
+        }
+    }
     for linea in borde(&a.inbox, &a.sesion, a.estado) {
         println!("{linea}");
     }
@@ -269,5 +296,93 @@ mod tests {
             borde(&raiz, "ses-1", Estado::Ended),
             vec!["borde: ended ses-1".to_string()]
         );
+    }
+
+    /// A registered order of `sesion`, held and still working: the state a
+    /// dev is in when its harness gives up on the turn.
+    fn working_order(raiz: &Path, ticket: &str, sesion: &str) -> String {
+        let id = format!("{ticket}--1");
+        let recibo = serde_json::json!({
+            "id": id, "ticket": ticket, "session": sesion, "status": "lanzado",
+            "project": raiz, "branch": format!("dev/{id}"), "retenido": "owner first",
+        });
+        let cola = raiz.join(".lanzar");
+        std::fs::create_dir_all(&cola).expect("queue");
+        std::fs::write(cola.join(format!("{id}.delivery")), recibo.to_string()).expect("receipt");
+        // Any first write imports the file into the store.
+        let cambio = relay_request::recibo_escritor::Cambio {
+            datos: [("title".to_string(), Value::from("dev"))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        relay_request::recibo_escritor::actualizar(raiz, &id, &cambio, "test").expect("stored");
+        id
+    }
+
+    fn status_of(raiz: &Path, id: &str) -> String {
+        relay_log::proyectar_recibo::receipt_at(raiz, id).expect("receipt")["status"]
+            .as_str()
+            .expect("status")
+            .to_string()
+    }
+
+    fn supervisor_mail(raiz: &Path) -> Vec<String> {
+        relay_notify::mailbox::Mailbox::new(raiz, "PO")
+            .and_then(|m| m.messages())
+            .map(|ms| ms.into_iter().map(|m| m.text).collect())
+            .unwrap_or_default()
+    }
+
+    fn call(raiz: &Path, sesion: &str, fallo: Option<&str>) -> i32 {
+        let pid = std::process::id().to_string();
+        let raiz = raiz.to_string_lossy();
+        let mut args = vec![
+            &*raiz, "--sesion", sesion, "--estado", "idle", "--pid", &pid,
+        ];
+        if let Some(f) = fallo {
+            args.extend(["--fallo", f]);
+        }
+        run(&args.into_iter().map(str::to_string).collect::<Vec<_>>())
+    }
+
+    /// The process of the session stays up after the failed turn and the
+    /// order is held: neither hides the failure. A plain `idle` (a turn that
+    /// ended in a reply) fells nobody, nor does a failure of a session
+    /// without a working order.
+    #[test]
+    fn a_failed_turn_fells_the_working_order_at_once_and_tells_the_supervisor() {
+        let dir = inbox("{}");
+        let raiz = dir.path().join("inbox");
+        std::fs::create_dir_all(raiz.join(".agent-relay")).expect("config");
+        std::fs::write(
+            raiz.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .expect("config");
+        let id = working_order(&raiz, "T-1", "ses-1");
+        let otra = working_order(&raiz, "T-2", "ses-2");
+
+        assert_eq!(call(&raiz, "ses-1", None), 0);
+        assert_eq!(call(&raiz, "ses-supervisor", Some("rate_limit")), 0);
+        assert_eq!(status_of(&raiz, &id), "lanzado");
+        assert!(supervisor_mail(&raiz).is_empty());
+
+        assert_eq!(call(&raiz, "ses-1", Some("Autocompact is thrashing")), 0);
+        assert_eq!(status_of(&raiz, &id), "sin_entrega");
+        let recibo = relay_log::proyectar_recibo::receipt_at(&raiz, &id).expect("receipt");
+        assert_eq!(recibo["motivo"], "Autocompact is thrashing");
+        assert_eq!(status_of(&raiz, &otra), "lanzado");
+        let correo = supervisor_mail(&raiz);
+        assert_eq!(correo.len(), 1, "{correo:?}");
+        assert!(
+            correo[0].contains("[bloqueo] T-1 dev ses-1")
+                && correo[0].contains("Autocompact is thrashing"),
+            "{correo:?}"
+        );
+
+        // The same failure reported again is not news.
+        assert_eq!(call(&raiz, "ses-1", Some("Autocompact is thrashing")), 0);
+        assert_eq!(supervisor_mail(&raiz).len(), 1);
     }
 }

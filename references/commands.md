@@ -51,7 +51,7 @@ Los comandos internos los corre el motor, un hook o el lanzador: nadie los corre
 - `relay maquina` — machine contract (native): render docs/MAQUINA.md from the table
 - `relay lanzables` — launchables (native): --json [--gestion DIR]
 - `relay sesiones` — session registry (native): show <inbox> [--json]
-- `relay borde` — inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]
+- `relay borde` — inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>] [--fallo <error>]
 - `relay despertar` — wake core (native)
 - `relay despliegue` — deploy (native)
 - `relay gate` — native gate: tests-avisar
