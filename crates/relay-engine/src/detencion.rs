@@ -42,17 +42,18 @@ pub fn marcar(root: &Path, id: &str, estado: &str, razon: Option<&str>) -> Resul
 /// comes through here: `descartar --detener`, the motor's `Detener` effect
 /// and the delivered-dev closure (DEV-VIDA-INTENTO point 2).
 pub fn detener(root: &Path, id: &str, sesion: &str, datos: &Value) -> Detencion {
-    if crate::pedido_propio::es_sesion_propia(sesion) {
-        // An own request never had a dev: nothing to stop, no harness to ask.
-        return Detencion::Probada(Fuente::Ausente);
-    }
     crate::sesion_dev::cerrar_superficie(root, id);
     let propio = crate::sesion_dev::harness_propio(Path::new(texto(datos, "project")));
     let registrado = texto(datos, "harness");
     let harness = relay_harness::fabrica::harness_de_sesion(registrado, sesion, &propio);
     let proceso = crate::reacciones::proceso_dev(datos);
     let _ = marcar(root, id, DETENIENDO, None);
-    let resultado = relay_harness::fabrica::detener_de_recibo(harness, sesion, id, proceso);
+    // An own request never had a dev: nothing to stop, no harness to ask.
+    let resultado = if crate::pedido_propio::es_sesion_propia(sesion) {
+        Detencion::Probada(Fuente::Ausente)
+    } else {
+        relay_harness::fabrica::detener_de_recibo(harness, sesion, id, proceso)
+    };
     anotar(root, id, datos, &resultado);
     resultado
 }
@@ -222,12 +223,14 @@ mod pruebas {
         .unwrap();
         let sesion = crate::pedido_propio::sesion_propia("PO-7");
         let datos = serde_json::json!({
-            "id": "PO-7", "ticket": "PO-7", "pm": "PM-x", "status": "closed",
-            "harness": null, "session": sesion, "project": dir.path().join("app"),
+            "id": "PO-7", "ticket": "PO-7", "pm": "PM-x", "status": "delivered",
+            "commit": "a".repeat(40), "harness": null, "session": sesion, "project": dir.path().join("app"),
         });
         std::fs::write(inbox.join(".lanzar/PO-7.delivery"), datos.to_string()).unwrap();
         let hecho = detener(&inbox, "PO-7", &sesion, &datos);
         assert_eq!(hecho, Detencion::Probada(Fuente::Ausente));
+        let recibo = relay_log::receipt_at(&inbox, "PO-7").expect("recibo");
+        assert_eq!(recibo["detencion"], DETENIDO, "the receipt says so too");
         let avisos = relay_notify::mailbox::Mailbox::new(&inbox, "PM-x")
             .unwrap()
             .messages()
