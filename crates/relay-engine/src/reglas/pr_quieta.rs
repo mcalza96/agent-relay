@@ -154,12 +154,25 @@ impl Regla for PrQuieta<'_> {
             return Ok(false);
         }
         let id = texto_lleno(datos, "id").unwrap_or("").to_string();
-        if self.decision(entry, datos, &id, ctx.ahora).is_some() {
-            return Ok(true);
-        }
-        Ok(datos
-            .get(relay_engine_base::pr_quieta::MARCA_QUIETA)
-            .is_some())
+        let vista = self.decision(entry, datos, &id, ctx.ahora);
+        let marca = datos.get(relay_engine_base::pr_quieta::MARCA_QUIETA);
+        let (Some(v), Some(marca)) = (&vista, marca) else {
+            return Ok(vista.is_some() || marca.is_some());
+        };
+        // The pass stops at the first rule that applies: a wait already on
+        // record and not due leaves the turn to the rules after this one. A
+        // running lens round has no owner yet, so it is never due (item 7).
+        let pr = entero(datos, "pr").unwrap_or(0);
+        let head = texto_lleno(datos, "pr_head").unwrap_or("");
+        Ok(
+            !relay_engine_base::pr_quieta::misma_marca(marca, pr, head, v.paso)
+                || (v.dueno != relay_engine_base::pr_quieta::Dueno::Nadie
+                    && relay_engine_base::pr_quieta::vencida(
+                        marca,
+                        ctx.ahora,
+                        self.mundo.borrow().tope_quieta_s(&v.proyecto),
+                    )),
+        )
     }
 
     fn avanzar(
@@ -190,78 +203,66 @@ impl Regla for PrQuieta<'_> {
             .cloned()
             .unwrap_or(Value::Null);
         if relay_engine_base::pr_quieta::misma_marca(&marca, pr, &head, paso) {
-            // A running round is not a step to escalate: its mark is only
-            // the record of «lentes en curso» (item 7).
-            if paso == relay_engine_base::pr_quieta::Paso::LentesEnCurso {
-                return Ok(());
-            }
+            // Same step: `aplica` let it through because its notice is due.
             let tope = self.mundo.borrow().tope_quieta_s(&v.proyecto);
-            if relay_engine_base::pr_quieta::vencida(&marca, ctx.ahora, tope) {
-                let ticket = ticket_de(entry, datos, &id).to_string();
-                let buzon = match dueno {
-                    relay_engine_base::pr_quieta::Dueno::Pm => {
-                        pm_de(entry, datos, ctx.po).to_string()
-                    }
-                    relay_engine_base::pr_quieta::Dueno::Po => ctx.po.to_string(),
-                    relay_engine_base::pr_quieta::Dueno::Nadie => return Ok(()),
-                };
-                // COMPROMISO C4: `siguiente` words the notice from the
-                // quiet step fact (no per-rule text), and the rule
-                // ensures the PR commitment the pass later pushes.
-                let objeto = format!("pr:{pr}@{head}");
-                let facts = relay_avisos::siguiente::Hechos {
-                    quiet_pr: Some(relay_avisos::siguiente::QuietPr {
-                        pr,
-                        head: head.clone(),
-                        ticket: ticket.clone(),
-                        request_id: id.clone(),
-                        step: paso.clave().to_string(),
-                        quiet_minutes: tope / 60.0,
-                    }),
-                    ..Default::default()
-                };
-                let accion = relay_avisos::siguiente::siguiente(Some(&objeto), &facts);
-                let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
-                let sintetica = relay_avisos::siguiente::fila_sintetica(
-                    &buzon,
-                    "motor",
-                    &cuando,
-                    Some(&objeto),
-                );
-                let texto_aviso = relay_avisos::siguiente::texto(
-                    &accion,
-                    &sintetica,
-                    &ctx.inbox.to_string_lossy(),
-                    ctx.po,
-                );
-                ctx.efectos
-                    .avisar(&buzon, &ticket, Some("pr-quieta"), &texto_aviso);
-                if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
-                    let synthetic_id = format!("{id}:pr{pr}@{head}");
-                    let _ = relay_avisos::compromiso::asegurar_compromiso(
-                        &base,
-                        &relay_avisos::compromiso::EnsureRequest {
-                            holder: &buzon,
-                            message_id: &synthetic_id,
-                            sender: "motor",
-                            when: &cuando,
-                            object: &objeto,
-                            origin: "pr-quieta",
-                            facts: &facts,
-                        },
-                    );
-                }
-                let mut aviso = marca.clone();
-                if let Some(m) = aviso.as_object_mut() {
-                    m.insert("avisado".into(), json!(true));
-                    m.insert("avisado_ts".into(), json!(ctx.ahora));
-                }
-                *datos = ctx.proyectar(
-                    datos,
-                    json!({relay_engine_base::pr_quieta::MARCA_QUIETA: aviso}),
-                    &[],
+            let ticket = ticket_de(entry, datos, &id).to_string();
+            let buzon = match dueno {
+                relay_engine_base::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
+                relay_engine_base::pr_quieta::Dueno::Po => ctx.po.to_string(),
+                relay_engine_base::pr_quieta::Dueno::Nadie => return Ok(()),
+            };
+            // COMPROMISO C4: `siguiente` words the notice from the
+            // quiet step fact (no per-rule text), and the rule
+            // ensures the PR commitment the pass later pushes.
+            let objeto = format!("pr:{pr}@{head}");
+            let facts = relay_avisos::siguiente::Hechos {
+                quiet_pr: Some(relay_avisos::siguiente::QuietPr {
+                    pr,
+                    head: head.clone(),
+                    ticket: ticket.clone(),
+                    request_id: id.clone(),
+                    step: paso.clave().to_string(),
+                    quiet_minutes: tope / 60.0,
+                }),
+                ..Default::default()
+            };
+            let accion = relay_avisos::siguiente::siguiente(Some(&objeto), &facts);
+            let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
+            let sintetica =
+                relay_avisos::siguiente::fila_sintetica(&buzon, "motor", &cuando, Some(&objeto));
+            let texto_aviso = relay_avisos::siguiente::texto(
+                &accion,
+                &sintetica,
+                &ctx.inbox.to_string_lossy(),
+                ctx.po,
+            );
+            ctx.efectos
+                .avisar(&buzon, &ticket, Some("pr-quieta"), &texto_aviso);
+            if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
+                let synthetic_id = format!("{id}:pr{pr}@{head}");
+                let _ = relay_avisos::compromiso::asegurar_compromiso(
+                    &base,
+                    &relay_avisos::compromiso::EnsureRequest {
+                        holder: &buzon,
+                        message_id: &synthetic_id,
+                        sender: "motor",
+                        when: &cuando,
+                        object: &objeto,
+                        origin: "pr-quieta",
+                        facts: &facts,
+                    },
                 );
             }
+            let mut aviso = marca.clone();
+            if let Some(m) = aviso.as_object_mut() {
+                m.insert("avisado".into(), json!(true));
+                m.insert("avisado_ts".into(), json!(ctx.ahora));
+            }
+            *datos = ctx.proyectar(
+                datos,
+                json!({relay_engine_base::pr_quieta::MARCA_QUIETA: aviso}),
+                &[],
+            );
             return Ok(());
         }
         let desde = if paso == relay_engine_base::pr_quieta::Paso::FirmaPedida {

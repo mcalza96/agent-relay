@@ -5,11 +5,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
-use relay_engine::reglas::CierreEntrega;
+use relay_engine::reglas::{CierreEntrega, PrQuieta};
 use relay_engine_entrega::testkit::FakeWorld;
 use relay_request::recibo_escritor::{sellar_cierre, CIERRE_EN, CIERRE_HEAD};
 use serde_json::{json, Map, Value};
@@ -90,6 +90,49 @@ fn a_delivered_idle_dev_is_stopped_once_the_grace_expires() {
     detenido["detencion"] = json!(relay_engine::detencion::DETENIDO);
     let (_, stopped) = pass(idle(), detenido);
     assert_eq!(stopped, 0, "a proven stop is not repeated");
+}
+
+/// The motor applies one rule per receipt and pass. An open PR waiting for
+/// its signature stays in the quiet-PR rule for hours; once that wait is on
+/// record, the rule has nothing to do and the closure must get its turn.
+#[test]
+fn a_pr_waiting_for_its_signature_does_not_keep_the_idle_dev_alive() {
+    let world = FakeWorld {
+        idle: Some(true),
+        alive: true,
+        open_prs: Some(BTreeSet::from([5])),
+        ..Default::default()
+    };
+    let mut receipt = delivered(NOW - 1.0);
+    receipt["pr"] = json!(5);
+    receipt["pr_head"] = json!("abc");
+    let mut fx = Fx::default();
+    fx.receipts.insert("r1".into(), receipt);
+    let cell = RefCell::new(world);
+    let mut pass = |ahora: f64| {
+        let receipts = [("r1".to_string(), fx.receipts["r1"].clone())];
+        let mut ctx = Contexto {
+            inbox: Path::new("/g/inbox"),
+            ahora,
+            po: "owner",
+            efectos: &mut fx,
+        };
+        let mut quiet = PrQuieta::new(&cell);
+        let mut closure = CierreEntrega { mundo: &cell };
+        pasar(
+            &mut ctx,
+            &receipts,
+            &BTreeMap::from([("r1".to_string(), json!({"id": "r1", "project": "/repo"}))]),
+            &|_| Proyecto {
+                encendido: true,
+                tope_s: 900.0,
+            },
+            &mut [&mut quiet, &mut closure],
+        );
+        cell.borrow().stopped.get()
+    };
+    assert_eq!(pass(NOW), 0, "the first pass records the wait");
+    assert_eq!(pass(NOW + 60.0), 1, "the next one closes the idle dev");
 }
 
 #[test]
