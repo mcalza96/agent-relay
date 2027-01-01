@@ -1,7 +1,7 @@
 //! One verdict per commit (ENTREGAR-UNA-VEZ): a green `--revisar` stamps the
 //! order's receipt keyed by the tree SHA, never by time. A real `entregar`
-//! of the same tree reuses that verdict and goes straight to enqueueing; a
-//! different tree runs the rules again.
+//! of the same tree reuses that verdict and skips the quick phase; a different
+//! tree runs it again. The presign always runs: it depends on main too.
 
 #![forbid(unsafe_code)]
 

@@ -102,7 +102,7 @@ fn entregar(
     }
     // ENTREGAR-UNA-VEZ: un veredicto por commit. El árbol identifica el
     // contenido (nunca el tiempo): un `--revisar` verde previo sobre el
-    // mismo árbol salta las reglas y va directo a encolar.
+    // mismo árbol salta la fase rápida y va directo a encolar.
     let tree = relay_engine_servicio::delivery_veredicto::arbol(&git, &project, &sha)
         .map_err(|e| format!("[regla:veredicto] no se pudo leer el árbol del commit ({e})"))?;
     let veredicto = !revisar && relay_engine_servicio::delivery_veredicto::vigente(root, id, &tree);
@@ -118,19 +118,19 @@ fn entregar(
         return Err(rechazo);
     }
     // Cheap checks first (ENTREGA-SIN-REPETIR-SUITE): the presign runs before
-    // any test, so a cheap rejection answers in seconds.
+    // any test, so a cheap rejection answers in seconds. It runs even with a
+    // verdict for this tree: its answer also depends on main, which may have
+    // moved since.
     let base = texto(&entry, "base").to_string();
-    if !veredicto {
-        let (avisos, rechazo) = match reglas(&project, &base, &sha)? {
-            Reglas::Pasa { avisos } => (avisos, None),
-            Reglas::Rechazo { motivo, avisos } => (avisos, Some(motivo)),
-        };
-        for aviso in &avisos {
-            println!("{aviso}");
-        }
-        if let Some(motivo) = rechazo {
-            return Err(motivo);
-        }
+    let (avisos, rechazo) = match reglas(&project, &base, &sha)? {
+        Reglas::Pasa { avisos } => (avisos, None),
+        Reglas::Rechazo { motivo, avisos } => (avisos, Some(motivo)),
+    };
+    for aviso in &avisos {
+        println!("{aviso}");
+    }
+    if let Some(motivo) = rechazo {
+        return Err(motivo);
     }
     // CAUSAS-Y-DESCARTE (Agregado 2026-12-20): an analysis-only order
     // delivers an empty commit whose report lives in the gestion. With no
@@ -170,9 +170,9 @@ fn entregar(
             return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
         }
     } else if !veredicto {
-        // BUROCRACIA-DEV: the rules and the quick phase passed on this tree;
-        // a retry of the same tree (an expired gate, a report fix in the
-        // gestión) skips them. Best effort: a lost stamp only repeats them.
+        // BUROCRACIA-DEV: the quick phase passed on this tree; a retry of the
+        // same tree (an expired gate, a report fix in the gestión) skips it.
+        // Best effort: a lost stamp only repeats it.
         if let Err(e) = relay_engine_servicio::delivery_veredicto::guardar(root, id, &tree, &sha) {
             eprintln!("entregar: el veredicto del árbol no quedó guardado ({e})");
         }

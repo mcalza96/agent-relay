@@ -913,7 +913,9 @@ pub enum Reglas {
     },
 }
 
-/// The presign rule over `project`: a red refuses. A presign git could not
+/// The presign rule over `project`: a red refuses, and its only red is a text
+/// conflict with main, so the refusal says how to bring main in while the dev
+/// session is still alive. A presign git could not
 /// verify is an `Err`: nothing is recorded against the commit and the dev
 /// repeats the delivery.
 pub fn reglas(project: &Path, base: &str, sha: &str) -> Result<Reglas, String> {
@@ -934,7 +936,9 @@ pub fn reglas(project: &Path, base: &str, sha: &str) -> Result<Reglas, String> {
     let detalle = detalle.split("; ").take(5).collect::<Vec<_>>().join("; ");
     Ok(Reglas::Rechazo {
         motivo: format!(
-            "[regla:prefirma] entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"
+            "[regla:prefirma] entrega rechazada: prefirma en rojo: {detalle}. \
+             Main changed the same lines: run `git merge --no-edit origin/main` in this worktree \
+             and resolve those files keeping main's work and yours; {SUFIJO_REGLAS}"
         ),
         avisos: firma.avisos,
     })

@@ -482,6 +482,44 @@ fn revisar_green_real_entregar_reuses_the_verdict() -> Result<(), String> {
     Ok(())
 }
 
+/// Main moves on the delivered file after a green `--revisar`: the real
+/// `entregar` refuses while the dev is alive, names the file and how to bring
+/// main in, and accepts the tree that merged it.
+#[test]
+fn a_clash_with_main_is_refused_at_delivery_and_the_merged_tree_passes() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip, "--revisar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    std::fs::write(m.app.join("hecho.txt"), "main\n").map_err(|e| e.to_string())?;
+    correr(&m.app, "git", &["add", "hecho.txt"])?;
+    correr(&m.app, "git", &["commit", "-q", "-m", "main moves"])?;
+    correr(
+        &m.app,
+        "git",
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    )?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip]);
+    assert_eq!(rc, 2, "{out}{err}");
+    for part in [
+        "[regla:prefirma]",
+        "conflicto en hecho.txt",
+        "git merge --no-edit origin/main",
+    ] {
+        assert!(err.contains(part), "{part}: {err}");
+    }
+    // `-X ours` stands for the dev resolving the file.
+    correr(
+        &m.dir,
+        "git",
+        &["merge", "-q", "--no-edit", "-X", "ours", "origin/main"],
+    )?;
+    let merged = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &merged]);
+    assert_eq!(rc, 0, "{out}{err}");
+    Ok(())
+}
+
 /// Cada rechazo de `entregar` nombra su regla, y el trailer la repite para
 /// que `| tail` no tape la causa (ENTREGAR-UNA-VEZ).
 #[test]
