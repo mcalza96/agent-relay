@@ -359,14 +359,28 @@ pub fn guia_nucleo_con_registro(registro: &str) -> String {
     )
 }
 
-/// Renders the template: every `{{clave}}` is replaced; unknown ones are left.
+/// Renders the template: every `{{clave}}` of the template is replaced, in one
+/// pass, so a value that carries a placeholder of its own (a diff of this very
+/// template) arrives as written. Unknown ones are left.
 #[must_use]
 pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
-    let mut salida = plantilla.to_string();
-    for (clave, valor) in datos {
-        salida = salida.replace(&format!("{{{{{clave}}}}}"), valor);
+    let mut salida = String::new();
+    let mut resto = plantilla;
+    while let Some((antes, despues)) = resto.split_once("{{") {
+        salida.push_str(antes);
+        let hueco = despues.split_once("}}").and_then(|(clave, cola)| {
+            let (_, valor) = datos.iter().find(|(c, _)| *c == clave)?;
+            Some((*valor, cola))
+        });
+        if let Some((valor, cola)) = hueco {
+            salida.push_str(valor);
+            resto = cola;
+        } else {
+            salida.push_str("{{");
+            resto = despues;
+        }
     }
-    salida
+    salida + resto
 }
 
 /// The lenses one head runs: the deciding ones and the zone extras in
@@ -2626,6 +2640,17 @@ mod pruebas {
         // Idempotent: the same head is not queued twice.
         encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
         assert_eq!(cola(&c).len(), 2);
+    }
+
+    // A diff of the template itself carries its placeholders: they arrive as
+    // written, whatever the order of the values; an unknown one stays.
+    #[test]
+    fn a_value_with_a_placeholder_is_not_filled_again() {
+        let salida = render(
+            "{{diff}}|{{previa}}|{{otra}}",
+            &[("diff", "+{{previa}} {{"), ("previa", "P {{diff}}")],
+        );
+        assert_eq!(salida, "+{{previa}} {{|P {{diff}}|{{otra}}");
     }
 
     // A repeat review gets the ticket, its own previous blocking findings and
