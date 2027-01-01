@@ -167,6 +167,35 @@ fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
     );
 }
 
+/// A registration refused by a text clash reaches the supervisor, who returns
+/// it with `choque-pr`: the same fact the merge queue records as `conflict`.
+/// It spends no round, and the rework orders the merge of `origin/main`.
+#[test]
+fn a_return_for_a_clash_with_main_spends_no_round() {
+    let c = caso(Some(
+        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
+    ));
+    como(&c, PM, "devuelve", "conflicto en (src/a.rs)", "choque-pr").unwrap();
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let cause: String = base
+        .query_row(
+            "SELECT json_extract(datos, '$.Devuelto.cause') FROM eventos \
+             WHERE pedido = 'T-1' AND tipo = 'Devuelto'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(cause, "conflict");
+    assert_eq!(relay_engine::rework::ronda(&c.root, "T-1").unwrap(), 0);
+    assert_eq!(tipos(&c).last().map(String::as_str), Some("Reintentado"));
+    let prompts = std::fs::read_dir(c.root.join(".lanzar/prompts-rework")).unwrap();
+    let texts: Vec<String> = prompts
+        .map(|p| std::fs::read_to_string(p.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("## Conflicto con main"), "{}", texts[0]);
+}
+
 /// A `devuelve` without a closed cause is refused, even with motive.
 #[test]
 fn devuelve_without_a_closed_cause_is_refused() {
