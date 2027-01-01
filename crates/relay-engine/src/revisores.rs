@@ -2658,41 +2658,28 @@ mod pruebas {
     // never judged the order, still gets the first-review text.
     #[test]
     fn a_repeat_review_carries_what_its_lens_asked_before() {
+        use relay_core::testkit::repo::git;
         let c = caso(Some(CONFIG));
         let tickets = Path::new(&c.gestion).join("epic-x/tickets");
         std::fs::create_dir_all(&tickets).unwrap();
         std::fs::write(tickets.join("T-1.md"), "# T-1 \u{b7} the requested thing\n").unwrap();
         // A real checkout: the changes since the previous head come from git.
-        let git = |args: &[&str]| GitCli.correr(&c.workdir, args).unwrap();
-        let commit = |texto: &str| {
-            std::fs::write(c.workdir.join("a.rs"), texto).unwrap();
-            git(&["add", "a.rs"]);
-            git(&[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.com",
-                "commit",
-                "-qm",
-                "c",
-            ]);
-            git(&["rev-parse", "HEAD"]).trim().to_string()
-        };
-        git(&["init", "-q"]);
-        let (base, h1, h2) = (
-            commit("start\n"),
-            commit("first try\n"),
-            commit("second try\n"),
-        );
+        let base = git::init(&c.workdir, "a.rs", "start\n").unwrap();
+        let h1 = git::commit_file(&c.workdir, "a.rs", "first try\n", "one").unwrap();
+        let h2 = git::commit_file(&c.workdir, "a.rs", "second try\n", "two").unwrap();
         sembrar_pedido(&c, &h1);
         std::fs::create_dir_all(dir(&c.root)).unwrap();
         std::fs::write(
             dir(&c.root).join(format!("{}.json", id("P-1", &h1, LENTE_COMPORTAMIENTO))),
-            format!(
-                r#"{{"pedido":"P-1","head_revisado":"{h1}","lente":"comportamiento","veredicto":"devuelve","confidence":"high","hallazgos":[
-                {{"archivo":"src/a.rs","linea":7,"evidencia":"the empty case panics","severity":"blocking"}},
-                {{"archivo":"src/b.rs","linea":9,"evidencia":"a nicer name","severity":"minor"}}]}}"#
-            ),
+            json!({
+                "pedido": "P-1", "head_revisado": h1, "lente": LENTE_COMPORTAMIENTO,
+                "veredicto": "devuelve", "confidence": "high",
+                "hallazgos": [
+                    {"archivo": "src/a.rs", "linea": 7, "evidencia": "the empty case panics", "severity": "blocking"},
+                    {"archivo": "src/b.rs", "linea": 9, "evidencia": "a nicer name", "severity": "minor"},
+                ],
+            })
+            .to_string(),
         )
         .unwrap();
         let evento: relay_core::evento::Evento = serde_json::from_value(json!({"Revisado": {
