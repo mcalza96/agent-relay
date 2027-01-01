@@ -5,7 +5,7 @@
 
 use crate::avisos_real::EntornoReal;
 use relay_core::json::texto;
-use relay_core::proceso::Detencion;
+use relay_core::proceso::{Detencion, Fuente};
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -42,6 +42,10 @@ pub fn marcar(root: &Path, id: &str, estado: &str, razon: Option<&str>) -> Resul
 /// comes through here: `descartar --detener`, the motor's `Detener` effect
 /// and the delivered-dev closure (DEV-VIDA-INTENTO point 2).
 pub fn detener(root: &Path, id: &str, sesion: &str, datos: &Value) -> Detencion {
+    if crate::pedido_propio::es_sesion_propia(sesion) {
+        // An own request never had a dev: nothing to stop, no harness to ask.
+        return Detencion::Probada(Fuente::Ausente);
+    }
     crate::sesion_dev::cerrar_superficie(root, id);
     let propio = crate::sesion_dev::harness_propio(Path::new(texto(datos, "project")));
     let registrado = texto(datos, "harness");
@@ -115,7 +119,6 @@ fn avisar(root: &Path, id: &str, datos: &Value, razon: &str, marca: Option<&str>
 mod pruebas {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use relay_core::proceso::Fuente;
 
     const ID: &str = "P-1";
 
@@ -200,6 +203,36 @@ mod pruebas {
             .messages()
             .unwrap();
         assert_eq!(avisos.len(), 1, "one notice, not one per pass");
+    }
+
+    /// An own request never had a dev: no harness knows its made-up session,
+    /// so stopping it is done at once and pages nobody (2027-01-01: a merged
+    /// own PR told its supervisor to check a process that never existed).
+    #[test]
+    fn an_own_request_has_no_dev_to_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        let config = dir.path().join("app/.agent-relay");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("proyecto.toml"),
+            "[roles.dev]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+        )
+        .unwrap();
+        let sesion = crate::pedido_propio::sesion_propia("PO-7");
+        let datos = serde_json::json!({
+            "id": "PO-7", "ticket": "PO-7", "pm": "PM-x", "status": "closed",
+            "harness": null, "session": sesion, "project": dir.path().join("app"),
+        });
+        std::fs::write(inbox.join(".lanzar/PO-7.delivery"), datos.to_string()).unwrap();
+        let hecho = detener(&inbox, "PO-7", &sesion, &datos);
+        assert_eq!(hecho, Detencion::Probada(Fuente::Ausente));
+        let avisos = relay_notify::mailbox::Mailbox::new(&inbox, "PM-x")
+            .unwrap()
+            .messages()
+            .unwrap();
+        assert!(avisos.is_empty(), "nobody is paged");
     }
 
     /// A receipt that never recorded its harness stops through the harness
