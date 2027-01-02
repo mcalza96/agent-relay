@@ -635,13 +635,26 @@ export function enforceKill(root, event, projectDir, pidsLanzados) {
   }
 }
 
+// Every file an edit touches. The input is one change (`path` or `filePath`)
+// or a list of them (`edits: [{ path, ... }]`, as a plugin may redefine the
+// tool): a rule that read only the first form would miss the second.
+export function editedPaths(input) {
+  const changes = Array.isArray(input?.edits) ? [input, ...input.edits] : [input];
+  return changes.map((change) => change?.path || change?.filePath)
+    .filter((path) => typeof path === "string" && path);
+}
+
 export function enforceEscrituraPrincipal(root, event, projectDir) {
-  const path = event?.input?.path || event?.input?.filePath;
-  if (!path) return;
-  let parent = dirname(resolve(projectDir, path));
-  while (parent && !existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+  const paths = editedPaths(event?.input);
+  if (!paths.length) return;
   const esCompartido = sharedCheckout(projectDir);
-  if (esCompartido(projectDir) || !esCompartido(parent)) return;
+  if (esCompartido(projectDir)) return;
+  const path = paths.find((candidate) => {
+    let parent = dirname(resolve(projectDir, candidate));
+    while (parent && !existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+    return esCompartido(parent);
+  });
+  if (!path) return;
   logBloqueo(root, event.sessionID || "unknown", path, "escritura-principal");
   throw new Error("bloqueado: escritura-principal. Este dev trabaja en su worktree; usa la ruta de su encargo.");
 }
