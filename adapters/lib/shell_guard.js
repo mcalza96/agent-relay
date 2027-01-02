@@ -4,7 +4,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
-import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
+import { editedPaths, enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
   enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
 } from "./reglas_shell.js";
 import { enforceHarnessDev } from "./regla_harness_dev.js";
@@ -248,8 +248,7 @@ export function statusSoloStatuspy(cmd, workdir = "") {
 export function statusSoloStatuspyEvento(event) {
   const tool = String(event?.tool || "").toLowerCase();
   if (tool === "write" || tool === "edit") {
-    const path = event.input?.path || event.input?.filePath || event.input?.file_path;
-    return esRutaStatus(path) ? String(path) : null;
+    return [...editedPaths(event.input), event.input?.file_path].find(esRutaStatus) ?? null;
   }
   if (tool === "shell" || tool === "bash") {
     return statusSoloStatuspy(event.input?.command || "", event.input?.workdir || "");
@@ -415,8 +414,8 @@ export function enforceSesionRelevada(root, event, projectDir) {
   const sessionID = event.sessionID || "unknown";
   let etiqueta;
   if (event.tool === "write" || event.tool === "edit") {
-    const path = event.input?.path || event.input?.filePath;
-    if (!path || !bajoGestion(path, projectDir)) return;
+    const path = editedPaths(event.input).find((p) => bajoGestion(p, projectDir));
+    if (!path) return;
     etiqueta = path;
   } else if (event.tool === "shell" || event.tool === "bash") {
     const command = event.input?.command || "";
@@ -851,7 +850,7 @@ export function clasificarLectura(event) {
   const tool = event?.tool;
   const input = event?.input || {};
   if (tool === "write" || tool === "edit")
-    return { herramienta: "edit", objetivo: String(input.filePath || input.path || "") };
+    return { herramienta: "edit", objetivo: editedPaths(input).join(" ") };
   if (tool === "read")
     return { herramienta: "read", objetivo: String(input.filePath || input.path || "") };
   if (tool === "grep") {
