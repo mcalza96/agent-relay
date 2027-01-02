@@ -94,3 +94,33 @@ test("sin AGENT_RELAY_AGENTE el reporte no hace nada", () => {
   const sinPid = pedidoReporte(pago, { AGENT_RELAY_AGENTE: "t" });
   assert.ok(!sinPid.includes("--pid"), JSON.stringify(sinPid));
 });
+
+// Claude names the edited file `file_path`. The rules read the common event,
+// so an edit that is not translated reaches them without a path and passes.
+import { pathToFileURL } from "node:url";
+import { scratch } from "../lib/tests/guard_scratch.js";
+
+test("an edit or a write is judged by the file it names", async (t) => {
+  const { skill, gestion, repo, link, dev } = scratch();
+  const guard = await import(pathToFileURL(join(skill, "adapters", "claude", "hook.js")).href);
+  const run = (tool_name, cwd, file_path) => guard.procesar({
+    tool_name, cwd, session_id: "ses-old",
+    tool_input: { file_path, old_string: "x", new_string: "y", content: "y" },
+  });
+  for (const tool of ["Edit", "Write"]) {
+    const blocked = [
+      ["escritura-principal", dev, join(repo, "a.rs")],
+      ["escritura-principal", dev, join(link, "a.rs")],
+      ["status-solo-statuspy", dev, join(gestion, "epic-a", "STATUS.md")],
+      ["sesion-relevada", repo, join(gestion, "notes.md")],
+    ];
+    for (const [rule, cwd, path] of blocked) {
+      await t.test(`${tool}: ${rule} on ${path.slice(path.lastIndexOf("edit-list-"))}`, () =>
+        assert.throws(() => run(tool, cwd, path), (err) => err.message.startsWith(`bloqueado: ${rule}`)));
+    }
+    await t.test(`${tool}: the dev's own file and a file outside the project pass`, () => {
+      assert.equal(run(tool, dev, join(dev, "a.rs")), null);
+      assert.equal(run(tool, dev, join(tmpdir(), "notes.txt")), null);
+    });
+  }
+});
